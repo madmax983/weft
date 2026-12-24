@@ -3285,7 +3285,7 @@ pub struct NodeKey {
 | `Call`, `Resume` | `Main` → `Ret` → `FrameEnd` → next | `Main` → [`AbortValue(d)` if `d` is a local handler whose clause gives a value] → `FrameEnd(d)` → the cleanup copy for `d` |
 | `Perform` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)`] → the cleanup copy for `d` |
 | `Join`, `Fork` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
-| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next |
+| `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next; [`Landing` → `Post` if other clauses can wait at their `resume`] |
 | `Scope` | `Main` → (the spliced scope body) → `Exit` → `FrameEnd` → next | through the chain of the scope body to the cleanup copy of the `Scope` |
 | `ScopeWait` | `Main` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler] → the cleanup copy for `d` |
 | `Assert` | `Main` → next | `Main` → the cleanup copy past the function (a failed `assert` ends the task, `abort_task`) |
@@ -3703,8 +3703,12 @@ aggregate emits `uses` and `reads_at` of the variable and no reference.
   resumes gives the value of the `handle` at its end, after its code after `resume`. So a
   change at `Post` does not reach `dest`. The facts of the clause check that value at the
   end of the clause (the variable `clause value`, and the variable of `resume`). Without
-  a clause run, `Post` changes nothing.
-- `Handle` `Landing`: `scope_end(K(h), n)`.
+  a clause run, `Post` changes nothing. If the handled body does not end (no `Exit`) but
+  a clause ends the `handle` while other clauses wait, the node binds `dest` to the value
+  of the clauses (`landed_value`).
+- `Handle` `Landing`: `scope_end(K(h), n)`. If clauses can wait at their `resume` when
+  another run of a clause ends the `handle`, `Landing` has an edge to `Post` too: the code
+  after `resume` of the waiting clauses runs then (`nodes::pending_edge`).
 - `Scope` `Main`: `rebound_at` and `points_into` of the scope capability (RR4, V134);
   `performs_at` or `escapes_at` of `Async`; `may_abort`.
 - `Scope` `Exit`: `uses` of `_0` of the scope body, and its value into `dest`.
@@ -5770,7 +5774,7 @@ and the post-passes.
 
 | Key | Abstract value |
 | --- | --- |
-| each move path (`S`, `H` variables) | `AbsVal { refs, fns, caps, tasks, linear, empty, uniq }`: the places that the value can point into; the closures (with the abstract value of their environment), items with type arguments, function parameters and unknown values that it can be; the capabilities and continuations that it holds; the task sites that it can be a handle of; whether it can hold a linear value; whether it holds nothing linear (`None`); whether it is `@ uniq` |
+| each move path (`S`, `H` variables) | `AbsVal { refs, fns, inner, many, caps, tasks, linear, empty, uniq }`: the places that the value can point into; the closures (with the abstract value of their environment), items with type arguments, function parameters and unknown values that it can be; which of them only a closure of the value owns (`inner`); whether it can hold more than one function value at the same time (`many`); the capabilities and continuations that it holds; the task sites that it can be a handle of; whether it can hold a linear value; whether it holds nothing linear (`None`); whether it is `@ uniq` |
 | each heap slot | the same, for values stored behind a reference, in a `Box`, in a `Vec` or in an `rc` object; the slot is the fact place of the storage, cut at a fixed depth |
 | each move path (may and must) | can hold a value, must hold a value (for an overwrite at `Assign`, for `drops`, `holds`, and W0304 notes) |
 | each task | the move paths that can hold its handle (may) and the paths that must (must, for `joined_at`) |
@@ -5871,8 +5875,13 @@ local:
    each value of the join (a sound result). The values of the parts at depth 8 and below
    lose their positions: a reference in the tenth element of a list is a reference of
    each element from the fifth on (`tests/programs/186_recursive_list_loop.wf`, `deep`).
-   The parts above depth 8 keep their positions. The paths of the move-path sets do not
-   grow in such a loop (the whole local moves and gets a new value).
+   The parts above depth 8 keep their positions. A hole below depth 8 becomes a hole at
+   depth 8: a loop that takes a list apart and then puts the list into a longer one
+   (`match l { More(x, q) => .. }; l = More(r, l)`) gives a hole one level deeper at each
+   visit. The other paths of the move-path sets do not grow in such a loop (the whole
+   local moves and gets a new value). The fixpoints of the clauses of a handler and of the
+   values that a call changes are no loops of the CFG. From their fourth round, their
+   joins widen with the same rules (`widen::Rounds`).
 
 A chain of locals that rotate their values (RR1) needs one visit for each local: rule 4
 comes later. The function values of group B are items (a finite set); the function sets of
@@ -6528,6 +6537,13 @@ in the default set):
   of a referent (`fn runfirst(fs: &Vec<fn()>) { let g = fs[0]; g() }`) moves the owners
   of the referent at the run node (`templates::emit_apps`, `once_args`), so a second
   run is W0302 (old holes b14-run of the second review of the ABC preview, F12-fix2).
+- Part `dups` has the parameters whose function value the body can use two times, where
+  one use at least is a copy that it gives back or stores (`(f, f)`, `f(); f`,
+  `w.push(f); f`, `w.push(w[0])`). A `once` closure there is W0502, or W0302 for a value
+  that a variable holds (`templates::dup_args`). `analysis::dups` finds the part: the
+  uses come from the states at `Return`, and `dups::reads_twice` asks for a second read
+  of the same place on one path. So `[f, g]` and `if b { (f, g) } else { (g, f) }` are
+  no copies. A body that gives its parameter to such a callee has the part too.
 - A run in part `runs` has `maybe` (`Run::maybe`, F12-fix H5): a normal path of the body
   from its entry to a `Return` passes no block whose terminator runs the value
   (`summarize::returns_without`). A linear closure that goes to such a parameter can go

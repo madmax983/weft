@@ -966,6 +966,24 @@ impl NodeTable {
         n
     }
 
+    /// The edge for the clauses that wait at a `resume` when another clause
+    /// ends the `handle` at the end of block `block` of body `site` with no
+    /// `resume`: from `Landing` to `Post`, where the code after a `resume`
+    /// runs. The other edge of `Landing` is the path with no such clause.
+    pub fn pending_edge(&self, facts: &mut FnFacts, (site, block): (BodyId, BlockId)) {
+        let at = |phase| NodeKey {
+            body: site,
+            block,
+            at: TERM,
+            phase,
+            dest: NORMAL,
+        };
+        if let (Some(from), Some(post)) = (self.get(at(Phase::Landing)), self.get(at(Phase::Post)))
+        {
+            facts.cfg_edge.push((from, post));
+        }
+    }
+
     /// The re-entry edges of the `handle` of handler `h` at the end of block
     /// `block` of body `site` (`docs/ir.md` 6.5, plan stage F16).
     ///

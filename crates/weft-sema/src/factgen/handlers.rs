@@ -512,6 +512,30 @@ pub fn handle_post_value(em: &mut Em<'_>, n: NodeId, bound: &[VarId]) {
     }
 }
 
+/// `Handle` `PostValue` when the handled body does not end.
+///
+/// A clause ends the `handle` and the code of a waiting clause gives the
+/// value `value` to the destination `dest` in the state `st`. A linear
+/// variable does not bind again, as in [`handle_post_value`]: the end of the
+/// `handle` bound it (`AbortValue`). So the node has no `empty_at` too.
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn landed_value(em: &mut Em<'_>, n: NodeId, st: &State, dest: &Place, value: &Tree) -> R {
+    let from = em.facts.rebound_at.len();
+    let empty = em.facts.empty_at.len();
+    bind_dest(em, n, st, dest, value)?;
+    em.facts.empty_at.truncate(empty);
+    let new = em.facts.rebound_at.split_off(from);
+    for (v, at) in new {
+        if !em.facts.var(v).flags.linear {
+            em.facts.rebound_at.push((v, at));
+        }
+    }
+    Ok(())
+}
+
 /// A `Perform` through the capability of a local handler (`docs/ir.md` 6.4,
 /// 6.7): its nodes `Main` and `Ret`.
 ///
@@ -1891,7 +1915,7 @@ pub fn resume(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> R
         em.hx.scope_resumes.push(n);
     }
     if let Some(r) = nodes.ret {
-        let resumed = em.hx.info(h).map_or_else(Tree::none, |i| i.resumed.clone());
+        let resumed = em.hx.info(h).map_or_else(Tree::none, |i| i.gives_back(cb));
         bind_dest(em, r, st, dest, &resumed)?;
     }
     Ok(())
@@ -3840,6 +3864,43 @@ fn clause_depth(p: &Program, b: BodyId) -> usize {
     n
 }
 
+/// The runs of the clauses, in the order in which [`project`] copies them.
+///
+/// A copy of a clause takes the facts that the clause has at that time. So
+/// each run at a node of clause `c` comes before each run of `c`. A clause
+/// that can run itself again (through a closure that its handled body stores
+/// outside) has no such order: the runs of the deepest nodes come first there.
+fn inner_first<'r>(
+    p: &Program,
+    runs: &'r [ClauseRun],
+    clause_of: &HashMap<NodeId, BodyId>,
+) -> Vec<&'r ClauseRun> {
+    let mut deep: Vec<&ClauseRun> = runs.iter().collect();
+    deep.sort_by_key(|r| std::cmp::Reverse(clause_depth(p, r.at)));
+    let mut inside: HashMap<BodyId, Vec<usize>> = HashMap::new();
+    for (i, r) in deep.iter().enumerate() {
+        if let Some(&c) = clause_of.get(&r.node) {
+            inside.entry(c).or_default().push(i);
+        }
+    }
+    let mut out = Vec::with_capacity(deep.len());
+    let mut seen = vec![false; deep.len()];
+    // The entry `(i, true)` is run `i` after the runs in its clause.
+    let mut work: Vec<(usize, bool)> = (0..deep.len()).rev().map(|i| (i, false)).collect();
+    while let Some((i, ready)) = work.pop() {
+        let Some(r) = deep.get(i) else { continue };
+        if ready {
+            out.push(*r);
+        } else if let Some(s) = seen.get_mut(i).filter(|s| !**s) {
+            *s = true;
+            work.push((i, true));
+            let first = inside.get(&r.clause).into_iter().flatten().rev();
+            work.extend(first.map(|&j| (j, false)));
+        }
+    }
+    out
+}
+
 /// The runs of values of the interface in clauses, at the nodes that run them.
 ///
 /// `clause_runs` has the clause, the value, and the node of the clause
@@ -4119,8 +4180,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // A run node in a clause gets the facts of the clauses that it runs
     // before that clause goes to its own run nodes: the runs of the deepest
     // clauses first.
-    let mut order: Vec<&ClauseRun> = hx.runs.iter().collect();
-    order.sort_by_key(|r| std::cmp::Reverse(clause_depth(p, r.at)));
+    // The depth is not enough: a clause can run at a node of a clause that is
+    // nested deeper than the nodes of its own `handle` ([`inner_first`]).
+    let order = inner_first(p, &hx.runs, &clause_of);
     // The edges inside each part of each clause, for [`exposed`]. The loop
     // adds no edge.
     let mut all_preds: Preds = HashMap::new();
@@ -4250,6 +4312,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // can run more than one clause: a spare holds only if no run at the
     // node aborts (W0602) or copies more frames (W0503).
     let mut spare_runs: Vec<(NodeId, &[BodyId])> = Vec::new();
+    // The clauses whose parts have the moves in part ([`split_moves`]).
+    let mut split: HashSet<BodyId> = HashSet::new();
     let mut abort_at: HashSet<NodeId> = HashSet::new();
     let mut copy_at: HashSet<NodeId> = HashSet::new();
     let mut loud_posts: Vec<(NodeId, HandlerId)> = Vec::new();
@@ -4283,6 +4347,16 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             owned: &owned_roots,
         };
         let empty = FnFacts::default();
+        // A node of the clause that runs other clauses can move a value on
+        // some of its paths only. The copy must know that now: the step
+        // after the loop is too late for it (W0601).
+        if split.insert(r.clause) {
+            if let Some(part) = parts.get_mut(&r.clause) {
+                let certain = (&certain_at, &first_at);
+                let full = moved_in_full(&certain_moves, &touched, &later_touch, certain);
+                split_moves(part, &runs_at, &touched, &full);
+            }
+        }
         let part = parts.get(&r.clause).unwrap_or(&empty);
         let mut new = copy_part(
             facts,
@@ -4667,15 +4741,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // run of a certain handler at the node (`Handlers::certain_runs`), they
     // come before each other run there and before each abort.
     let early: HashSet<NodeId> = hx.early_aborts.iter().map(|&(n, _)| n).collect();
-    // The runs of certain handler `h` at node `n` that can keep the old
-    // value of `v`: each run, or each run that is not a later run if no
-    // later run touches `v`.
     let need = |v: VarId, n: NodeId, h: HandlerId| {
-        if later_touch.contains(&(v, n)) {
-            certain_at.get(&(n, h)).copied()
-        } else {
-            first_at.get(&(n, h)).copied()
-        }
+        certain_need(&later_touch, (&certain_at, &first_at), (v, n, h))
     };
     let mut settle = Settle::default();
     for (&(v, n), &[empty, renewed, bound]) in &kinds {
@@ -4708,15 +4775,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     }
     renew(t, facts, &renews, &kept, (&ow_drop, &ow_kept), settle);
     facts.renews_at.retain(|vn| !renews_post.contains(vn));
-    // A variable that each run of a certain handler at a node moves on each
-    // path, and that no other run there touches, is moved in full.
-    let full: BTreeSet<(VarId, NodeId)> = certain_moves
-        .iter()
-        .filter(|&(&(v, n, h), &k)| {
-            need(v, n, h) == Some(k) && touched.get(&(v, n)).is_some_and(|t| t.0 == k && !t.1)
-        })
-        .map(|(&(v, n, _), _)| (v, n))
-        .collect();
+    let certain = (&certain_at, &first_at);
+    let full = moved_in_full(&certain_moves, &touched, &later_touch, certain);
     split_moves(facts, &runs_at, &touched, &full);
     // The rows that only a part of a clause of `z5` gives to a node that
     // runs it (the `pre` part at a run node, the `post` part at `Post`): no
@@ -5327,6 +5387,8 @@ fn kept_on_a_path(
         }
         let ends =
             |x: &NodeId| part.moved_at.contains(&(v, *x)) && !part.rest_linear.contains(&(v, *x));
+        let in_part =
+            |x: &NodeId| part.moved_at.contains(&(v, *x)) && part.rest_linear.contains(&(v, *x));
         // A new value (`rebound_at`). An empty value (`empty_at`, such as
         // `None`) of a live variable is an overwrite too, but it does not
         // make a moved variable live again.
@@ -5366,24 +5428,29 @@ fn kept_on_a_path(
             } else {
                 before
             };
-            let moved = after == Held::Moved;
-            let held = matches!(after, Held::Old | Held::New);
-            if stops.contains(&x) {
-                if moved {
-                    e.moved = true;
-                } else {
-                    e.live = true;
+            // A node that runs other clauses can move the variable on some of
+            // its paths only: the walk goes on with each of the two results.
+            let gone = in_part(&x).then_some(Held::Moved);
+            for after in [Some(after), gone].into_iter().flatten() {
+                let moved = after == Held::Moved;
+                let held = matches!(after, Held::Old | Held::New);
+                if stops.contains(&x) {
+                    if moved {
+                        e.moved = true;
+                    } else {
+                        e.live = true;
+                    }
+                    e.held |= held;
+                    e.states.insert(after);
+                } else if abort_stops.contains(&x) {
+                    if !on_abort && !moved {
+                        e.live = true;
+                    }
+                    e.held |= !on_abort && held;
+                    e.states.insert(after);
                 }
-                e.held |= held;
-                e.states.insert(after);
-            } else if abort_stops.contains(&x) {
-                if !on_abort && !moved {
-                    e.live = true;
-                }
-                e.held |= !on_abort && held;
-                e.states.insert(after);
+                work.extend(succ.get(&x).into_iter().flatten().map(|&y| (y, after)));
             }
-            work.extend(succ.get(&x).into_iter().flatten().map(|&y| (y, after)));
         }
         out.push((v, e));
     }
@@ -5718,6 +5785,46 @@ fn may_live_before(facts: &FnFacts, v: VarId) -> Vec<bool> {
         }
     }
     inp
+}
+
+/// The numbers of the runs of each certain handler at each node: all runs,
+/// and the runs that are not later runs (`Handlers::later_runs`).
+type CertainRuns<'a> = (
+    &'a HashMap<(NodeId, HandlerId), usize>,
+    &'a HashMap<(NodeId, HandlerId), usize>,
+);
+
+/// The runs of the certain handler `h` at node `n` that can keep the old
+/// value of `v`: each run, or each run that is not a later run if no later
+/// run touches `v`.
+fn certain_need(
+    later_touch: &HashSet<VarAt>,
+    (all, first): CertainRuns<'_>,
+    (v, n, h): (VarId, NodeId, HandlerId),
+) -> Option<usize> {
+    if later_touch.contains(&(v, n)) {
+        all.get(&(n, h)).copied()
+    } else {
+        first.get(&(n, h)).copied()
+    }
+}
+
+/// The variables that each run of a certain handler at a node moves on each
+/// path, and that no other run there touches: the node moves all of them.
+fn moved_in_full(
+    certain_moves: &HashMap<(VarId, NodeId, HandlerId), usize>,
+    touched: &BTreeMap<VarAt, (usize, bool)>,
+    later_touch: &HashSet<VarAt>,
+    certain: CertainRuns<'_>,
+) -> BTreeSet<VarAt> {
+    certain_moves
+        .iter()
+        .filter(|&(&(v, n, h), &k)| {
+            certain_need(later_touch, certain, (v, n, h)) == Some(k)
+                && touched.get(&(v, n)).is_some_and(|t| t.0 == k && !t.1)
+        })
+        .map(|(&(v, n, _), _)| (v, n))
+        .collect()
 }
 
 /// A run node with more than one run of a clause: each run is a path

@@ -1,0 +1,251 @@
+// A closure that owns a linear value, or that can run one time, where a run
+// picks one of several values, runs it two times or gets it from a task. The
+// closure keeps its modes: before, the checker accepted these programs.
+// The copies of a closure share one environment. So a callee that gives a
+// closure back, or stores it, more than one time, or that runs it too, must not
+// get a closure that can run one time (W0502).
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn commit(t: Tx) { let Tx(i) = t; print(i) }
+fn noop() { }
+fn apply(f: fn()) { f() }
+fn hold(f: fn()) { }
+fn pick(g: fn(), b: bool) { let q = if b { g } else { noop }; q() }
+fn pick_later(g: fn(), b: bool) { let q = noop; if b { q = g }; q() }
+fn back(q: fn()) -> fn() { q }
+fn back_or_none(q: fn(), b: bool) -> fn() { if b { return q }; noop }
+fn total(v: Vec<u64>) { print(v.len()) }
+fn two_of_it(f: fn()) -> (fn(), fn()) { (f, f) }
+fn run_and_back(f: fn()) -> fn() { f(); f }
+fn store_and_back(w: &Vec<fn()>, f: fn()) -> fn() / mut(w) { w.push(|| f()); f }
+fn store_two(w: &Vec<fn()>, f: fn()) / mut(w) { for i in 0..2 { w.push(f) } }
+fn copy_in_list(w: &Vec<fn()>) / mut(w) { w.push(w[0]) }
+fn move_in_list(w: &Vec<fn()>) / mut(w) { match w.pop() { Some(f) => w.push(f), None => {} } }
+fn first_of(w: &Vec<fn()>) -> fn() { w[0] }
+fn first_two_times(f: fn()) -> (fn(), fn()) { let w = [f]; (first_of(&w), first_of(&w)) }
+fn list_of(f: fn(), g: fn()) -> Vec<fn()> { [f, g] }
+fn list_of_three(f: fn(), g: fn()) -> Vec<fn()> { [f, g, f] }
+fn list_in_scope(f: fn(), g: fn()) -> Vec<fn()> { let w = [f]; scope { s => w.push(g) }; w }
+fn swap(b: bool, f: fn(), g: fn()) -> (fn(), fn()) { if b { (f, g) } else { (g, f) } }
+
+fn run_of_one_of_two(b: bool) {
+    let t = begin(1)
+    let f = || commit(t)
+    let g = || { let q = if b { f } else { noop }; q() }   //~ W0601
+    g()
+}
+
+fn callee_picks(b: bool) {
+    let t = begin(1)
+    pick(|| commit(t), b)   //~ W0601
+}
+
+fn callee_picks_later(b: bool) {
+    let t = begin(1)
+    pick_later(|| commit(t), b)   //~ W0601
+}
+
+fn callee_can_drop_it(b: bool) {
+    let t = begin(1)
+    let q = back_or_none(|| commit(t), b)   //~ W0601
+    q()
+}
+
+fn task_gives_it_back() {
+    let t = begin(1)
+    let f = || commit(t)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+}   //~ W0601
+
+fn task_result_goes_to_a_callee_that_drops_it() {
+    let t = begin(1)
+    let f = || commit(t)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+    hold(g)   //~ W0601
+}
+
+fn closure_runs_it_two_times() {
+    let a = Rc.new(1)
+    let f = || a
+    let g = || { f(); f(); () }   //~ W0302
+    g()   //~ W0502
+}
+
+fn callee_gives_two_copies() {
+    let v = [1]
+    let (f, g) = two_of_it(|| total(v))   //~ W0502
+    f()
+    g()
+}
+
+fn callee_gives_two_copies_of_a_variable() {
+    let v = [1]
+    let f = || total(v)
+    let (g, h) = two_of_it(f)   //~ W0502
+    g()
+    h()
+}
+
+fn callee_runs_it_and_gives_it_back() {
+    let v = [1]
+    let f = run_and_back(|| total(v))   //~ W0502
+    f()
+}
+
+fn callee_stores_it_and_gives_it_back() {
+    let v = [1]
+    let w: Vec<fn()> = Vec.new()
+    let f = store_and_back(&w, || total(v))   //~ W0502
+    f()
+    match w.pop() { Some(f) => f(), None => {} }
+}
+
+fn callee_stores_it_two_times() {
+    let v = [1]
+    let w: Vec<fn()> = Vec.new()
+    store_two(&w, || total(v))   //~ W0502
+    match w.pop() { Some(f) => f(), None => {} }
+    match w.pop() { Some(f) => f(), None => {} }
+}
+
+fn callee_copies_an_element() {
+    let v = [1]
+    let w = [|| total(v)]
+    copy_in_list(&w)   //~ W0302
+    match w.pop() { Some(f) => f(), None => {} }
+    match w.pop() { Some(f) => f(), None => {} }
+}
+
+fn callee_reads_an_element_two_times() {
+    let v = [1]
+    let (f, g) = first_two_times(|| total(v))   //~ W0502
+    f()
+    g()
+}
+
+fn callee_puts_it_in_a_list_two_times() {
+    let u = [1]
+    let v = [2]
+    let w = list_of_three(|| total(u), || total(v))   //~ W0502
+    match w.pop() { Some(f) => f(), None => {} }
+    match w.pop() { Some(f) => f(), None => {} }
+    match w.pop() { Some(f) => f(), None => {} }
+}
+
+fn callee_runs_it() {
+    let t = begin(1)
+    pick(|| print(1), true)
+    apply(|| commit(t))
+}
+
+fn callee_gives_it_back() {
+    let t = begin(1)
+    let q = back(|| commit(t))
+    q()
+}
+
+fn task_result_runs() {
+    let t = begin(1)
+    let f = || commit(t)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+    g()
+}
+
+fn closure_runs_a_closure() {
+    let t = begin(1)
+    let f = || commit(t)
+    let g = || f()
+    let h = || g()
+    h()
+}
+
+fn closure_runs_two(b: bool) {
+    let t = begin(1)
+    let u = begin(2)
+    let f = || commit(t)
+    let g = || commit(u)
+    let h = || { f(); g() }
+    h()
+}
+
+fn callee_gives_each_one_time() {
+    let u = [1]
+    let v = [2]
+    let (f, g) = swap(true, || total(u), || total(v))
+    f()
+    g()
+    let x = [3]
+    let y = [4]
+    let w = list_of(|| total(x), || total(y))
+    match w.pop() { Some(f) => f(), None => {} }
+    match w.pop() { Some(f) => f(), None => {} }
+    let p = [5]
+    let q = [6]
+    let z = list_in_scope(|| total(p), || total(q))
+    match z.pop() { Some(f) => f(), None => {} }
+    match z.pop() { Some(f) => f(), None => {} }
+}
+
+fn callee_moves_an_element() {
+    let v = [1]
+    let w = [|| total(v)]
+    move_in_list(&w)
+    match w.pop() { Some(f) => f(), None => {} }
+}
+
+fn copies_of_a_closure_that_runs_many_times() {
+    let (f, g) = two_of_it(|| print(1))
+    f()
+    g()
+    let h = run_and_back(noop)
+    h()
+}
+
+// Functions that give back functions. A run uses up the maker, and the result
+// can own the rest.
+fn run<T>(f: fn() -> T) -> T { f() }
+fn put<T>(v: &Vec<T>, f: fn() -> T) / mut(v) { v.push(f()) }
+fn keep(f: fn()) -> fn() -> fn() { || f }
+
+fn closure_behind_two_closures_does_not_run() {
+    let t = begin(1)
+    let mk = || || commit(t)
+    let a = mk()
+    let b = || a()
+    let c = || b()
+    let k = keep(c)
+    let d = k()   //~ W0601
+}
+
+fn callee_stores_what_a_closure_gives_back() {
+    let t = begin(1)
+    let mk = || || ()
+    let set = || { mk = || || commit(t) }
+    set()
+    let g = || mk()
+    let l: Vec<fn()> = []
+    put(&l, g)
+}   //~ W0601
+
+fn maker_is_used_up() {
+    let t = begin(1)
+    let f = || { commit(t); || () }
+    let g = || f()
+    let h = g()
+    let u = begin(2)
+    let k = run(|| { commit(u); || () })
+}
+
+fn main() {
+    maker_is_used_up()
+    callee_runs_it()
+    callee_gives_it_back()
+    task_result_runs()
+    closure_runs_a_closure()
+    closure_runs_two(true)
+    callee_gives_each_one_time()
+    callee_moves_an_element()
+    copies_of_a_closure_that_runs_many_times()
+}

@@ -433,13 +433,21 @@ fn drop_a_closure_use(m: &mut EmbedBody) -> bool {
     false
 }
 
-/// Changes the path of the first borrow of a path of a local: one more
-/// label. The group of the bound reference no longer fits.
+/// Changes the path of a borrow of a path of a local: one more label. The
+/// group of the bound reference no longer fits. A wildcard group above the path
+/// still fits the longer path, so such a borrow stays.
 fn bend_a_path(m: &mut EmbedBody) -> bool {
+    let groups = &m.groups;
     for node in &mut m.nodes {
-        if let EmbedInstr::BorrowPath { path, .. } = &mut node.instr {
-            path.push(0);
-            return true;
+        if let EmbedInstr::BorrowPath { dst, x, path } = &mut node.instr {
+            let wild = groups.get(*dst).is_some_and(|gs| {
+                gs.iter()
+                    .any(|g| g.wild && g.root == *x && path.starts_with(&g.path))
+            });
+            if !wild {
+                path.push(0);
+                return true;
+            }
         }
     }
     false

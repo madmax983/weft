@@ -1,0 +1,150 @@
+// A handler in a clause of another handler. A clause that is nested deeper can
+// perform the operation of an outer clause, and a clause can have no run at
+// all. The facts of an inner clause must be complete before the checker copies
+// the outer clause: before, the checker accepted these programs.
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+fn show(x: &u64) { print(x) }
+effect A { fn a() }
+effect B { fn b() }
+effect C { fn cc() }
+effect M { multi fn m() -> bool }
+
+// The body of the inner `handle` does not perform `cc`: its clause does not
+// run, also not the code after its `resume`.
+fn inner_clause_with_no_run() {
+    let t = begin(1)
+    handle A {
+        fn a() {
+            handle C { fn cc() { resume(()); rollback(t) } } in { }
+        }
+    } in a()
+}   //~ W0601
+
+// `a` runs its clause at a node of the clause of `m`, which is nested deeper
+// than the `handle` of `cc`. The clause of `cc` moves `t` there.
+fn move_from_a_deep_clause() {
+    let t = begin(1)
+    handle A {
+        fn a() {
+            handle C { fn cc() { rollback(t); resume(()) } } in cc()
+            resume(())
+        }
+    } in {
+        handle B {
+            fn b() {
+                handle M { fn m() { a(); resume(true) } } in { let z = m() }
+                resume(())
+            }
+        } in b()
+    }
+    rollback(t)   //~ W0302
+}
+
+fn change_from_a_deep_clause() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    handle A {
+        fn a() {
+            handle C { fn cc() { v.clear(); resume(()) } } in cc()
+            resume(())
+        }
+    } in {
+        handle B {
+            fn b() {
+                handle M { fn m() { a(); resume(true) } } in { let z = m() }
+                resume(())
+            }
+        } in b()
+    }
+    show(r)   //~ W0301
+}
+
+fn reference_across_a_deep_clause() {
+    let v: Vec<u64> = [1, 2]
+    handle A {
+        fn a() {
+            handle C { fn cc() { v.clear(); resume(()) } } in cc()
+            resume(())
+        }
+    } in {
+        handle B {
+            fn b() {
+                handle M { fn m() { a(); resume(true) } } in { let z = m() }
+                resume(())
+            }
+        } in {
+            let r = &v[0]
+            b()
+            show(r)   //~ W0301
+        }
+    }
+}
+
+// The clause of `m` moves the new value of `o` after its `resume`. That is a
+// move on some paths of the `handle` only.
+fn new_value_then_move_in_part() {
+    let o: Option<Tx> = None
+    handle Fail {
+        fn fail(msg) {
+            handle M { fn m() { resume(true); eat(o) } } in {
+                let z = m()
+                o = Some(begin(6))
+            }
+        }
+    } in fail("x")
+    eat(o)   //~ W0302
+}
+
+// Clean: the deep clause moves the value one time.
+fn one_move_from_a_deep_clause() {
+    let t = begin(1)
+    handle A {
+        fn a() {
+            handle C { fn cc() { rollback(t); resume(()) } } in cc()
+            resume(())
+        }
+    } in {
+        handle B {
+            fn b() {
+                handle M { fn m() { a(); resume(true) } } in { let z = m() }
+                resume(())
+            }
+        } in b()
+    }
+}
+
+// Clean: the change is of another `Vec`.
+fn deep_change_of_another_place() {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let r = &v[0]
+    handle A {
+        fn a() {
+            handle C { fn cc() { w.clear(); resume(()) } } in cc()
+            resume(())
+        }
+    } in {
+        handle B {
+            fn b() {
+                handle M { fn m() { a(); resume(true) } } in { let z = m() }
+                resume(())
+            }
+        } in b()
+    }
+    show(r)
+}
+
+// Clean: the outer clause consumes the value itself.
+fn inner_clause_moves_nothing() {
+    let t = begin(1)
+    handle A {
+        fn a() {
+            handle C { fn cc() { resume(()) } } in cc()
+            rollback(t)
+        }
+    } in a()
+}

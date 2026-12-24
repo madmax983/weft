@@ -1,0 +1,20 @@
+// A closure of the callee gives `y` the value of `x`. The checker must know that
+// the result is what `f` gives, not what `g` gives. The proof does not cover the
+// callee yet.
+fn copy_in_a_closure<T>(f: fn() -> T, g: fn() -> T) -> T {
+    let x = f()
+    let y = g()
+    let c = || { y = x; () }
+    c()
+    y
+}
+
+fn result_through_a_closure_of_the_callee() {
+    let u: Vec<u64> = [1]
+    let z: Vec<u64> = [1]
+    let r = copy_in_a_closure(|| &u[0], || &z[0])
+    u.push(2)
+    print(r)   //~ W0301   //~ W0301
+}
+
+fn main() {}

@@ -4312,7 +4312,7 @@ impl Frames {
 /// one block, or if it is its own successor. The components come from one
 /// pass of Tarjan's algorithm (stage C1.4: a walk from each block was
 /// quadratic in a body with many blocks, `s5/h4000.wf`).
-fn cyclic(b: &weft_ir::Body) -> std::collections::BTreeSet<BlockId> {
+pub fn cyclic(b: &weft_ir::Body) -> std::collections::BTreeSet<BlockId> {
     let n = b.blocks.len();
     let succ: Vec<Vec<usize>> = b
         .blocks
