@@ -89,10 +89,13 @@ fn nested_closure() {
     print(n)
 }
 
+// The clause of `ask` does not resume: the abort of the clause of `note`
+// lands at the handler of `Ask`, and `l` is outside it. The abort does not
+// unwind `l` (no W0602), but `l` is not consumed (W0601).
 fn clause_capture() {
     let l = Lk { id: 9 }
     let n = handle Ask { fn ask() { 0 } } in {
-        handle Note { fn note(x) { let y = ask(); unlock(l); resume(()) } } in note(1)   //~ W0602
+        handle Note { fn note(x) { let y = ask(); unlock(l); resume(()) } } in note(1)
         5
     }
     print(n)

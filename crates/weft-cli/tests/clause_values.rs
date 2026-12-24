@@ -37,7 +37,9 @@
 //! handler at one call node: one can end the call while the other aborts
 //! past the function (`mixed_cases`), also next to a clause of a `multi`
 //! operation that resumes two times (`multi_cases`), also where that clause
-//! can fail past the function before its first `resume` (`MULTI_PRE`).
+//! can fail past the function before its first `resume` (`MULTI_PRE`), or
+//! fail to a local handler of `Fail` around the `handle`, with `t` outside
+//! or inside that handler (`MULTI_LAND`).
 //!
 //! A second test runs the proof certificates of track P on each case
 //! (`weft_check::proof::coverage`, as `weft check --proof-coverage` does).
@@ -674,43 +676,89 @@ fn workma2() / M { workma() }
 fn multi_cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (pn, pre) in MULTI_PRE {
-        for (bn, b) in MIXED {
-            for (lname, run) in MULTI_CALLEES {
-                for raw in [false, true] {
-                    // Left out: a `Raw` value, a clause of `mone` that can
-                    // fail, and a handled body that performs only `mtwo`
-                    // ([`MULTI_PRE`]). The checker accepts it and the run
-                    // is clean, but the effects mirror takes the abort edge
-                    // of the perform of `mtwo` for an abort past the
-                    // function, so the body has no proof (a gap of the
-                    // mirror that is also on `main`).
-                    if raw && !pn.is_empty() && lname == "once" {
-                        continue;
-                    }
-                    let (wrap, row) = (Wrap::FailOut, " / fail");
-                    let code = format!(
-                        "{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    \
-                         let t = Some(begin(1))\n    \
-                         handle M {{ fn mone() {{ {pre}resume(true); resume(false) }} fn mtwo() {{ {b} }} }} in {{ {run} }}\n    \
-                         eat(t)\n}}\n"
-                    );
-                    let runs = if pn.is_empty() {
-                        vec![(true, true), (false, true)]
-                    } else {
-                        vec![(true, true), (false, true), (true, false)]
-                    };
-                    out.push(Case {
-                        name: format!("multi{}{pn}_{bn}_{lname}", if raw { "raw" } else { "" }),
-                        shape: format!("{}multi{pn}_{lname}", if raw { "raw " } else { "" }),
-                        src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
-                        wrap,
-                        runs,
-                    });
-                }
+        for (gn, land) in MULTI_LAND {
+            if pn.is_empty() && !gn.is_empty() {
+                continue;
             }
+            multi_land_cases(&mut out, (pn, pre), (gn, land));
         }
     }
     out
+}
+
+/// Where the failures of the clauses of [`multi_cases`] land: past the
+/// function (`case` can fail); at a local handler of `Fail` around the
+/// `handle`, with `t` outside it (`lout`: the failure does not unwind
+/// `t`); or at a local handler of `Fail` around the `handle` and `t`
+/// (`lin`: the failure unwinds `t`, W0602 for `Raw`).
+const MULTI_LAND: [(&str, Land); 3] = [("", Land::Past), ("lout", Land::Out), ("lin", Land::In)];
+
+/// The place of the handler of `Fail` of a case of [`MULTI_LAND`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Land {
+    Past,
+    Out,
+    In,
+}
+
+/// The cases of [`multi_cases`] for one prefix of the clause of `mone` and
+/// one landing of its failure.
+fn multi_land_cases(out: &mut Vec<Case>, (pn, pre): (&str, &str), (gn, land): (&str, Land)) {
+    const FH: &str = "handle Fail { fn fail(m) { print(m) } } in";
+    for (bn, b) in MIXED {
+        for (lname, run) in MULTI_CALLEES {
+            for raw in [false, true] {
+                // Left out: a `Raw` value, a clause of `mone` that can
+                // fail past the function or to a local handler around
+                // `t`, and a handled body that performs only `mtwo`
+                // ([`MULTI_PRE`]). The checker accepts it and the run
+                // is clean, but the effects mirror takes the abort edge
+                // of the perform of `mtwo` for an abort that unwinds
+                // `t`, so the body has no proof (a gap of the mirror
+                // that is also on `main`).
+                let unwinds = land != Land::Out;
+                let only_mtwo = lname == "once" || (lname == "once2" && land == Land::In);
+                if raw && !pn.is_empty() && unwinds && only_mtwo {
+                    continue;
+                }
+                let h = format!(
+                    "handle M {{ fn mone() {{ {pre}resume(true); resume(false) }} \
+                     fn mtwo() {{ {b} }} }} in {{ {run} }}"
+                );
+                let (wrap, row, body) = match land {
+                    Land::Past => (
+                        Wrap::FailOut,
+                        " / fail",
+                        format!("let t = Some(begin(1))\n    {h}\n    eat(t)"),
+                    ),
+                    Land::Out => (
+                        Wrap::Plain,
+                        "",
+                        format!("let t = Some(begin(1))\n    {FH} {{ {h} }}\n    eat(t)"),
+                    ),
+                    Land::In => (
+                        Wrap::Plain,
+                        "",
+                        format!("{FH} {{\n    let t = Some(begin(1))\n    {h}\n    eat(t) }}"),
+                    ),
+                };
+                let code =
+                    format!("{MULTI_HEAD}fn case(c: bool, d: bool){row} {{\n    {body}\n}}\n");
+                let runs = if pn.is_empty() {
+                    vec![(true, true), (false, true)]
+                } else {
+                    vec![(true, true), (false, true), (true, false)]
+                };
+                out.push(Case {
+                    name: format!("multi{}{pn}{gn}_{bn}_{lname}", if raw { "raw" } else { "" }),
+                    shape: format!("{}multi{pn}{gn}_{lname}", if raw { "raw " } else { "" }),
+                    src: format!("{HEAD}{}", if raw { raw_text(&code) } else { code }),
+                    wrap,
+                    runs,
+                });
+            }
+        }
+    }
 }
 
 /// The code of the clause of `mone` in [`multi_cases`] before its first
