@@ -113,7 +113,7 @@ structure LentCell (tys : Tys) (bd : Body) (s : State) (l : LocalId) (a : Addr) 
     ownOf tys bd l = none → fnOf tys bd l = false → kontOf tys bd l = false →
     scpOf tys bd l = false → tskOf tys bd l = false →
     ∃ (v : Val) (k : VTy), s.heap[a]? = some (some v) ∧ kindOf tys bd l = some k ∧ ValOk k v
-  vecs : (vecOf tys bd l).isSome = true → ∃ b : Addr, s.heap[a]? = some (some (.vec b))
+  vecs : (vecOf tys bd l).isSome = true → ∃ b : Addr, s.heap[a]? = some (some (.vec b (vecOf tys bd l)))
   flatv : ∀ (v : Val) (k : VTy), s.heap[a]? = some (some v) → kindOf tys bd l = some k →
     k.flat → AddrFree flatDepth v
 

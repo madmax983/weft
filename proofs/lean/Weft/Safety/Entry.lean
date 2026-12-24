@@ -888,7 +888,7 @@ def RefArg (tys : Tys) (cb : Body) (s : State) (l : LocalId) (v : Val) : Prop :=
 
 /-- A `Vec` value for a `Vec` parameter `l` of `cb` (M6 part 4). -/
 def VecArg (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
-  ∃ e b, vecOf tys cb l = some e ∧ v = .vec b
+  ∃ e b, vecOf tys cb l = some e ∧ v = .vec b (some e)
 
 /-- Cell `a` of field `j` of closure `c` in an argument (M7 part 4): a cell of a frame
 of `s` or a capture cell, with a value of the shape of the field; a reference field
@@ -1006,7 +1006,7 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · exact cellVal_moved
   · exact cellVal_valOk hk hv
   · exact cellVal_ref _
-  · exact .inr (.inl ⟨by rw [he]; rfl, b, rfl⟩)
+  · exact .inr (.inl ⟨by rw [he]; rfl, b, _, rfl⟩)
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
     · exact cellVal_of (by simp [NoLin, NoLinD]) (vrefOf_of_fn hfl)
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
@@ -1284,10 +1284,10 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   · -- A `Vec` parameter with a value holds a `Vec`.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
-    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, b, -, rfl⟩ | ⟨hf, -⟩ | ⟨k, hk, -⟩ | ⟨k, b, ps, hk, hrv⟩
+    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hf, -⟩ | ⟨k, hk, -⟩ | ⟨k, b, ps, hk, hrv⟩
     · rw [vecOf_of_kind hk] at hv0; cases hv0
     · rw [vecOf_of_ref hk] at hv0; cases hv0
-    · exact ⟨a, b, ha, hv⟩
+    · exact ⟨a, b, ha, by rw [he]; exact hv⟩
     · rw [vecOf_of_fn hf] at hv0; cases hv0
     · rw [vecOf_of_own hk] at hv0; cases hv0
     · rw [vecOf_of_vref hk] at hv0; cases hv0
@@ -1770,8 +1770,9 @@ theorem vecArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hfree : freeOf (targets tys bd) i x = true) (hu : upvarL bd x = false) :
     Safe (readOperand (.Move ⟨x, #[]⟩)) s fun v s' =>
       (FrameInv tys bd s' f c (i.run (Operand.Move ⟨x, #[]⟩).initOps) ∧ Foot f O s s' ∧
-        Pres f prot s s' ∧ MoveOut s v s') ∧ ∃ b, v = .vec b := by
+        Pres f prot s s' ∧ MoveOut s v s') ∧ ∃ b, v = .vec b (some e) := by
   obtain ⟨a, b, ha, hb, hinv', hft⟩ := move_vec_inv (O := O) hinv x hx (by rw [he]; rfl) hfree hu
+  rw [he] at hb
   unfold Safe
   rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hb]
   have hi : i.run (Operand.initOps (.Move ⟨x, #[]⟩)) = i.run [.kill x] := by
@@ -2058,7 +2059,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall x hx
     · refine safe_bind _ _ s _ _ (vecArg_safe (O := O) hinv prot x e hx hxp he hfree hux) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, rfl⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b _]) hinv1 hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,

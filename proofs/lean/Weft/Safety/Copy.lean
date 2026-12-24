@@ -39,7 +39,7 @@ theorem run_remapVal_free (m : List (Addr × Addr)) (km : List (Nat × Nat)) :
       fun vs h => run_mapM_id _ s vs fun x hx => ih f x s (h x hx) (by omega)
     cases v with
     | tuple vs => simp only [remapVal.go, run_bind, go vs hv]; rfl
-    | list vs => simp only [remapVal.go, run_bind, go vs hv]; rfl
+    | list t vs => simp only [remapVal.go, run_bind, go vs hv]; rfl
     | strct a vs l => simp only [remapVal.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [remapVal.go, run_bind, go vs hv]; rfl
     | iter it => cases it <;> first | rfl | simp [AddrFree] at hv
@@ -73,7 +73,7 @@ theorem run_ownedCells_free :
         exact ihx (fun y hy => h y (List.mem_cons_of_mem _ hy)) acc
     cases v with
     | tuple vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
-    | list vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
+    | list t vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
     | strct a vs l => simp only [ownedCells.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [ownedCells.go, run_bind, go vs hv]; rfl
     | iter it => cases it <;> first | rfl | simp [AddrFree] at hv

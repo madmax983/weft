@@ -18,14 +18,14 @@ below `n`, a `Vec` is a part of depth 1, a closure owns no cell. Other values ha
 parts. -/
 def OwnD : Nat → Val → Prop
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, OwnD n x
-  | _ + 1, .vec _ => True
+  | _ + 1, .vec _ _ => True
   | _, .closure _ _ os _ => os = []
-  | 0, .tuple _ | 0, .strct _ _ _ | 0, .enm _ _ _ | 0, .vec _ => False
+  | 0, .tuple _ | 0, .strct _ _ _ | 0, .enm _ _ _ | 0, .vec _ _ => False
   | _, _ => True
 
 /-- The buffers `bs` hold flat elements. -/
 def FlatH (h : Array (Option Val)) (bs : List Addr) : Prop :=
-  ∀ y ∈ bs, ∀ xs, h[y]? = some (some (.list xs)) → ∀ x ∈ xs, Flat x
+  ∀ y ∈ bs, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ x ∈ xs, Flat x
 
 theorem flatH_append {h : Array (Option Val)} {a b : List Addr} (hf : FlatH h (a ++ b)) :
     FlatH h a ∧ FlatH h b :=
@@ -53,8 +53,8 @@ theorem data_tree_nil (h : Array (Option Val)) : ∀ (n d : Nat) (v : Val) (bs :
     | closure c cs os e =>
       rw [data_closure] at hv; subst hv
       simp [treeBufs, treeBufsO] at hb; exact hb
-    | vec b => cases d <;> simp [Data] at hv
-    | list xs => cases d <;> simp [Data] at hv
+    | vec b t => cases d <;> simp [Data] at hv
+    | list t xs => cases d <;> simp [Data] at hv
     | task t => cases d <;> simp [Data] at hv
     | iter x =>
       obtain ⟨_, _, rfl⟩ := (data_iter _ _).mp hv
@@ -100,17 +100,17 @@ theorem ownD_tree (h : Array (Option Val)) : ∀ (n d m : Nat) (v : Val) (bs : L
       | succ d =>
         simp only [treeBufs] at hb ⊢
         exact ownD_treeL h n d m vs bs hv hb hf (by omega)
-    | vec b =>
+    | vec b t =>
       simp only [treeBufs] at hb
       split at hb
       · rename_i xs hx
         obtain ⟨L, hL, rfl⟩ := Option.map_eq_some_iff.mp hb
-        have hfx := hf b List.mem_cons_self xs hx
+        have hfx := hf b List.mem_cons_self xs (bufOf_eq.mp hx)
         have e := data_treeL_nil h n flatDepth xs L hfx hL
         subst e
         cases d with
         | zero => simp [OwnD] at hv
-        | succ d => exact tree_vec_flat h hx hfx (by omega)
+        | succ d => exact tree_vec_flat h (bufOf_eq.mp hx) hfx (by omega)
       · cases hb
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
@@ -134,9 +134,10 @@ theorem ownD_treeL (h : Array (Option Val)) : ∀ (n d m : Nat) (vs : List Val) 
 end
 
 /-- Heap `h'` keeps the buffers `bs` of heap `h`, or puts a list of flat elements in
-place of a buffer (stage O5: a `push` to a `Vec` part of a cell). -/
+place of a list with the same tag (stage O5: a `push` to a `Vec` part of a cell). -/
 def SameOrFlat (h h' : Array (Option Val)) (bs : List Addr) : Prop :=
-  ∀ y ∈ bs, h'[y]? = h[y]? ∨ ∃ xs, h'[y]? = some (some (.list xs)) ∧ ∀ x ∈ xs, Flat x
+  ∀ y ∈ bs, h'[y]? = h[y]? ∨ ∃ (t : Option VTy) (xs ys : List Val),
+    h[y]? = some (some (.list t xs)) ∧ h'[y]? = some (some (.list t ys)) ∧ ∀ x ∈ ys, Flat x
 
 theorem sameOrFlat_append {h h' : Array (Option Val)} {a b : List Addr}
     (hs : SameOrFlat h h' (a ++ b)) : SameOrFlat h h' a ∧ SameOrFlat h h' b :=
@@ -170,20 +171,21 @@ theorem ownD_tree_swap (h h' : Array (Option Val)) : ∀ (n d m : Nat) (v : Val)
       | succ d =>
         simp only [treeBufs] at hb ⊢
         exact ownD_treeL_swap h h' n d m vs bs hv hb hf (by omega) hs
-    | vec b =>
+    | vec b t =>
       simp only [treeBufs] at hb
       split at hb
       · rename_i xs hx
         obtain ⟨L, hL, rfl⟩ := Option.map_eq_some_iff.mp hb
-        have hfx := hf b List.mem_cons_self xs hx
+        have hfx := hf b List.mem_cons_self xs (bufOf_eq.mp hx)
         have e := data_treeL_nil h n flatDepth xs L hfx hL
         subst e
         cases d with
         | zero => simp [OwnD] at hv
         | succ d =>
-          rcases hs b List.mem_cons_self with he | ⟨ys, hy, hfy⟩
-          · exact tree_vec_flat h' (by rw [he]; exact hx) hfx (by omega)
-          · exact tree_vec_flat h' hy hfy (by omega)
+          rcases hs b List.mem_cons_self with he | ⟨t', xs', ys, hx', hy, hfy⟩
+          · exact tree_vec_flat h' (by rw [he]; exact bufOf_eq.mp hx) hfx (by omega)
+          · rw [bufOf_eq.mp hx] at hx'; cases hx'
+            exact tree_vec_flat h' hy hfy (by omega)
       · cases hb
     | closure c cs os e =>
       simp only [OwnD] at hv; subst hv
@@ -369,7 +371,7 @@ theorem ownOp_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · obtain ⟨a, b, ha, hb, hinv', hft⟩ := move_vec_inv (O := O) hinv x hx (by rw [he]; rfl) hfree hu
     unfold Safe
     rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hb, run_init_move]
-    exact ⟨trivial, hinv', hft, Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hb, hb,
+    exact ⟨by rw [he]; exact rfl, hinv', hft, Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hb, hb,
       hinv.notTask ha hb (tskOf_of_vec he), rfl⟩⟩
   · obtain ⟨a, v, ha, hv, hvk, -, hinv', hft⟩ := move_own_inv (O := O) hinv x hx hk hfree hu
     unfold Safe

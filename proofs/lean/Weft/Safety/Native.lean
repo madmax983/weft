@@ -16,24 +16,24 @@ namespace Weft.Safety
 open Weft.Sem Weft.IR
 
 /-- A `Vec` with no elements owns only its buffer. -/
-theorem tree_new (h : Array (Option Val)) (a0 : Addr) (ha0 : h[a0]? = some (some (.list []))) :
-    treeBufs h treeDepth (.vec a0) = some [a0] := by
-  simp [treeBufs, treeDepth, flatDepth, ha0, treeBufsL]
+theorem tree_new (h : Array (Option Val)) (a0 : Addr) (e : VTy) (ha0 : h[a0]? = some (some (.list (some e) []))) :
+    treeBufs h treeDepth (.vec a0 (some e)) = some [a0] := by
+  simp [treeBufs, treeDepth, flatDepth, bufOf_eq.mpr ha0, treeBufsL]
 
 /-- The store of a new empty `Vec` (buffer `a0`) to the cell of a `Vec` local `l`, after
 the drop of its old value, keeps the frame invariant, and `l` has a value after it. -/
 theorem store_new_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (b : Addr) (hb : f.cells[l]? = some (some b))
     (e : VTy) (he : vecOf tys bd l = some e) (hsz : l < i.size) (a0 : Addr)
-    (ha0 : s.heap[a0]? = some (some (.list []))) (hna : ¬ IsCell s a0)
+    (ha0 : s.heap[a0]? = some (some (.list (some e) []))) (hna : ¬ IsCell s a0)
     (hnb : ∀ x, IsCell s x → a0 ∉ bufsAt s.heap x) (hk0 : s.kept.getD a0 false = false)
     (hc0 : s.capture.getD a0 false = false) :
-    FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0)) f c (i.run (setOps l)) :=
-  store_vec_inv h l b hb e he hsz a0 [a0] (tree_new s.heap a0 ha0) (by simp)
+    FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0 (some e))) f c (i.run (setOps l)) :=
+  store_vec_inv h l b hb e he hsz a0 [a0] (tree_new s.heap a0 e ha0) (by simp)
     (fun x hx y hy => by simp at hy; subst hy; exact hnb x hx)
     (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
     (fun y hy => by simp at hy; subst hy; exact hc0)
-    (fun y hy xs hxs z hz => by simp at hy; subst hy; simp [ha0] at hxs; subst hxs; cases hz)
+    (fun y hy _ xs hxs z hz => by simp at hy; subst hy; simp [ha0] at hxs; obtain ⟨-, rfl⟩ := hxs; cases hz)
 
 theorem heap_foldl_free_congr (xs : List Addr) :
     ∀ (t t' : State), t.heap = t'.heap → (xs.foldl freeState t).heap = (xs.foldl freeState t').heap := by
@@ -575,21 +575,24 @@ theorem return_drop (env : Env) (bd : Body) (s : State) (f g : Frame)
   · rename_i heq; rw [heq]; split <;> simp_all
 
 /-- A call of the native function `Vec.new`: a new buffer with an empty list, and the
-`Vec` goes to the frame, which waits for it. -/
+`Vec` goes to the frame, which waits for it. The tag is the shape of the elements of the
+destination local (stage E1). -/
 theorem run_callFn_new (env : Env) (fn : FnId) (d : FnDecl)
-    (dest : Place) (next : Option BlockId) (s : State) (f : Frame) (ht : TopIs s f)
+    (l : LocalId) (bd : Body) (next : Option BlockId) (s : State) (f : Frame) (ht : TopIs s f)
+    (hbd : env.prog.bodies[f.body]? = some bd)
     (hd : env.prog.fns[fn]? = some d) (hdb : d.body = none) (hi : d.intrinsic = none)
     (hx : env.externs.find? (·.f == fn) = none) (hn : d.name = "Vec.new") :
-    StateT.run (ExceptT.run (callFn env fn [] dest next)) s =
-      StateT.run (ExceptT.run (deliver env (.vec s.heap.size)))
-        (withTop (allocState s (.list [])) { f with pending := some ⟨dest, next⟩ }) := by
+    StateT.run (ExceptT.run (callFn env fn [] ⟨l, #[]⟩ next)) s =
+      StateT.run (ExceptT.run (deliver env (.vec s.heap.size (tagOf env.tys bd l))))
+        (withTop (allocState s (.list (tagOf env.tys bd l) [])) { f with pending := some ⟨⟨l, #[]⟩, next⟩ }) := by
   unfold callFn
   simp only [run_bind, hd, hdb, run_top s f ht, hi, hn]
   split
   all_goals (try (rename_i h; simp at h; done))
   simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte, hx]
-  unfold native await
-  simp only [run_bind, run_alloc, run_pure]
+  unfold native await destTag
+  simp only [run_bind, run_top s f ht, hbd, Array.isEmpty_empty, ↓reduceIte, Option.bind_some,
+    run_alloc, run_pure]
   rw [run_top _ f (topIs_alloc s f _ ht)]
   dsimp only
   rw [run_setTop _ f _ (topIs_alloc s f _ ht)]
@@ -643,43 +646,43 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   have hsz : l < (i0.run (stmtsInit blk blk.stmts.size)).size := by
     rw [← hinv.fsz]; exact lt_of_getElem? hbc
   -- The states of the step.
-  let s1 := allocState s (.list [])
+  let s1 := allocState s (.list (some e) [])
   let g1 : Frame := { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }
   let W := withTop s1 g1
   have hfrW : W.frames = .code g1 :: fs := by
-    show (withTop (allocState s (.list [])) g1).frames = _
+    show (withTop (allocState s (.list (some e) [])) g1).frames = _
     simp only [withTop, allocState, hfr]
-  have hinv1 := inv_alloc (.list []) hinv hlt0
+  have hinv1 := inv_alloc (.list (some e) []) hinv hlt0
   have hinvW : FrameInv tys bd W g1 (c0.run (stmtsOps bd blk blk.stmts.size))
       (i0.run (stmtsInit blk blk.stmts.size)) :=
     inv_move hinv1 ⟨fs, hfrW⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (capture_withTop _ _)
-      (by rw [hfrW]; show fs = (allocState s (.list [])).frames.tail; simp [allocState, hfr])
+      (by rw [hfrW]; show fs = (allocState s (.list (some e) [])).frames.tail; simp [allocState, hfr])
       (lins_withTop _ _)
   obtain ⟨hkb, old, ho, -⟩ := hinvW.live l b hbc
   have hlt1 : ∀ a, IsCell s1 a → a < s.heap.size := hlt0
-  have ha0 : W.heap[s.heap.size]? = some (some (.list [])) := by
-    show (withTop (allocState s (.list [])) g1).heap[s.heap.size]? = _
+  have ha0 : W.heap[s.heap.size]? = some (some (.list (some e) [])) := by
+    show (withTop (allocState s (.list (some e) [])) g1).heap[s.heap.size]? = _
     rw [heap_withTop]; simp [allocState]
   have hcW : ∀ a, IsCell W a → IsCell s a := fun a ha =>
-    isCell_same_top (topIs_alloc s f (.list []) ⟨fs, hfr⟩) ⟨fs, hfrW⟩ rfl
-      (by rw [hfrW]; show fs = (allocState s (.list [])).frames.tail; simp [allocState, hfr]) ha
+    isCell_same_top (topIs_alloc s f (.list (some e) []) ⟨fs, hfr⟩) ⟨fs, hfrW⟩ rfl
+      (by rw [hfrW]; show fs = (allocState s (.list (some e) [])).frames.tail; simp [allocState, hfr]) ha
   have hnaW : ¬ IsCell W s.heap.size := fun hc => Nat.lt_irrefl _ (hlt0 _ (hcW _ hc))
   have hbufW : ∀ x, IsCell W x → bufsAt W.heap x = bufsAt s.heap x := by
     intro x hx
-    show bufsAt (withTop (allocState s (.list [])) g1).heap x = _
+    show bufsAt (withTop (allocState s (.list (some e) [])) g1).heap x = _
     rw [heap_withTop]; exact bufsAt_alloc_lt hinv.own (hlt0 x (hcW x hx)) (hcW x hx)
   have hnbW : ∀ x, IsCell W x → s.heap.size ∉ bufsAt W.heap x := by
     intro x hx hm
     rw [hbufW x hx] at hm
     exact Nat.lt_irrefl _ (hinv.own.out x _ (hcW x hx) hm).2.1
   have hk0 : W.kept.getD s.heap.size false = false := by
-    show (withTop (allocState s (.list [])) g1).kept.getD _ false = false
+    show (withTop (allocState s (.list (some e) [])) g1).kept.getD _ false = false
     rw [kept_withTop]; show (s.kept.push false).getD _ false = false
     rw [getD_push_false]
     simp only [Array.getD, Nat.not_lt.mpr hinv.ksz]; rfl
   have hcz : W.capture.getD s.heap.size false = false := by
-    show (withTop (allocState s (.list [])) g1).capture.getD _ false = false
+    show (withTop (allocState s (.list (some e) [])) g1).capture.getD _ false = false
     rw [capture_withTop]; exact capture_alloc_new hinv.own
   have hst := store_new_inv hinvW l b hbc e he hsz s.heap.size ha0 hnaW hnbW hk0 hcz
   -- The run of the step.
@@ -687,12 +690,12 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
   show Safe ((#[] : Array Operand).toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some n)) s _
-  have hd2 := deliver_dropN env W g1 fs (.vec s.heap.size) l b old n hfrW hch rfl
+  have hd2 := deliver_dropN env W g1 fs (.vec s.heap.size (some e)) l b old n hfrW hch rfl
     (plain_of_inv hinvW hbc) ho hinvW.own hr (hinvW.notTask hbc ho (tskOf_of_vec he))
   unfold Safe
   simp only [List.mapM_nil, run_bind, run_pure]
-  rw [run_callFn_new env fn d _ _ s f ⟨fs, hfr⟩ hd hdb hi hx hn]
-  show Safe (deliver env (.vec s.heap.size)) W _
+  rw [run_callFn_new env fn d _ bd _ s f ⟨fs, hfr⟩ hb hd hdb hi hx hn, htys, tagOf_of_vec he]
+  show Safe (deliver env (.vec s.heap.size (some e))) W _
   refine safe_mono _ _ _ _ hd2 ?_
   rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   have hfrS := freed_dropBufs W.heap W b
@@ -737,7 +740,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
     rw [hheap]
     simp only [storeCell, Array.size_set!]
     rw [hfrS.2.1]
-    show (withTop (allocState s (.list [])) g1).heap.size = _
+    show (withTop (allocState s (.list (some e) [])) g1).heap.size = _
     rw [heap_withTop]; simp [allocState]
   refine ⟨by rw [hSz]; exact Nat.le_succ _, fun x hx hnf hnO => ⟨keeps_of_eq ?_, ?_⟩,
     by rw [htl, hfr]; rfl, hcm.trans ((calm_withTop s1 g1).trans (calm_same rfl rfl)),
@@ -747,14 +750,14 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
       rw [hbufW b (isCell_top ⟨fs, hfrW⟩ hbc)]; exact fun hm => hnO (hO l b hbc x hm)
     rw [hheap, storeCell_heap, hfrS.2.2 x]
     simp only [Ne.symm hxb, false_and, ↓reduceIte, not_mem_dropAt hxB]
-    show (withTop (allocState s (.list [])) g1).heap[x]? = _
+    show (withTop (allocState s (.list (some e) [])) g1).heap[x]? = _
     rw [heap_withTop]; simp [allocState, Array.getElem?_push, Nat.ne_of_lt hx]
   · refine ⟨?_, ?_⟩
     · rw [hkept]
-      show (withTop (allocState s (.list [])) g1).kept.getD x false = _
+      show (withTop (allocState s (.list (some e) [])) g1).kept.getD x false = _
       rw [kept_withTop]; exact getD_push_false s.kept x
     · rw [hcapt]
-      show (withTop (allocState s (.list [])) g1).capture.getD x false = _
+      show (withTop (allocState s (.list (some e) [])) g1).capture.getD x false = _
       rw [capture_withTop']; exact getD_push_false s.capture x
 
 end Weft.Safety

@@ -174,7 +174,7 @@ theorem vecIn_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   have hT : ∃ (a : Addr), f.cells[x]? = some (some a) ∧ VecIn s a ps k := by
     rcases hxe with ⟨rfl, e, he, rfl⟩ | ⟨k0, hk0, hp⟩
     · obtain ⟨a, u, ha, hv⟩ := hinv.vecs x hxi (by simp [he])
-      exact ⟨a, ha, (vecIn_nil hk).mpr ⟨u, hv⟩⟩
+      exact ⟨a, ha, (vecIn_nil hk).mpr ⟨u, by rw [he] at hv; exact hv⟩⟩
     · obtain ⟨a, w, ha, hw, hwk, -⟩ := hinv.owns x k0 hxi hk0
       exact ⟨a, ha, w, hw, hk.vecPart, k0, heavy_of_own hk0 hp hk.vecPart, hwk, hp⟩
   obtain ⟨a, ha, hin⟩ := hT
@@ -199,7 +199,7 @@ theorem heavy_cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   · rename_i e he
     cases hk
     obtain ⟨a, b, ha, hv⟩ := hinv.vecs x hx (by simp [he])
-    exact ⟨a, _, ha, hv, trivial⟩
+    exact ⟨a, _, ha, hv, he⟩
   · obtain ⟨a, w, ha, hw, hwk, -⟩ := hinv.owns x k hx hk
     exact ⟨a, w, ha, hw, hwk⟩
 
@@ -448,23 +448,24 @@ of the `Vec` before it. -/
 def elemsPlace (p : Place) : Place := (elemsBase p).getD p
 
 /-- The elements of a `Vec` at a place of `heavyPlace`: no UB, the state stays, and the
-buffer holds a list of the length of the range. -/
+buffer holds a list of the length of the range with the tag of the shape. -/
 theorem elems_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (p : Place) (e : VTy)
     (h : heavyPlace tys bd i p = some (.vec e)) :
     Safe (evalPlace p >>= load >>= elemsOf) s fun r s' => s' = s ∧
-      ∃ a vs, r = (a, 0, vs.length) ∧ s.heap[a]? = some (some (.list vs)) := by
+      ∃ a vs, r = (a, 0, vs.length) ∧ s.heap[a]? = some (some (.list (some e) vs)) := by
   rw [bind_assoc]
   refine safe_bind _ _ s _ _ (heavyPlace_safe hinv p _ h) ?_
   rintro ⟨qa, qp⟩ s' ⟨rfl, hc, w, x, hw, hx, hxk⟩
   cases x <;> simp only [ValOk] at hxk
-  rename_i a
-  have hl : ∃ vs, s'.heap[a]? = some (some (.list vs)) := by
+  rename_i a t
+  subst hxk
+  have hl : ∃ vs, s'.heap[a]? = some (some (.list (some e) vs)) := by
     rcases hinv.own.treeC qa hc w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
-    · exact (get_vec_tree _ qp _ w bs a hbs hx).2
+    · exact (get_vec_tree _ qp _ w bs a _ hbs hx).2
     · subst htk; cases qp <;> simp [Val.get?, Val.part?] at hx
   obtain ⟨vs, hvs⟩ := hl
-  have hd : StateT.run (ExceptT.run (derefVal (.vec a))) s' = (.ok (.vec a), s') := rfl
+  have hd : StateT.run (ExceptT.run (derefVal (.vec a (some e)))) s' = (.ok (.vec a (some e)), s') := rfl
   unfold Safe
   simp only [run_bind, run_load_path s' qa w _ qp hw hx, elemsOf, hd, run_load s' a _ hvs, run_pure]
   exact ⟨trivial, a, vs, rfl, hvs⟩

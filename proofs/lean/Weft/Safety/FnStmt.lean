@@ -442,18 +442,18 @@ cell owns them. -/
 
 /-- The buffers of the cells `os ++ [o]`, where `o` holds a `Vec`. -/
 theorem treeBufsO_snoc (h : Array (Option Val)) (n : Nat) :
-    ∀ (os : List Addr) (o b : Addr) (xs : List Val) (bs cs : List Addr),
-      treeBufsO h n os = some bs → h[o]? = some (some (.vec b)) →
-      h[b]? = some (some (.list xs)) → treeBufsL h n xs = some cs →
+    ∀ (os : List Addr) (o b : Addr) (t : Option VTy) (xs : List Val) (bs cs : List Addr),
+      treeBufsO h n os = some bs → h[o]? = some (some (.vec b t)) →
+      h[b]? = some (some (.list t xs)) → treeBufsL h n xs = some cs →
       treeBufsO h n (os ++ [o]) = some (bs ++ (o :: b :: cs))
-  | [], o, b, xs, bs, cs, hb, ho, hx, hc => by
+  | [], o, b, t, xs, bs, cs, hb, ho, hx, hc => by
     simp only [treeBufsO, Option.some.injEq] at hb
     subst hb
-    simp [treeBufsO, ho, hx, hc]
-  | p :: ps, o, b, xs, bs, cs, hb, ho, hx, hc => by
-    obtain ⟨b', xs', a, r, hv, hx', ha, hr, rfl⟩ := treeBufsO_cons h n p ps bs hb
-    have := treeBufsO_snoc h n ps o b xs r cs hr ho hx hc
-    simp only [List.cons_append, treeBufsO, hv, this, hx', ha, Option.map_some,
+    simp [treeBufsO, ho, bufOf_eq.mpr hx, hc]
+  | p :: ps, o, b, t, xs, bs, cs, hb, ho, hx, hc => by
+    obtain ⟨b', t', xs', a, r, hv, hx', ha, hr, rfl⟩ := treeBufsO_cons h n p ps bs hb
+    have := treeBufsO_snoc h n ps o b t xs r cs hr ho hx hc
+    simp only [List.cons_append, treeBufsO, hv, this, bufOf_eq.mpr hx', ha, Option.map_some,
       List.append_assoc]
 
 /-- The cells `os` that a closure that is not in a cell yet owns: their buffers are all
@@ -482,18 +482,18 @@ theorem ownLoose_keep {s s' : State} {os : List Addr} (h : OwnLoose s os)
   obtain ⟨bx, hbx, hn, hd, ho, hcf, hfl⟩ := h
   refine ⟨bx, treeBufsO_congr _ _ _ _ _ hbx fun y hy => hh y (ho y hy).1 (ho y hy).2.1, hn,
     fun a ha y hy hm => hd a (hc a ha) y hy (hb a (hc a ha) y hm), fun y hy => ?_, fun y hy => ?_,
-    fun y hy xs hxs => hfl y hy xs (by rw [← hh y (ho y hy).1 (ho y hy).2.1]; exact hxs)⟩
+    fun y hy _ xs hxs => hfl y hy xs (by rw [← hh y (ho y hy).1 (ho y hy).2.1]; exact hxs)⟩
   · obtain ⟨h1, h2, h3⟩ := ho y hy
     exact ⟨fun hc' => h1 (hc y hc'), Nat.lt_of_lt_of_le h2 hsz, by rw [hk y h1 h2]; exact h3⟩
   · rw [hcp y (ho y hy).1 (ho y hy).2.1]; exact hcf y hy
 
 /-- A `ByMove` capture: the value `.vec u` of cell `c` moves to a new cell (at the old
 size of the heap) that the closure owns; the cell `c` holds `.moved`. -/
-theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s)
+theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} {t : Option VTy} (hown : OwnInv s)
     (h : OwnLoose s os) (hc : IsCell s c) (hcz : c < s.heap.size)
     (hlt : ∀ a, IsCell s a → a < s.heap.size) (hks : s.kept.size ≤ s.heap.size)
-    (hv : s.heap[c]? = some (some (.vec u))) :
-    OwnLoose (allocState (storeCell s c .moved) (.vec u)) (os ++ [s.heap.size]) := by
+    (hv : s.heap[c]? = some (some (.vec u t))) :
+    OwnLoose (allocState (storeCell s c .moved) (.vec u t)) (os ++ [s.heap.size]) := by
   obtain ⟨bx, hbx, hn, hd, ho, hcf, hfl⟩ := h
   rcases hown.treeC c hc _ hv with ⟨bc, hbc⟩ | ⟨tk, htk⟩
   rotate_left
@@ -506,7 +506,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
   split at hbc
   · rename_i xs hx
     obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hbc
-    let S := allocState (storeCell s c .moved) (.vec u)
+    let S := allocState (storeCell s c .moved) (.vec u t)
     have hSz : S.heap.size = s.heap.size + 1 := by
       show ((storeCell s c .moved).heap.push _).size = _
       simp [storeCell]
@@ -516,7 +516,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
       rw [Array.getElem?_push]
       simp only [storeCell, Array.size_set!, Nat.ne_of_lt hy, ↓reduceIte]
       simp [Array.set!_eq_setIfInBounds, Ne.symm hne]
-    have hSn : S.heap[s.heap.size]? = some (some (.vec u)) := by
+    have hSn : S.heap[s.heap.size]? = some (some (.vec u t)) := by
       show ((storeCell s c .moved).heap.push _)[s.heap.size]? = _
       rw [Array.getElem?_push]
       simp [storeCell]
@@ -540,7 +540,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
       simp only [bufsAt, this, flat_tree _ flat_moved, Option.getD_some]
     have hBo : ∀ a, IsCell s a → a ≠ c → bufsAt S.heap a = bufsAt s.heap a := by
       intro a ha ne
-      show bufsAt (allocState (storeCell s c .moved) (.vec u)).heap a = _
+      show bufsAt (allocState (storeCell s c .moved) (.vec u t)).heap a = _
       rw [bufsAt_alloc_lt hown1 (by simp [storeCell]; exact hlt a ha) ha,
         bufsAt_store_other hown ha hc ne]
     have hkS : ∀ y, S.kept.getD y false = s.kept.getD y false := fun y => by
@@ -555,7 +555,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
       simp only [Array.getD, Nat.not_lt.mpr hks, dite_false]
     refine ⟨bx ++ (s.heap.size :: u :: cs), ?_, ?_, ?_, ?_, ?_, ?_⟩
     rotate_right
-    · intro y hy xs' hxs z hz
+    · intro y hy _ xs' hxs z hz
       rcases List.mem_append.mp hy with hy' | hy'
       · rw [hSo y (hlo y (List.mem_append_left _ hy')) (hne y (List.mem_append_left _ hy'))] at hxs
         exact hfl y hy' xs' hxs z hz
@@ -566,12 +566,12 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} (hown : OwnInv s
     · have hbx' : treeBufsO S.heap (2 * flatDepth + 1) os = some bx :=
         treeBufsO_congr _ _ _ _ _ hbx fun y hy =>
           hSo y (hlo y (List.mem_append_left _ hy)) (hne y (List.mem_append_left _ hy))
-      have hu : S.heap[u]? = some (some (.list xs)) := by
-        rw [hSo u (hlo u (by simp)) (hne u (by simp))]; exact hx
+      have hu : S.heap[u]? = some (some (.list t xs)) := by
+        rw [hSo u (hlo u (by simp)) (hne u (by simp))]; exact bufOf_eq.mp hx
       have hcs' : treeBufsL S.heap (2 * flatDepth + 1) xs = some cs :=
         treeBufsL_congr _ _ _ _ _ hcs fun y hy =>
           hSo y (hlo y (by simp [hy])) (hne y (by simp [hy]))
-      exact treeBufsO_snoc _ _ _ _ _ _ _ _ hbx' hSn hu hcs'
+      exact treeBufsO_snoc _ _ _ _ _ _ _ _ _ hbx' hSn hu hcs'
     · have hnc := hB ▸ hown.nodup c hc
       refine List.nodup_append.mpr ⟨hn, List.nodup_cons.mpr ⟨?_, hnc⟩, ?_⟩
       · intro hm
@@ -876,9 +876,9 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     have hn : s.heap.size = (storeCell s ar .moved).heap.size := by simp [storeCell]
     obtain ⟨h1, hf1⟩ := kill_inv (O := O) hinv r hri ar har hfree (.inr hkl) hur
     have hc : moveCell f (.Move ⟨r, #[]⟩) = ar := by simp [moveCell, har]
-    have hva : valAt s ar = .vec u := by simp [valAt, hv]
+    have hva : valAt s ar = .vec u (vecOf tys bd r) := by simp [valAt, hv]
     have hS : (capStep f (cap, .Move ⟨r, #[]⟩) s).1 =
-        allocState (storeCell s ar .moved) (.vec u) := by
+        allocState (storeCell s ar .moved) (.vec u (vecOf tys bd r)) := by
       simp only [capStep, hm, hc, hva]
     have hI : i.run (Operand.initOps (.Move ⟨r, #[]⟩)) = i.run [.kill r] := run_kill_use i r
     have hlt1 : ∀ a, IsCell (storeCell s ar .moved) a → a < (storeCell s ar .moved).heap.size :=
@@ -886,7 +886,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     have hh : ∀ b, b < s.heap.size → b ≠ ar →
         (capStep f (cap, .Move ⟨r, #[]⟩) s).1.heap[b]? = s.heap[b]? := fun b hb hne => by
       rw [hS]
-      show ((s.heap.set! ar (some .moved)).push (some (.vec u)))[b]? = s.heap[b]?
+      show ((s.heap.set! ar (some .moved)).push (some (.vec u (vecOf tys bd r))))[b]? = s.heap[b]?
       rw [Array.getElem?_push]
       simp only [Array.size_set!, Nat.ne_of_lt hb, ↓reduceIte]
       simp [Array.set!_eq_setIfInBounds, Ne.symm hne]
@@ -926,27 +926,27 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       refine inv_keep (s := storeCell s ar .moved) h1 h1.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_alloc_lt h1.own hlt1) (fun a hca => ⟨?_, ?_⟩)
       · refine keeps_of_eq ?_
-        show ((storeCell s ar .moved).heap.push (some (.vec u)))[a]? = _
+        show ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r))))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt h1 ha)]
       · show ((storeCell s ar .moved).kept.push false).getD a false = _
         rw [getD_push_false]
       · show ((storeCell s ar .moved).kept.push false).size ≤
-          ((storeCell s ar .moved).heap.push (some (.vec u))).size
+          ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r)))).size
         simp only [Array.size_push]; exact Nat.succ_le_succ h1.ksz
       · refine keeps_of_eq ?_
-        show ((storeCell s ar .moved).heap.push (some (.vec u)))[b]? = _
+        show ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r))))[b]? = _
         rw [Array.getElem?_push]
         simp [Nat.ne_of_lt (hlt1 b (.inl ⟨w, List.mem_of_mem_tail hw, l, hb⟩))]
       · refine keeps_of_eq ?_
-        show ((storeCell s ar .moved).heap.push (some (.vec u)))[a]? = _
+        show ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r))))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (lt_of_capture h1.own hca)]
       · show ((storeCell s ar .moved).capture.push false).getD a false = true
         rw [getD_push_false]; exact hca
     · refine foot_trans hf1 ⟨?_, fun b hb _ _ => ⟨keeps_of_eq ?_, ?_, ?_⟩, ?_, by
         rw [hS]; exact calm_same rfl rfl, linFoot_of_eq (by rw [hS]; rfl)⟩
-      · rw [hS]; show _ ≤ ((storeCell s ar .moved).heap.push (some (.vec u))).size
+      · rw [hS]; show _ ≤ ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r)))).size
         rw [Array.size_push]; exact Nat.le_succ _
-      · rw [hS]; show ((storeCell s ar .moved).heap.push (some (.vec u)))[b]? = _
+      · rw [hS]; show ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r))))[b]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
       · rw [hS]; show ((storeCell s ar .moved).kept.push false).getD b false = _
         rw [getD_push_false]
@@ -955,7 +955,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       · rw [hS]; rfl
     · intro a ha
       rw [hS] at ha ⊢
-      show a < ((storeCell s ar .moved).heap.push (some (.vec u))).size
+      show a < ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r)))).size
       rw [Array.size_push]; exact Nat.lt_succ_of_lt (hlt1 a ha)
     · rw [hS]
       exact ownLoose_move hinv.own hos (isCell_top hinv.top har) hasz hlt hinv.ksz hv
@@ -1115,7 +1115,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
   have hiS : ∀ x : LocalId, (i.run (setOps l)).has x = true → x ≠ l → i.has x = true :=
     fun x hx hne => by rw [has_setOps i l x hsz] at hx; simpa [Ne.symm hne] using hx
   have hvS : (vecOf tys bd l).isSome = true → (i.run (setOps l)).has l = true →
-      ∃ u, r = .vec u := fun hv => by rw [vecOf_of_fn hfn] at hv; cases hv
+      ∃ u, r = .vec u (vecOf tys bd l) := fun hv => by rw [vecOf_of_fn hfn] at hv; cases hv
   have hasz : a < s.heap.size := addr_lt h ha
   have hcv : CellVal tys bd l r := by
     rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩
@@ -1241,7 +1241,7 @@ theorem ownLoose_kill {s : State} {a : Addr} {c : ClosureId} {cs os : List Addr}
     fun y hy => h.out a y ha (hB ▸ hy)
   refine ⟨bx, treeBufsO_congr _ _ _ _ _ hbx fun y hy => ?_, hB ▸ h.nodup a ha,
     fun a' ha' y hy hm => ?_, fun y hy => ?_, fun y hy => h.capB a y ha (hB ▸ hy),
-    fun y hy xs hxs z hz => by
+    fun y hy _ xs hxs z hz => by
       have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
       rw [storeCell_heap] at hxs; simp [this] at hxs
       exact h.nolin a y ha (hB ▸ hy) xs hxs z hz⟩
@@ -1442,7 +1442,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         · obtain ⟨ar, v, har, hv, -⟩ := hinv.vrefs r hri hrv
           exact .inr (.inl ⟨.inl hk, r, ar, hr, plain_of_inv hinv har, v, hv⟩)
         · obtain ⟨ar, u, har, hv⟩ := hinv.vecs r hri hrv
-          exact .inr (.inl ⟨.inr hk, r, ar, hr, plain_of_inv hinv har, .vec u, hv⟩)
+          exact .inr (.inl ⟨.inr hk, r, ar, hr, plain_of_inv hinv har, .vec u _, hv⟩)
         · obtain ⟨ax, v, -, hax, hv, -⟩ := hinv.init x hxi (refKindOf_of_kind hxk)
             (vecOf_of_kind hxk) (vrefOf_of_kind hxk) (ownOf_of_kind hxk) (fnOf_of_kind hxk)
             (kontOf_of_kind hxk) (scpOf_of_kind hxk) (tskOf_of_kind hxk)

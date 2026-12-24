@@ -56,7 +56,7 @@ theorem run_dropVal_addrFree : ∀ (n fuel : Nat) (v : Val) (s : State), AddrFre
     | tuple vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | strct a vs l => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | enm a k vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
-    | list vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
+    | list t vs => simp only [dropVal.go, run_bind, go vs hv]; rfl
     | iter it => cases it <;> first | rfl | simp [AddrFree] at hv
     | _ => first | rfl | simp [AddrFree] at hv
 

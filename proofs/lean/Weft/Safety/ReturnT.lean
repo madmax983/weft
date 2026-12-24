@@ -224,7 +224,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨a, v, ha, hv, hV⟩ : ∃ (a : Addr) (v : Val), f.cells[bd.ret]? = some (some a) ∧
       s.heap[a]? = some (some v) ∧
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
-        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
+        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0 (some e)) ∨
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
         (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t) ∨
         (∃ k, ownOf tys bdg l = some k ∧ ValOk k v ∧ linIdOf v = none)) := by
@@ -235,7 +235,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
-      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, by rw [hecb]⟩)⟩
     · obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns _ k hret (linOf_own hkcb).1
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
     · -- A task handle (step T).
@@ -671,7 +671,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
       refine store_own_inv h1 l b hbc k hkl hlsz v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [eTc', hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
@@ -728,11 +728,11 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
           · have hzc : IsCell s z := (hcsR w hw l' z hz)
             have hzy : z ≠ y := fun e => (hnfR w hw l' z hz).1 (e ▸ hy)
             exact hown0.disj z y hzc hyc hzy x hxz hm
-      have hx : treeBufs T.heap treeDepth (.vec b0) = some bx :=
+      have hx : treeBufs T.heap treeDepth (.vec b0 (some e)) = some bx :=
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
       refine store_vec_inv h1 l b hbc e hel hlsz b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [eTc', hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm

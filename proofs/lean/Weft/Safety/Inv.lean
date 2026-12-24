@@ -141,14 +141,15 @@ def VecIn (s : State) (b : Addr) (ps : List Nat) (k : VTy) : Prop :=
   ∃ w, s.heap[b]? = some (some w) ∧ HeavyPart w ps k
 
 theorem vecIn_nil {s : State} {b : Addr} {e : VTy} (he : (VTy.vec e).heavy) :
-    VecIn s b [] (.vec e) ↔ ∃ a, s.heap[b]? = some (some (.vec a)) := by
+    VecIn s b [] (.vec e) ↔ ∃ a, s.heap[b]? = some (some (.vec a (some e))) := by
   constructor
   · rintro ⟨w, hw, -, k0, -, hv, hp⟩
     simp only [heavyPath, Option.some.injEq] at hp
     subst hp
     cases w <;> simp [ValOk] at hv
+    subst hv
     exact ⟨_, hw⟩
-  · rintro ⟨a, ha⟩; exact ⟨_, ha, rfl, _, he, trivial, rfl⟩
+  · rintro ⟨a, ha⟩; exact ⟨_, ha, rfl, _, he, rfl, rfl⟩
 
 theorem VecPath.isSome {tys : Tys} {bd : Body} {x : LocalId} {ps : List Nat} {e : VTy}
     (h : VecPath tys bd x ps e) : (vecOf tys bd x).isSome = true ∨ (ownOf tys bd x).isSome = true := by
@@ -273,7 +274,7 @@ function value of a function local, or a task
 handle of a task handle local (M10 part 3). -/
 def CellVal (tys : Tys) (bd : Body) (l : LocalId) (v : Val) : Prop :=
   (NoLin v ∧ ((vrefOf tys bd l).isSome = true → v = .moved ∨ ∃ p, v = .ref p)) ∨
-    ((vecOf tys bd l).isSome = true ∧ ∃ b, v = .vec b) ∨
+    ((vecOf tys bd l).isSome = true ∧ ∃ b t, v = .vec b t) ∨
     (∃ k, ownOf tys bd l = some k ∧ ValOk k v) ∨
     (fnOf tys bd l = true ∧ ∃ c cs os h, v = .closure c cs os h) ∨
     (tskOf tys bd l = true ∧ ∃ t, v = .task t)
@@ -346,7 +347,7 @@ theorem CellVal.notTask {tys : Tys} {bd : Body} {l : LocalId} {v : Val}
     (h : CellVal tys bd l v) (ht : tskOf tys bd l = false) : ∀ t, v ≠ .task t := by
   intro t e
   subst e
-  rcases h with ⟨h, -⟩ | ⟨_, b, hb⟩ | ⟨k, hk, h⟩ | ⟨_, c, cs, os, e, he⟩ | ⟨h, -⟩
+  rcases h with ⟨h, -⟩ | ⟨_, b, _, hb⟩ | ⟨k, hk, h⟩ | ⟨_, c, cs, os, e, he⟩ | ⟨h, -⟩
   · simp [NoLin, NoLinD] at h
   · cases hb
   · have := (ownOf_spec hk).1
@@ -836,9 +837,11 @@ structure FrameInv (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells)
   csz : c.size = i.size
   /-- The buffers of the cells of all frames (M6 part 4). -/
   own : OwnInv s
-  /-- Each `Vec` local with a value holds a `Vec` (M6 part 4). -/
+  /-- Each `Vec` local with a value holds a `Vec` (M6 part 4) with the ghost tag of its
+  element shape (stage E1). -/
   vecs : ∀ l : LocalId, i.has l = true → (vecOf tys bd l).isSome = true →
-    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.vec b))
+    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧
+      s.heap[a]? = some (some (.vec b (vecOf tys bd l)))
   /-- Each receiver local with a value holds a good reference (`VRefAt`, M6 part 4). -/
   vrefs : ∀ r : LocalId, i.has r = true → (vrefOf tys bd r).isSome = true →
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
@@ -1371,8 +1374,8 @@ theorem keeps_fnVal {s s' : State} {b : Addr} {w : Val} {S : List FnSrc} (h : Ke
 
 /-- A cell that keeps its value or its shape keeps a `Vec` value: a `Vec` has no
 flat shape. -/
-theorem keeps_vec {s s' : State} {b x : Addr} (h : Keeps s s' b)
-    (hw : s.heap[b]? = some (some (.vec x))) : s'.heap[b]? = some (some (.vec x)) := by
+theorem keeps_vec {s s' : State} {b x : Addr} {t : Option VTy} (h : Keeps s s' b)
+    (hw : s.heap[b]? = some (some (.vec x t))) : s'.heap[b]? = some (some (.vec x t)) := by
   rcases h with h | ⟨k0, w0, w1, hs, h0, h1, hk0, hk1⟩
   · rw [h]; exact hw
   · rw [hw] at h0; cases h0
@@ -1574,8 +1577,8 @@ theorem CapOk.keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {i i' : 
     (hcap : s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true)
     (hx : ∀ x, x ∈ (targets tys bd).getD l [] → (vecOf tys bd x).isSome = true →
       g.cells[x]? = f.cells[x]? ∧ ∀ b, f.cells[x]? = some (some b) → i'.has x = true →
-        (i.has x = true → ∃ u, s.heap[b]? = some (some (.vec u))) →
-        ∃ u, s'.heap[b]? = some (some (.vec u)))
+        (i.has x = true → ∃ u, s.heap[b]? = some (some (.vec u (vecOf tys bd x)))) →
+        ∃ u, s'.heap[b]? = some (some (.vec u (vecOf tys bd x))))
     (htl : TailSub s s')
     (hc : ∀ (x : LocalId) (b : Addr), g.cells[x]? = some (some b) →
       f.cells[x]? = some (some b) ∨ s.heap.size ≤ b)
@@ -1597,6 +1600,7 @@ theorem CapOk.keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {i i' : 
   rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, hv', hxc⟩ | hbl
   · obtain ⟨rfl, e2, hxe', rfl⟩ := hxe.nil (hno x hxt)
     obtain ⟨hgx, hval⟩ := hx x (hsub x hxt) (by simp [hxe'])
+    rw [hxe'] at hval
     have hh := vrefOf_heavy hre'
     refine .inl ⟨_, x, b, [], hre', hxt, hxe, hv', ?_⟩
     rw [hgx]
@@ -1649,7 +1653,7 @@ theorem vecs_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' :
     (hi : ∀ l' : LocalId, i'.has l' = true → l' ≠ l → i.has l' = true) :
     ∀ l' : LocalId, i'.has l' = true → (vecOf tys bd l').isSome = true →
       ∃ (a' b : Addr), f.cells[l']? = some (some a') ∧
-        (storeCell s a r).heap[a']? = some (some (.vec b)) := by
+        (storeCell s a r).heap[a']? = some (some (.vec b (vecOf tys bd l'))) := by
   intro l' hl' hv'
   have hne : l' ≠ l := fun e => by
     subst e
@@ -1813,7 +1817,7 @@ theorem CapOk.storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' 
     {l l' : LocalId} {a : Addr} {r : Val} {cl : ClosureId} {j : Nat} {a0 : Addr}
     (hinv : FrameInv tys bd s f c i) (ha : f.cells[l]? = some (some a)) (hasz : a < s.heap.size)
     (hi : ∀ x : LocalId, i'.has x = true → x ≠ l → i.has x = true)
-    (hvx : (vecOf tys bd l).isSome = true → i'.has l = true → ∃ u, r = .vec u)
+    (hvx : (vecOf tys bd l).isSome = true → i'.has l = true → ∃ u, r = .vec u (vecOf tys bd l))
     (h : CapOk tys bd s f i l' cl j a0) : CapOk tys bd (storeCell s a r) f i' l' cl j a0 := by
   refine h.keep (fun hcf => ?_) (fun x _ hxv => ⟨rfl, fun b hb hxi hold => ?_⟩) (.of_eq rfl)
     (fun _ _ hb => .inl hb) (fun b hnf _ _ => keeps_of_eq ?_)
@@ -1840,7 +1844,7 @@ theorem fns_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' : 
     (hvn : fnOf tys bd l = false ∨ i'.has l = false)
     (hi : ∀ l' : LocalId, i'.has l' = true → l' ≠ l → i.has l' = true)
     (hki : ∀ x : LocalId, i.has x = true → i'.has x = true)
-    (hvx : (vecOf tys bd l).isSome = true → i'.has l = true → ∃ u, r = .vec u) :
+    (hvx : (vecOf tys bd l).isSome = true → i'.has l = true → ∃ u, r = .vec u (vecOf tys bd l)) :
     ∀ l' : LocalId, i'.has l' = true → fnOf tys bd l' = true →
       ∃ (a' : Addr) (v : Val), f.cells[l']? = some (some a') ∧
         (storeCell s a r).heap[a']? = some (some v) ∧ FnVal ((fnSrcs tys bd).getD l' []) v ∧
@@ -3481,7 +3485,8 @@ theorem move_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     (hinv : FrameInv tys bd s f c i) (l : LocalId) (hi : i.has l = true)
     (hv : (vecOf tys bd l).isSome = true) (hfree : freeOf (targets tys bd) i l = true)
     (hu : upvarL bd l = false) :
-    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧ s.heap[a]? = some (some (.vec b)) ∧
+    ∃ (a b : Addr), f.cells[l]? = some (some a) ∧
+      s.heap[a]? = some (some (.vec b (vecOf tys bd l))) ∧
       FrameInv tys bd (storeCell s a .moved) f c (i.run [.kill l]) ∧
       Foot f O s (storeCell s a .moved) := by
   obtain ⟨a, b, ha, hb⟩ := hinv.vecs l hi hv

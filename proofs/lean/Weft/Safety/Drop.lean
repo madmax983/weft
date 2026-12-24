@@ -298,7 +298,7 @@ theorem own_dropCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
   refine ⟨fun c hc' v hv => ?_, fun c hc' => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
     fun c b hc' hb => ?_, fun c hc' => ?_, fun c b hc' hb => ?_,
     by rw [capture_dropState, size_dropState]; exact h.csz, fun c n hc' hn => ?_,
-    fun c n hc' hn => ?_, fun c c' n hc1 hc2 hn hn' => ?_, fun c b hc' hb xs hxs y hy => by
+    fun c n hc' hn => ?_, fun c c' n hc1 hc2 hn hn' => ?_, fun c b hc' hb _ xs hxs y hy => by
       have hc1 := (hc c).mp hc'
       by_cases hne : c = a
       · subst hne; rw [hba] at hb; cases hb
@@ -596,7 +596,7 @@ theorem own_change2 {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → I
     fun a b ha hb => by rw [keepB a ha] at hb; rw [hcp]; exact h.capB a b (hc a ha) hb,
     by rw [hcp, hsz]; exact h.csz, fun a n ha hn => ?_, fun a n ha hn => ?_,
     fun a b n ha hb hna hnb => ?_,
-    fun a b ha hb xs hxs y hy => by
+    fun a b ha hb _ xs hxs y hy => by
       rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
       exact h.nolin a b (hc a ha) hb xs hxs y hy, fun a k ha hv => by
       rw [same a ha] at hv

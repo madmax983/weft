@@ -9,6 +9,7 @@ import Weft.IR.Wf
 import Weft.IR.Typed
 import Weft.IR.Init
 import Weft.IR.Mutate
+import Weft.Sem.Shape
 import Weft.Sem.Value
 import Weft.Sem.Machine
 import Weft.Spec.Datalog
