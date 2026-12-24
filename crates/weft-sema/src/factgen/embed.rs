@@ -125,6 +125,27 @@
 //!   capture, `value_through_captures`) whose variable is a closure value;
 //! - a write of a part (`h.f = c`) from a closure value.
 //!
+//! Function values that the mirror reads as references, next to closure
+//! values (`docs/plan/core-ir.md` 6, "Function values of calls and scopes
+//! as built"):
+//!
+//! - a copy of a whole local whose used versions are references (a
+//!   function value with no maker, such as the result of `id(f)`) into a
+//!   closure value is a maker that captures these references
+//!   (`fn_value_copy`);
+//! - in the retry `Retry::fn_refs`, a local that holds a closure and later
+//!   such a function value is a reference: a closure into it is a copy of
+//!   its one captured reference, or a value with no reference
+//!   (`clo_as_ref`);
+//! - in the retry `Retry::clo_aggs`, an aggregate whose operands are
+//!   constants or closures with no captures of the mirror is a closure
+//!   value with no captures (`closure_temp`);
+//! - the value of a `scope` body that is a closure value is a closure
+//!   value: the `Exit` node copies it (`exit_dest`, `CopyClo`).
+//!
+//! A retry of these can add the retry of the reason of its mirror
+//! (`stacked_body`, `Retry::with_reason`).
+//!
 //! A `Kept` capture of a closure value is the cell of the variable: the
 //! closure reads the value when it runs. So the maker does not capture it,
 //! and each run of the closure value must also get a closure value of that
@@ -692,6 +713,11 @@ const CLO_CAPTURES_CLO: Out = "a closure value that captures a closure value";
 /// the captures of all the makers.
 const OTHER_CAPTURES: Out = "closure values of one family with other captures";
 
+/// An aggregate into a closure value with no operand that holds a
+/// reference of the mirror ([`binding_into`]). The retry
+/// [`Retry::clo_aggs`] reads it as a closure value with no captures.
+const CLO_AGG_OUT: Out = "a closure value that is not in the fragment";
+
 /// The reason of a binding that no version of the facts fits.
 const NO_VERSION: Out = "no version fits the binding";
 
@@ -848,6 +874,12 @@ struct VarView<'a> {
     /// A function item constant into a closure value is a closure value
     /// with no captures ([`Retry::fn_items`]).
     fn_items: bool,
+    /// A closure into a reference variable is a copy of its captured
+    /// reference ([`Retry::fn_refs`], [`clo_as_ref`]).
+    fn_refs: bool,
+    /// An aggregate of closures with no captures into a closure value is a
+    /// closure value with no captures ([`Retry::clo_aggs`]).
+    clo_aggs: bool,
     /// A move of a whole local whose references point behind its `Box` is a
     /// new borrow of the destination ([`Retry::moves`], [`moved_borrow`]).
     moves: bool,
@@ -872,7 +904,7 @@ struct VarView<'a> {
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
 /// a retry only if the check of the embedding and `accepts` hold for it,
 /// and if it refines the facts.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Retry {
     /// The makers of one closure family capture the references of all of
     /// them ([`closure_kinds`]).
@@ -942,6 +974,81 @@ struct Retry {
     /// of its bindings in the body ([`split_rebinds`], [`NO_VERSION`],
     /// [`COARSE_CAPTURE`]).
     rebinds: bool,
+    /// A local that holds a closure value and later the copy of a function
+    /// value with no maker (the result of a call, `x = id(f)`) is a
+    /// reference, not a closure value ([`closure_values`],
+    /// [`OTHER_CAPTURES`]). A closure that the local holds is then a copy of
+    /// its one captured reference, or a new parameter if it captures no
+    /// reference ([`clo_as_ref`]).
+    fn_refs: bool,
+    /// An aggregate into a closure value whose operands are constants or
+    /// locals that only closures bind, and that hold no reference of the
+    /// mirror, is a closure value with no captures ([`CLO_AGG_OUT`]).
+    clo_aggs: bool,
+}
+
+impl Retry {
+    /// This retry with the retry of the chain of [`mirrors`] for the reason
+    /// `why` added, or `None` if `why` has no retry or if this retry has it
+    /// already. [`stacked_body`] adds them one after the other.
+    fn with_reason(self, why: Out) -> Option<Self> {
+        let mut r = self;
+        if why == OTHER_CAPTURES {
+            r.merge = true;
+        } else if why == NO_VERSION {
+            r.fn_items = true;
+            r.moves = true;
+        } else if why == UNRUN {
+            r.unrun = true;
+        } else if why == NOT_IN_FRAGMENT {
+            r.joins = true;
+        } else if why == LOAD_OUT {
+            r.owners = true;
+        } else if why == ROOTLESS {
+            r.kept = true;
+        } else if why == ENTRY_KILL {
+            r.parts = true;
+        } else if why == CLO_CAPTURES_CLO {
+            r.kept_parts = true;
+        } else if why == COARSE_MORE_PLACES {
+            r.narrow = true;
+        } else if why == NOT_AT_ENTRY {
+            r.late = true;
+        } else if why == LOCALS_JOIN {
+            r.rows = true;
+        } else if why == COARSE_CAPTURE {
+            r.remake = true;
+        } else {
+            return None;
+        }
+        (r != self).then_some(r)
+    }
+}
+
+/// [`one_body`] with the retry `retry`. If the mirror is out, the retry for
+/// its reason is added ([`Retry::with_reason`]) and the body is mirrored
+/// again, at most `STACKED` times. The caller checks the mirror.
+fn stacked_body(
+    p: &weft_ir::Program,
+    cf: (&Component, &BTreeMap<NodeId, NodeKey>),
+    gen: &BTreeSet<(VarId, NodeId)>,
+    info: VarInfo<'_>,
+    (body_id, top, retry): (BodyId, bool, Retry),
+    nodes: &[usize],
+    succs: &[Vec<usize>],
+) -> Result<(EmbedBody, VarMap, RcBorrows), Out> {
+    const STACKED: usize = 3;
+    let mut r = retry;
+    let mut out = one_body(p, cf, gen, info, (body_id, top, r), nodes, succs);
+    for _ in 0..STACKED {
+        let Err(why) = out else { break };
+        let Some(next) = r.with_reason(why) else {
+            break;
+        };
+        r = next;
+        out = one_body(p, cf, gen, info, (body_id, top, r), nodes, succs);
+    }
+    out
 }
 
 /// The binding of a copy of the whole local `l` into the closure value
@@ -975,6 +1082,91 @@ fn whole_clo_copy(l: (BodyId, LocalId), dst: usize, view: &VarView<'_>) -> Optio
         )),
         _ => None,
     }
+}
+
+/// True if the operand `o` of body `b` is a constant, or a local of `b`
+/// that each assignment of the body binds to a closure (a temporary
+/// `t = closure c()`), with one such assignment at least.
+fn closure_temp(p: &weft_ir::Program, b: BodyId, o: &Operand) -> bool {
+    let q = match o {
+        Operand::Const(_) => return true,
+        Operand::Copy(q) | Operand::Move(q) if q.proj.is_empty() => q,
+        _ => return false,
+    };
+    let Some(body) = p.bodies.get(b.index()) else {
+        return false;
+    };
+    let into_q = |dest: &Place| dest.local == q.local;
+    if body.blocks.iter().any(|blk| match &blk.term.kind {
+        TermKind::Call { dest, .. }
+        | TermKind::Perform { dest, .. }
+        | TermKind::Resume { dest, .. }
+        | TermKind::Handle { dest, .. }
+        | TermKind::Scope { dest, .. }
+        | TermKind::Join { dest, .. }
+        | TermKind::Fork { dest, .. }
+        | TermKind::IterNext { dest, .. } => into_q(dest),
+        TermKind::Spawn { dest, .. } => dest.as_ref().is_some_and(into_q),
+        _ => false,
+    }) {
+        return false;
+    }
+    let mut made = false;
+    for st in body.blocks.iter().flat_map(|blk| &blk.stmts) {
+        if let StmtKind::Assign(lhs, rv) = &st.kind {
+            if lhs.local == q.local {
+                if !lhs.proj.is_empty() || !matches!(rv, Rvalue::Aggregate(AggKind::Closure(_), _))
+                {
+                    return false;
+                }
+                made = true;
+            }
+        }
+    }
+    made
+}
+
+/// The binding of a closure into a reference variable ([`Retry::fn_refs`]).
+/// The mirror reads a function value as one reference that covers the
+/// captured references of its closure (as a parameter of a function type).
+/// So the closure is a copy of its one captured reference that the checker
+/// uses at the node. If the node uses no variable (a closure with no
+/// captures), the value holds no reference: a new parameter with the
+/// groups of the destination, which `fresh_results` can borrow at the node
+/// (`More::Empty`, as an aggregate of constants). `None` if the node uses a closure value or more than one variable.
+fn clo_as_ref(f: &FnFacts, dsts: &[usize], view: &VarView<'_>) -> Option<Bound> {
+    if view.all_used.iter().any(|&i| (view.clo)(i)) {
+        return None;
+    }
+    match view.all_used {
+        [] => fresh_binding(dsts, view).map(|(dst, instr, _)| (dst, instr, More::Empty)),
+        [src] => from_source(f, &[*src], &[], dsts, view),
+        _ => None,
+    }
+}
+
+/// The binding of a copy of a function value with no maker in the body
+/// (the result of a call, such as `id(f)`) into the closure value `dst`.
+/// The used versions `srcs` of the copied local are references: the
+/// mirror reads such a function value as a reference that covers the
+/// captured references of its closure. So the copy is a maker of `dst`
+/// that captures these references (`MkClosure`). A run of `dst` then uses
+/// them, as a run of the copied local does.
+///
+/// `None` if `srcs` is empty, if a used variable is a closure value, or if
+/// the node uses a variable that is not in `srcs`. The mirror must hold
+/// with the binding (`VarView::loose_clo`).
+fn fn_value_copy(srcs: &[usize], dst: usize, view: &VarView<'_>) -> Option<Bound> {
+    if srcs.is_empty()
+        || view
+            .all_used
+            .iter()
+            .any(|&i| (view.clo)(i) || !srcs.contains(&i))
+    {
+        return None;
+    }
+    let caps = srcs.iter().map(|&i| (i, false)).collect();
+    Some((dst, EmbedInstr::MkClosure { clo: dst, caps }, More::No))
 }
 
 /// True if the place `d` is the place `s` (or the root place `s`) plus
@@ -1168,7 +1360,7 @@ fn binding_into(
                 if srcs.iter().any(|&i| (view.clo)(i)) {
                     return clo_src(srcs);
                 }
-                match whole_clo_copy(l, dst, view) {
+                match whole_clo_copy(l, dst, view).or_else(|| fn_value_copy(&srcs, dst, view)) {
                     Some(b) => {
                         view.loose_clo.set(true);
                         Ok(Some(b))
@@ -1201,7 +1393,28 @@ fn binding_into(
                 }
                 match held.as_slice() {
                     [l] => clo_src((view.used)(*l)),
-                    [] => Err("a closure value that is not in the fragment"),
+                    // No operand holds a reference of the mirror, and each
+                    // operand is a constant or a local that only closures
+                    // bind (a closure with no captures of the mirror, such
+                    // as `(|| print(0), 2)`): a closure value with no
+                    // captures, as a copy of a local that holds no
+                    // reference (`whole_clo_copy`). Only in the retry
+                    // `Retry::clo_aggs`. The mirror must hold with it.
+                    [] if view.clo_aggs
+                        && !view.all_used.iter().any(|&i| (view.clo)(i))
+                        && ops.iter().all(|o| closure_temp(p, body, o)) =>
+                    {
+                        view.loose_clo.set(true);
+                        Ok(Some((
+                            dst,
+                            EmbedInstr::MkClosure {
+                                clo: dst,
+                                caps: Vec::new(),
+                            },
+                            More::No,
+                        )))
+                    }
+                    [] => Err(CLO_AGG_OUT),
                     // More closure values in one value (`[f, g]`): a closure
                     // value with the captured references of each one
                     // (`JoinClo`). Each operand must be a closure value.
@@ -1324,6 +1537,11 @@ fn binding_into(
         // A constant (a function item) holds no reference of the body: a
         // new parameter stands for it, as for an aggregate of constants.
         Rvalue::Use(Operand::Const(_)) if fresh => fresh_binding(dsts, view),
+        Rvalue::Aggregate(AggKind::Closure(_), _)
+            if view.fn_refs && fresh && lhs.proj.is_empty() =>
+        {
+            clo_as_ref(f, dsts, view)
+        }
         // A copy through a reference (`copy (*r).V.0`, `copy (*r)[i]`): a
         // load of a reference that the referent holds (`load_binding`).
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) => {
@@ -2715,8 +2933,17 @@ pub fn mirrors(
         let mut retried: Option<Out> = None;
         let mirror = match mirror {
             Err(why) if why == OTHER_CAPTURES => {
-                let tries = [false, true].into_iter().map(|versions| {
-                    one_body(
+                // The third try: a local that holds the copy of a function
+                // value with no maker is a reference (`Retry::fn_refs`).
+                let tries = [
+                    (true, false, false),
+                    (true, true, false),
+                    (false, false, true),
+                ];
+                let tries = tries.into_iter().map(|(merge, versions, fn_refs)| {
+                    // The try of `fn_refs` adds the retries of its reasons.
+                    let mirror = if fn_refs { stacked_body } else { one_body };
+                    mirror(
                         p,
                         (c, &fact_keys),
                         gen,
@@ -2725,8 +2952,9 @@ pub fn mirrors(
                             b,
                             i == 0,
                             Retry {
-                                merge: true,
+                                merge,
                                 versions,
+                                fn_refs,
                                 ..Retry::default()
                             },
                         ),
@@ -2740,6 +2968,53 @@ pub fn mirrors(
                 {
                     Some(x) => {
                         retried = Some(OTHER_CAPTURES);
+                        Ok(x)
+                    }
+                    None => Err(why),
+                }
+            }
+            other => other,
+        };
+        // An aggregate of closures with no captures into a closure value
+        // (`Retry::clo_aggs`): a closure value with no captures. The tries
+        // add the retries of other captures, as above. A mirror is used
+        // only if the check of the embedding and `accepts` hold for it, and
+        // below, if it refines the facts.
+        let mirror = match mirror {
+            Err(why) if why == CLO_AGG_OUT => {
+                let tries = [
+                    (false, false, false),
+                    (true, false, false),
+                    (true, true, false),
+                    (false, false, true),
+                ];
+                let tries = tries.into_iter().map(|(merge, versions, fn_refs)| {
+                    stacked_body(
+                        p,
+                        (c, &fact_keys),
+                        gen,
+                        (&gs, &locals, &changed, &full),
+                        (
+                            b,
+                            i == 0,
+                            Retry {
+                                clo_aggs: true,
+                                merge,
+                                versions,
+                                fn_refs,
+                                ..Retry::default()
+                            },
+                        ),
+                        &nodes,
+                        &succs,
+                    )
+                });
+                match tries
+                    .flatten()
+                    .find(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))
+                {
+                    Some(x) => {
+                        retried = Some(CLO_AGG_OUT);
                         Ok(x)
                     }
                     None => Err(why),
@@ -3999,7 +4274,7 @@ fn closure_values(
     keys: &BTreeMap<usize, NodeKey>,
     (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
     nodes: &[usize],
-    fn_items: bool,
+    (fn_items, fn_refs): (bool, bool),
 ) -> BTreeSet<VarId> {
     let mut kills: BTreeMap<usize, Vec<VarId>> = BTreeMap::new();
     for &(v, n) in &f.rebound_at {
@@ -4009,6 +4284,89 @@ fn closure_values(
     for &(v, n) in &f.uses {
         used.entry(n.index()).or_default().push(v);
     }
+    // With `fn_refs`, a variable that a copy of a whole local binds from a
+    // function value with no maker (a used variable of the local that is
+    // not a closure value) is not a closure value (`banned`), and nor is a
+    // copy of it. Each pass of the outer loop can ban more variables.
+    let mut banned: BTreeSet<VarId> = BTreeSet::new();
+    loop {
+        let out = closure_values_with(
+            p,
+            (&kills, &used),
+            keys,
+            (locals, part_of),
+            nodes,
+            fn_items,
+            &banned,
+        );
+        if !fn_refs {
+            return out;
+        }
+        let before = banned.len();
+        for &g in nodes {
+            let Some((sb, StmtKind::Assign(lhs, Rvalue::Use(Operand::Copy(q) | Operand::Move(q))))) =
+                keys.get(&g).and_then(|&k| stmt_at(p, k))
+            else {
+                continue;
+            };
+            if !lhs.proj.is_empty() || !q.proj.is_empty() {
+                continue;
+            }
+            let src = own(p, sb, q.local);
+            let srcs: Vec<&VarId> = used
+                .get(&g)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter(|v| locals.get(v) == Some(&src))
+                .collect();
+            if srcs.is_empty() || srcs.iter().any(|v| out.contains(v)) {
+                continue;
+            }
+            let target = own(p, sb, lhs.local);
+            for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
+                if locals.get(&v) == Some(&target) && out.contains(&v) {
+                    banned.insert(v);
+                }
+            }
+        }
+        if banned.len() == before {
+            return out;
+        }
+    }
+}
+
+/// The local of the destination of the `scope` whose `Exit` node has the
+/// key `key`, if the destination is a whole local. The destination of a
+/// `handle` is not here: its `PostValue` node also gives it a value (a new
+/// result, `fresh_results`), and a closure value has no new results.
+fn exit_dest(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, LocalId)> {
+    if key.phase != Phase::Exit {
+        return None;
+    }
+    let blk = p
+        .bodies
+        .get(key.body.index())?
+        .blocks
+        .get(key.block.index())?;
+    match &blk.term.kind {
+        TermKind::Scope { dest, .. } if dest.proj.is_empty() => Some(own(p, key.body, dest.local)),
+        _ => None,
+    }
+}
+
+/// The variables of a relation of the facts at each node (global index).
+type NodeVars = BTreeMap<usize, Vec<VarId>>;
+
+/// The fixpoint of [`closure_values`] with no variable of `banned`.
+fn closure_values_with(
+    p: &weft_ir::Program,
+    (kills, used): (&NodeVars, &NodeVars),
+    keys: &BTreeMap<usize, NodeKey>,
+    (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
+    nodes: &[usize],
+    fn_items: bool,
+    banned: &BTreeSet<VarId>,
+) -> BTreeSet<VarId> {
     // The variable holds a part or all of the value of place `q` of body
     // `b` with no dereference: a version of the local, or a version of a
     // part at or above `q`.
@@ -4033,6 +4391,20 @@ fn closure_values(
     loop {
         let before = out.len();
         for &g in nodes {
+            // The `Exit` node of a `scope` gives `dest` the value of `_0` of
+            // the body: a copy of the closure value that the node uses
+            // (`one_body_with`).
+            if let Some(dest) = keys.get(&g).and_then(|&k| exit_dest(p, k)) {
+                let used_here = used.get(&g).map_or(&[][..], Vec::as_slice);
+                if used_here.iter().any(|v| out.contains(v)) {
+                    for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
+                        if locals.get(&v) == Some(&dest) && !banned.contains(&v) {
+                            out.insert(v);
+                        }
+                    }
+                }
+                continue;
+            }
             let Some((sb, StmtKind::Assign(lhs, rv))) = keys.get(&g).and_then(|&k| stmt_at(p, k))
             else {
                 continue;
@@ -4088,7 +4460,7 @@ fn closure_values(
                         .get(&v)
                         .is_some_and(|(pk, ps)| pk == key && ps == path),
                 };
-                if hit {
+                if hit && !banned.contains(&v) {
                     out.insert(v);
                 }
             }
@@ -4167,7 +4539,14 @@ fn one_body_with(
         .filter(|x| !x.steps.is_empty())
         .flat_map(|x| x.vars.iter().map(move |&v| (v, (x.key, x.steps.clone()))))
         .collect();
-    let clo_vars = closure_values(p, f, &keys, (locals, &part_of), nodes, retry.fn_items);
+    let clo_vars = closure_values(
+        p,
+        f,
+        &keys,
+        (locals, &part_of),
+        nodes,
+        (retry.fn_items, retry.fn_refs),
+    );
     // The roots of the locals of the component.
     let local_roots: BTreeSet<usize> = e
         .roots
@@ -4725,6 +5104,8 @@ fn one_body_with(
                 loose_clo: &loose_clo,
                 loose_load: &loose_load,
                 fn_items: retry.fn_items,
+                fn_refs: retry.fn_refs,
+                clo_aggs: retry.clo_aggs,
                 moves: retry.moves,
                 joins: retry.joins,
                 owners: retry.owners,
@@ -5270,6 +5651,25 @@ fn one_body_with(
             });
         if !exit && !stored {
             continue;
+        }
+        // The value of `_0` of the body is a closure value: the node copies
+        // it into the closure value that a later node reads (`CopyClo`).
+        if exit {
+            if let Some(EmbedInstr::CallClo { args, clos }) = out.get(n).map(|d| &d.instr) {
+                let read: Vec<usize> = ends
+                    .iter()
+                    .filter(|&&(m, v)| m == n && is_clo(v) && !ends_unread(&out, &[(m, v)]))
+                    .map(|&(_, v)| v)
+                    .collect();
+                if let ([src], true, [dst]) = (clos.as_slice(), args.is_empty(), read.as_slice()) {
+                    let (src, dst) = (*src, *dst);
+                    if let Some(d) = out.get_mut(n) {
+                        d.instr = EmbedInstr::CopyClo { dst, src };
+                    }
+                    ends.retain(|&(m, v)| !(m == n && v == dst));
+                }
+                continue;
+            }
         }
         let src = match out.get(n).map(|d| &d.instr) {
             Some(EmbedInstr::Call { args }) if args.iter().all(|a| !a.1) => {
@@ -8500,16 +8900,32 @@ fn call_rets(
             }
             return Err(RET_PREDS);
         };
-        let main_key = nodes.get(*main).and_then(|m| keys.get(m));
-        if !main_key.is_some_and(|m| {
-            m.phase == Phase::Main && m.at == TERM && m.body == key.body && m.block == key.block
-        }) {
-            if perform {
-                continue;
+        let is_main = |m: usize| {
+            nodes.get(m).and_then(|g| keys.get(g)).is_some_and(|m| {
+                m.phase == Phase::Main && m.at == TERM && m.body == key.body && m.block == key.block
+            })
+        };
+        let main = if is_main(*main) {
+            *main
+        } else {
+            // A callee that runs a function value of its arguments: the
+            // nodes of that run (`Phase::Task` of the call, or the static
+            // copy of a closure body, nodes of another body) are between
+            // the `Main` node and the `Ret` node. The `Ret` node gets a new
+            // node before it ([`reentered_rets`]), or a new result
+            // (`fresh_results`).
+            let other_body = nodes.get(*main).and_then(|g| keys.get(g)).is_some_and(|m| {
+                m.body != key.body
+                    || (matches!(m.phase, Phase::Task(_)) && m.block == key.block && m.at == TERM)
+            });
+            let mains: Vec<usize> = (0..nodes.len()).filter(|&m| is_main(m)).collect();
+            match (other_body, mains.as_slice()) {
+                (true, [m]) => *m,
+                _ if perform => continue,
+                _ => return Err("a result node that does not follow its call"),
             }
-            return Err("a result node that does not follow its call");
-        }
-        out.insert(n, (*main, *dst));
+        };
+        out.insert(n, (main, *dst));
     }
     Ok(out)
 }

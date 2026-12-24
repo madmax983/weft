@@ -18406,6 +18406,81 @@ and it refuses each list in which a `Via` store gets another variable whose grou
 have a root that the facts change at the node (18 lists). Mutations `vi1` to `vi7`
 (`proofs/link/README.md`). Coverage does not change.
 
+### Function values of calls and scopes as built (track P)
+
+The generated test `carrier_values.rs` had 855 bodies in its proof gap. The four
+largest reasons were "a copy of a closure value with no use" (273), "a closure value
+that is not in the fragment" (220), "a result node that does not follow its call"
+(144) and "a kill that is not a binding or the end of a version" (109). Most bodies of
+the first two reasons have a function value that goes through a generic call
+(`id(f)`, `mk_g(f)`) or a `scope`, next to a closure that the body makes. B2+ reads the
+result of such a call as a reference: the call has no maker of a closure value. The
+work needed no new instruction and no model change. `weft_sema::factgen::embed` gives
+these encodings, and each new mirror goes through `embed_errors` and `accepts` as
+before. The argument for each one:
+
+- **A copy of a function value into a closure value.** `x3 = copy x2`, where `x2` is
+  the result of a call and `x3` is a closure value (another path makes a closure). The
+  mirror reads `x2` as a reference that covers the captured references of its closure.
+  So the copy is a `MkClosure` of `x3` that captures `x2` (`fn_value_copy`): a run of
+  `x3` uses `x2`, as a run of `x2` does. The used versions of the copied local must be
+  all the variables that the node uses, and none can be a closure value. The mirror
+  must hold with it (`loose_clo`).
+- **A local with a closure and a later function value (`Retry::fn_refs`).** `x5 = ||
+  print(0)`, then on one path `x5 = id(x1)`. The maker of `x5` cannot capture the
+  result of the call, because the call comes later. In this retry a variable that a
+  copy of such a function value binds is not a closure value, and nor is a copy of it
+  (`closure_values`). A closure into a reference is a `Copy` of its one captured
+  reference, or a value with no reference if the node uses no variable (`clo_as_ref`,
+  `More::Empty`, as an aggregate of constants). A run of the reference is a call that
+  uses it, as for a function value of a parameter.
+- **An aggregate of closures with no captures (`Retry::clo_aggs`).** `(|| print(0),
+  2)` into a closure value: no operand holds a reference of the mirror. If each operand
+  is a constant or a local that only closures bind (`closure_temp`), the value is a
+  closure value with no captures, as a copy of a local that holds no reference
+  (`whole_clo_copy`). This is a retry, because a function item in such a local has
+  encodings of its own (`Retry::fn_items`, `Retry::kept_parts`).
+- **The value of a `scope` body.** `x3 = scope { s => x1 }`: the `Exit` node of the
+  scope gives `x3` the value of `_0` of the scope body. If `_0` is a closure value,
+  `x3` is a closure value too (`exit_dest`), and the `Exit` node is a `CopyClo`. The
+  destination of a `handle` stays a reference: its `PostValue` node also gives it a new
+  result, and a closure value has no new results.
+- **A result after a run of a function value.** `ap1(|q| q, x)`: the callee runs a
+  function value of its arguments, so the nodes of that run (`Phase::Task` of the
+  call, or a static copy of a closure body) are between the `Main` node and the `Ret`
+  node of the call. B1 needs the call as the only node before its `Ret` node
+  (`spec_ret_node_ok`). The `Ret` node now takes the `Main` node of its call by its key
+  (`call_rets`). A `CallRet` of the call then gets a new node right before the `Ret`
+  node with the arguments of the call (`reentered_rets`, as for a call that a `multi`
+  resume runs again), and the `Main` node becomes a `Call`. The new node uses the
+  arguments again and invalidates what the call invalidates, so the mirror has at least
+  the uses and the invalidations of the facts. A call with closure arguments (a
+  `CallClo`) has a new result (`fresh_results`), as before. The body is in only if
+  `embed_errors` and `accepts` hold (`RET_PREDS`).
+- **Retries that add retries (`stacked_body`).** The retries `fn_refs` and
+  `clo_aggs` are often not the last step: the mirror then has a reason of its own
+  (for example "a result with no argument above it, with groups that the entry does
+  not give"). The retry adds the retry of that reason (`Retry::with_reason`, the
+  table of the chain of `mirrors`), at most three times. Each result is a mirror of
+  the same check.
+
+The guards: a bad variant of each form (a push between the copy and the run, which
+invalidates the captured reference) has W0301, and its mirror is out or refuses it
+(tests `a_copy_of_a_function_value_result_is_a_maker`,
+`a_local_with_a_closure_and_a_result_is_a_reference`,
+`the_value_of_a_scope_can_be_a_closure_value` and
+`a_result_after_a_run_of_a_function_value_is_in_the_fragment` in
+`crates/weft-check/tests/embed.rs`, each with a mutation of the mirror).
+
+The gap of `carrier_values.rs`: 855 to 501 bodies, with no disagreement and no hole.
+"A copy of a closure value with no use" goes from 273 to 18 bodies, and "a result node
+that does not follow its call" from 144 to 0. The largest reasons now: "a kill that is
+not a binding or the end of a version" (192) and "a closure value that is not in the
+fragment" (145). 123 bodies of the first reason and 51 of the second have a task
+that gives a value back (`scope { s => let h = s.spawn(|| x); h.join() }`): the mirror has no binding of the
+handle of a task at its `spawn` node and of the result at its `join` node, also for a
+reference (`let x = scope { s => let h = s.spawn(|| r); h.join() }` is out).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

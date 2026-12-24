@@ -178,9 +178,11 @@ use weft_sema::Options;
 /// local handler) brings in 26 more: 5617.
 /// Program 311 (a clause of a `multi` operation that can fail) and the
 /// programs of main since the last count bring the count to 5693.
-/// The programs 298, 320 and 321 (values through carriers) give the last
-/// count.
-const BORROWING_BODIES: usize = 5900;
+/// The programs 298, 320 and 321 (values through carriers) bring the
+/// count to 5900. A result after a run of a function value of the
+/// arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`) gives the
+/// last count.
+const BORROWING_BODIES: usize = 5901;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -370,9 +372,11 @@ const EFFECTS_ON_FACTS: usize = 0;
 /// Program 300 brings in 22 more: 5266.
 /// Program 310 brings in 24 more: 5290.
 /// Program 311 and the programs of main since the last count: 5364.
-/// The programs 298, 320 and 321 (values through carriers) give the last
-/// count.
-const PROVED_BODIES: usize = 5540;
+/// The programs 298, 320 and 321 (values through carriers) bring the
+/// count to 5540. A result after a run of a function value of the
+/// arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`) gives the
+/// last count.
+const PROVED_BODIES: usize = 5541;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -445,9 +449,11 @@ const PROVED_BODIES: usize = 5540;
 /// Program 300 brings in 7 more (all but its 4 bad functions): 2616.
 /// Program 310 brings in 11 more: 2627.
 /// Program 311 and the programs of main since the last count: 2679.
-/// The programs 298, 320 and 321 (values through carriers) give the last
-/// count.
-const PROVED_FUNCTIONS: usize = 2741;
+/// The programs 298, 320 and 321 (values through carriers) bring the
+/// count to 2741. A result after a run of a function value of the
+/// arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`) gives the
+/// last count.
+const PROVED_FUNCTIONS: usize = 2742;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
