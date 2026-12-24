@@ -11,6 +11,9 @@
 //! needs no authority, because the caller must handle it. When the project
 //! loads a JSON parser that asks for `Net`, W0901 rejects it ("install
 //! time").
+//!
+//! The row of an `extern fn` is a claim that nothing can check. So a
+//! dependency that declares one needs the grant `foreign` too.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -23,6 +26,11 @@ use weft_sema::{effects, Analysis, Unit};
 use weft_syntax::ast::{Item, ItemKind, ModDecl, ModOrigin, Span};
 use weft_syntax::diag::{Diagnostic, ROOT_UNIT};
 use weft_syntax::{parse_file_in, SourceFile, UnitIds};
+
+/// The word in `authority` that lets a dependency declare an `extern fn`. It is
+/// not an effect: foreign code can do more than its row states, so this grant
+/// means "trust this code with everything". No effect implies it, also not `io`.
+const FOREIGN: &str = "foreign";
 
 /// The kind of package.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -69,7 +77,8 @@ pub struct PackageTable {
 pub struct DepTable {
     /// The path of the dependency, relative to the manifest.
     pub path: String,
-    /// The effects that the project grants to the dependency.
+    /// The effects that the project grants to the dependency, and `foreign` if
+    /// the dependency can declare foreign functions.
     #[serde(default)]
     pub authority: Vec<String>,
 }
@@ -103,7 +112,9 @@ pub struct Dependency {
     pub unit: usize,
     /// The granted effects, canonical and closed under implication.
     pub authority: BTreeSet<String>,
-    /// The granted effects as written.
+    /// The project grants `foreign`: the dependency can declare an `extern fn`.
+    pub foreign: bool,
+    /// The grants as written.
     pub written: Vec<String>,
     /// The dependency's own manifest. A dependency with no `weft.toml` is a
     /// plain library.
@@ -382,9 +393,15 @@ pub fn load(path: &Path) -> Result<Package> {
         let src = root_source(&dir, Kind::Lib)?;
         let (sf, u) = parse_unit(name, &src)?;
         let mut authority = BTreeSet::new();
+        let mut foreign = false;
         for a in &d.authority {
-            // Authority names standard effects: `net`, `log`, `io`, ...
-            let canon = effects::std_alias(&a.to_ascii_lowercase())
+            let word = a.to_ascii_lowercase();
+            if word == FOREIGN {
+                foreign = true;
+                continue;
+            }
+            // The other words name standard effects: `net`, `log`, `io`, ...
+            let canon = effects::std_alias(&word)
                 .with_context(|| format!("unknown effect `{a}` in the authority of `{name}`"))?;
             authority.extend(canon);
         }
@@ -393,6 +410,7 @@ pub fn load(path: &Path) -> Result<Package> {
             name: name.clone(),
             unit: units.len(),
             authority,
+            foreign,
             written: d.authority.clone(),
             manifest: dm,
         });
@@ -455,7 +473,24 @@ pub fn package_diags(pkg: &Package, a: &Analysis) -> Vec<Diagnostic> {
             if a.program.mods[f.module].unit != dep.unit {
                 continue;
             }
-            // Authority names standard effects only. A user effect of the
+            if f.decl.is_extern && !dep.foreign {
+                let mut d = Diagnostic::error(
+                    Code::W0901,
+                    format!(
+                        "dependency `{0}` declares the foreign function `{1}`, but the project does not grant `{FOREIGN}` to `{0}`",
+                        dep.name, f.path
+                    ),
+                    f.decl.name.span,
+                )
+                .note("nothing can check what foreign code does, also not the effects that it states")
+                .note(format!(
+                    "add `{FOREIGN}` to `authority` of [dependencies.{}] in weft.toml only if you trust this code with everything",
+                    dep.name
+                ));
+                d.unit = dep.unit;
+                out.push(d);
+            }
+            // The other grants name standard effects only. A user effect of the
             // dependency needs a handler of the caller, not authority. The facts
             // name a user effect by its identity (`dep.Log`), so a user effect with
             // the name of a standard effect does not count either.

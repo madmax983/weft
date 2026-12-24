@@ -379,7 +379,9 @@ struct Site {
     /// The handler.
     handler: weft_ir::HandlerId,
     /// `None` for a handler whose clause stops an abort (the `Landing` node
-    /// has a predecessor). `Some(multi)` for a handler whose clauses only
+    /// has a predecessor), and for a handler with a `multi` operation and a
+    /// `once` operation whose handled body performs through it
+    /// ([`Site::quiet`]). `Some(multi)` for a handler whose clauses only
     /// resume (no predecessor of the `Landing` node): `multi` when each
     /// operation of its effect is `multi`, else each one is `once`. The
     /// mirror gives the handled body of such a handler a frame only for a
@@ -392,6 +394,11 @@ struct Site {
     multi: bool,
     /// The capabilities of the handler in the facts (`performs_at`).
     caps: Vec<usize>,
+    /// The `Landing` node has no predecessor: a handler with a `multi`
+    /// operation and a `once` operation whose clauses only resume. The
+    /// mirror uses the site only with the effect [`EFF_MIXED`] ([`one_body`]
+    /// with `mixed`).
+    quiet: bool,
 }
 
 /// The `handle` sites of component `c` whose `Landing` node has a
@@ -428,11 +435,18 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
             .filter(|e| e.identity != super::frames::FAIL)
             .map(|e| e.ops.iter().map(|o| o.multi).collect::<Vec<bool>>());
         // A handler whose clauses only resume: the mode of its operations.
+        // A handler with a `multi` operation and a `once` operation whose
+        // clauses only resume is a site as a handler whose clause stops an
+        // abort: its capability gets the effect [`EFF_MIXED`], whose clause
+        // of the `multi` operation can end the `handle` in the mirror. No
+        // abort comes to the `Landing`, so the mirror has one path more than
+        // the facts.
         let near = if flag(&has_pred, node.index()) {
             None
         } else {
             match ops.as_deref() {
                 Some([m, rest @ ..]) if rest.iter().all(|x| x == m) => Some(*m),
+                Some(o) if o.contains(&true) => None,
                 _ => continue,
             }
         };
@@ -440,6 +454,36 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
         let Some(main) = at(Phase::Main) else {
             continue;
         };
+        let caps: Vec<usize> = c
+            .emitted
+            .handler_caps
+            .iter()
+            .filter(|&&(h, _)| h == *handler)
+            .map(|&(_, x)| x.index())
+            .collect();
+        // A handler with a `multi` operation whose clauses only resume is a
+        // site only if its handled body itself performs through it (a
+        // `perform` of the handled body, not of a closure or a callee).
+        let quiet = !flag(&has_pred, node.index()) && near.is_none();
+        let direct = quiet
+            && table.iter().any(|(k, n)| {
+                k.body == handled
+                    && k.at == super::nodes::TERM
+                    && k.phase == Phase::Main
+                    && k.dest == NORMAL
+                    && p.bodies
+                        .get(k.body.index())
+                        .and_then(|b| b.blocks.get(k.block.index()))
+                        .is_some_and(|blk| {
+                            matches!(blk.term.kind, weft_ir::TermKind::Perform { .. })
+                        })
+                    && f.performs_at
+                        .iter()
+                        .any(|&(m, cap)| m == *n && caps.contains(&cap.index()))
+            });
+        if quiet && !direct {
+            continue;
+        }
         let dest = Dest::Handler {
             handler: *handler,
             value: true,
@@ -488,13 +532,8 @@ fn sites(p: &weft_ir::Program, tys: &weft_ir::TyTable, c: &Component) -> Vec<Sit
             handler: *handler,
             near,
             multi: near.is_none() && ops.is_some_and(|o| o.contains(&true)),
-            caps: c
-                .emitted
-                .handler_caps
-                .iter()
-                .filter(|&&(h, _)| h == *handler)
-                .map(|&(_, x)| x.index())
-                .collect(),
+            caps,
+            quiet,
         });
     }
     out
@@ -1229,6 +1268,63 @@ fn local_multi(f: &FnFacts, cfg: &Cfg, fs: &Frames, n: usize, fi: usize) -> Opti
     (!out.is_empty()).then_some(out)
 }
 
+/// Node `n` is a `perform` of an operation of the handler of each site
+/// `ss`, and the clause of that operation aborts only through a `resume`:
+/// no node of the clause body (or of a body inside it) can abort
+/// (`may_abort`) but a `resume` (`resumes_at`). An abort at `n` then comes
+/// from a run of the rest of the handled body that the `resume` starts, as
+/// for `spared_at` (`factgen::handlers`, `spare`).
+fn resume_aborts_only(p: &weft_ir::Program, ix: &Index, cfg: &Cfg, n: usize, ss: &[usize]) -> bool {
+    let Some(k) = cfg.keys.get(n).copied().flatten() else {
+        return false;
+    };
+    if k.at != super::nodes::TERM || k.phase != Phase::Main || k.dest != NORMAL {
+        return false;
+    }
+    let term = p
+        .bodies
+        .get(k.body.index())
+        .and_then(|b| b.blocks.get(k.block.index()))
+        .map(|blk| &blk.term.kind);
+    let Some(weft_ir::TermKind::Perform { op, .. }) = term else {
+        return false;
+    };
+    let handlers: Vec<weft_ir::HandlerId> = ss
+        .iter()
+        .filter_map(|&s| cfg.sites.get(s).map(|x| x.handler))
+        .collect();
+    let clauses: Vec<weft_ir::BodyId> = p
+        .bodies
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| {
+            matches!(b.kind, weft_ir::BodyKind::Clause(h, o) if o == *op && handlers.contains(&h))
+        })
+        .filter_map(|(i, _)| u32::try_from(i).ok().map(weft_ir::BodyId))
+        .collect();
+    if clauses.is_empty() {
+        return false;
+    }
+    // Body `b` is a body of `clauses` or a body inside one.
+    let in_clause = |mut b: weft_ir::BodyId| {
+        for _ in 0..=p.bodies.len() {
+            if clauses.contains(&b) {
+                return true;
+            }
+            match p.body(b).and_then(|x| x.parent) {
+                Some(q) => b = q,
+                None => return false,
+            }
+        }
+        false
+    };
+    cfg.keys.iter().enumerate().all(|(m, key)| {
+        !flag(&ix.may_abort, m)
+            || flag(&ix.resumes, m)
+            || key.is_none_or(|key| !in_clause(key.body))
+    })
+}
+
 /// The handler of [`Site`] `s` has clauses that resume first, and `once`
 /// operations: the mirror gives its handled body the flag `near`.
 fn near_frame(cfg: &Cfg, s: usize) -> bool {
@@ -1252,9 +1348,9 @@ fn one_body(
     // The sites of the island.
     let isl: Vec<usize> = (0..cfg.sites.len())
         .filter(|&s| {
-            cfg.sites
-                .get(s)
-                .is_some_and(|x| in_body.contains_key(&x.main) && (near || x.near.is_none()))
+            cfg.sites.get(s).is_some_and(|x| {
+                in_body.contains_key(&x.main) && (near || x.near.is_none()) && (mixed || !x.quiet)
+            })
         })
         .collect();
     let landing_of = |r: usize| {
@@ -1656,6 +1752,22 @@ fn one_body(
             && near_toks
                 .iter()
                 .all(|t| own.is_some_and(|s| *t == Tok::Near(s, false)));
+        // A copy to a local handler with a `multi` operation
+        // ([`local_multi`]).
+        let lm = (flag(&ix.multi, n) && mixed)
+            .then(|| local_multi(f, cfg, &fs, n, fi))
+            .flatten();
+        // A perform whose clause aborts only through a `resume`
+        // ([`resume_aborts_only`]): each abort at the node comes from a later
+        // run of the rest of the handled body. The mirror checks that run
+        // statically: it is the code after the node, with its own abort
+        // points, and the clause of the local handler can end the `handle`
+        // there. The capability of the local handler ([`Tok::Local`]) is
+        // the abort point at the node: no `A`, also for an abort path that
+        // goes past the `handle`.
+        let resumed = lm
+            .as_deref()
+            .is_some_and(|ss| resume_aborts_only(p, ix, cfg, n, ss));
         // The destinations of the aborts at the node (`may_abort`): a
         // local handler of a site around the node, or `A`.
         let mut toks: BTreeSet<Tok> = BTreeSet::new();
@@ -1665,6 +1777,9 @@ fn one_body(
                 continue;
             }
             aborts = true;
+            if resumed {
+                continue;
+            }
             let d = cfg.keys.get(q).copied().flatten().map(|k| k.dest);
             let mut g = fi;
             let mut local = None;
@@ -1693,19 +1808,32 @@ fn one_body(
                 .get(s)
                 .is_some_and(|x| (x.near.is_some() || mixed && x.multi) && x.post == Some(n))
         });
+        // The `Post` node of a handler with a `multi` operation, where the
+        // facts spare no value of the frame: an abort of a later run of the
+        // rest of the handled body can go past the `handle` (a clause of the
+        // handler, or the handled body, aborts past it). The node is then an
+        // abort point of `A`, as the facts give it (`may_abort`).
+        let post_out = flag(&ix.may_abort, n)
+            && isl.iter().any(|&s| {
+                cfg.sites
+                    .get(s)
+                    .is_some_and(|x| mixed && x.multi && x.near.is_none() && x.post == Some(n))
+            })
+            && slot_of.keys().any(|v| !at(&ix.spared, n).contains(v));
+        let near_post = near_post && !post_out;
         let only_near = !near_toks.is_empty()
             && near_toks.iter().any(|t| matches!(t, Tok::Near(_, true))) == flag(&ix.multi, n);
         if only_near {
             toks.extend(near_toks);
         }
-        if (flag(&ix.may_abort, n) && !aborts && !only_near && !near_post) || cancel {
+        if (flag(&ix.may_abort, n) && !aborts && !only_near && !near_post && !resumed) || cancel {
             toks.insert(Tok::Once);
         }
         if flag(&ix.multi, n) && !only_near {
             // A copy to a local handler with a `multi` operation: its
             // capability, and no `M` (the facts spare the values outside
             // its handled body).
-            match local_multi(f, cfg, &fs, n, fi).filter(|_| mixed) {
+            match lm.clone().filter(|_| !only_near) {
                 Some(ss) => toks.extend(ss.into_iter().map(|s| Tok::Local(s, true))),
                 None => {
                     toks.insert(Tok::Multi);

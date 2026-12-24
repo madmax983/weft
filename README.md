@@ -37,7 +37,7 @@ $W agree tests/programs/05_effects.wf              # checker == spec?
 $W facts tests/programs/02_bad.wf bad              # the facts of one function
 $W lint --rules examples/lints/ref_across_abort.dl tests/programs/18_polymorphism.wf
 $W check examples/package                          # a package; `json` asks for too much
-$W deps examples/package                           # dependency authority
+$W deps examples/package                           # dependency authority: effects and foreign code
 $W run crates/weft-interp/tests/programs/effects_log.wf   # check, then run `fn main`
 $W test tests/programs/10_sim.wf                   # check, then run the test blocks
 $W explain W0405

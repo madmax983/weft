@@ -341,6 +341,117 @@ fn a_task_of_a_dependency_keeps_its_own_stealable_mark() {
     assert_eq!(spawned_stealable(&pkg), vec![true, false]);
 }
 
+/// Runs `weft COMMAND` on a project that uses dependency `c` with source `lib` and
+/// grants it `authority` (the text of the TOML list).
+fn with_foreign(name: &str, command: &str, authority: &str, lib: &str) -> weft_cli::Output {
+    let manifest = format!(
+        "[package]\nname = \"app\"\n\n[dependencies.c]\npath = \"deps/c\"\nauthority = {authority}\n"
+    );
+    let pkg = scratch(
+        name,
+        &[
+            ("weft.toml", &manifest),
+            (
+                "src/main.wf",
+                "fn main() / io {\n    print(c.go(\"s\"))\n}\n",
+            ),
+            ("deps/c/src/lib.wf", lib),
+        ],
+    );
+    cmd(&[command, &pkg])
+}
+
+/// A foreign function that states less than it could do. No tool can check its row.
+const FOREIGN: &str = "extern fn send(s: String) -> u64 / log\n\
+pub fn go(s: String) -> u64 / log { send(s) }\n";
+
+const NEEDS_FOREIGN: &str = "error[W0901]: dependency `c` declares the foreign function `send`, \
+but the project does not grant `foreign` to `c`";
+
+#[test]
+fn a_foreign_function_of_a_dependency_needs_the_foreign_grant() {
+    for command in ["check", "deps", "run", "test"] {
+        let name = format!("foreign_no_grant_{command}");
+        let out = with_foreign(&name, command, "[\"log\"]", FOREIGN);
+        let text = format!("{}{}", out.text, out.stderr);
+        assert_eq!(out.code, 1, "{command}: {text}");
+        assert_eq!(text.matches(NEEDS_FOREIGN).count(), 1, "{command}: {text}");
+        assert!(
+            text.contains(
+                "add `foreign` to `authority` of [dependencies.c] in weft.toml only if you trust \
+                 this code with everything"
+            ),
+            "{command}: {text}"
+        );
+    }
+}
+
+#[test]
+fn the_foreign_grant_permits_a_foreign_function() {
+    for command in ["check", "deps"] {
+        let name = format!("foreign_grant_{command}");
+        let out = with_foreign(&name, command, "[\"log\", \"foreign\"]", FOREIGN);
+        assert_eq!(out.code, 0, "{command}: {}", out.text);
+    }
+}
+
+/// Each standard effect together, `io`, is not the foreign grant.
+#[test]
+fn no_effect_grant_implies_the_foreign_grant() {
+    let all = "[\"io\", \"fail\", \"par\"]";
+    let out = with_foreign("foreign_io", "check", all, FOREIGN);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(out.text.contains(NEEDS_FOREIGN), "{}", out.text);
+}
+
+/// The foreign grant does not grant the effects that the code states.
+#[test]
+fn the_foreign_grant_implies_no_effect_grant() {
+    let out = with_foreign("foreign_only", "check", "[\"foreign\"]", FOREIGN);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(!out.text.contains(NEEDS_FOREIGN), "{}", out.text);
+    assert!(
+        out.text
+            .contains("error[W0901]: dependency `c` function `go` needs `log`"),
+        "{}",
+        out.text
+    );
+}
+
+/// A foreign function counts where it is: in a nested module, and when no code
+/// calls it.
+#[test]
+fn a_foreign_function_in_a_module_of_a_dependency_needs_the_grant() {
+    let lib = "mod sys { extern fn send(s: String) / log }\n\
+pub fn go(s: String) -> u64 { 1 }\n";
+    let out = with_foreign("foreign_module", "check", "[\"log\"]", lib);
+    assert_eq!(out.code, 1, "{}", out.text);
+    assert!(
+        out.text
+            .contains("dependency `c` declares the foreign function `send`"),
+        "{}",
+        out.text
+    );
+}
+
+/// The project itself needs no grant: the user wrote or accepted that code.
+#[test]
+fn the_project_can_declare_a_foreign_function() {
+    let pkg = scratch(
+        "foreign_root",
+        &[
+            ("weft.toml", MANIFEST),
+            (
+                "src/main.wf",
+                "extern fn send(s: String) / log\nfn main() / io {\n    send(\"s\")\n}\n",
+            ),
+            ("deps/json/src/lib.wf", LIB),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
+
 #[test]
 fn a_private_name_gives_one_error_with_a_way_out() {
     // Review of ADR 0027, stage F1.

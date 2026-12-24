@@ -2863,8 +2863,8 @@ files = [
     "tests/gate/probes/r3/redteam/pkgA",
     "r3/redteam/pkgA",
 ]
-codes = ["W0701"]
-reason = "class F20-HIDDEN (stage F20): the generic `pub fn e<T>` makes a closure that performs `Log` and never runs it; the `ir` summary has no effect for it (as class F19-HIDDEN `f01_w0701`), so the public function needs no stated row. The other W0701 and W0901 are the same. Rejected by both pipelines"
+codes = ["W0701", "W0901"]
+reason = "class F20-HIDDEN (stage F20): the generic `pub fn e<T>` makes a closure that performs `Log` and never runs it; the `ir` summary has no effect for it (as class F19-HIDDEN `f01_w0701`), so the public function needs no stated row. The other W0701 are the same. One more W0901 (ADR 0005, the grant `foreign`): the dependency declares `extern fn c_call`, and the project does not grant `foreign`. Rejected by both pipelines"
 stage = "F20"
 
 [[entry]]
@@ -3074,8 +3074,8 @@ class = "changed"
 files = [
     "r3/redteam/pkgA",
 ]
-codes = ["W0701"]
-reason = "class F20-T2-HIDDEN (stage F20, tier 2, `r3/redteam/pkgA`): other codes or counts; the rules of the groups A to E (and the generic classes of stage F20) on programs that a function with a type parameter kept out of scope before; both pipelines reject each program"
+codes = ["W0701", "W0901"]
+reason = "class F20-T2-HIDDEN (stage F20, tier 2, `r3/redteam/pkgA`): other codes or counts; the rules of the groups A to E (and the generic classes of stage F20) on programs that a function with a type parameter kept out of scope before; both pipelines reject each program; one more W0901 is the grant `foreign` for `extern fn c_call` (ADR 0005)"
 stage = "F20"
 
 [[entry]]

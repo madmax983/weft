@@ -216,7 +216,7 @@ This closes the hole where a handler resumes twice and uses the same moved value
 
 ### Authority
 
-Effects double as capabilities. `main` receives the root capabilities (filesystem, network, clock, randomness) through `env`. The package manager checks the effects of each dependency function against the authority that the project grants to the dependency. Each function counts, also a private one, with its signature, the effects that its body infers and the effects of the closures that it makes. Only the standard effects count. A user effect of a dependency needs no authority, because the caller must handle it. So a JSON parser that asks for `Net` is rejected when the project loads it (W0901).
+Effects double as capabilities. `main` receives the root capabilities (filesystem, network, clock, randomness) through `env`. The package manager checks the effects of each dependency function against the authority that the project grants to the dependency. Each function counts, also a private one, with its signature, the effects that its body infers and the effects of the closures that it makes. Only the standard effects count. A user effect of a dependency needs no authority, because the caller must handle it. So a JSON parser that asks for `Net` is rejected when the project loads it (W0901). A dependency with an `extern fn` also needs the grant `foreign`, because nothing can check the effects that foreign code states.
 
 The package manager is `basket` (proposed). It selects versions, passes authority down to the dependencies of a dependency, and runs no package code at build time. See `docs/adr/0024-basket-package-manager.md` and `docs/plan/basket.md`.
 

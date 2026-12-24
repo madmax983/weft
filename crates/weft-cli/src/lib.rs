@@ -29,7 +29,7 @@ commands:
   agree   [PROFILE] [GROUPS] PATH                                 compare the checker with spec/weft.dl
   lint    [PROFILE] [GROUPS] --rules RULES.dl PATH                run user lint rules over the facts
   explain CODE                                                   explain a diagnostic code
-  deps    PATH                                                   check dependency authority
+  deps    PATH                                                   check dependency authority: effects and foreign code
   spec                                                           print spec/weft.dl
   help    [COMMAND]                                              print this text
 
