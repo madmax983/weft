@@ -243,7 +243,7 @@ use weft_ir::{
 };
 use weft_verified::copies::fact_graph;
 use weft_verified::ir_embed::{
-    accepts, embed_errors, EmbedBody, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
+    accepts, embed_errors, EmbedBody, EmbedError, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
 use weft_verified::ir_held::held_ok;
 use weft_verified::ir_rc::EmbedRc;
@@ -6379,6 +6379,11 @@ fn one_body_with(
     if coarse.is_some() || retry.handles {
         coarse_gens(&mut m);
     }
+    // A copy of a joined closure value (a field of a struct with more
+    // closure values): the mirror must hold with the larger change.
+    if joined_copy_gens(&mut m) && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(JOINED_COPY);
+    }
     // A variable of joined versions has the facts of each version. The
     // checker found no error for each version, but the facts of the joined
     // variable can have more invalidations than one version. Then the body
@@ -8862,6 +8867,82 @@ fn reaching_bindings(out: &[EmbedNode], c: usize, mine: &[usize], param: bool) -
         }
     }
     reach
+}
+
+/// A copy of a joined closure value that the mirror states with more
+/// captures than the facts ([`joined_copy_gens`]).
+const JOINED_COPY: Out = "a copy of a part of a value with more closure values";
+
+/// The copies of a joined closure value (`JoinClo`) with the larger change.
+///
+/// The mirror makes a value with more closure values (`P { a: f, b: g }`)
+/// one closure value with the captured references of each one. A copy of
+/// a part (`let P(x, y) = p`) copies all of them. The facts are field
+/// sensitive: `x` points only into the places of `f`. So a change of a
+/// place of `g` invalidates `x` in the mirror, but not in the facts, and the
+/// check of the embedding fails (`Gen`). The mirror is not wrong: it holds
+/// more captures, and so it is only stricter.
+///
+/// The variables of the copies are the destinations of the `CopyClo`
+/// nodes whose source is the destination of a `JoinClo` or such a copy.
+/// If the check of the embedding fails only with `Gen` errors of these
+/// variables, each node gets the invalidations of its instruction of these
+/// variables (`coarse_gens`). `ir_refine::refines` needs only the
+/// invalidations of the facts at a node, so the mirror can have more. The
+/// caller uses the mirror only if `embed_errors` and `accepts` hold for
+/// it. A `Gen` error of another variable stays: it can show a fault of the
+/// facts.
+///
+/// Returns true if a node gets a new `gen` fact.
+fn joined_copy_gens(m: &mut EmbedBody) -> bool {
+    let mut copies: BTreeSet<usize> = BTreeSet::new();
+    let mut joins: BTreeSet<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::JoinClo { dst, .. } => Some(dst),
+            _ => None,
+        })
+        .collect();
+    if joins.is_empty() {
+        return false;
+    }
+    // The copies of a copy too. Each round adds a variable, or stops.
+    for _ in 0..=m.nodes.len() {
+        let mut grew = false;
+        for d in &m.nodes {
+            if let EmbedInstr::CopyClo { dst, src } = d.instr {
+                if joins.contains(&src) {
+                    copies.insert(dst);
+                    grew |= joins.insert(dst);
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let errs = embed_errors(m);
+    let only_copies = !errs.is_empty()
+        && errs
+            .iter()
+            .all(|e| matches!(e, EmbedError::Gen { var, .. } if copies.contains(var)));
+    if !only_copies {
+        return false;
+    }
+    let old: Vec<Vec<usize>> = m.nodes.iter().map(|d| d.gen.clone()).collect();
+    coarse_gens(m);
+    let mut changed = false;
+    for (d, before) in m.nodes.iter_mut().zip(old) {
+        let wide = std::mem::replace(&mut d.gen, before);
+        for v in wide {
+            if copies.contains(&v) && !d.gen.contains(&v) {
+                d.gen.push(v);
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 /// The `gen` facts of a change that B1 states with more invalidations than
