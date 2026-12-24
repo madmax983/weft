@@ -709,12 +709,18 @@ fn note_site_scope(
     Ok(())
 }
 
+/// True if the value can hold a closure that owns a linear value: a task that
+/// gives back such a closure gives it to the handle and to the join.
+fn holds_linear_closure(cx: &mut Cx<'_>, v: &AbsVal) -> bool {
+    v.fns.iter().any(|f| transfer::linear_closure(cx, f))
+}
+
 /// The value of a handle of type `handle_ty` of the task of site `site`
 /// whose result has the value `result`: the site, and what the result
 /// points into and holds.
-pub fn handle_value(cx: &Cx<'_>, handle_ty: TyId, site: SpawnId, result: &Tree) -> Tree {
-    let linear = ir_props(cx.tys, handle_ty).linear;
+pub fn handle_value(cx: &mut Cx<'_>, handle_ty: TyId, site: SpawnId, result: &Tree) -> Tree {
     let mut v = result.flat();
+    let linear = ir_props(cx.tys, handle_ty).linear || holds_linear_closure(cx, &v);
     v.tasks = BTreeSet::from([site]);
     v.linear = linear;
     v.empty = !linear;
@@ -811,7 +817,7 @@ pub fn join(
 ) -> Result<(), AlphaError> {
     let v = transfer::operand(cx, body, st, task)?.flat();
     let t = transfer::place_ty(cx, body, dest)?;
-    let linear = ir_props(cx.tys, t).linear;
+    let linear = ir_props(cx.tys, t).linear || holds_linear_closure(cx, &v);
     let mut r = v;
     r.tasks = BTreeSet::new();
     r.linear = linear;
@@ -1246,6 +1252,46 @@ pub struct RawDuring {
     pub writes: BTreeSet<weft_facts::PlaceId>,
     /// The places that the tasks read.
     pub reads: BTreeSet<weft_facts::PlaceId>,
+    /// The places that the body changes after a run of the value
+    /// (`super::summary::Run::rest`).
+    pub rest_writes: BTreeSet<weft_facts::PlaceId>,
+    /// The places that the body reads after a run of the value.
+    pub rest_reads: BTreeSet<weft_facts::PlaceId>,
+    /// `super::summary::Run::rest_caught`.
+    pub caught: bool,
+    /// `super::summary::Run::over`.
+    pub over: BTreeSet<weft_facts::PlaceId>,
+}
+
+impl RawDuring {
+    /// True if the entry says more than an entry that is not there.
+    fn acts(&self) -> bool {
+        self.caught
+            || !self.rest_writes.is_empty()
+            || !self.rest_reads.is_empty()
+            || !self.over.is_empty()
+    }
+}
+
+/// The places of a callee for a value of the interface of the body that it
+/// runs (`Run::during` and `Run::rest` of the callee).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inherited {
+    /// The parameter, or the capture of a closure body.
+    pub param: u32,
+    /// True for a capture.
+    pub capture: bool,
+    /// The place. `None` gives `caught` only.
+    pub place: Option<weft_facts::PlaceId>,
+    /// True for a change, false for a read.
+    pub write: bool,
+    /// True for a place after the run (`Run::rest`), false for a place of a
+    /// task that runs with it (`Run::during`).
+    pub rest: bool,
+    /// `Run::rest_caught` of the callee.
+    pub caught: bool,
+    /// True for a place of `Run::over` of the callee.
+    pub over: bool,
 }
 
 /// The entry of the value `param` (a capture with `capture`) of `out`.
@@ -1261,6 +1307,37 @@ fn during_entry(
     })
 }
 
+/// The places `over` that the body changes while it holds a result of a value
+/// of its interface (`Run::over`), added to `during`.
+pub fn add_over(
+    during: Vec<RawDuring>,
+    over: Vec<(u32, bool, weft_facts::PlaceId)>,
+) -> Vec<RawDuring> {
+    let mut more: std::collections::BTreeMap<(u32, bool), RawDuring> =
+        std::collections::BTreeMap::new();
+    for (param, capture, q) in over {
+        during_entry(&mut more, param, capture).over.insert(q);
+    }
+    add_during(during, more.into_values().collect())
+}
+
+/// The tasks `more` that run while the body runs a value of its interface,
+/// added to `during`.
+pub fn add_during(during: Vec<RawDuring>, more: Vec<RawDuring>) -> Vec<RawDuring> {
+    let mut out: std::collections::BTreeMap<(u32, bool), RawDuring> =
+        std::collections::BTreeMap::new();
+    for x in during.into_iter().chain(more) {
+        let d = during_entry(&mut out, x.param, x.capture);
+        d.caught |= x.caught;
+        d.writes.extend(x.writes);
+        d.reads.extend(x.reads);
+        d.rest_writes.extend(x.rest_writes);
+        d.rest_reads.extend(x.rest_reads);
+        d.over.extend(x.over);
+    }
+    out.into_values().collect()
+}
+
 /// The places of the tasks that run while the body of the facts `facts`
 /// runs each function value of its interface as code that is not a task
 /// (part `runs`, `Run::during`; stage R0e fix, OR7).
@@ -1273,24 +1350,35 @@ fn during_entry(
 /// the value. The tasks of `skip` do not count (the tasks that stand for
 /// the code of a clause, `factgen::templates::WaitTask`). `inherited` has
 /// the places that a callee gives for a value that it runs while its own
-/// tasks run (the value, true for a capture, the place, true for a
-/// change).
+/// tasks run, or that it accesses after the run.
+///
+/// The places of the tasks that run with the value are places after its run
+/// (`Run::rest`) too. [`places_after`] adds the other ones.
 pub fn run_during(
     facts: &weft_facts::FnFacts,
     run_at: &[(u32, bool, weft_facts::NodeId)],
-    inherited: &[(u32, bool, weft_facts::PlaceId, bool)],
+    inherited: &[Inherited],
     skip: &BTreeSet<weft_facts::TaskId>,
 ) -> Vec<RawDuring> {
     use std::collections::{BTreeMap, HashMap};
     use weft_facts::{NodeId, TaskId};
     let mut out: BTreeMap<(u32, bool), RawDuring> = BTreeMap::new();
-    for &(param, capture, q, write) in inherited {
-        let d = during_entry(&mut out, param, capture);
-        if write {
-            d.writes.insert(q);
-        } else {
-            d.reads.insert(q);
+    for i in inherited {
+        let d = during_entry(&mut out, i.param, i.capture);
+        d.caught |= i.caught;
+        let Some(q) = i.place else {
+            continue;
+        };
+        if i.over {
+            d.over.insert(q);
+            continue;
         }
+        match (i.rest, i.write) {
+            (false, true) => d.writes.insert(q),
+            (false, false) => d.reads.insert(q),
+            (true, true) => d.rest_writes.insert(q),
+            (true, false) => d.rest_reads.insert(q),
+        };
     }
     if !run_at.is_empty() && !facts.spawned_at.is_empty() {
         let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
@@ -1346,8 +1434,154 @@ pub fn run_during(
         }
     }
     out.into_values()
-        .filter(|d| !d.writes.is_empty() || !d.reads.is_empty())
+        .map(|mut d| {
+            d.rest_writes.extend(d.writes.iter().copied());
+            d.rest_reads.extend(d.reads.iter().copied());
+            d
+        })
+        .filter(RawDuring::acts)
         .collect()
+}
+
+/// Adds to `found` the places that the body of the facts `facts` accesses
+/// after each run of a value of its interface (`Run::rest`).
+///
+/// They are what the nodes that a run node (`run_at`) or a task start of the
+/// value (`task_runs`) reaches change, lend and read, and the places of each
+/// task that one of these nodes starts. The facts must have the effects of
+/// the clauses at the nodes that run them (`factgen::handlers::project`).
+///
+/// `landings` are the nodes after the handled bodies of the body: a handler
+/// can catch an abort of a run that reaches one (`Run::rest_caught`). A task of the
+/// value can stop with no abort of the body.
+#[must_use]
+pub fn places_after(
+    facts: &weft_facts::FnFacts,
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+    task_runs: &[(weft_facts::TaskId, u32, bool, bool)],
+    landings: &BTreeSet<weft_facts::NodeId>,
+    found: Vec<RawDuring>,
+) -> Vec<RawDuring> {
+    use std::collections::{BTreeMap, HashMap};
+    use weft_facts::{NodeId, PlaceId, TaskId};
+    let mut out: BTreeMap<(u32, bool), RawDuring> = found
+        .into_iter()
+        .map(|d| ((d.param, d.capture), d))
+        .collect();
+    let mut from: BTreeMap<(u32, bool), BTreeSet<NodeId>> = BTreeMap::new();
+    for &(param, capture, n) in run_at {
+        from.entry((param, capture)).or_default().insert(n);
+    }
+    for &(t, param, capture, _) in task_runs {
+        from.entry((param, capture)).or_default().extend(
+            facts
+                .spawned_at
+                .iter()
+                .filter(|(u, _)| *u == t)
+                .map(|&(_, n)| n),
+        );
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    for ((param, capture), nodes) in from {
+        let next = |n: &NodeId| succ.get(n).into_iter().flatten().copied();
+        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+        let mut work: Vec<NodeId> = nodes.iter().flat_map(next).collect();
+        while let Some(n) = work.pop() {
+            if seen.insert(n) {
+                work.extend(next(&n));
+            }
+        }
+        let tasks: BTreeSet<TaskId> = facts
+            .spawned_at
+            .iter()
+            .filter(|(_, n)| seen.contains(n))
+            .map(|&(t, _)| t)
+            .collect();
+        let at = |ps: &[(NodeId, PlaceId)]| -> Vec<PlaceId> {
+            ps.iter()
+                .filter(|(n, _)| seen.contains(n))
+                .map(|&(_, q)| q)
+                .collect()
+        };
+        let of = |ps: &[(TaskId, PlaceId)]| -> Vec<PlaceId> {
+            ps.iter()
+                .filter(|(t, _)| tasks.contains(t))
+                .map(|&(_, q)| q)
+                .collect()
+        };
+        let d = during_entry(&mut out, param, capture);
+        d.caught |= landings.iter().any(|n| seen.contains(n))
+            || task_runs
+                .iter()
+                .any(|&(_, p, c, _)| (p, c) == (param, capture));
+        d.rest_writes.extend(at(&facts.mutates_at));
+        d.rest_writes.extend(at(&facts.lends_mut));
+        d.rest_writes.extend(of(&facts.task_writes));
+        d.rest_reads.extend(at(&facts.reads_at));
+        d.rest_reads.extend(of(&facts.task_reads));
+    }
+    out.into_values().filter(RawDuring::acts).collect()
+}
+
+/// True if a path of `edges` goes from node `from` to a node of `to`.
+#[must_use]
+pub fn reaches(
+    edges: &[(weft_facts::NodeId, weft_facts::NodeId)],
+    from: weft_facts::NodeId,
+    to: &BTreeSet<weft_facts::NodeId>,
+) -> bool {
+    if to.is_empty() {
+        return false;
+    }
+    let mut seen = BTreeSet::from([from]);
+    let mut work = vec![from];
+    while let Some(n) = work.pop() {
+        for &(_, m) in edges.iter().filter(|&&(a, _)| a == n) {
+            if to.contains(&m) {
+                return true;
+            }
+            if seen.insert(m) {
+                work.push(m);
+            }
+        }
+    }
+    false
+}
+
+/// True if a task starts at a node of `starts`, and each path of `edges` from
+/// there to a node of `exits` goes through a node of `ends`, which joins it.
+#[must_use]
+pub fn ended_before(
+    edges: &[(weft_facts::NodeId, weft_facts::NodeId)],
+    starts: &BTreeSet<weft_facts::NodeId>,
+    ends: &BTreeSet<weft_facts::NodeId>,
+    exits: &[weft_facts::NodeId],
+) -> bool {
+    let mut succ: std::collections::HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> =
+        std::collections::HashMap::new();
+    for &(a, b) in edges {
+        succ.entry(a).or_default().push(b);
+    }
+    // A start at an exit is a task that still runs there.
+    if starts.is_empty() || starts.iter().any(|n| exits.contains(n)) {
+        return false;
+    }
+    let next = |n: &weft_facts::NodeId| succ.get(n).into_iter().flatten().copied();
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<_> = starts.iter().flat_map(next).collect();
+    while let Some(n) = work.pop() {
+        if ends.contains(&n) || !seen.insert(n) {
+            continue;
+        }
+        if exits.contains(&n) {
+            return false;
+        }
+        work.extend(next(&n));
+    }
+    true
 }
 
 /// The facts of the part `waits` that the fact generator records at the

@@ -1,0 +1,15 @@
+// A closure gives back the captured reference and then gives it a new value. The
+// second run gives back the new value. The proof glue does not embed the closure
+// body yet (`Unbound`), also with one run and no error.
+fn get_twice<T>(f: fn() -> T) -> T { f(); f() }
+
+fn the_first_run_sets_the_variable() {
+    let u: Vec<u64> = [1]
+    let z: Vec<u64> = [1]
+    let s = &u[0]
+    let r = get_twice(|| { let q = s; s = &z[0]; q })
+    z.push(2)
+    print(r)   //~ W0301
+}
+
+fn main() {}

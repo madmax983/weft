@@ -1,0 +1,78 @@
+// A callee runs a function value of its caller. The value starts a task in a
+// scope of the caller, or it runs next to a task of the callee. The task and
+// the callee must not use the same place at the same time (W0403 or W0405).
+// Before, the checker accepted these programs (a data race).
+effect E { fn op() }
+fn starts_and_runs(f: fn(), g: fn()) / async {
+    scope { s => s.spawn(f); g(); () }
+}
+fn runs_then_changes(w: &Vec<u64>, g: fn()) / mut(w) { g(); w.push(1) }
+fn runs_then_reads(w: &Vec<u64>, g: fn()) { g(); print(w[0]) }
+fn changes_then_runs(w: &Vec<u64>, g: fn()) / mut(w) { w.push(1); g() }
+fn clause_runs_it(w: &Vec<u64>, g: fn()) / mut(w), async {
+    handle E {
+        fn op() {
+            scope { s => s.spawn(|| w.push(1)); g(); () }
+            resume(())
+        }
+    } in { op() }
+}
+fn stops_after(g: fn() / clock) / async, clock {
+    handle Fail { fn fail(e) { () } } in { with_timeout(5.ms) { g() } }
+}
+
+fn task_reads_after_the_run() / async {
+    let v = [1]
+    scope { s => runs_then_changes(&v, || { s.spawn(|| print(v[0])); () }) }   //~ W0405
+}
+
+fn task_changes_after_the_run() / async {
+    let v = [1]
+    scope { s => runs_then_reads(&v, || { s.spawn(|| v.push(2)); () }) }   //~ W0312 W0405
+}
+
+fn change_before_the_task() / async {
+    let v = [1]
+    scope { s => changes_then_runs(&v, || { s.spawn(|| print(v[0])); () }) }
+}
+
+fn task_of_another_list() / async {
+    let v = [1]
+    let u = [1]
+    scope { s => runs_then_changes(&v, || { s.spawn(|| print(u[0])); () }) }
+}
+
+fn same_value_as_a_task_and_plain() / async {
+    let v = [1]
+    let g = || v.push(2)
+    starts_and_runs(g, g)   //~ W0405
+}
+
+fn value_next_to_a_task_of_the_callee() / async {
+    let v = [1]
+    clause_runs_it(&v, || print(v[0]))   //~ W0312
+}
+
+fn other_value_next_to_a_task_of_the_callee() / async {
+    let v = [1]
+    let u = [1]
+    clause_runs_it(&v, || print(u[0]))
+}
+
+fn timeout_stops_the_join() / async, clock {
+    scope { s =>
+        stops_after(|| {
+            let own = [1]
+            let t = s.spawn(|| { print(own[0]); sleep(10.ms); print(own[0]) })
+            t.join()   //~ W0405
+        })
+        sleep(30.ms)
+        ()
+    }
+}
+
+fn main() / async, clock {
+    change_before_the_task()
+    task_of_another_list()
+    other_value_next_to_a_task_of_the_callee()
+}

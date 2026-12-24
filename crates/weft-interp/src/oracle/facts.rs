@@ -718,6 +718,10 @@ struct TaskCover {
 /// `weft_sema::factgen::nodes::NodeTable::again_nodes`).
 const AGAIN_KIND: &str = "spawn task";
 
+/// The kind of the nodes of the tasks of a call: the values that the callee
+/// runs as tasks (`weft_sema::factgen::nodes::Phase::Task`).
+const SLOT_KIND: &str = "call task";
+
 /// The end of the kind of a task node of a late slot (plan stage R0z
 /// Z9c-B, `weft_sema::factgen::nodes::LATE_KIND_SUFFIX`): the kind is the
 /// kind of the `Main` node of the run node and this suffix.
@@ -1031,6 +1035,15 @@ impl Comp {
         self.facts.spawned_at.iter().any(|&(u, _)| u == t)
     }
 
+    /// True if the facts start task `t` at a node after `n`.
+    fn starts_after(&self, t: TaskId, n: NodeId) -> bool {
+        self.succ
+            .get(n.index())
+            .into_iter()
+            .flatten()
+            .any(|m| self.spawns.get(m.index()).is_some_and(|ts| ts.contains(&t)))
+    }
+
     /// The kind of node `n` (`""` for a node of no kind).
     fn kind_of(&self, n: NodeId) -> &str {
         self.facts
@@ -1071,6 +1084,39 @@ impl Comp {
         )
     }
 
+    /// Adds the variables of the locals that the variables `vars` point to,
+    /// to a fixpoint: a closure that captures a local by reference reaches
+    /// what the local holds, and the facts keep that in the variables of the
+    /// local.
+    fn add_vars_behind(&self, vars: &mut Vec<VarId>) {
+        let mut at = 0;
+        while let Some(v) = vars.get(at).copied() {
+            at += 1;
+            for &d in self.points.get(&v).into_iter().flatten() {
+                let root = self.facts.place(d).root;
+                let mut locals: Vec<_> = self
+                    .local_roots
+                    .iter()
+                    .filter(|(_, r)| self.facts.place(**r).root == root)
+                    .map(|(k, _)| *k)
+                    .collect();
+                locals.extend(
+                    self.roots
+                        .cell_roots()
+                        .filter(|(k, c)| k.0 == self.body && self.facts.place(*c).root == root)
+                        .map(|(k, _)| k.1),
+                );
+                for l in locals {
+                    for &x in self.of_local.get(&l).into_iter().flatten() {
+                        if !vars.contains(&x) {
+                            vars.push(x);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// True if event `e` takes the value of a place (with the names `names`)
     /// that a node of `group` moves out of its owner: `y = v[0]` in a handled
     /// body moves a part of `v`. The facts then have `moved_part` for the
@@ -1082,6 +1128,42 @@ impl Comp {
                 .filter_map(|n| self.moved_part.get(n.index()))
                 .flatten()
                 .any(|&m| names.iter().any(|&q| self.below(q, m)))
+    }
+
+    /// True if place `q` stands for the places of a caller, or for a result of
+    /// code of a caller. The body does not know which place it is, also where
+    /// it has a name of its own for the place. The callers of the body check
+    /// it (the parts `Run::kept`, `Run::over`, `Run::during` and `Run::rest`
+    /// of the summary).
+    ///
+    /// In a handled body, a scope body or a clause of a closure, what a
+    /// parameter of the closure points into is such a place too: the frame of
+    /// the inner body can have only the name of the place in the maker.
+    fn of_caller(&self, q: PlaceId) -> bool {
+        match self.roots.role(self.facts.place(q).root) {
+            Some(alpha::Role::Caller | alpha::Role::Gret(..)) => true,
+            Some(alpha::Role::Param(b, _) | alpha::Role::Held(b, _)) => b != self.body,
+            _ => false,
+        }
+    }
+
+    /// True if an access of place `m` can be an access of place `q`, because
+    /// the body does not know the place `m` ([`Self::of_caller`]). A local of
+    /// the component is no such place: the body knows it, so the facts must
+    /// name it.
+    fn can_be(&self, m: PlaceId, q: PlaceId) -> bool {
+        self.of_caller(m)
+            && !matches!(
+                self.roots.role(self.facts.place(q).root),
+                Some(alpha::Role::Local(_))
+            )
+    }
+
+    /// True if place `q` is the target of a reference that points into `d`
+    /// ([`Self::ref_inside`]). A wildcard name `q` comes from a captured
+    /// reference whose place is not exact: the target is anywhere in its base.
+    fn target_inside(&self, q: PlaceId, d: PlaceId) -> bool {
+        self.ref_inside(q, d) || (self.facts.wild_base(q).is_some() && self.below(d, q))
     }
 
     /// The nodes of the location of the nodes `cur`: the nodes `cur` and
@@ -1340,11 +1422,18 @@ impl FactOracle {
     /// the frame: the frame of the spawn, and a frame below it that waits
     /// at a node that starts `T` (a call that runs a closure that spawns,
     /// follow-up F19.4).
-    pub fn task_spawned(&mut self, parent: usize, child: usize, frames: &[u64]) {
+    ///
+    /// The flag of a frame is true if the frame runs inside the scope of the
+    /// child. A task of a call slot (`SLOT_KIND`) is a task of a scope of
+    /// the callee, which is above the frame of the call: a child of a scope
+    /// that the frame runs inside is no such task. The code of a caller that
+    /// the callee runs started it in a scope of its maker, and the facts of
+    /// that maker have it (`Run::rest`).
+    pub fn task_spawned(&mut self, parent: usize, child: usize, frames: &[(u64, bool)]) {
         let known = self.knows.get(&parent).cloned().unwrap_or_default();
         self.knows.insert(child, known);
         self.parents.insert(child, parent);
-        for (depth, &uid) in frames.iter().enumerate() {
+        for (depth, &(uid, inside)) in frames.iter().enumerate() {
             let Some(fr) = self.frames.get(&uid).or_else(|| self.light.get(&uid)) else {
                 continue;
             };
@@ -1391,6 +1480,13 @@ impl FactOracle {
             let [t] = ts.as_slice() else {
                 continue;
             };
+            let slot = |n: &NodeId| {
+                comp.spawns.get(n.index()).is_some_and(|x| x.contains(t))
+                    && comp.kind_of(*n) == SLOT_KIND
+            };
+            if inside && comp.group(&fr.cur).iter().any(slot) {
+                continue;
+            }
             // A spawn with a second node of the run (plan stage R0z Z9a):
             // the task cover checks the task with the frame of the run
             // of the body of the spawn, the innermost such frame.
@@ -1522,12 +1618,13 @@ impl FactOracle {
                     .any(|&q| rs.iter().any(|&m| comp.below(q, m) || comp.below(m, q)))
             } else {
                 let moved = cell_local(code, slots, place.cell)
-                    .and_then(|l| comp.s_of.get(&l))
+                    .and_then(|l| comp.s_of.get(&l).copied())
+                    .or_else(|| self.captured_var(cover.frame, place.cell))
                     .is_some_and(|v| {
                         cover
                             .group
                             .iter()
-                            .any(|n| comp.moved.get(n.index()).is_some_and(|vs| vs.contains(v)))
+                            .any(|n| comp.moved.get(n.index()).is_some_and(|vs| vs.contains(&v)))
                     });
                 moved
                     || comp.takes_part(&cover.group, e, &names)
@@ -1666,6 +1763,32 @@ impl FactOracle {
         Ok(())
     }
 
+    /// True if component `inner` is the body of a closure that the function
+    /// of component `outer` makes, or a body in such a closure.
+    fn closure_of_component(&self, inner: usize, outer: usize) -> bool {
+        let p = &self.input.built.program;
+        // The function body of a body (its parents and makers), and if a
+        // closure body is on the way. Each step goes to a lower id, so the
+        // walk ends.
+        let function = |c: usize| {
+            let mut b = self.comps.get(c)?.body;
+            let mut closure = false;
+            loop {
+                let made = p.closure_of(b).map(|(_, d)| d.maker);
+                closure |= made.is_some();
+                let up = p.body(b)?.parent.or(made);
+                let Some(up) = up.filter(|up| up.index() < b.index()) else {
+                    return Some((b, closure));
+                };
+                b = up;
+            }
+        };
+        match (function(inner), function(outer)) {
+            (Some((f, closure)), Some((g, _))) => closure && f == g,
+            _ => false,
+        }
+    }
+
     /// The task start check for the tasks of a callee (follow-up F19.5,
     /// issue #50): a clause of a local handler runs on task `task`, and the
     /// last frame of `starts` (frame, component, nodes) is the frame of the
@@ -1690,6 +1813,12 @@ impl FactOracle {
         let known = self.knows.get(&task);
         let mut live: Option<(usize, usize, TaskId)> = None;
         for (uid, oci) in outer {
+            // A closure of the function: its facts have the closure's task, and
+            // the clause runs at the perform in the body of the closure too.
+            // The rules compare them there.
+            if self.closure_of_component(*oci, *ci) {
+                continue;
+            }
             let Some(unit) = self.comps.get(*oci).map(|c| c.unit) else {
                 continue;
             };
@@ -1767,6 +1896,11 @@ impl FactOracle {
         let known = self.knows.get(&task);
         for &n in left {
             for &t in comp.joins.get(n.index()).into_iter().flatten() {
+                // An abort (a timeout) can stop the `join`: the facts start
+                // the task again on that edge.
+                if comp.starts_after(t, n) {
+                    continue;
+                }
                 let Some(rs) = self.instances.get(&(comp.unit, run, t)) else {
                     continue;
                 };
@@ -1964,28 +2098,40 @@ impl FactOracle {
                     && b.local(l)
                         .is_some_and(|d| matches!(d.kind, weft_ir::LocalKind::Env))
             });
-            if let Some(env) = env {
-                for (k, &cell) in caps.iter().enumerate() {
-                    let field = vec![Proj::Field(FieldIdx(u32_of(k)))];
+            // The captured cells: the captures of a closure, or the locals
+            // of the site that a handled body, a clause or a scope body
+            // names (none in a function body).
+            let captured: Vec<(LocalId, Vec<Proj>)> = match env {
+                Some(env) => (0..caps.len())
+                    .map(|k| (env, vec![Proj::Field(FieldIdx(u32_of(k)))]))
+                    .collect(),
+                None => crate::compile_ir::upvar_cells(&self.input.built.program, comp.body)
+                    .into_iter()
+                    .map(|(l, k)| {
+                        let field = k.map(|k| Proj::Field(FieldIdx(k)));
+                        (l, field.into_iter().collect())
+                    })
+                    .collect(),
+            };
+            for ((local, field), &cell) in captured.into_iter().zip(caps) {
+                anchors.push(Anchor {
+                    place: Place::root(cell),
+                    local,
+                    param: None,
+                    proj: field.clone(),
+                });
+                let Ok(s) = heap.slot(cell) else {
+                    continue;
+                };
+                let mut found = Vec::new();
+                param_targets(heap, &s.val, &mut field.clone(), 0, &mut found);
+                for (proj, place) in found {
                     anchors.push(Anchor {
-                        place: Place::root(cell),
-                        local: env,
+                        place,
+                        local,
                         param: None,
-                        proj: field.clone(),
+                        proj,
                     });
-                    let Ok(s) = heap.slot(cell) else {
-                        continue;
-                    };
-                    let mut found = Vec::new();
-                    param_targets(heap, &s.val, &mut field.clone(), 0, &mut found);
-                    for (proj, place) in found {
-                        anchors.push(Anchor {
-                            place,
-                            local: env,
-                            param: None,
-                            proj,
-                        });
-                    }
                 }
             }
         }
@@ -2087,6 +2233,25 @@ impl FactOracle {
                 }
             }
         }
+        // A value that another value of the interface holds too
+        // (`bg(f, || f())`): a run of it can be a run of each of them, so it
+        // has more than one entry.
+        let mut held = Vec::new();
+        for (i, (w, k, kc)) in vals.iter().enumerate() {
+            let Some(outer) = w.upgrade() else {
+                continue;
+            };
+            for (j, (inner, _, _)) in vals.iter().enumerate() {
+                let hit = |c: &CellId| {
+                    heap.slot(*c)
+                        .is_ok_and(|s| holds_closure(heap, &s.val, inner.as_ptr(), 0))
+                };
+                if i != j && outer.cells.iter().any(hit) {
+                    held.push((inner.clone(), *k, *kc));
+                }
+            }
+        }
+        vals.extend(held);
         (!vals.is_empty()).then_some(IfaceFrame {
             vals,
             hows,
@@ -3809,9 +3974,9 @@ impl FactOracle {
                 continue;
             }
             self.report.resume += 1;
-            let ok = points
-                .iter()
-                .any(|&q| cover.iter().any(|&m| comp.below(q, m) || comp.below(m, q)));
+            let ok = points.iter().any(|&q| {
+                comp.of_caller(q) || cover.iter().any(|&m| comp.below(q, m) || comp.below(m, q))
+            });
             if !ok {
                 let name = comp
                     .s_of
@@ -4011,9 +4176,10 @@ impl FactOracle {
                 };
                 let ok = names.iter().any(|&q| {
                     vars.iter().any(|v| {
-                        comp.points
-                            .get(v)
-                            .is_some_and(|ps| ps.iter().any(|&d| comp.ref_inside(q, d)))
+                        comp.points.get(v).is_some_and(|ps| {
+                            ps.iter()
+                                .any(|&d| comp.target_inside(q, d) || comp.of_caller(d))
+                        })
                     })
                 });
                 if !ok {
@@ -4258,13 +4424,16 @@ impl FactOracle {
             let ok = match kind {
                 "read" => {
                     let rs = at(&comp.reads);
-                    names
-                        .iter()
-                        .any(|&q| rs.iter().any(|&m| comp.below(q, m) || comp.below(m, q)))
+                    names.iter().any(|&q| {
+                        rs.iter()
+                            .any(|&m| comp.below(q, m) || comp.below(m, q) || comp.can_be(m, q))
+                    })
                 }
                 "write" => {
                     let cs = at(&comp.changes);
-                    names.iter().any(|&q| cs.iter().any(|&m| comp.below(q, m)))
+                    names
+                        .iter()
+                        .any(|&q| cs.iter().any(|&m| comp.below(q, m) || comp.can_be(m, q)))
                 }
                 _ => {
                     // A move of a whole `ByMove` capture moves its `E`
@@ -4410,9 +4579,10 @@ impl FactOracle {
             };
             let ok = if kind == "read" {
                 let rs = at(&comp.reads);
-                names
-                    .iter()
-                    .any(|&q| rs.iter().any(|&m| comp.below(q, m) || comp.below(m, q)))
+                names.iter().any(|&q| {
+                    rs.iter()
+                        .any(|&m| comp.below(q, m) || comp.below(m, q) || comp.can_be(m, q))
+                })
             } else {
                 let cs = at(&comp.changes);
                 // The run node moved the value of the local into the callee
@@ -4420,15 +4590,18 @@ impl FactOracle {
                 // local that its handled body moved, plan stage F14): the
                 // callee owns the value.
                 let moved = cell_local(code, slots, place.cell)
-                    .and_then(|l| comp.s_of.get(&l))
+                    .and_then(|l| comp.s_of.get(&l).copied())
+                    .or_else(|| self.captured_var(uid, place.cell))
                     .is_some_and(|v| {
                         group
                             .iter()
-                            .any(|n| comp.moved.get(n.index()).is_some_and(|vs| vs.contains(v)))
+                            .any(|n| comp.moved.get(n.index()).is_some_and(|vs| vs.contains(&v)))
                     });
                 moved
                     || comp.takes_part(&group, e, &names)
-                    || names.iter().any(|&q| cs.iter().any(|&m| comp.below(q, m)))
+                    || names
+                        .iter()
+                        .any(|&q| cs.iter().any(|&m| comp.below(q, m) || comp.can_be(m, q)))
             };
             if !ok {
                 let shown: Vec<String> = names
@@ -4523,6 +4696,9 @@ impl FactOracle {
                 self.report.summary_unnamed += 1;
             }
             return Ok(());
+        }
+        if let Some(comp) = self.comps.get(comp_ix) {
+            comp.add_vars_behind(&mut vars);
         }
         for t in targets {
             let Some((names, _)) = self.name(uid, code, slots, heap, &t) else {
@@ -4640,6 +4816,19 @@ impl FactOracle {
             nodes.join(", "),
             names.join("` or `"),
         ))
+    }
+
+    /// The variable of the site whose cell `cell` frame `uid` of a handled
+    /// body, a clause or a scope body captures.
+    fn captured_var(&self, uid: u64, cell: CellId) -> Option<VarId> {
+        let fr = self.frames.get(&uid)?;
+        let comp = self.comps.get(fr.comp)?;
+        let a = fr
+            .anchors
+            .iter()
+            .find(|a| a.param.is_none() && a.proj.is_empty() && a.place == Place::root(cell))?;
+        let (b, l) = alpha::owner_local(&self.input.built.program, comp.body, a.local).ok()?;
+        comp.s_any.get(&(b.0, l)).copied()
     }
 
     /// The fact places of the concrete target `t` in frame `uid`, with the
@@ -4810,7 +4999,8 @@ fn coarse(steps: &[weft_facts::Step]) -> Vec<weft_facts::Step> {
 }
 
 /// The place `place` of body `body` with each step through a capture of a
-/// closure body replaced by the source of the capture in the maker
+/// closure body, or a captured local of a handled body or a clause, replaced
+/// by the source of the capture in the maker
 /// (`(*env.k).f` is `x.f` for a `ByRef` capture of `x`, and `(*x).f` for a
 /// `ByMove` or `Kept` capture of a reference `x`), and the index of the
 /// parameter that the place then starts at, if any.
@@ -4828,6 +5018,12 @@ fn through_env(
 ) -> (BodyId, weft_ir::Place, Option<u32>) {
     // Each step goes to the maker, a body with a lower id: the walk ends.
     for _ in 0..=p.bodies.len() {
+        // A captured local of a handled body or a clause is the local of its
+        // site.
+        if let Ok((b, l)) = alpha::owner_local(p, body, place.local) {
+            body = b;
+            place.local = l;
+        }
         let Some((_, decl)) = p.closure_of(body) else {
             break;
         };
@@ -5137,6 +5333,27 @@ fn put_targets(heap: &Heap, v: &Value, depth: usize, out: &mut Vec<Target>, cell
             }
         }
         _ => {}
+    }
+}
+
+/// True if value `v` holds closure `c`, or reaches it through its
+/// references, its boxes and buffers, and the captures of its closures.
+fn holds_closure(heap: &Heap, v: &Value, c: *const ClosureVal, depth: usize) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let deeper = |v: &Value| holds_closure(heap, v, c, depth + 1);
+    let cell = |k: &CellId| heap.slot(*k).is_ok_and(|s| deeper(&s.val));
+    match v {
+        Value::Closure(k) => std::ptr::eq(Rc::as_ptr(k), c) || k.cells.iter().any(cell),
+        Value::Ref(p) | Value::Loc(p, _) => heap
+            .peek(&Place::new(p.cell, p.path.clone()))
+            .is_ok_and(deeper),
+        Value::Struct(o) => o.fields.iter().any(deeper),
+        Value::Tuple(vs) | Value::List(vs) => vs.iter().any(deeper),
+        Value::Enum(e) => e.fields.iter().any(deeper),
+        Value::Boxed(k) | Value::Vec(k) | Value::Rc(k) => cell(k),
+        _ => false,
     }
 }
 
