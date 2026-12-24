@@ -27,7 +27,7 @@ fn mut_hint(f: &FnFacts, p: PlaceId) -> String {
     let root = &f.roots[f.place(p).root.index()].name;
     match root.strip_prefix('*') {
         Some(param) => format!("{param}.."),
-        None => f.place(p).display.clone(),
+        None => f.row_text(p).to_string(),
     }
 }
 
@@ -175,7 +175,7 @@ fn decl_note(var: &weft_facts::VarInfo) -> String {
 /// With `also`, the note is about another holder of the same places.
 fn holder_text(f: &FnFacts, inv: &Invalidation, also: bool) -> String {
     let var = f.var(inv.var);
-    let path = &f.place(inv.path).display;
+    let path = f.shown(inv.path);
     let name = if described(var) {
         shown_name(var)
     } else if also && matches!(var.kind, VarKind::Temp | VarKind::BlockValue) {
@@ -341,7 +341,7 @@ fn w0301(f: &FnFacts, r: &Report, out: &mut Vec<Diagnostic>) {
         };
         let inv = *inv;
         let var = f.var(inv.var);
-        let path = &f.place(inv.path).display;
+        let path = f.shown(inv.path);
         let at = f.node(inv.at);
         // The value that a body gives back, at its `return`.
         if let (VarKind::Result, Cause::ScopeEnd(o)) = (var.kind, inv.cause) {
@@ -454,7 +454,7 @@ fn returned(f: &FnFacts, inv: &Invalidation, o: VarId) -> Diagnostic {
     // the local (`x (cell)`, `docs/ir.md` 6.3): the text names the local.
     let cell = |t: &str| t.strip_suffix(" (cell)").unwrap_or(t).to_string();
     owner.name = cell(&owner.name);
-    let path = &cell(&f.place(inv.path).display);
+    let path = &cell(f.shown(inv.path));
     let span = node_span(f, inv.used_at);
     let holder = holder_text(f, inv, false);
     let what = w0301_cause(f, inv).0;
@@ -529,7 +529,7 @@ fn footprint_text(f: &FnFacts, n: NodeId, m: PlaceId) -> Option<String> {
         .footprint
         .iter()
         .filter(|&&(c, _)| c == cap)
-        .map(|&(_, q)| f.place(q).display.as_str())
+        .map(|&(_, q)| f.shown(q))
         .collect();
     Some(places.join(", "))
 }
@@ -557,7 +557,7 @@ fn clause_footprint_text(f: &FnFacts, n: NodeId, m: PlaceId) -> Option<String> {
         .call_mut
         .iter()
         .filter(|&&(p, _, i)| p == n && i == root)
-        .map(|&(_, q, _)| f.place(q).display.as_str())
+        .map(|&(_, q, _)| f.shown(q))
         .collect();
     Some(places.join(", "))
 }
@@ -565,7 +565,7 @@ fn clause_footprint_text(f: &FnFacts, n: NodeId, m: PlaceId) -> Option<String> {
 /// Returns the notes of W0301 about the node that invalidates the reference of
 /// `inv`: what the node does, and why that invalidates the reference.
 fn w0301_cause(f: &FnFacts, inv: &Invalidation) -> (String, String) {
-    let path = &f.place(inv.path).display;
+    let path = f.shown(inv.path);
     let at = f.node(inv.at);
     let line = at.span.lo;
     let handle = path.strip_suffix(".*");
@@ -583,7 +583,7 @@ fn w0301_cause(f: &FnFacts, inv: &Invalidation) -> (String, String) {
     };
     match inv.cause {
         Cause::Mutation(m) | Cause::Lend(m) => {
-            let mutated = &f.place(m).display;
+            let mutated = f.shown(m);
             let footprint = |fp: String| {
                 format!(
                     "{} : mut({fp}), the footprint of the handler that it performs through",
@@ -627,13 +627,13 @@ fn w0301_cause(f: &FnFacts, inv: &Invalidation) -> (String, String) {
                 ),
                 (Some(b), _) => format!(
                     "{path} can be any place inside {}, and {mutated} overlaps it  →  invalidated at line \u{1}line:{line}\u{1}",
-                    f.place(b).display
+                    f.shown(b)
                 ),
                 (None, Some(b)) => format!(
                     "{mutated} can be any place inside {}, which holds {path}  →  invalidated at line \u{1}line:{line}\u{1}",
-                    f.place(b).display
+                    f.shown(b)
                 ),
-                (None, None) if handle == Some(mutated.as_str()) => format!(
+                (None, None) if handle == Some(mutated) => format!(
                     "{mutated} is an `Rc` handle on the way to the place, and a new value of it can free the object  →  invalidated at line \u{1}line:{line}\u{1}"
                 ),
                 (None, None) => format!(
@@ -685,7 +685,7 @@ fn w0301_cause(f: &FnFacts, inv: &Invalidation) -> (String, String) {
             (format!("{owner} : {when}"), inside(owner, when))
         }
         Cause::MovePart(m) => {
-            let moved = &f.place(m).display;
+            let moved = f.shown(m);
             // A reference to a place above the moved part reads the part too.
             let mut above = f.place(m).parent;
             while let Some(q) = above.filter(|&q| q != inv.path) {
@@ -701,7 +701,7 @@ fn w0301_cause(f: &FnFacts, inv: &Invalidation) -> (String, String) {
             (format!("{moved} : moved"), why)
         }
         Cause::Release(m) => {
-            let freed = &f.place(m).display;
+            let freed = f.shown(m);
             (
                 format!(
                     "{} : the handled body changed a place above what {freed} points to",
@@ -1080,7 +1080,7 @@ fn unauthorized_mut(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 format!(
                     "`{}` mutates `{}`, which the signature does not allow",
                     at.label,
-                    f.place(p).display
+                    f.shown(p)
                 ),
                 at.span,
             )
@@ -1136,7 +1136,7 @@ fn shared_mutation(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 format!(
                     "`{}` mutates `{}` through a `@ shared` reference",
                     at.label,
-                    f.place(p).display
+                    f.shown(p)
                 ),
                 at.span,
             )
@@ -1181,8 +1181,8 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
             format!(
                 "`{}` mutates `{}` while another argument points into `{}`",
                 at.label,
-                f.place(m).display,
-                f.place(a).display
+                f.shown(m),
+                f.shown(a)
             ),
             at.span,
         )
@@ -1191,8 +1191,8 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
             d = d.note(format!(
                 "`{}` keeps a reference into `{}` while it runs a function value that you give, and that value changes `{}`",
                 at.label,
-                f.place(a).display,
-                f.place(m).display
+                f.shown(a),
+                f.shown(m)
             ));
         }
         out.push(d.with_facts(keys));
@@ -1238,7 +1238,7 @@ fn task_conflict(f: &FnFacts, r: &Report, out: &mut Vec<Diagnostic>) {
         let at = f.node(c.at);
         let task = &f.tasks[c.task.index()];
         let verb = if c.task_writes { "mutates" } else { "reads" };
-        let node_place = &f.place(c.node_place).display;
+        let node_place = f.shown(c.node_place);
         let what = match (c.task_writes, c.free, c.lends) {
             (_, _, true) if at.label == TASK_END => {
                 format!("waits for a task that can change `{node_place}`")
@@ -1261,12 +1261,12 @@ fn task_conflict(f: &FnFacts, r: &Report, out: &mut Vec<Diagnostic>) {
                 Code::W0405,
                 format!(
                     "this code {what} while a task {verb} `{}`",
-                    f.place(c.task_place).display
+                    f.shown(c.task_place)
                 ),
                 at.span,
             )
             .note_at(
-                format!("task : {verb} {}", f.place(c.task_place).display),
+                format!("task : {verb} {}", f.shown(c.task_place)),
                 task.span,
             )
             .note("tasks that can run at the same time need separate footprints")
@@ -1425,7 +1425,7 @@ fn arg_outside(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
             out.push(no_site(Code::W0203, f, n, key));
             continue;
         };
-        let shown = &f.place(a).display;
+        let shown = f.shown(a);
         // Inside a stated place, but through an unstable step below it.
         let below = f.param_in.iter().any(|&(p, j, d)| {
             p == n
@@ -1498,7 +1498,7 @@ fn ref_outside(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         match &site.kind {
             RefKind::Return { env } => {
                 for (&a, key) in bad.iter().zip(keys) {
-                    let shown = &f.place(a).display;
+                    let shown = f.shown(a);
                     // Inside a stated place, but through an unstable step below it.
                     let below = f.ref_in.iter().any(|&(p, d)| {
                         p == n
@@ -1517,7 +1517,7 @@ fn ref_outside(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 }
             }
             RefKind::Field => {
-                let shown = bad.first().map_or("", |&a| f.place(a).display.as_str());
+                let shown = bad.first().map_or("", |&a| f.shown(a));
                 out.push(
                     Diagnostic::error(
                         Code::W0605,
@@ -1528,7 +1528,7 @@ fn ref_outside(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 );
             }
             RefKind::Literal { field } => {
-                let shown: Vec<&str> = bad.iter().map(|&a| f.place(a).display.as_str()).collect();
+                let shown: Vec<&str> = bad.iter().map(|&a| f.shown(a)).collect();
                 out.push(
                     Diagnostic::error(
                         Code::W0605,

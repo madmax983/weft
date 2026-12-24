@@ -19,8 +19,8 @@
 
 use crate::ast::{
     Arg, Arm, AssignOp, BinOp, Block, EffectDecl, EffectItem, EffectPath, EffectRow, EnumDecl,
-    Expr, ExprId, ExprKind, ExternTypeDecl, FieldDecl, File, FnDecl, HandlerClause, Ident,
-    ImplBlock, Item, ItemKind, Lit, ModDecl, ModOrigin, Mode, OpDecl, Param, PatId, Pattern,
+    ExportDecl, Expr, ExprId, ExprKind, ExternTypeDecl, FieldDecl, File, FnDecl, HandlerClause,
+    Ident, ImplBlock, Item, ItemKind, Lit, ModDecl, ModOrigin, Mode, OpDecl, Param, PatId, Pattern,
     PatternKind, PlaceExpr, PlaceStep, Span, Stmt, StmtKind, StrPart, StructDecl, TestDecl,
     TypeExpr, TypeExprKind, TypeProp, UnOp, VariantDecl, CHAIN_PART_PREFIX,
 };
@@ -615,12 +615,22 @@ impl Parser {
             self.bump();
         }
         self.expect(&T::LBrace, "`{` to start the struct fields")?;
-        let fields = self.brace_list("`,`, a line break or `}` after the field", Self::field)?;
+        let mut fields = Vec::new();
+        let mut exports = Vec::new();
+        self.brace_list("`,`, a line break or `}` after the field", |p| {
+            if p.export_ahead() {
+                exports.push(p.export()?);
+            } else {
+                fields.push(p.field()?);
+            }
+            Ok(())
+        })?;
         let on_abort = self.on_abort()?;
         Ok(StructDecl {
             name,
             generics,
             fields,
+            exports,
             is_linear,
             is_immovable,
             on_abort,
@@ -639,6 +649,51 @@ impl Parser {
         self.bump();
         self.expect(&T::Eq, "`=` after `on abort`")?;
         Ok(Some(self.name("the abort function name")?))
+    }
+
+    /// True if an exported place starts here: `place` and a name, after an
+    /// optional `pub`. `place` is a usual field name elsewhere.
+    fn export_ahead(&self) -> bool {
+        let at = usize::from(self.at(&T::Pub));
+        matches!(self.kind_at(at), T::Name(n) if n == "place")
+            && matches!(self.kind_at(at + 1), T::Name(_))
+    }
+
+    /// Parses `pub place name = path` or `pub place name in outer = path`.
+    fn export(&mut self) -> PResult<ExportDecl> {
+        let lo = self.lo();
+        if !self.eat(&T::Pub) {
+            return Err(self.expected("`pub` before `place`: an exported place is always public"));
+        }
+        self.bump();
+        let name = self.name("the name of the exported place")?;
+        let within = if self.eat(&T::In) {
+            Some(self.name("an exported place or a `pub` field after `in`")?)
+        } else {
+            None
+        };
+        self.expect(&T::Eq, "`=` after the name of the exported place")?;
+        let path = self.place()?;
+        let bad = |s: &PlaceStep| !matches!(s, PlaceStep::Field(_) | PlaceStep::Elem);
+        if path.steps.iter().any(bad) {
+            return Err(ParseError::new(
+                "the path of an exported place has only fields, variants and `[]`",
+                path.span,
+            ));
+        }
+        let root = Ident::new("self", path.root.span);
+        let mut steps = vec![PlaceStep::Field(path.root)];
+        steps.extend(path.steps);
+        Ok(ExportDecl {
+            name,
+            within,
+            place: PlaceExpr {
+                root,
+                steps,
+                span: path.span,
+            },
+            span: Span::new(lo, self.last_hi),
+        })
     }
 
     fn field(&mut self) -> PResult<FieldDecl> {

@@ -1,7 +1,7 @@
 # ADR 0011: Abstract places (proposal, open problem)
 
-Status: proposed. Date: 2026-10-18. ADR 0027 (proposed) takes this up and changes two
-parts of it.
+Status: replaced by ADR 0027. Date: 2026-10-18. ADR 0027 is built and changes two parts
+of this proposal.
 
 ## Context
 

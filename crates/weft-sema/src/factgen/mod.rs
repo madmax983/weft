@@ -515,7 +515,18 @@ fn w0701(a: &Analysis, f: crate::FnId, e: &crate::program::EffectSig) -> Option<
     }
     let mut parts: Vec<String> = Vec::new();
     if !e.muts.is_empty() {
-        let ps: Vec<&str> = e.muts.iter().map(|m| m.text.as_str()).collect();
+        // Each caller must be able to name the place (ADR 0027): the smallest
+        // place around it that has a public name.
+        let audience = prog.audience(def.module);
+        let mut ps: Vec<String> = Vec::new();
+        for m in &e.muts {
+            let text = crate::program::public_place(prog, audience, m, &def.sig.params)
+                .filter(|t| t.renamed || t.hidden.is_some())
+                .map_or_else(|| m.text.clone(), |t| t.text);
+            if !ps.contains(&text) {
+                ps.push(text);
+            }
+        }
         parts.push(format!("mut({})", ps.join(", ")));
     }
     parts.extend(
@@ -1566,6 +1577,10 @@ pub fn emit_parts(
         (&hx.gret_puts, &hx.gret_up),
     );
     facts.normalize();
+    // After each new place: the texts are in the order of the places.
+    if let Some(d) = a.decls.get(index) {
+        decls::place_names(&a.program, d, p, &tys, &roots, facts);
+    }
     kept_runs(facts, &mut runs);
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of

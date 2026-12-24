@@ -486,7 +486,10 @@ fn rename_word(w: &str, f: &FnFacts, line_of: &dyn Fn(u32) -> usize) -> String {
     };
     match head {
         "v" if i < f.vars.len() => format!("`{}`", f.vars[i].name),
-        "p" if i < f.places.len() => format!("`{}`", f.places[i].display),
+        "p" if i < f.places.len() => format!(
+            "`{}`",
+            f.shown(PlaceId(u32::try_from(i).unwrap_or(u32::MAX)))
+        ),
         "n" if i < f.nodes.len() => format!(
             "{}@line{}",
             f.nodes[i].label.replace(' ', "_"),
