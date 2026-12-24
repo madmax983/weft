@@ -397,6 +397,8 @@ fn named_places(facts: &mut FnFacts, f: &mut dyn FnMut(&mut PlaceId)) {
         handlers: _,
         effect_names: _,
         hidden_effects: _,
+        shown_places: _,
+        row_places: _,
         arg_sites: _,
         ref_sites: _,
         flow_sites: _,
@@ -583,6 +585,13 @@ fn compact_places(facts: &mut FnFacts) {
         .into_iter()
         .filter_map(|((parent, step), child)| Some(((map(parent)?, step), map(child)?)))
         .collect();
+    // The texts of the places that stay. The new numbers have the old order.
+    for texts in [&mut facts.shown_places, &mut facts.row_places] {
+        *texts = std::mem::take(texts)
+            .into_iter()
+            .filter_map(|(q, text)| Some((map(q)?, text)))
+            .collect();
+    }
     named_places(facts, &mut |q| {
         if let Some(x) = map(*q) {
             *q = x;
@@ -608,6 +617,8 @@ fn busy_nodes(facts: &FnFacts, flow: bool) -> HashSet<NodeId> {
         handlers: _,
         effect_names: _,
         hidden_effects: _,
+        shown_places: _,
+        row_places: _,
         arg_sites,
         ref_sites,
         flow_sites,

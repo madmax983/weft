@@ -1,11 +1,12 @@
 # ADR 0027: Private fields and exported places
 
-Status: accepted, in part. Date: 2026-12-22.
-Stage F1 (`pub` for each item and field, W0122) is built. Stage F2 (exported places) is not.
+Status: accepted. Date: 2026-12-22.
+Stage F1 (`pub` for each item and field, W0122) and stage F2 (exported places, W0123) are
+built. Not built: documentation that shows which changes end references (section 3).
 
 Mark decided the direction on 2026-12-22: a field of a struct is private to its module
 unless it has `pub`, as in Rust, and so is each other item (function, type, effect and
-module). The rest of this ADR is a proposal.
+module). He merged stage F1 on 2026-12-23.
 
 ## Context
 
@@ -112,6 +113,9 @@ impl Acct {
   proposes the smallest exported place that fits, or `self`. W0701 proposes places by the
   same rule.
 - Functions with no `pub` can name each field that they see.
+- The callers of a `pub` item are the code that can see each module around it. For a
+  library that is each package. For a binary the root module is the limit.
+- The same rule holds for the operations of a `pub` effect.
 
 ### 3. What a caller may rely on
 
@@ -123,6 +127,9 @@ when the private fields change:
 | Two exported places are separate | The default. The compiler checks it in the module of the type. |
 | One is inside the other | `pub place first_entry in entries = ..`. The compiler checks it. |
 | A change of an outer place ends references into an inner place | The compiler finds it from the private paths, and documentation shows it. It does this for each pair of names where one contains the other: the whole value, `pub` fields and exported places. |
+
+The name after `in` can also be a `pub` field, because a caller can name it too. A place
+inside a `pub` field must state that field.
 
 If two exported places overlap and the type does not say so, the error is at the type, not at
 a caller. `basket publish` (ADR 0024) treats a change of one of these facts as a change of the

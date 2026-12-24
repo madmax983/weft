@@ -206,7 +206,9 @@ handler (`Held::Cap`) or a mark, such as `Held::Nonportable`, `Held::NotMany` or
 | `weft deps` | load → sema → dependency authority (W0901, W0902) |
 
 Authority names only the standard effects: a user effect of a dependency needs a
-handler of the caller, not authority (ADR 0005). `weft run` and `weft test` use the same
+handler of the caller, not authority (ADR 0005). The one other word is `foreign`: a
+dependency that declares an `extern fn` needs it, because nothing can check the row of
+foreign code. `weft run` and `weft test` use the same
 checks as `weft check`, so an authority error of a package also stops them. `weft deps` shows only the authority errors and the authority
 of each dependency.
 
