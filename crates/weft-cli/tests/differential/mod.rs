@@ -1,5 +1,6 @@
 //! The shared parts of the differential tests of the checker against the
-//! oracle of the interpreter (`clause_values.rs`, `ref_values.rs`).
+//! oracle of the interpreter (`clause_values.rs`, `ref_values.rs`,
+//! `carrier_values.rs`, `closure_values.rs`).
 //!
 //! A test checks each program one time, with the library calls of `weft
 //! check` and `weft run`. It runs `main` of the checked program as `weft
@@ -8,6 +9,8 @@
 //! test take the cases one at a time, one thread for each available core.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+
+pub mod seeded;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
