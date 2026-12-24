@@ -1686,7 +1686,7 @@ fn written(f: &FnFacts, e: &str) -> Option<String> {
 }
 
 /// Returns the note for a user effect that body `f` cannot name: a private
-/// effect of another package, or an effect whose paths a nearer name hides.
+/// effect of another module, or an effect whose paths a nearer name hides.
 fn unnamed_note(f: &FnFacts, e: &str) -> String {
     effects::unnamed_note(e, f.effect_hidden(e))
 }

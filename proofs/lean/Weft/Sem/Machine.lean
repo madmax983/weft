@@ -2209,11 +2209,22 @@ def runOnAbort (env : Env) (v : Val) : M Unit := do
     if ← isDone t then addToUnwind [] (← doneResults env [t]) else cancel t
   | _ => dropVal v
 
-/-- Sets the tasks that the unwinding on top waits for. -/
-def setUnwindChildren (kids : List Nat) : M Unit := do
+/-- The tasks of a list that are not done. -/
+def notDone (ts : List Nat) : M (List Nat) := do
+  let s ← get
+  return ts.filter fun t => !((s.tasks[t]?.map (·.st == .done)).getD true)
+
+/-- The task cancels the tasks `kids`, and waits until they are done. -/
+def waitChildren (kids : List Nat) : M Unit := do
+  for t in kids do cancel t
+  block (.children kids)
+
+/-- The unwinding on top looks at the scopes in its frames again before its next step (the
+interpreter keeps the list of the children to wait for, see `unwindStep`). -/
+def restartUnwind : M Unit := do
   match (← get).frames with
   | .unwind fs ab after _ _ :: rest =>
-    modify fun s => { s with frames := .unwind fs ab after true kids :: rest }
+    modify fun s => { s with frames := .unwind fs ab after false [] :: rest }
   | _ => ub "no unwinding on top"
 
 /-- Unwinds one frame (`unwind_frame`). A code frame that waits at a terminator
@@ -2255,12 +2266,11 @@ def unwindFrame (env : Env) (fr : SFrame) : M Unit := do
     addToUnwind fs (ab ++ live)
   | .scope sid | .fork sid _ _ =>
     let all := (((← get).scopes[sid]?).map (·.children)).getD []
-    let kids ← all.filterM fun t => return !(← isDone t)
+    let kids ← notDone all
     if !kids.isEmpty then
-      for t in kids do cancel t
       addToUnwind [fr] []
-      setUnwindChildren kids
-      block (.children kids)
+      restartUnwind
+      waitChildren kids
     else addToUnwind [] (← doneResults env all)
   | .timeout id _ => removeTimeout id
   | .sim _ outer =>
@@ -2268,27 +2278,26 @@ def unwindFrame (env : Env) (fr : SFrame) : M Unit := do
     setTask c fun x => { x with simWorker := outer }
 
 /-- One step of the unwinding on top (`unwind_step`). First it cancels the
-children of the scopes in its frames, and waits for them. -/
+children of the scopes in its frames, and waits for them. The interpreter keeps the list of
+these children in the unwinding. The machine does not: the unwinding stays as it is while
+the task waits, and then the task looks at the scopes again. It finds the same children,
+because only the owner of a scope adds a child to it, and a second cancel does nothing.
+Thus the list `children` of an unwinding is always empty here. -/
 def unwindStep (env : Env) : M Unit := do
-  let .unwind fs ab after pre kids :: rest := (← get).frames | ub "no unwinding on top"
-  let mut kids := kids
+  let .unwind fs ab after pre _ :: rest := (← get).frames | ub "no unwinding on top"
   if !pre then
-    let all ← childrenIn fs
-    kids ← all.filterM fun t => return !(← isDone t)
-    for t in kids do cancel t
-    modify fun s => { s with frames := .unwind fs ab after true kids :: rest }
-  let pending ← kids.filterM fun t => return !(← isDone t)
-  if !pending.isEmpty then
-    block (.children pending)
-    return
+    let kids ← notDone (← childrenIn fs)
+    if !kids.isEmpty then
+      waitChildren kids
+      return
   match ab with
   | v :: more =>
-    modify fun s => { s with frames := .unwind fs more after true kids :: rest }
+    modify fun s => { s with frames := .unwind fs more after true [] :: rest }
     runOnAbort env v
   | [] =>
     match fs with
     | f :: more =>
-      modify fun s => { s with frames := .unwind more [] after true kids :: rest }
+      modify fun s => { s with frames := .unwind more [] after true [] :: rest }
       unwindFrame env f
     | [] =>
       modify fun s => { s with frames := rest }

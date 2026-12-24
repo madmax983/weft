@@ -1,0 +1,573 @@
+fn f0 date(i64) -> Date: b0
+fn f1 raw() -> Raw: b1
+fn f2 era() -> Era: b2
+fn f3 slot() -> Slot: b3
+fn f4 hushed() -> () / main.time.Hidden: b4
+fn f5 helper() -> i64: b5
+fn f6 Date.new(i64) -> Date: b6
+fn f7 Date.year(&Date) -> i64: b7
+fn f8 Date.next(&Date) -> () / (): b8
+fn f9 Date.secret(&Date) -> i64: b9
+fn f10 deep() -> i64: b10
+fn f11 peek(&Date) -> i64: b11
+fn f12 make() -> Date: b12
+fn f13 through() -> i64: b13
+fn f14 undo(Tx) -> (): b14
+fn f15 f() -> i64: b15
+fn f16 g() -> i64: b16
+fn f17 outer() -> i64: extern
+fn f18 call() -> i64: extern
+fn f19 value() -> (): extern
+fn f20 field_read(&Date) -> i64: extern
+fn f21 field_write(&Date) -> () / (): extern
+fn f22 field_ref(&Date) -> (): extern
+fn f23 field_in_a_box(Slot) -> i64: extern
+fn f24 literal() -> (): extern
+fn f25 literal_short() -> (): extern
+fn f26 literal_open() -> i64: b17
+fn f27 positional() -> (): extern
+fn f28 take_apart(Acct) -> (): extern
+fn f29 method(&Date) -> i64: extern
+fn f30 row(&Date) -> () / (): extern
+fn f31 result(&Date) -> &i64: extern
+fn f32 type_name(Raw) -> (): extern
+fn f33 module_name() -> i64: extern
+fn f34 effect_row() -> () / (): extern
+fn f35 effect_handled() -> (): extern
+fn f36 effect_perform() -> (): extern
+fn f37 variant_path() -> (): extern
+fn f38 variant_bare() -> (): extern
+fn f39 variant_unit() -> (): extern
+fn f40 variant_pattern() -> i64: extern
+fn f41 clean() -> i64: b18
+fn f42 red() -> Paint: b21
+fn f43 Box.new<T0>(T0) -> Box<T0> / (): extern
+test t0 "inside": b22
+handler h0 main.time.Tick: handled b19, site b18, clauses [tick: b20]
+cap_env e0
+cap_env e1: parent e0, main.time.Tick _1
+
+body b0: fn date; cap_env e0; unwind_exit bb1
+  _0: Date (Return)
+  _1: i64 (Param(0) `year`)
+  bb0:
+    _0 = Date { copy _1, const 1i64 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn raw; cap_env e0; unwind_exit bb1
+  _0: Raw (Return)
+  bb0:
+    _0 = Raw { const 1i64 }
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn era; cap_env e0; unwind_exit bb1
+  _0: Era (Return)
+  bb0:
+    _0 = Era::Old(const 1i64)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b3: fn slot; cap_env e0; unwind_exit bb6
+  _0: Slot (Return)
+  _1: Box<Date> (Temp(Operand))
+  _2: Date (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call date(const 1i64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _1 = call Box.new<Date>(move _2) / e0 -> [bb2]
+  bb2:
+    _0 = Slot { move _1 }
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b4: fn hushed; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  bb0:
+    _0 = perform Row(main.time.Hidden).hush() -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b5: fn helper; cap_env e0; unwind_exit bb1
+  _0: i64 (Return)
+  bb0:
+    _0 = const 1i64
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b6: fn Date.new; cap_env e0; unwind_exit bb1
+  _0: Date (Return)
+  _1: i64 (Param(0) `year`)
+  bb0:
+    _0 = Date { copy _1, const 1i64 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b7: fn Date.year; cap_env e0; unwind_exit bb1
+  _0: i64 (Return)
+  _1: &Date (Param(0) `self`)
+  bb0:
+    _0 = copy (*_1).0
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b8: fn Date.next; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Date (Param(0) `self`)
+  _2: i64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<i64>(copy (*_1).0, const 1i64)
+    (*_1).0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b9: fn Date.secret; cap_env e0; unwind_exit bb1
+  _0: i64 (Return)
+  _1: &Date (Param(0) `self`)
+  bb0:
+    _0 = copy (*_1).0
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b10: fn deep; cap_env e0; unwind_exit bb1
+  _0: i64 (Return)
+  bb0:
+    _0 = const 1i64
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b11: fn peek; cap_env e0; unwind_exit bb9
+  _0: i64 (Return)
+  _1: &Date (Param(0) `d`)
+  _2: i64 (Temp(Operand))
+  _3: i64 (Temp(Operand))
+  _4: i64 (Temp(Operand))
+  _5: i64 (Temp(Operand))
+  _6: &Date (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = copy (*_1).0
+    Live(_4)
+    _4 = call helper() / e0 -> [bb1, unwind: bb5]
+  bb1:
+    _2 = Add<i64>(move _3, move _4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_1)
+    _5 = call Date.secret(move _6) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    _0 = Add<i64>(move _2, move _5)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b12: fn make; cap_env e0; unwind_exit bb1
+  _0: Date (Return)
+  bb0:
+    _0 = Date { const 2i64, const 2i64 }
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b13: fn through; cap_env e0; unwind_exit bb3
+  _0: i64 (Return)
+  bb0:
+    _0 = call deep() / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b14: fn undo; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Tx (Param(0) `t`)
+  _2: i64 (User `i`)
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b15: fn f; cap_env e0; unwind_exit bb3
+  _0: i64 (Return)
+  bb0:
+    _0 = call helper() / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b16: fn g; cap_env e0; unwind_exit bb1
+  _0: i64 (Return)
+  bb0:
+    _0 = const 1i64
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b17: fn literal_open; cap_env e0; unwind_exit bb1
+  _0: i64 (Return)
+  _1: Open (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Open { const 13i64 }
+    _0 = copy _1.0
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b18: fn clean; cap_env e0; unwind_exit bb35
+  _0: i64 (Return)
+  _1: Date (User `d`)
+  _2: () (Temp(Discarded))
+  _3: &Date (Temp(Receiver))
+  _4: i64 (Temp(Operand))
+  _5: Limits (User `l`)
+  _6: Open (Temp(Scrutinee))
+  _7: i64 (User `id`)
+  _8: Raw (User `r`)
+  _9: Kind (User `k`)
+  _10: i64 (User `w`)
+  _11: usize (Temp(Scrutinee))
+  _12: usize (Temp(Scrutinee))
+  _13: i64 (User `n`)
+  _14: () (Temp(Discarded))
+  _15: i64 (Temp(Operand))
+  _16: i64 (Temp(Operand))
+  _17: i64 (Temp(Operand))
+  _18: i64 (Temp(Operand))
+  _19: i64 (Temp(Operand))
+  _20: i64 (Temp(Operand))
+  _21: i64 (Temp(Operand))
+  _22: &Date (Temp(Receiver))
+  _23: i64 (Temp(Operand))
+  _24: i64 (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = call Date.new(const 2026i64) / e0 -> [bb1, unwind: bb33]
+  bb1:
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    _2 = call Date.next(move _3) / e0 -> [bb2, unwind: bb31]
+  bb2:
+    Dead(_3)
+    Dead(_2)
+    Live(_4)
+    _4 = const 2i64
+    _1.1 = move _4
+    Dead(_4)
+    Live(_5)
+    _5 = Limits { const 1i64, const 12i64 }
+    Live(_6)
+    _6 = Open { const 3i64 }
+    Live(_7)
+    _7 = copy _6.0
+    Dead(_6)
+    Live(_8)
+    _8 = call raw() / e0 -> [bb3, unwind: bb28]
+  bb3:
+    Live(_9)
+    _9 = Kind::Week(const 1i64)
+    Live(_10)
+    Live(_11)
+    _11 = Discriminant(_9)
+    switch move _11 -> [0: bb4, otherwise: bb5]
+  bb4:
+    Dead(_11)
+    _10 = const 1i64
+    Goto(bb8)
+  bb5:
+    Dead(_11)
+    Goto(bb6)
+  bb6:
+    Live(_12)
+    _12 = Discriminant(_9)
+    switch move _12 -> [1: bb7, otherwise: bb26]
+  bb7:
+    Dead(_12)
+    Live(_13)
+    _13 = copy (_9 as #1).0
+    _10 = copy _13
+    Dead(_13)
+    Goto(bb8)
+  bb8:
+    Live(_14)
+    _14 = handle h0 -> [bb9, unwind: bb23]
+  bb9:
+    Dead(_14)
+    Live(_15)
+    Live(_16)
+    Live(_17)
+    Live(_18)
+    Live(_19)
+    Live(_20)
+    Live(_21)
+    Live(_22)
+    _22 = &_1
+    _21 = call Date.year(move _22) / e0 -> [bb10, unwind: bb15]
+  bb10:
+    _20 = Add<i64>(move _21, copy _1.1)
+    _19 = Add<i64>(move _20, copy _8.0)
+    _18 = Add<i64>(move _19, copy _5.0)
+    _17 = Add<i64>(move _18, copy _7)
+    _16 = Add<i64>(move _17, copy _10)
+    Live(_23)
+    _23 = call f() / e0 -> [bb11, unwind: bb14]
+  bb11:
+    _15 = Add<i64>(move _16, move _23)
+    Live(_24)
+    _24 = call through() / e0 -> [bb12, unwind: bb13]
+  bb12:
+    _0 = Add<i64>(move _15, move _24)
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_5)
+    Dead(_1)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Dead(_21)
+    Dead(_20)
+    Dead(_19)
+    Dead(_18)
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    Return
+  bb13 (cleanup):
+    Dead(_24)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_23)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_22)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_21)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_20)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_19)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_18)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_17)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_16)
+    Goto(bb22)
+  bb22 (cleanup):
+    Dead(_15)
+    Goto(bb24)
+  bb23 (cleanup):
+    Dead(_14)
+    Goto(bb24)
+  bb24 (cleanup):
+    Dead(_10)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_9)
+    Goto(bb28)
+  bb26:
+    Dead(_12)
+    Goto(bb27)
+  bb27:
+    Unreachable
+  bb28 (cleanup):
+    Dead(_8)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_7)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_5)
+    Goto(bb33)
+  bb31 (cleanup):
+    Dead(_3)
+    Goto(bb32)
+  bb32 (cleanup):
+    Dead(_2)
+    Goto(bb33)
+  bb33 (cleanup):
+    Dead(_1)
+    Goto(bb34)
+  bb34 (cleanup):
+    Dead(_0)
+    Goto(bb35)
+  bb35 (cleanup):
+    UnwindExit
+
+body b19: handled h0; parent b18; cap_env e1; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.time.Tick> (Cap(main.time.Tick) `Tick`)
+  bb0:
+    _0 = perform Local(_1).tick() -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b20: clause h0 tick; parent b18; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    _0 = resume _1(const ()) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b21: fn red; cap_env e0; unwind_exit bb1
+  _0: Paint (Return)
+  bb0:
+    _0 = Paint::Red()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b22: test "inside"; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: bool (Temp(Operand))
+  _2: Inner (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = Inner { const 1i64 }
+    _1 = Eq(copy _2.0, const 1i64)
+    assert move _1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    _0 = const ()
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+// outer: no IR: a type error
+// call: no IR: a type error
+// value: no IR: a type error
+// field_read: no IR: a type error
+// field_write: no IR: a type error
+// field_ref: no IR: a type error
+// field_in_a_box: no IR: a type error
+// literal: no IR: a type error
+// literal_short: no IR: a type error
+// positional: no IR: a type error
+// take_apart: no IR: a type error
+// method: no IR: a type error
+// row: no IR: a type error
+// result: no IR: a type error
+// type_name: no IR: a type error
+// module_name: no IR: a type error
+// effect_row: no IR: a type error
+// effect_handled: no IR: a type error
+// effect_perform: no IR: a type error
+// variant_path: no IR: a type error
+// variant_bare: no IR: a type error
+// variant_unit: no IR: a type error
+// variant_pattern: no IR: a type error

@@ -145,24 +145,32 @@ Each item has one of these risks:
      when an owner row of the variable has a place with the root `x`
      (`spec_home_owned`). So a variable with an owner has its home, and a variable with
      no owner has no home.
-  3. A pair with no home makes no claim: the facts do not say where the value is. The
-     verified `ir_held::named_pairs` keeps the pairs with a home, and the verified
-     `mirror_homes` makes the homes of the mirror from them. A mirror variable of a local
-     joins its versions, and only the first version has an owner row (the owner rows
-     come after `Holders::finish`, `factgen/mod.rs`), so a pair with no home must not
-     disagree with the home of the local.
-  4. The verified `cert::borrowing_cert` runs `homes_owned`, `named_pairs` and
-     `mirror_homes` on each mirror (verdict `Owners`, `OWNERS_FAIL` in
+  3. The verified `mirror_homes` makes the homes of the mirror from all the pairs. A
+     pair with no home is a claim too: the facts do not own its variable, so its mirror
+     variable has no home. A mirror variable of a local joins its versions, and each
+     version has the owner row of the local (the owner rows come before
+     `Holders::finish`, `factgen/mod.rs`, PR #388), so the versions agree. A mirror
+     variable with a version that has an owner row and a version that has none makes
+     the pairs disagree, and the body is out (`HOMES_FAIL`). Before PR #388 only the
+     first version had an owner row, and a relaxation (`ir_held::named_pairs`, now
+     removed) gave only the pairs with a home to `mirror_homes`.
+  4. The verified `cert::borrowing_cert` runs `homes_owned` and `mirror_homes` on each
+     mirror (verdicts `Owners` and `Homes`, `OWNERS_FAIL` and `HOMES_FAIL` in
      `weft_check::proof`).
-  5. `proofs/link/src/homes_link.rs`: `thm_homes_owned` gives, from the checks, that a
-     mirror variable has the home `x` exactly when a variable of the facts of it is
-     owned at `x`, or it is a new parameter of the glue with the root `x`
+  5. `proofs/link/src/homes_link.rs`: `thm_homes_owned` gives, from the checks, that the
+     mirror variable of each pair has the home `x` exactly when the facts own the
+     variable of the facts of the pair at `x` (so a variable with no owner row gives no
+     home), and that a mirror variable with the home `x` has a variable of the facts
+     owned at `x`, or is a new parameter of the glue with the root `x`
      (`spec_fresh_root`). `thm_glue_w0301_owned` is `thm_glue_w0301_via` with these
      premises, and `cert_link::thm_cert_borrowing_body` uses it.
-- **Status**: narrowed to T1, not closed. The homes are now the owner rows of the facts
-  (verified), and a wrong owner row with the right roots of the stores is refused (the
-  corpus test
+- **Status**: narrowed to T1, not closed. The homes are now exactly the owner rows of
+  the facts (verified, with no relaxation), and a wrong owner row with the right roots
+  of the stores is refused (the corpus test
   `ir_stores::the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused`).
+  On the corpus, 616 pairs have no owner row (references, results and temporaries, and
+  locals with no root), and no mirror variable mixes a pair with a home and a pair with
+  no home: the exact check changes no proof coverage.
   But the fact generator makes the owner row of each local from `Roots::local_roots`
   too (`factgen::mod`, "Each local with a root owns it"), so a wrong root in that table
   still moves the owner rows and the roots of the stores in the same way, and `stores_ok`

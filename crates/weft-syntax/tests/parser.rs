@@ -755,6 +755,25 @@ fn block_expression() {
 // ---------------------------------------------------------------- items
 
 #[test]
+fn a_field_can_be_pub() {
+    let f = parse("struct S { a: u64, pub b: u64\n pub c: u64 }");
+    let ItemKind::Struct(s) = &f.items[0].kind else {
+        panic!()
+    };
+    let got: Vec<(&str, bool, Span)> = s
+        .fields
+        .iter()
+        .map(|x| (x.name.name.as_str(), x.is_pub, x.span))
+        .collect();
+    let want = vec![
+        ("a", false, Span::new(11, 17)),
+        ("b", true, Span::new(19, 29)),
+        ("c", true, Span::new(31, 41)),
+    ];
+    assert_eq!(got, want);
+}
+
+#[test]
 fn fn_items() {
     let f = parse("pub fn f<T, U>(a: T, b: U,) -> (T, U) / io { (a, b) }");
     let d = find_fn(&f, "f");

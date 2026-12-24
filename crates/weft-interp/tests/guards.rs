@@ -93,7 +93,7 @@ fn a_program_with_a_type_error_does_not_run() {
 #[test]
 fn guards_allow_valid_unusual_forms() {
     let o = run(
-        "mod m { pub struct S { x: u64 }\n pub fn f() -> u64 { 7 } }\nenum E { A(u64), B }\n\
+        "mod m { pub struct S { pub x: u64 }\n pub fn f() -> u64 { 7 } }\nenum E { A(u64), B }\n\
          fn main(env: Env) / io {\n print(m.S(1), E.A(2), E.B, m.f)\n let g = m.f\n print(g())\n\
          print(env.fs, env.stdout, env.net.listen(\":1\"))\n\
          scope { s =>\n let t = s.spawn(|| 1)\n print(t, s)\n t.join()\n }\n\

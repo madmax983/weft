@@ -1,7 +1,7 @@
 // Nested paths and inner modules naming outer effects.
 mod a {
     pub effect Note { fn note(x: u64) }
-    mod b {
+    pub mod b {
         pub effect Deep { fn deep() -> u64 }
         pub fn d() -> u64 / Deep { deep() }
         pub fn n() / Note { note(5) }

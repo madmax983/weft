@@ -621,9 +621,11 @@ fn owned_roots(rows: &weft_verified::copies::FactRows, v: usize) -> BTreeSet<usi
 /// facts (trusted-base item T5). The verified check
 /// `ir_held::homes_owned` accepts the pairs of each mirror in the fragment,
 /// and the verified `ir_held::mirror_homes` gives the homes of the mirror
-/// from the pairs with a home (`ir_held::named_pairs`). The check refuses each pair with a wrong root: another
-/// root, no root for an owned variable, or a root for a variable that the
-/// facts do not own.
+/// from all the pairs. So the variables of the facts of one mirror variable
+/// all have an owner row of one root, or all have no owner row (each
+/// version of a local has the owner row of the local). The check refuses
+/// each pair with a wrong root: another root, no root for an owned
+/// variable, or a root for a variable that the facts do not own.
 ///
 /// The homes and the stores of the IR do not read one table now: the homes
 /// come from the owner rows of the facts, the roots of the stores from the
@@ -633,10 +635,11 @@ fn owned_roots(rows: &weft_verified::copies::FactRows, v: usize) -> BTreeSet<usi
 /// verified checks (`held_ok`, `stores_ok`) must refuse the mirror.
 #[test]
 fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
-    use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes, named_pairs};
+    use weft_verified::ir_held::{held_ok, homes_owned, mirror_homes};
     use weft_verified::ir_stores::stores_ok;
     let mut failures: Vec<String> = Vec::new();
     let (mut mirrors, mut homes, mut wrong, mut moved) = (0usize, 0usize, 0usize, 0usize);
+    let mut unowned = 0usize;
     let (mut by_held, mut by_stores, mut by_out) = (0usize, 0usize, 0usize);
     for path in corpus() {
         let src = fs::read_to_string(&path).expect("the program is readable");
@@ -675,13 +678,14 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
                     ));
                     continue;
                 }
-                if mirror_homes(b, &named_pairs(&m.pairs)).as_ref() != Some(&m.homes) {
+                if mirror_homes(b, &m.pairs).as_ref() != Some(&m.homes) {
                     failures.push(format!(
                         "{name} `{fname}` body {k}: the homes are not those of `mirror_homes`"
                     ));
                     continue;
                 }
                 homes += m.pairs.iter().filter(|p| p.1.is_some()).count();
+                unowned += m.pairs.iter().filter(|p| p.1.is_none()).count();
                 // A wrong root in each pair.
                 for (i, &(w, h)) in m.pairs.iter().enumerate() {
                     let v = m.home_vars[i];
@@ -772,7 +776,7 @@ fn the_homes_are_the_owner_roots_of_the_facts_and_a_wrong_root_is_refused() {
         }
     }
     eprintln!(
-        "homes check: {mirrors} mirrors accepted ({homes} homes); refused: {wrong} wrong homes; \
+        "homes check: {mirrors} mirrors accepted ({homes} homes, {unowned} pairs with no owner); refused: {wrong} wrong homes; \
          {moved} wrong owner roots of a load root (refused: {by_held} by held_ok, {by_stores} by \
          stores_ok, {by_out} out of the fragment)"
     );

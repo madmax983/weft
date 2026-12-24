@@ -387,7 +387,7 @@ impl Tc<'_> {
             }
             PatternKind::Variant { path, fields, span } => {
                 // `let S(a, b) = s` destructures a struct.
-                let Some(adt) = self.adt_by_path(path) else {
+                let Some((adt, open)) = self.adt_by_path(path) else {
                     self.err(Code::W0113, "a variant pattern needs `match`", *span);
                     return;
                 };
@@ -396,6 +396,7 @@ impl Tc<'_> {
                     self.err(Code::W0113, "a variant pattern needs `match`", *span);
                     return;
                 };
+                let _ = open && self.check_parts(adt, "take apart", *span);
                 let args = self.fresh_args(adt);
                 self.unify(&Ty::Adt(adt, args.clone()), &v.ty, *span);
                 if defs.len() != fields.len() {
