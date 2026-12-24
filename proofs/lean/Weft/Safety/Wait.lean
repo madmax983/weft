@@ -67,7 +67,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ StillD s s') ∧
         OthersStep s s') := by
   have h0' := h0
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨f', ws', bd', blk, x, o, n, u, a, sid, sc, hfr', hb', hblk, hst, hkd, ha, hv, hsc,
     hnd⟩ := hw
   rw [hfr] at hfr'

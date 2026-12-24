@@ -201,7 +201,8 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     Safe (deliver env v) W fun _ s' =>
       (∃ g', At env tys bd ca ia s' g' ∧ g'.cells = g.cells ∧ g'.body = g.body ∧
         g'.chain = g.chain ∧ Moved bd g g' ∧ g'.block = n) ∧ FootP g O W s' ∧
-      (g.block < n → s'.flow = W.flow) := by
+      (g.block < n → s'.flow = W.flow) ∧
+      ∀ x : Addr, g.cells[l]? ≠ some (some x) → s'.heap[x]? = W.heap[x]? := by
   have hlt : g.block < bd.blocks.size := lt_of_getElem? hblk
   have hbe : bd.blocks[g.block] = blk := by
     rw [Array.getElem?_eq_getElem hlt] at hblk; exact Option.some.inj hblk
@@ -257,7 +258,11 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
       by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
     rfl, rfl, by simp [hch],
     ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩,
-    rfl⟩, ?_, hfl⟩
+    rfl⟩, ?_, hfl, fun x hx => ?_⟩
+  rotate_left
+  · have hxb : x ≠ b := fun e' => hx (e' ▸ hbc)
+    rw [hheap, storeCell_heap]
+    simp only [Ne.symm hxb, false_and, ↓reduceIte]
   -- The footprint: only the cell of `l` changes.
   have hSz : s'.heap.size = W.heap.size := by
     rw [hheap]; simp only [storeCell, Array.size_set!]
@@ -287,7 +292,9 @@ def SleepInv0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     Chain env tys B ann s f.body f.henv ws ∧ List.Pairwise Disj s.frames ∧
     ViewsOk tys bd s f ws ∧
     (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
-    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = []
+    (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
+    (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∧
+    KontTop env f ws
 
 /-- A timeout that fires on the stack of a task that sleeps (at the start of its quantum,
 U5b.2c) starts the unwinding after the timeout. -/
@@ -297,7 +304,7 @@ theorem late_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hL : IntFire s S') :
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
   obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, hty, -, -, -, -, -, -, -, -,
-    hinv, hc, hd, -, -, -, hfo⟩ := h
+    hinv, hc, hd, -, -, -, hfo, -⟩ := h
   exact late_here hP hfr hB hb hr hfo hc hd hnf hO hinv hty hso hL
 
 /-- A cancel aborts a task that sleeps, at the start of its quantum (stage X). -/
@@ -308,7 +315,7 @@ theorem abort_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((UnwF env (abortedState s r) ∧ AllAbort env tys B) ∧ Still s (abortedState s r)) ∧
       OthersStep s (abortedState s r) := by
   obtain ⟨f, ws, bd, _, _, _, _, _, _, _, _, _, _, hfr, hB, hb, hr, -, -, -, -, -, -, -, -, -,
-    hinv, hc, hd, -, -, -, hfo⟩ := h
+    hinv, hc, hd, -, -, -, hfo, -⟩ := h
   exact abort_here hP haa hfr hB hb hr hfo hc hd hnf hO hinv r
     (fun w hw => hac w (by rw [hfr]; exact List.mem_cons_of_mem _ hw))
 
@@ -329,7 +336,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
       (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
   have hnc := hnf.frames
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h0
   obtain ⟨f', ws', bd', blk, fn, ty, args, dest, caps, n, u, i0', hfr', hb', hblk, hst, hkd,
     hi0', hsc⟩ := hsl
   rw [hfr] at hfr'
@@ -438,7 +445,9 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨rfl, rfl, rfl, .inl rfl, rfl⟩ hftW
   exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
-    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo⟩, hnf.keep hcmW.conts⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo,
+    notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]), htk.1.body rfl⟩,
+    hnf.keep hcmW.conts⟩
 
 /-- The wake of a task that sleeps (M10 part 1): the unit goes to the destination of the
 top frame, which goes on at its next block. The stack is `StackInv0` again. -/
@@ -449,7 +458,7 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
       (((StackInv0 env tys B ann s' ∧ NoFresh s') ∧ CalmP s s') ∧ OthersStep s s') ∧
         PreMoveS env tys s' := by
   obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
-    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
+    hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo, hout, hkt⟩, hnf⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
@@ -478,7 +487,8 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
     (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) hgv hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgch ▸ hch, hgb ▸ hc', hd', hvw', ?_,
-    fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo⟩
+    fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo,
+    topKont_moved hkt hb hgb hgv hout⟩
   exact hpmS.imp id entryLoose_noVec
 
 /-- `SleepInv` does not depend on the parts of the state that the scheduler changes. -/

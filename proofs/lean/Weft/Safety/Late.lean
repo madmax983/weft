@@ -112,7 +112,7 @@ theorem chain_inner {env : Env} {tys : Tys} {B : BodyId → Prop}
       · rcases hm with ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e
       · exact ⟨w, hw, hm⟩
     · rename_i k g fs
-      obtain ⟨hw, -, -, hc'⟩ := hc
+      obtain ⟨hw, -, -, hc', -⟩ := hc
       refine hw.inner_step (ih fs (by simp at hn; omega) _ _ hc' hnu.tail.tail (hi.imp ?_ id))
       rintro ⟨w, hw, hm⟩
       rcases List.mem_cons.mp hw with rfl | hw
@@ -156,7 +156,7 @@ theorem chain_find {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hl)] at hj; simp at hj
   | succ n ih =>
     intro ws hl b H hc e id j hm hj
-    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe⟩ |
+    rcases chain_cases hc with rfl | ⟨g, fs, hw, hc', ⟨rfl, hHe⟩ | ⟨i, c, o, rfl, hmk⟩ | ⟨k, rfl, -, hHe, -⟩ |
       ⟨sid, rfl, -, hHe⟩ | ⟨tid, th, rfl, -, hHe, -⟩ | ⟨si, so, rfl, -, hHe, -, -⟩⟩ |
       ⟨W, ab, af, p, k, rest, rfl, hB, -⟩
     rotate_right
@@ -479,7 +479,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     ?_, hks', htm, hty⟩
   exact chain_keep fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
-    (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ h => h.keep hcm1.conts)
+    (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ _ h => h.keep hcm1.conts)
     hScS (fun h => h.of_eq hcm1.rootOf)
 
 /-- A timeout that fires before a step of the top frame changes the state (U5b). -/
@@ -503,7 +503,7 @@ theorem late_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s : State} (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hO : Others s) {S' : State}
     (hso : ScopesOk env tys B s) (hL : IntFire s S') :
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
-  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo⟩ := h0
+  obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, -⟩ := h0
   obtain ⟨-, hnr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, hty⟩ := hat
   exact late_here hP hfr hB hb hnr hfo hc hd hnf hO hinv hty hso hL
 
@@ -516,12 +516,12 @@ holds after it (U5b). -/
 theorem unwT_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     (h : UnwT env tys B s) (he : ¬ UnwTEnd s)
     (hab : ¬ UnwAb s) (hnw : NoWait s)
-    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
+    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
-      (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwT env tys B s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
   obtain ⟨m, hh, rest, hU, hks, htm, hfh, hne⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail m hh) rest s hU
-    (fun pre e => he ⟨m, hh, rest, pre, e⟩) hab hnw htk) ?_
+    (fun pre e => he ⟨m, hh, rest, pre, e⟩) hab hnw htk hTd) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨-, -, hkept, -, -, -, -, hsz, -⟩ := id hRK
   exact ⟨⟨⟨m, hh, rest, hU', by rw [hkept, hsz]; exact hks, htm, hfh, hne⟩, hS⟩, hRK.others, hRK.bg hS,
@@ -532,12 +532,12 @@ after it (U5e). -/
 theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (s : State) (h : UnwTH env tys B ann s)
     (he : ¬ UnwTEnd s) (hab : ¬ UnwAb s) (hnw : NoWait s)
-    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
+    (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
-      (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
+      (UnwTH env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
   obtain ⟨m, g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   refine safe_mono _ s _ _ (unw_step env (.fail m g.henv) (.code g :: fs) s hU
-    (fun pre e => he ⟨m, g.henv, .code g :: fs, pre, e⟩) hab hnw htk) ?_
+    (fun pre e => he ⟨m, g.henv, .code g :: fs, pre, e⟩) hab hnw htk hTd) ?_
   rintro _ s' ⟨hU', hS, hMF, hRK⟩
   obtain ⟨hrc, hcap, hkept, hcapt, hlins, hcs, hnid, hsz, -⟩ := id hRK
   have hown' := unwInvR_own hU'
@@ -556,7 +556,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
-    (fun _ h => h.keep hcs) hS.scopesLe
+    (fun _ _ h => h.keepD hcs) hS.scopesLe
 
 /-- `checkInterrupt` with an unwinding on top does nothing: the unwinding defers the
 interrupts, and no frame is live. -/
@@ -623,7 +623,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     intro msg
     refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks, by end_r⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-        Nat.le_refl _, fun _ h => h, ScopesKeep.refl _, Nat.le_refl _⟩, ?_⟩
+        Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _, Nat.le_refl _, .refl _⟩, ?_⟩
     · rw [List.append_nil]
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha
@@ -710,7 +710,7 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
-    (fun _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
+    (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
 
 /-- `UnwT` does not depend on the parts of the state that the scheduler changes. -/
 theorem unwT_congr {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
@@ -767,7 +767,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       chain_keep fs' g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
         (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hks hFU'.own
         (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq rfl)
-        (Nat.le_refl _) (Nat.le_refl _) (fun _ h => h.keep (contsSame_of_eq rfl))
+        (Nat.le_refl _) (Nat.le_refl _) (fun _ _ h => h.keep (contsSame_of_eq rfl))
     refine safe_bind _ _ _ _ _ (deliver_waits env tys B ann hP _ g fs' b bd l n k v rfl hW1 hC1 hid
       hks hFU'.disj hFU'.own hbd hp hkl hvk hty hFU'.ot) ?_
     rintro _ s2 ⟨⟨⟨⟨h0, hnu2⟩, hcm⟩, hOS⟩, hpm2⟩
@@ -779,7 +779,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_append.mp hw with hw | hw
       · exact List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
       · exact List.mem_append_right _ hw
-    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 (taskFrames_of_view hcm.1)
+    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 hcm.conts.2.2
     have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
     have hS : Steady s s2 := hcm.steady
     refine safe_bind _ _ s2 _ (fun st s' => s' = s2 ∧ st = s2) ⟨rfl, rfl⟩ ?_
