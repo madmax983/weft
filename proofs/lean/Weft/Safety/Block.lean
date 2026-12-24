@@ -207,6 +207,13 @@ def envVecArgOk (tys : Tys) (bd : Body) : Operand → Bool
     | _ => false
   | _ => false
 
+/-- A copy of a flat field of the environment local as an argument (M7 part 7). -/
+def envCopyArgOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Copy ⟨x, px⟩ => isEnvL bd x && match px.toList with
+    | [.Field j] => (envKindB tys bd j).isSome
+    | _ => false
+  | _ => false
+
 /-- A function argument: a copy or a move of a whole function local (M7 part 4). -/
 def fnArgOk (tys : Tys) (bd : Body) : Operand → Bool
   | .Copy ⟨x, px⟩ | .Move ⟨x, px⟩ => px.isEmpty && fnOf tys bd x
@@ -286,12 +293,12 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
         (ownOf tys bd dest.local).isSome || tskOf tys bd dest.local) &&
-      args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
+      args.all (fun o => (opKindM tys bd i o).isSome || envCopyArgOk tys bd o || refCopyOk tys bd i o || vrefArgOk tys bd o ||
         vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o || linArgOk tys bd o)
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ (some _) _ =>
     px.isEmpty && fnOf tys bd x && i.has x && dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
-      args.all (fun o => (opKindM tys bd i o).isSome || refCopyOk tys bd i o || vrefArgOk tys bd o ||
+      args.all (fun o => (opKindM tys bd i o).isSome || envCopyArgOk tys bd o || refCopyOk tys bd i o || vrefArgOk tys bd o ||
         vecArgOk tys bd o || fnArgOk tys bd o || linArgOk tys bd o)
   -- A `handle` (M9): the result of the handled body goes to a whole local.
   | .Handle _ dest _ _ =>

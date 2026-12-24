@@ -1657,7 +1657,10 @@ def ArgsTyped (tys : Tys) (bd cb : Body) :
           upvarL bd r = false)) ∧
         i.has r = true ∧ r ∉ prot ∧ vrefOf tys bd r = some k ∧ vrefOf tys cb l = some k ∧
         (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
-        ArgsTyped tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls)
+        ArgsTyped tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls) ∨
+    (∃ (x : LocalId) (j : Nat) (k : VTy), o = .Copy ⟨x, #[.Field j]⟩ ∧ isEnvL bd x = true ∧
+        envKindB tys bd j = some k ∧ kindOf tys cb l = some k ∧
+        ArgsTyped tys bd cb prot (i.run o.initOps) os ls)
   | _, _, _, _ => False
 
 /-- A value argument: the value has the kind, and the cells of the locals in `prot`
@@ -1692,6 +1695,59 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
   | Const x =>
     exact safe_mono _ s _ _ (opKind_safe hinv (.Const x) k hk) (fun _ _ h => h.1 ▸
       ⟨pres_refl _ _ _, Or.inl ⟨rfl, flat_tree _ (flat_of_valOk h.2 hkf), linIdOf_flat hkf h.2⟩⟩)
+
+/-- The flat fields of the environment of frame `f` for the arguments of a call (M7
+part 7): each environment local has a view of the size of the environment, and the
+cell of a field of a flat kind holds a value of the kind, is not a cell of `f` and is
+not in `O`. -/
+def EnvArgVals (tys : Tys) (bd : Body) (s : State) (f : Frame) (O : Addr → Prop) : Prop :=
+  ∀ l, isEnvL bd l = true → ∃ caps, f.views.lookup l = some caps ∧ caps.size = envSizeB tys bd ∧
+    ∀ (j : Nat) (hj : j < caps.size) (k : VTy), envKindB tys bd j = some k →
+      (∃ v, s.heap[caps[j]]? = some (some v) ∧ ValOk k v) ∧
+      (∀ y : LocalId, y ∉ f.lent → f.cells[y]? ≠ some (some caps[j])) ∧ ¬ O caps[j]
+
+/-- The kind of a flat field of an environment is flat. -/
+theorem envKindB_flat {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
+    (h : envKindB tys bd j = some k) : k.flat := by
+  unfold envKindB envKind at h
+  split at h
+  · split at h
+    · split at h
+      · split at h
+        · rename_i hf; cases h; exact hf
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- With no environment local, `EnvArgVals` holds. -/
+theorem envArgVals_of_none {tys : Tys} {bd : Body} {s : State} {f : Frame} {O : Addr → Prop}
+    (h : ∀ l, isEnvL bd l = false) : EnvArgVals tys bd s f O := fun l hl => by
+  rw [h l] at hl; cases hl
+
+/-- A step with a foot of `f` and `O` keeps `EnvArgVals`: the step keeps the shape of
+each cell that is not a cell of `f` and not in `O`. -/
+theorem EnvArgVals.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame}
+    (h : EnvArgVals tys bd s f O) (hft : Foot f O s s') : EnvArgVals tys bd s' f O := by
+  intro l hl
+  obtain ⟨caps, hc, hsz, hj⟩ := h l hl
+  refine ⟨caps, hc, hsz, fun j hjl k hk => ?_⟩
+  obtain ⟨⟨w, hw, hwk⟩, hnc, hnO⟩ := hj j hjl k hk
+  exact ⟨keeps_valOk (hft.2.1 caps[j] (lt_of_getElem? hw) hnc hnO).1 hw hwk, hnc, hnO⟩
+
+/-- A flat field of the environment as an argument (M7 part 7): the copy reads the value
+of the view cell and keeps the state. -/
+theorem envArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (hE : EnvArgVals tys bd s f O) (x : LocalId) (j : Nat)
+    (k : VTy) (hx : isEnvL bd x = true) (hk : envKindB tys bd j = some k) (hkf : k.flat) :
+    Safe (readOperand (.Copy ⟨x, #[.Field j]⟩)) s fun v s' => s' = s ∧ ValOk k v ∧
+      MoveOut s v s' := by
+  obtain ⟨caps, hc, hsz, hj⟩ := hE x hx
+  have hjl : j < caps.size := hsz ▸ envKindB_lt hk
+  obtain ⟨⟨w, hw, hwk⟩, -, -⟩ := hj j hjl k hk
+  unfold Safe
+  rw [run_readOperand_view s f x caps j hinv.top hinv.noEnv.1 hc hjl w hw]
+  exact ⟨rfl, hwk, .inl ⟨rfl, flat_tree _ (flat_of_valOk hwk hkf), linIdOf_flat hkf hwk⟩⟩
 
 /-- A reference argument: a copy or a move of a whole reference local `r`. The value
 is a reference to a cell `b` that is a cell of a target of `r` in `f` (each local of
@@ -2010,27 +2066,29 @@ theorem capture_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.captu
 theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
     ∀ (os : List Operand) (ls : List LocalId) (prot : List LocalId) (i : Cells) (s : State)
     (pre : List Val),
-    FrameInv tys bd s f c i → ArgsTyped tys bd cb prot i os ls → Loose s pre →
+    FrameInv tys bd s f c i → EnvArgVals tys bd s f O → ArgsTyped tys bd cb prot i os ls →
+    Loose s pre →
     Safe (os.mapM readOperand) s fun vs s' =>
       FrameInv tys bd s' f c (i.run (os.flatMap Operand.initOps)) ∧ Foot f O s s' ∧
       Pres f prot s s' ∧ ls.length = vs.length ∧
       (∀ x ∈ ls.zip vs, ArgV tys cb s' f.henv x.1 x.2) ∧ Loose s' (pre ++ vs) ∧ s'.capture = s.capture ∧
       s'.lins = s.lins
-  | [], [], prot, i, s, pre, hinv, _, hL => by
+  | [], [], prot, i, s, pre, hinv, _, _, hL => by
     refine safe_pure _ _ _ ⟨by rw [List.flatMap_nil]; exact hinv, foot_refl f s, pres_refl _ _ _,
       by simp, ?_, by simpa using hL, rfl, rfl⟩
     intro x hx; simp at hx
-  | [], _ :: _, _, _, _, _, _, hty, _ => hty.elim
-  | _ :: _, [], _, _, _, _, _, hty, _ => hty.elim
-  | o :: os, l :: ls, prot, i, s, pre, hinv, hty, hL => by
+  | [], _ :: _, _, _, _, _, _, _, hty, _ => hty.elim
+  | _ :: _, [], _, _, _, _, _, _, hty, _ => hty.elim
+  | o :: os, l :: ls, prot, i, s, pre, hinv, hE, hty, hL => by
     rw [List.mapM_cons]
     rcases hty with ⟨⟨k, hk, hl⟩, hm, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, hty⟩ |
         ⟨x, e, rfl, hx, hxp, he, hel, hfree, hux, hty⟩ |
         ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv, hty⟩ |
-        ⟨x, k, rfl, hx, hxp, hk, hkl, hfree, hux, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, ht, hty⟩
+        ⟨x, k, rfl, hx, hxp, hk, hkl, hfree, hux, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, ht, hty⟩ |
+        ⟨x, j, k, rfl, hx, hk, hl, hty⟩
     · refine safe_bind _ _ s _ _ (valArg_safe (O := O) hinv prot o k hk hm (kindOf_depth hl)) ?_
       rintro v s1 ⟨⟨hv, hinv1, hft1⟩, hp1, hmo⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [v]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [v]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -2042,7 +2100,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall x hx
     · refine safe_bind _ _ s _ _ (refArg_safe (O := O) hinv prot o r k ho hr hrp hk) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -2058,7 +2116,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall x hx
     · refine safe_bind _ _ s _ _ (vecArg_safe (O := O) hinv prot x e hx hxp he hfree hux) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, rfl⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -2070,7 +2128,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall y hy
     · refine safe_bind _ _ s _ _ (fnArg_safe (O := O) hinv prot o x ho hx hxp hfx _ hsub htx hkv hnv) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, hfv, hcs⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -2087,7 +2145,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall y hy
     · refine safe_bind _ _ s _ _ (linArg_safe (O := O) hinv prot x k hx hxp hk hfree hux) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, hvk, hlv⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [v]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [v]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -2099,7 +2157,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall y hy
     · refine safe_bind _ _ s _ _ (vrefArg_safe (O := O) hinv prot o r k ho hr hrp hk ht) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, ps, hvb, hin, hg, hown⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -2113,6 +2171,22 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
         · exact hp2 b (fun y hy => List.mem_append_right _ (hown y hy))
         · rw [frames_of_foot hinv1 hinv2 hft2]; exact hg
       · exact hall x hx
+    · refine safe_bind _ _ s _ _ (envArg_safe hinv hE x j k hx hk (kindOf_depth hl)) ?_
+      rintro v s1 ⟨hs1, hv, hmo⟩
+      rw [hs1] at hmo ⊢
+      have hops : i.run (Operand.Copy ⟨x, #[.Field j]⟩).initOps = i :=
+        run_usesOnly i _ (usesOnly_readOps _)
+      rw [hops] at hty
+      refine safe_bind _ _ s _ _ (mapM_read os ls prot i s (pre ++ [v]) hinv hE hty
+        (loose_moveOut hinv.own hL hmo)) ?_
+      rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
+      have hops' : List.foldl Cells.step i (Operand.Copy ⟨x, #[.Field j]⟩).initOps = i := hops
+      refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append, hops'] using hinv2,
+        hft2, hp2, by simp [hlen], ?_, by simpa using hL2, hcp2, hl2⟩
+      intro y hy
+      rcases List.mem_cons.mp hy with rfl | hy
+      · exact Or.inl ⟨k, hl, hv⟩
+      · exact hall y hy
 
 /-- A step at a call of a function item of the fragment reads the arguments (state
 `s1`) and pushes a frame of the callee at its entry with the frame invariant. The
@@ -2212,7 +2286,8 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
     (b : BodyId) (cb : Body) (h : HEnv) (vcaps : Array Addr) (hc : ValCall env f.henv cv b h vcaps)
     (he : EntryOk env b cb)
     (hty : ArgsTyped tys bd cb [] (i0.run (stmtsInit blk blk.stmts.size)) args.toList
-      (parsOf cb)) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
+      (parsOf cb)) (hlt : ∀ a, IsCell s a → a < s.heap.size)
+    (hE : EnvArgVals tys bd s f O) :
     Safe (step env) s fun _ s' => ∃ vs s1 fs, s.frames = .code f :: fs ∧
       s1.frames = .code f :: fs ∧
       FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -2254,7 +2329,7 @@ theorem call_step_value (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s
     rw [e1, run_bind, run_readOperand_copy s f x a _ hinv.top (plain_of_inv hinv ha) hv]
     rfl
   refine (safe_congr _ _ s _ e).mpr ?_
-  refine safe_bind _ _ s _ _ (mapM_read (O := O) _ _ _ _ s [] hinv hty (loose_nil s)) ?_
+  refine safe_bind _ _ s _ _ (mapM_read (O := O) _ _ _ _ s [] hinv hE hty (loose_nil s)) ?_
   rintro vs s1 ⟨hinv1, hft, -, hlen, hall, hL, -⟩
   have hfr1 : s1.frames = .code f :: fs := by rw [frames_of_foot hinv hinv1 hft, hfr]
   have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := by
