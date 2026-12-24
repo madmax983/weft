@@ -361,12 +361,28 @@ pub struct StructDecl {
     pub generics: Vec<Ident>,
     /// The fields.
     pub fields: Vec<FieldDecl>,
+    /// The exported places: `pub place name = path`.
+    pub exports: Vec<ExportDecl>,
     /// True for `linear struct`.
     pub is_linear: bool,
     /// True for `struct Name: !Move`.
     pub is_immovable: bool,
     /// The function after `on abort =`.
     pub on_abort: Option<Ident>,
+}
+
+/// An exported place of a struct: `pub place name in outer = path`. It gives a
+/// public name to a place inside the struct, for signatures (ADR 0027).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportDecl {
+    /// The public name.
+    pub name: Ident,
+    /// The exported place or `pub` field after `in`, which contains this place.
+    pub within: Option<Ident>,
+    /// The path. Its root is `self`, which the source does not write.
+    pub place: PlaceExpr,
+    /// The location, from `pub`.
+    pub span: Span,
 }
 
 /// A struct field.

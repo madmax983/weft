@@ -94,6 +94,8 @@ codes! {
     W0121,
     /// W0122: private name.
     W0122,
+    /// W0123: bad exported place.
+    W0123,
     /// W0201: bad place root.
     W0201,
     /// W0203: argument points elsewhere.

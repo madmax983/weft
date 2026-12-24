@@ -12,12 +12,14 @@
 //!   branch of a `fork`.
 //! - [`effect_names`]: `std_effect` for each standard effect that the facts
 //!   name, and the names that the diagnostics show for the user effects.
+//! - [`place_names`]: the texts of places with a private part (ADR 0027).
 //!
 //! `library()`, `started()` and `no_runtime()` come from the unit and the
 //! driver: the fact generator takes them from the declaration of the body
 //! (`crate::BodyDecl`, `super::seed`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use weft_facts::{FnFacts, PlaceId, RootKind, Step, StepKind, TaskId, TaskKind};
 use weft_ir::{BodyId, LocalId, Program, SpawnId, TermKind, Ty, TyTable};
@@ -515,6 +517,100 @@ pub fn effect_names(prog: &crate::Program, module: crate::ModId, facts: &mut FnF
     facts.std_effects = std;
     facts.effect_names = names;
     facts.hidden_effects = hidden;
+}
+
+/// The texts of the places with a part that the code cannot name (ADR 0027).
+///
+/// `FnFacts::shown_places` is for the module of the body, and
+/// `FnFacts::row_places` for the row of its signature.
+///
+/// The type of a root comes from its local, its parameter or its `rc` type. A
+/// root of another kind, such as a place of a caller, keeps the display.
+pub fn place_names(
+    prog: &crate::Program,
+    decl: &crate::BodyDecl,
+    p: &Program,
+    tys: &TyTable,
+    roots: &Roots,
+    facts: &mut FnFacts,
+) {
+    use crate::program::public_steps;
+    let row = decl
+        .func
+        .and_then(|f| prog.fns.get(f.index()))
+        .filter(|f| f.is_pub)
+        .map_or(Some(decl.module), |_| prog.audience(decl.module));
+    let mut shown = Vec::new();
+    let mut in_row = Vec::new();
+    for (i, info) in facts.places.iter().enumerate() {
+        // Only a field or a variant can be private.
+        if !info
+            .steps
+            .iter()
+            .any(|s| matches!(s.kind, StepKind::Field { .. } | StepKind::Variant { .. }))
+        {
+            continue;
+        }
+        let Some(ty) = roots
+            .root_ty(p, info.root)
+            .map(|t| ast_ty(tys, t))
+            .or_else(|| {
+                let a = crate::AdtId(roots.group_adt(info.root)?.index());
+                let n = prog.adts.get(a.index())?.generics.len();
+                Some(crate::types::Ty::Adt(a, vec![crate::types::Ty::Error; n]))
+            })
+        else {
+            continue;
+        };
+        let id = PlaceId(u32::try_from(i).unwrap_or(u32::MAX));
+        let root = &facts.roots[info.root.index()].name;
+        let steps: Vec<Step> = info
+            .steps
+            .iter()
+            .take_while(|s| !weft_facts::is_wild_step(s))
+            .copied()
+            .collect();
+        let wild = if steps.len() < info.steps.len() {
+            ".."
+        } else {
+            ""
+        };
+        if let Some(t) = public_steps(prog, Some(decl.module), &ty, &steps) {
+            let mut text = format!("{root}{}", t.text);
+            if let Some(h) = &t.hidden {
+                let _ = write!(text, ".<{}>", h.replace('`', ""));
+            }
+            text.push_str(wild);
+            if t.hidden.is_some() || t.renamed {
+                shown.push((id, text));
+            }
+        }
+        if let Some(t) = public_steps(prog, row, &ty, &steps) {
+            if t.hidden.is_some() || t.renamed {
+                let wild = if t.hidden.is_none() { wild } else { "" };
+                in_row.push((id, format!("{root}{}{wild}", t.text)));
+            }
+        }
+    }
+    facts.shown_places = shown;
+    facts.row_places = in_row;
+}
+
+/// The type `t` of the IR as sema writes it, as far as a place can go into it:
+/// references are the type that they point to.
+fn ast_ty(tys: &TyTable, t: weft_ir::TyId) -> crate::types::Ty {
+    use crate::types::Ty as S;
+    match tys.try_get(t) {
+        Some(Ty::Ref(x)) => ast_ty(tys, *x),
+        Some(Ty::Tuple(ts)) => S::Tuple(ts.iter().map(|t| ast_ty(tys, *t)).collect()),
+        Some(Ty::Array(x, n)) => S::Array(Box::new(ast_ty(tys, *x)), *n),
+        Some(Ty::Slice(x)) => S::Slice(Box::new(ast_ty(tys, *x))),
+        Some(Ty::Adt(a, ts)) => S::Adt(
+            crate::AdtId(a.index()),
+            ts.iter().map(|t| ast_ty(tys, *t)).collect(),
+        ),
+        _ => S::Error,
+    }
 }
 
 /// True if root `r` of `facts` is the value of a local.

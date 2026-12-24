@@ -37,7 +37,7 @@ $W agree tests/programs/05_effects.wf              # checker == spec?
 $W facts tests/programs/02_bad.wf bad              # the facts of one function
 $W lint --rules examples/lints/ref_across_abort.dl tests/programs/18_polymorphism.wf
 $W check examples/package                          # a package; `json` asks for too much
-$W deps examples/package                           # dependency authority
+$W deps examples/package                           # dependency authority: effects and foreign code
 $W run crates/weft-interp/tests/programs/effects_log.wf   # check, then run `fn main`
 $W test tests/programs/10_sim.wf                   # check, then run the test blocks
 $W explain W0405
@@ -115,6 +115,25 @@ mod time {
     pub fn january(year: i64) -> Date { Date { month: 1, year: year } }
 }
 ```
+
+A signature states places, so a type can give a public name to a private place with
+`pub place`. Callers then know which calls are separate, and do not see the field:
+
+```weft
+pub struct Acct {
+    hits: u64,
+    log: Vec<u64>,
+    pub place counter = hits,
+    pub place entries = log[],
+}
+impl Acct {
+    pub fn hit(self) / mut(self.counter) { self.hits += 1 }        // keeps `first()` valid
+    pub fn first(self) -> &u64 in self.entries { &self.log[0] }
+}
+```
+
+A `pub` function names only places that its callers can name (W0122). Two exported places
+are separate. If one is inside the other, the struct says so: `pub place a in b = ..` (W0123).
 
 ## Layout
 

@@ -15,15 +15,20 @@ open Weft.Sem Weft.IR
 def noKont (cb : Body) : Body := { cb with kont := none }
 
 /-- The conditions on a clause body (M9 step B.2): parameters only, no capability local,
-one continuation local `kl` of the continuation shape, plain locals, and no foreign local. -/
+one continuation local `kl` of the continuation shape, plain or upvar locals (step H2: an
+upvar local has a lent cell of the frame of the `handle`), and its only foreign locals are
+upvar locals. -/
 structure ClauseOk (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (kl : LocalId) : Prop where
   body : env.prog.bodies[b]? = some cb
   par : ∀ l ∈ cb.params.toList, ∃ n, (cb.locals[l]?.map (·.kind)) = some (.Param n)
   caps : cb.caps = #[]
   kont : ∃ t : Bool, cb.kont = some (kl, t)
-  plain : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true
-  foreign : ∀ l, cb.foreign l = false
+  plain : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true ∨
+    upvarL cb l = true
+  foreign : ∀ l, cb.foreign l = true → upvarL cb l = true
   ret : cb.ret < cb.locals.size
+  retUp : upvarL cb cb.ret = false
+  klUp : upvarL cb kl = false
   klLt : kl < cb.locals.size
   kind : kontOf tys cb kl = true
   reg : NoRegion env b
@@ -34,20 +39,32 @@ structure ClauseOk (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (kl : LocalI
   free : freeOf (targets tys (noKont cb)) (entryI (noKont cb)) kl = true
   capf : capFree tys (noKont cb) (entryI (noKont cb)) kl = true
 
-/-- `mkFrame` of a clause body: the parameters get the arguments, then the result local
-and the continuation local get new cells. -/
+/-- The frame of a clause body `b` at its entry with no lent cell. -/
+def cFrame (b : BodyId) (cb : Body) (henv : HEnv) (kl : LocalId)
+    (P : Array (Option Addr) × State) : Frame :=
+  { body := b, block := cb.entry, stmt := 0,
+    cells := (P.1.set! cb.ret (some P.2.heap.size)).set! kl (some (P.2.heap.size + 1)),
+    views := envViews cb #[], henv := henv }
+
+/-- The frame of a clause body `b` at its entry (`run_mkFrameKont`): `cFrame` with the
+lent cells of the site frame `g0` for the upvar locals. -/
+def cFrameL (b : BodyId) (cb : Body) (henv : HEnv) (kl : LocalId)
+    (P : Array (Option Addr) × State) (g0 : Frame) : Frame :=
+  lendAll (cFrame b cb henv kl P) (sitePairs cb g0)
+
+/-- `mkFrame` of a clause body with the binds of the site frame `g0`: the parameters get
+the arguments, then the result local and the continuation local get new cells, and the
+upvar locals the cells of the site. -/
 theorem run_mkFrameKont (env : Env) (b : BodyId) (cb : Body) (args : List Val) (henv : HEnv)
-    (kv : Val) (s : State) (hb : env.prog.bodies[b]? = some cb)
+    (kv : Val) (s : State) (g0 : Frame) (hb : env.prog.bodies[b]? = some cb)
     (hlen : (parsOf cb).length = args.length) (hcaps : cb.caps = #[]) (kl : LocalId) (t : Bool)
     (hkont : cb.kont = some (kl, t))
-    (hloc : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true)
+    (hloc : ∀ l < cb.locals.size, plainKind (cb.locals[l]?.map (·.kind)) = true ∨
+      upvarL cb l = true)
     (hret : cb.ret < cb.locals.size) (hkl : kl < cb.locals.size) (hreg : NoRegion env b) :
-    StateT.run (ExceptT.run (mkFrame env b args henv (binds := []) (kontVal := some kv))) s =
-      (.ok { body := b, block := cb.entry, stmt := 0,
-             cells := ((argCells cb args s).1.set! cb.ret
-               (some (argCells cb args s).2.heap.size)).set! kl
-               (some ((argCells cb args s).2.heap.size + 1)),
-             views := envViews cb #[], henv := henv },
+    StateT.run (ExceptT.run (mkFrame env b args henv (binds := siteBinds cb g0)
+      (kontVal := some kv))) s =
+      (.ok (cFrameL b cb henv kl (argCells cb args s) g0),
        allocState (allocState (argCells cb args s).2 .moved) kv) := by
   unfold mkFrame
   simp only [run_bind, body, hb, run_pure]
@@ -67,25 +84,23 @@ theorem run_mkFrameKont (env : Env) (b : BodyId) (cb : Body) (args : List Val) (
   dsimp only
   simp only [Array.size_set!, foldl_argStep_size, Array.size_replicate, hkl, ↓reduceIte, run_bind,
     run_alloc]
-  rw [run_forIn_st_mem' _ _ _ (envStep cb #[])]
-  · rw [foldl_envStep]
-    have hc : List.filterMap (fun r => if (r.body == b) = true then Option.map (fun x => (x, r.value)) r.env_local
-        else none) env.prog.regions.toList = [] := by
-      rw [List.filterMap_eq_nil_iff]
-      intro r hr
-      simp [hreg r hr]
-    simp only [hc, argCells, lentOf_nil]
-    have hsz : ∀ (t : State), (allocState t Val.moved).heap.size = t.heap.size + 1 := by
-      intro t; simp [allocState]
-    simp only [hsz]
-    rfl
-  · intro l hl bs st
-    have := hloc l (List.mem_range.mp hl)
-    unfold envStep isEnvL at *
-    generalize Option.map (fun x => x.kind) cb.locals[l]? = ok at this ⊢
-    rcases ok with _ | k
-    · rfl
-    · cases k <;> first | rfl | simp [plainKind] at this
+  rw [run_forIn_st_mem' _ _ _ (fun l p => ((upStep cb g0 p.1.1 l, p.1.2), p.2))
+    (by up_loop hloc cb g0)]
+  rw [foldl_upFrame]
+  have hc : List.filterMap (fun r => if (r.body == b) = true then Option.map (fun x => (x, r.value)) r.env_local
+      else none) env.prog.regions.toList = [] := by
+    rw [List.filterMap_eq_nil_iff]
+    intro r hr
+    simp [hreg r hr]
+  simp only [hc]
+  have hsz : ∀ (t : State), (allocState t Val.moved).heap.size = t.heap.size + 1 := by
+    intro t; simp [allocState]
+  simp only [hsz]
+  have hu := upStep_lendAll cb g0 (cFrame b cb henv kl (argCells cb args s)) (by
+    simp [cFrame, argCells_size])
+  rw [cFrameL, lendAll_eq, lendAll_lent, ← hu, sitePairs_lent]
+  simp only [cFrame, envViews_plain (isEnvL_plainUp hloc), List.append_nil]
+  rfl
 
 /-- The type of a continuation local is not a reference and not a function. -/
 theorem unfold_of_kont {tys : Tys} {bd : Body} {l : LocalId} (h : kontOf tys bd l = true) :
@@ -212,17 +227,18 @@ theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
     h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent⟩
 
-/-- The clause body with no continuation local is a body of `EntryOk` in the environment
-where it is body `b`. -/
-theorem clause_entryOk {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
-    (hok : ClauseOk env tys b cb kl) : EntryOk (envWith env b (noKont cb)) b (noKont cb) := by
+theorem ClauseOk.isEnv {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
+    (hok : ClauseOk env tys b cb kl) (l : LocalId) : isEnvL cb l = false :=
+  isEnvL_plainUp hok.plain l
+
+/-- The clause body with no continuation local is a body of `EntryBase` in the
+environment where it is body `b`. -/
+theorem clause_entryBase {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
+    (hok : ClauseOk env tys b cb kl) : EntryBase (envWith env b (noKont cb)) b (noKont cb) := by
   have hlt : b < env.prog.bodies.size := lt_of_getElem? hok.body
-  refine ⟨?_, fun l hl => .inl (hok.par l hl), hok.caps, rfl, fun l hl => .inl (hok.plain l hl),
-    isEnvL_plain (cb := noKont cb) hok.plain _, fun l h => ?_, hok.ret, ?_, hok.entry⟩
-  · simp [envWith, Array.set!_eq_setIfInBounds, hlt]
-  · have : cb.foreign l = true := h
-    rw [hok.foreign l] at this; cases this
-  · intro r hr; exact hok.reg r hr
+  refine ⟨?_, fun l hl => .inl (hok.par l hl), hok.caps, rfl, hok.isEnv _,
+    fun l h => .inr (hok.foreign l h), hok.ret, fun r hr => hok.reg r hr, hok.entry⟩
+  simp [envWith, Array.set!_eq_setIfInBounds, hlt]
 
 /-- `argCells` does not read the frames. -/
 theorem argCells_frames (cb : Body) (args : List Val) (s : State) (x : List SFrame) :
@@ -257,14 +273,20 @@ theorem conts_argCells (cb : Body) (args : List Val) (s : State) :
       unfold argStep; split <;> rfl
   exact this _ _
 
-/-- The cells at the entry of a clause body: the cells of the analysis with the
-continuation local. -/
-def cEntryC (cb : Body) (kl : LocalId) : Cells := (entryC (noKont cb)).run [.live kl]
+/-- The cells at the entry of a clause body with no lent cell: the cells of the analysis
+with the continuation local. -/
+def cEntryC0 (cb : Body) (kl : LocalId) : Cells := (entryC (noKont cb)).run [.live kl]
 
-/-- The values at the entry of a clause body: the values of the analysis and the
-continuation local. -/
-def cEntryI (cb : Body) (kl : LocalId) : Cells :=
+/-- The values at the entry of a clause body with no lent cell: the values of the
+analysis and the continuation local. -/
+def cEntryI0 (cb : Body) (kl : LocalId) : Cells :=
   ((entryI (noKont cb)).run [.kill kl]).run (setOps kl)
+
+/-- The cells at the entry of a clause body: `cEntryC0` and the upvar locals. -/
+def cEntryC (cb : Body) (kl : LocalId) : Cells := (cEntryC0 cb kl).run (upOps cb)
+
+/-- The values at the entry of a clause body: `cEntryI0` and the upvar locals. -/
+def cEntryI (cb : Body) (kl : LocalId) : Cells := (cEntryI0 cb kl).run (upOps cb)
 
 theorem withTop_same (s : State) (g : Frame) (fs : List SFrame) (dest : Place)
     (next : Option BlockId) (hfr : s.frames = .code g :: fs) (hp : g.pending = some ⟨dest, next⟩) :
@@ -274,13 +296,6 @@ theorem withTop_same (s : State) (g : Frame) (fs : List SFrame) (dest : Place)
   rw [hfr]
   cases s; cases g
   simp_all
-
-/-- The frame of a clause body `b` at its entry (`run_mkFrameKont`). -/
-def cFrame (b : BodyId) (cb : Body) (henv : HEnv) (kl : LocalId)
-    (P : Array (Option Addr) × State) : Frame :=
-  { body := b, block := cb.entry, stmt := 0,
-    cells := (P.1.set! cb.ret (some P.2.heap.size)).set! kl (some (P.2.heap.size + 1)),
-    views := envViews cb #[], henv := henv }
 
 /-- The state after the entry of a clause body `b` from state `s` with the frames
 `g :: fs`: the clause mark of continuation `k` goes on top of `g`, then the frame of the
@@ -297,8 +312,8 @@ def KontCell (bd : Body) (s : State) (f : Frame) (k : Nat) : Prop :=
   ∃ (kl : LocalId) (t : Bool) (a : Addr), bd.kont = some (kl, t) ∧
     f.cells[kl]? = some (some a) ∧ s.heap[a]? = some (some (.kont k))
 
-/-- The entry of a clause body gives its frame the frame invariant with the cells and
-the values at the entry (`cEntryC`, `cEntryI`); only new cells are its cells, and the
+/-- The entry of a clause body with no lent cell gives its frame the frame invariant with
+the cells and the values at the entry (`cEntryC0`, `cEntryI0`); only new cells are its cells, and the
 old cells keep their values. -/
 theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List SFrame)
     (dest : Place) (next : Option BlockId) (b : BodyId) (cb : Body) (kl : LocalId) (henv : HEnv)
@@ -310,17 +325,17 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     (hlt : ∀ a, IsCell s a → a < s.heap.size) (hk : k < s.conts.size) :
     let R := clauseState s g fs b cb kl henv args k
     let G := cFrame b cb henv kl (argCells cb args s)
-    FrameInv tys cb R G (cEntryC cb kl) (cEntryI cb kl) ∧
+    FrameInv tys cb R G (cEntryC0 cb kl) (cEntryI0 cb kl) ∧
     s.heap.size ≤ R.heap.size ∧
     (∀ a : Addr, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧ R.kept.getD a false = s.kept.getD a false ∧
       R.capture.getD a false = s.capture.getD a false) ∧
     (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) ∧
     R.lins = s.lins ∧ R.conts = s.conts ∧ KontCell cb R G k := by
   intro R G
-  have he := clause_entryOk hok
+  have he := clause_entryBase hok
   have hw := withTop_same s g fs dest next hfr hp
   obtain ⟨h1, h2, h3, h4, h5⟩ := entry_inv (envWith env b (noKont cb)) tys b (noKont cb) henv g
-    dest next args s fs hfr he.base hks hlen hty hown hL hlt #[]
+    dest next args s fs hfr he hks hlen hty hown hL hlt #[]
   generalize hS : callState b (noKont cb) henv g dest next args s #[] = S at h1 h2 h3 h4 h5
   generalize hG0 : entryFrame b (noKont cb) henv
     (argCells (noKont cb) args (withTop s { g with pending := some ⟨dest, next⟩ })) #[] = G0
@@ -331,7 +346,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     rw [← hS, ← hG0]; simp only [callState, hw]; rfl
   have hI : kl < (entryI (noKont cb)).size := by rw [size_entryI]; exact hok.klLt
   have L := live_inv_st tys (noKont cb) S G0 _ _ kl h1 hI hok.free
-    (isEnvL_plain (cb := noKont cb) hok.plain kl) hok.capf (by rw [← hG0]; simp [entryFrame])
+    (hok.isEnv kl) hok.capf (by rw [← hG0]; simp [entryFrame])
   have hcl : kl < G0.cells.size := h1.fsz ▸ hI
   have hcell : ({ G0 with cells := G0.cells.set! kl (some S.heap.size) } : Frame).cells[kl]? =
       some (some S.heap.size) := by
@@ -389,17 +404,169 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     simp only [argCells, foldl_argStep_lins]
   · simp only [R, clauseState, allocState, conts_argCells]
 
-/-- A local with a cell at the entry of a clause body is the continuation local or a
-local with a cell at the entry of the body with no continuation local. -/
+/-- A cell of `argCells` is the cell of a parameter. -/
+theorem argCells_par {cb : Body} {args : List Val} {s : State} {l : LocalId} {a : Addr}
+    (h : (argCells cb args s).1[l]? = some (some a)) : l ∈ parsOf cb := by
+  have key : ∀ (xs : List (LocalId × Val)) (p : Array (Option Addr) × State),
+      (∀ x ∈ xs, x.1 ∈ parsOf cb) → (p.1[l]? = some (some a) → l ∈ parsOf cb) →
+      (xs.foldl (fun p x => argStep x p) p).1[l]? = some (some a) → l ∈ parsOf cb := by
+    intro xs
+    induction xs with
+    | nil => intro p _ hp; exact hp
+    | cons x xs ih =>
+      intro p hx hp
+      simp only [List.foldl_cons]
+      refine ih _ (fun y hy => hx y (List.mem_cons_of_mem _ hy)) fun hl => ?_
+      unfold argStep at hl
+      split at hl
+      · rename_i hlt
+        dsimp only at hl
+        rw [cells_set _ _ _ _ hlt] at hl
+        split at hl
+        · rename_i e; exact e ▸ hx x (List.mem_cons_self ..)
+        · exact hp hl
+      · exact hp hl
+  refine key _ _ (fun x hx => (List.of_mem_zip hx).1) (fun hl => ?_) h
+  simp [Array.getElem?_replicate] at hl
+
+theorem upOf_of_parsOf {cb : Body} {l : LocalId} (h : l ∈ parsOf cb) : upOf cb l = none := by
+  unfold parsOf at h
+  have h2 := (List.mem_filter.mp h).2
+  unfold upOf
+  revert h2
+  generalize Option.map (fun x => x.kind) cb.locals[l]? = ok
+  rcases ok with _ | k
+  · simp
+  · cases k <;> simp
+
+/-- The state after the entry of a clause body (`clauseState`) with the lent cells of the
+site frame `g0`. -/
+def clauseStateL (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) (cb : Body) (kl : LocalId)
+    (henv : HEnv) (args : List Val) (k : Nat) (g0 : Frame) : State :=
+  { clauseState s g fs b cb kl henv args k with
+    frames := .code (cFrameL b cb henv kl (argCells cb args s) g0) :: .clause k :: .code g :: fs }
+
+/-- With no upvar local, a clause body has no lent cell. -/
+theorem cFrameL_nil {cb : Body} (h : ∀ l, upOf cb l = none) (b : BodyId) (henv : HEnv)
+    (kl : LocalId) (P : Array (Option Addr) × State) (g0 : Frame) :
+    cFrameL b cb henv kl P g0 = cFrame b cb henv kl P := by
+  rw [cFrameL, sitePairs_nil h]; rfl
+
+theorem clauseStateL_nil {cb : Body} (h : ∀ l, upOf cb l = none) (s : State) (g : Frame)
+    (fs : List SFrame) (b : BodyId) (kl : LocalId) (henv : HEnv) (args : List Val) (k : Nat)
+    (g0 : Frame) : clauseStateL s g fs b cb kl henv args k g0 =
+      clauseState s g fs b cb kl henv args k := by
+  rw [clauseStateL, cFrameL_nil h]; rfl
+
+theorem cEntryC_nil {cb : Body} (h : ∀ l, upOf cb l = none) (kl : LocalId) :
+    cEntryC cb kl = cEntryC0 cb kl := by
+  simp only [cEntryC, upOps_nil h, Cells.run, List.foldl_nil]
+
+theorem cEntryI_nil {cb : Body} (h : ∀ l, upOf cb l = none) (kl : LocalId) :
+    cEntryI cb kl = cEntryI0 cb kl := by
+  simp only [cEntryI, upOps_nil h, Cells.run, List.foldl_nil]
+
+theorem size_cEntryC0 (cb : Body) (kl : LocalId) : (cEntryC0 cb kl).size = cb.locals.size := by
+  rw [cEntryC0, size_run, size_entryC]; rfl
+
+theorem size_cEntryI0 (cb : Body) (kl : LocalId) : (cEntryI0 cb kl).size = cb.locals.size := by
+  rw [cEntryI0, size_run, size_run, size_entryI]; rfl
+
+/-- The entry of a clause body with the lent cells of the site frame `g0` (`clause_entry`
+and `lend_site`): each cell of the frame is a new cell of its own or a lent cell of `g0`.
+The cells of `g0` are cells of a frame below the clause mark, and each parameter has a
+shape. -/
+theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List SFrame)
+    (dest : Place) (next : Option BlockId) (b : BodyId) (cb : Body) (kl : LocalId) (henv : HEnv)
+    (args : List Val) (k : Nat) (g0 : Frame)
+    (hfr : s.frames = .code g :: fs) (hp : g.pending = some ⟨dest, next⟩)
+    (hok : ClauseOk env tys b cb kl) (hlen : (parsOf cb).length = args.length)
+    (hty : ∀ x ∈ (parsOf cb).zip args, ArgV tys (noKont cb) s henv x.1 x.2)
+    (hks : s.kept.size ≤ s.heap.size) (hown : OwnInv s) (hL : Loose s args)
+    (hlt : ∀ a, IsCell s a → a < s.heap.size) (hk : k < s.conts.size)
+    (hpar : ∀ l ∈ parsOf cb, ∃ kd, kindOf tys cb l = some kd) (hlend : LendOk tys cb s g0)
+    (hbl : ∃ w ∈ SFrame.code g :: fs, ∀ (x : LocalId) (a : Addr),
+      g0.cells[x]? = some (some a) → w.cellOf x = some a) :
+    let R := clauseStateL s g fs b cb kl henv args k g0
+    let G := cFrameL b cb henv kl (argCells cb args s) g0
+    FrameInv tys cb R G (cEntryC cb kl) (cEntryI cb kl) ∧
+    s.heap.size ≤ R.heap.size ∧
+    (∀ a : Addr, a < s.heap.size → R.heap[a]? = s.heap[a]? ∧ R.kept.getD a false = s.kept.getD a false ∧
+      R.capture.getD a false = s.capture.getD a false) ∧
+    (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) →
+      (l ∉ G.lent ∧ s.heap.size ≤ a) ∨
+        (l ∈ G.lent ∧ ∃ x : LocalId, g0.cells[x]? = some (some a))) ∧
+    R.lins = s.lins ∧ R.conts = s.conts ∧ KontCell cb R G k := by
+  intro R G
+  obtain ⟨E1, E2, E3, E4, E5, E6, E7⟩ := clause_entry env tys s g fs dest next b cb kl henv args k
+    hfr hp hok hlen hty hks hown hL hlt hk
+  obtain ⟨w, hw, hwc⟩ := hbl
+  have hsz : (argCells cb args s).1.size = cb.locals.size := argCells_size cb args s
+  have hni : ∀ r : LocalId, (cEntryI0 cb kl).has r = true →
+      (refKindOf tys cb r).isSome = false ∧ (vrefOf tys cb r).isSome = false ∧
+      fnOf tys cb r = false := by
+    intro r hr
+    by_cases e : r = kl
+    · subst e
+      exact ⟨by rw [refKindOf_of_kont hok.kind]; rfl, by rw [vrefOf_of_kont hok.kind]; rfl,
+        fnOf_of_kont hok.kind⟩
+    rw [cEntryI0, has_setOps _ _ _ (by rw [size_run, size_entryI]; exact hok.klLt),
+      has_kill _ _ _ (by rw [size_entryI]; exact hok.klLt)] at hr
+    simp only [Ne.symm e, ↓reduceIte] at hr
+    have hr' := hr
+    rw [entryI, upClear_has, envClear_has] at hr'
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hr'
+    obtain ⟨hne, hc⟩ := entryInit_has _ r hr'.1.1
+    have hcE : (entryC (noKont cb)).has r = true := by
+      rw [entryC, upClear_has, envClear_has, hc]
+      simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+      exact ⟨hok.isEnv r, hr'.2⟩
+    rcases entry_has _ _ _ (clause_entryBase hok) r hcE with hp' | hp'
+    · obtain ⟨kd, hkd⟩ := hpar r hp'
+      exact ⟨by rw [refKindOf_of_kind hkd]; rfl, by rw [vrefOf_of_kind hkd]; rfl,
+        fnOf_of_kind hkd⟩
+    · exact absurd hp' hne
+  obtain ⟨B, hcells⟩ := lend_site (s := s) (f := g0) E1 hlend (fun a ha => (E3 a ha).1)
+    (fun x a hx => hlt a (.inl ⟨w, by rw [hfr]; exact hw, x, hwc x a hx⟩)) rfl
+    (size_cEntryI0 cb kl)
+    (fun l a hl => ⟨E4 l a hl, by
+      simp only [cFrame] at hl
+      rw [cells_set _ _ _ _ (by simp [hsz, hok.klLt])] at hl
+      split at hl
+      · rename_i e; exact e ▸ upOf_none hok.klUp
+      rw [cells_set _ _ _ _ (by rw [hsz]; exact hok.ret)] at hl
+      split at hl
+      · rename_i e; exact e ▸ upOf_none hok.retUp
+      exact upOf_of_parsOf (argCells_par hl)⟩)
+    ⟨w, by simp only [clauseState, List.tail_cons]; exact List.mem_cons_of_mem _ hw, hwc⟩ hni
+  refine ⟨B, E2, E3, hcells, E5, E6, ?_⟩
+  -- The continuation local is not an upvar local, so it keeps its cell.
+  obtain ⟨kl', t, a, hk', hc, hh⟩ := E7
+  obtain ⟨t', ht'⟩ := hok.kont
+  rw [ht'] at hk'; cases hk'
+  refine ⟨kl, t, a, ht', ?_, hh⟩
+  show (lendAll _ _).cells[kl]? = _
+  rw [lendAll_cells _ _ (fun p hp => by
+    obtain ⟨x, hx, -⟩ := sitePairs_mem hp
+    simp only [cFrame, Array.size_set!, hsz]; exact upOf_lt hx)]
+  cases hl : (sitePairs cb g0).reverse.lookup kl with
+  | none => exact hc
+  | some a' =>
+    obtain ⟨p, q, e, -⟩ := List.lookup_eq_some_iff.mp hl
+    obtain ⟨x, hx, -⟩ := sitePairs_mem (List.mem_reverse.mp (e ▸ List.mem_append_right p (List.mem_cons_self ..)))
+    rw [upOf_none hok.klUp] at hx; cases hx
+
+/-- A local with a cell at the entry of a clause body is the continuation local, an upvar
+local, or a local with a cell at the entry of the body with no continuation local. -/
 theorem clause_entryCells {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
     (hok : ClauseOk env tys b cb kl) (l : LocalId) (h : cb.entryCells.has l = true) :
-    l = kl ∨ (noKont cb).entryCells.has l = true := by
+    l = kl ∨ upvarL cb l = true ∨ (noKont cb).entryCells.has l = true := by
   obtain ⟨t, ht⟩ := hok.kont
   unfold Body.entryCells at h
   rcases has_foldl_set _ _ _ h with h | h
   · simp only [Body.entryLocals, hok.caps, ht, List.mem_append, List.mem_filter] at h
     rcases h with (((h | h) | h) | h) | ⟨-, hf⟩
-    · right
+    · right; right
       obtain ⟨n, hn⟩ := hok.par l h
       have hl : l < cb.locals.size := by
         by_cases hc : l < cb.locals.size
@@ -407,29 +574,22 @@ theorem clause_entryCells {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl :
         · rw [Array.getElem?_eq_none (Nat.le_of_not_lt hc)] at hn; cases hn
       exact has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noKont, h])
         (by simp [noKont]; exact hl)
-    · right
+    · right; right
       simp only [List.mem_singleton] at h
       subst h
       exact has_foldl_set_mem _ _ _ (by simp [Body.entryLocals, noKont])
         (by simp [noKont]; exact hok.ret)
     · simp at h
     · simp at h; exact .inl h
-    · rw [hok.foreign] at hf; cases hf
+    · exact .inr (.inl (hok.foreign l hf))
   · simp only [Cells.has, Array.getD_eq_getD_getElem?, Array.getElem?_replicate] at h
     split at h <;> simp at h
 
 theorem size_cEntryC (cb : Body) (kl : LocalId) : (cEntryC cb kl).size = cb.locals.size := by
-  rw [cEntryC, size_run, size_entryC]; rfl
+  rw [cEntryC, size_run, size_cEntryC0]
 
 theorem size_cEntryI (cb : Body) (kl : LocalId) : (cEntryI cb kl).size = cb.locals.size := by
-  rw [cEntryI, size_run, size_run, size_entryI]; rfl
-
-theorem entryC_noKont_has {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
-    (hok : ClauseOk env tys b cb kl) {l : LocalId} (h : (noKont cb).entryCells.has l = true) :
-    (entryC (noKont cb)).has l = true := by
-  rw [entryC, upClear_has, envClear_has, h]
-  simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
-  exact ⟨isEnvL_plain (cb := noKont cb) hok.plain l, upvarL_plain (cb := noKont cb) hok.plain l⟩
+  rw [cEntryI, size_run, size_cEntryI0]
 
 /-- The cells of the analysis at the entry of a clause body are cells of `cEntryC`. -/
 theorem sub_cEntryC {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
@@ -437,11 +597,19 @@ theorem sub_cEntryC {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : Local
     Cells.Sub t (cEntryC cb kl) := by
   refine ⟨by rw [ht.1, size_entryCells, size_cEntryC], fun i hi hti => ?_⟩
   have hsz : (entryC (noKont cb)).size = cb.locals.size := size_entryC _
-  simp only [cEntryC, Cells.run, List.foldl]
-  rw [Cells.has_step]
-  rcases clause_entryCells hok i (ht.2 i hi hti) with rfl | hc
-  · simp [hsz, hok.klLt]
-  · simp [entryC_noKont_has hok hc]
+  rw [cEntryC, has_upOps cb _ (size_cEntryC0 cb kl)]
+  cases hu : upvarL cb i with
+  | true => obtain ⟨x, hx⟩ := upOf_of_upvarL hu; simp [hx]
+  | false =>
+    rw [cEntryC0, has_live _ _ _ (by rw [hsz]; exact hok.klLt)]
+    rcases clause_entryCells hok i (ht.2 i hi hti) with rfl | hc | hc
+    · simp
+    · rw [hu] at hc; cases hc
+    · have hC : (entryC (noKont cb)).has i = true := by
+        rw [entryC, upClear_has, envClear_has, hc]
+        simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+        exact ⟨hok.isEnv i, hu⟩
+      simp [hC]
 
 /-- The values of the analysis at the entry of a clause body are values of `cEntryI`. -/
 theorem sub_cEntryI {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
@@ -449,23 +617,29 @@ theorem sub_cEntryI {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : Local
     Cells.Sub t (cEntryI cb kl) := by
   refine ⟨by rw [ht.1, size_entryInit, size_cEntryI], fun i hi hti => ?_⟩
   obtain ⟨hne, hc⟩ := entryInit_has cb i (ht.2 i hi hti)
-  rw [cEntryI, has_setOps _ _ _ (by rw [size_run, size_entryI]; exact hok.klLt)]
-  split
-  · rfl
-  rename_i hik
-  rcases clause_entryCells hok i hc with rfl | hc
-  · exact absurd rfl hik
-  simp only [Cells.run, List.foldl]
-  rw [Cells.has_step]
-  simp only [hik, false_and, ↓reduceIte]
-  rw [entryI, upClear_has, envClear_has]
-  simp only [Bool.and_eq_true, Bool.not_eq_true']
-  refine ⟨⟨?_, isEnvL_plain (cb := noKont cb) hok.plain i⟩, upvarL_plain (cb := noKont cb) hok.plain i⟩
-  simp only [Body.entryInit, Cells.has, Array.getD_eq_getD_getElem?,
-    Array.getElem?_setIfInBounds]
-  have hr : (noKont cb).ret ≠ i := fun e => hne e.symm
-  simp only [hr, ↓reduceIte]
-  simpa [Cells.has, Array.getD_eq_getD_getElem?] using hc
+  rw [cEntryI, has_upOps cb _ (size_cEntryI0 cb kl)]
+  cases hu : upvarL cb i with
+  | true => obtain ⟨x, hx⟩ := upOf_of_upvarL hu; simp [hx]
+  | false =>
+    rw [cEntryI0, has_setOps _ _ _ (by rw [size_run, size_entryI]; exact hok.klLt)]
+    split
+    · simp
+    rename_i hik
+    rcases clause_entryCells hok i hc with rfl | hc | hc
+    · exact absurd rfl hik
+    · rw [hu] at hc; cases hc
+    rw [has_kill _ _ _ (by rw [size_entryI]; exact hok.klLt)]
+    simp only [hik, ↓reduceIte]
+    have hI : (entryI (noKont cb)).has i = true := by
+      rw [entryI, upClear_has, envClear_has]
+      simp only [Bool.and_eq_true, Bool.not_eq_true']
+      refine ⟨⟨?_, hok.isEnv i⟩, hu⟩
+      simp only [Body.entryInit, Cells.has, Array.getD_eq_getD_getElem?,
+        Array.getElem?_setIfInBounds]
+      have hr : (noKont cb).ret ≠ i := fun e => hne e.symm
+      simp only [hr, ↓reduceIte]
+      simpa [Cells.has, Array.getD_eq_getD_getElem?] using hc
+    simp [hI]
 
 /-- Flat values with no linear id are loose. -/
 theorem loose_flat (s : State) (vs : List Val) (h : ∀ v ∈ vs, Flat v ∧ linIdOf v = none) :
@@ -560,27 +734,29 @@ def performState (s : State) (idx : Nat) : State :=
            frames := s.frames.drop (idx + 1) }
 
 /-- A `perform` that finds the clause `cl` of a `once` operation, whose body is a clause
-body of `ClauseOk`: the clause frame goes on top of the clause mark. -/
+body of `ClauseOk`: the clause frame goes on top of the clause mark. Its lent cells are
+the cells of the frame `g0` that made the clause. -/
 theorem run_perform (env : Env) (tys : Tys) (eff : EffectId) (op : OpIdx) (vs : List Val)
     (henv : HEnv) (s : State) (idx : Nat) (cl : Clause) (outer : HEnv) (g : Frame)
-    (fs : List SFrame) (cb : Body) (kl : LocalId)
+    (fs : List SFrame) (cb : Body) (kl : LocalId) (g0 : Frame)
     (hf : findH s.frames eff op henv = some (idx, cl, outer))
     (hm : ((env.tys.effects[eff]?.bind (·.ops[op]?)).map (·.multi)).getD false = false)
-    (hbinds : cl.binds = []) (hok : ClauseOk env tys cl.body cb kl)
+    (hbinds : cl.binds = siteBinds cb g0) (hok : ClauseOk env tys cl.body cb kl)
     (hlen : (parsOf cb).length = vs.length) (hdr : s.frames.drop (idx + 1) = .code g :: fs) :
     StateT.run (ExceptT.run (perform env eff op vs henv)) s =
-      (.ok (), clauseState (performState s idx) g fs cl.body cb kl outer vs s.conts.size) := by
+      (.ok (), clauseStateL (performState s idx) g fs cl.body cb kl outer vs s.conts.size g0) := by
   obtain ⟨t, ht⟩ := hok.kont
   unfold perform findHandler
   simp only [run_bind, run_get, run_pure, hf, hm, run_modify]
   simp only [push, run_modify, hbinds]
-  rw [run_mkFrameKont env cl.body cb vs outer _ _ hok.body hlen hok.caps kl t ht hok.plain
+  rw [run_mkFrameKont env cl.body cb vs outer _ _ g0 hok.body hlen hok.caps kl t ht hok.plain
     hok.ret hok.klLt hok.reg]
   dsimp only
   unfold pushCode enterBlock enterAt
   simp only [push, run_bind, run_modify]
   rw [run_top _ _ ⟨_, rfl⟩]
   dsimp only
+  simp only [cFrameL, lendAll_body, lendAll_block, cFrame]
   have hr : env.prog.regions.toList.find? (fun r => r.body == cl.body &&
       r.blocks.contains cb.entry) = none := by
     rw [List.find?_eq_none]; intro r hr; simp [hok.reg r hr]
@@ -591,6 +767,9 @@ theorem run_perform (env : Env) (tys : Tys) (eff : EffectId) (op : OpIdx) (vs : 
     (.clause s.conts.size :: s.frames.drop (idx + 1))
   simp only [performState] at ha
   rw [ha]
-  simp only [withTop, clauseState, performState, allocState, cFrame, hdr]
+  simp only [withTop, clauseStateL, clauseState, performState, allocState, cFrameL, cFrame, hdr]
+  simp only [lendAll_pending, lendAll_views, lendAll_copyEnvs, lendAll_owned, lendAll_henv,
+    lendAll_saved, lendAll_chain]
+  conv => rhs; rw [lendAll_eq]
 
 end Weft.Safety

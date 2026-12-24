@@ -552,12 +552,13 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
             match env.prog.bodies[hd.handled]? with
             | some cb => return s!"handle: handled body out ({(whyBody tys cb).headD "in scalar"})"
             | none => return "handle: handled body out"
-          if !Weft.Safety.clausesB env hd then return "handle: clauses"
+          if !Weft.Safety.clausesB env tys hd bd i then return "handle: clauses"
           match env.prog.bodies[hd.handled]? with
           | some cb => match cb.caps.toList with
             | [(_, capL)] =>
               if !Weft.Safety.handledB env tys hd cb capL then return "handle: handled"
               if !Weft.Safety.retB tys cb bd dest.local then return "handle: ret"
+              if !Weft.Safety.upSiteB tys bd cb i then return "handle: upvar site"
               if !Weft.Safety.resumesB env tys hd cb then return "handle: resumes"
               return "handle: clause rets"
             | cs => return s!"handle: {cs.length} caps"

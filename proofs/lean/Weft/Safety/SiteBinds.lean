@@ -36,6 +36,11 @@ theorem upOf_of_upvarL {cb : Body} {l : LocalId} (h : upvarL cb l = true) :
   · simp
   · cases k <;> simp
 
+theorem upOf_none {cb : Body} {l : LocalId} (h : upvarL cb l = false) : upOf cb l = none := by
+  cases e : upOf cb l with
+  | none => rfl
+  | some x => rw [upvarL_of_upOf e] at h; cases h
+
 theorem upOf_lt {cb : Body} {l x : LocalId} (h : upOf cb l = some x) : l < cb.locals.size := by
   unfold upOf at h
   cases e : cb.locals[l]? with
@@ -398,5 +403,230 @@ theorem cellStep_lendAll (cb : Body) (f : Frame) (scL : LocalId) (a : Addr) (g :
       | none => exact hcg j e
   · simp only [hj, ↓reduceIte]
     rw [Array.getElem?_eq_none (by omega), Array.getElem?_eq_none (by omega)]
+
+/-! ## The frame of a body with lent cells -/
+
+theorem lendAll_eq (g : Frame) (ps : List (LocalId × Addr)) :
+    lendAll g ps = { g with cells := (lendAll g ps).cells, lent := (lendAll g ps).lent } := by
+  induction ps generalizing g with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [lendAll, List.foldl_cons] at ih ⊢
+    rw [ih]; rfl
+
+section
+variable (g : Frame) (ps : List (LocalId × Addr))
+@[simp] theorem lendAll_body : (lendAll g ps).body = g.body := by rw [lendAll_eq]
+@[simp] theorem lendAll_block : (lendAll g ps).block = g.block := by rw [lendAll_eq]
+@[simp] theorem lendAll_stmt : (lendAll g ps).stmt = g.stmt := by rw [lendAll_eq]
+@[simp] theorem lendAll_views : (lendAll g ps).views = g.views := by rw [lendAll_eq]
+@[simp] theorem lendAll_henv : (lendAll g ps).henv = g.henv := by rw [lendAll_eq]
+@[simp] theorem lendAll_owned : (lendAll g ps).owned = g.owned := by rw [lendAll_eq]
+@[simp] theorem lendAll_chain : (lendAll g ps).chain = g.chain := by rw [lendAll_eq]
+@[simp] theorem lendAll_copyEnvs : (lendAll g ps).copyEnvs = g.copyEnvs := by rw [lendAll_eq]
+@[simp] theorem lendAll_saved : (lendAll g ps).saved = g.saved := by rw [lendAll_eq]
+@[simp] theorem lendAll_pending : (lendAll g ps).pending = g.pending := by rw [lendAll_eq]
+end
+
+/-- One step of the loop of `mkFrame` over the locals of a body on the cells, when the
+only binds are the cells of the site: an upvar local gets the cell of its source. -/
+def upStep (cb : Body) (f : Frame) (c : Array (Option Addr)) (l : LocalId) :
+    Array (Option Addr) :=
+  match upOf cb l with
+  | some x => c.set! l (some (siteCell f x))
+  | none => c
+
+theorem foldl_upStep (cb : Body) (f : Frame) (xs : List LocalId) (c : Array (Option Addr))
+    (h : ∀ l ∈ xs, l < cb.locals.size) :
+    xs.foldl (upStep cb f) c = xs.foldl (cellStep cb f cb.locals.size 0) c := by
+  induction xs generalizing c with
+  | nil => rfl
+  | cons x xs ih =>
+    have hx : x ≠ cb.locals.size := Nat.ne_of_lt (h x (List.mem_cons_self ..))
+    have e : upStep cb f c x = cellStep cb f cb.locals.size 0 c x := by
+      simp only [upStep, cellStep, hx, ↓reduceIte]
+    rw [List.foldl_cons, List.foldl_cons, e]
+    exact ih _ fun l hl => h l (List.mem_cons_of_mem _ hl)
+
+/-- The cells of the loop of `mkFrame` are the cells of `lendAll` with the pairs of the
+site. -/
+theorem upStep_lendAll (cb : Body) (f g : Frame) (hsz : g.cells.size = cb.locals.size) :
+    (List.range cb.locals.size).foldl (upStep cb f) g.cells =
+      (lendAll g (sitePairs cb f)).cells := by
+  rw [foldl_upStep cb f _ _ fun l hl => List.mem_range.mp hl]
+  apply Array.ext_getElem?
+  intro j
+  rw [foldl_cellStep _ _ _ _ _ _ _ (fun l hl => hsz ▸ List.mem_range.mp hl),
+    lendAll_cells _ _ (fun p hp => by
+      obtain ⟨x, hx, -⟩ := sitePairs_mem hp
+      rw [hsz]; exact upOf_lt hx),
+    sitePairs_reverse_lookup]
+  simp only [List.mem_range]
+  by_cases hj : j < cb.locals.size
+  · simp only [hj, ↓reduceIte, cellVal, Nat.ne_of_lt hj]
+    cases upOf cb j <;> rfl
+  · simp only [hj, ↓reduceIte]
+
+/-- The upvar locals of `cb`, the first local first. -/
+def upLocals (cb : Body) : List LocalId :=
+  (List.range cb.locals.size).filter fun l => (upOf cb l).isSome
+
+/-- The `live` operations of the upvar locals of `cb`, in the order of `lendAll`. -/
+def upOps (cb : Body) : List CellOp := (upLocals cb).reverse.map .live
+
+theorem lendOps_sitePairs (cb : Body) (f : Frame) : lendOps (sitePairs cb f) = upOps cb := by
+  rw [lendOps, upOps, upLocals, ← pairsA_fst, sitePairs_eq, List.map_reverse, List.map_reverse,
+    List.map_map]
+  rfl
+
+theorem has_lives (u : Cells) (j : LocalId) :
+    ∀ xs : List LocalId, (∀ l ∈ xs, l < u.size) →
+    (u.run (xs.map .live)).has j = (decide (j ∈ xs) || u.has j) := by
+  intro xs
+  induction xs generalizing u with
+  | nil => intro _; simp; rfl
+  | cons x xs ih =>
+    intro hlt
+    have hx : x < u.size := hlt x (List.mem_cons_self ..)
+    have e : u.run ((x :: xs).map .live) = (u.run [.live x]).run (xs.map .live) := rfl
+    rw [e, ih _ (fun l hl => by rw [size_run]; exact hlt l (List.mem_cons_of_mem _ hl)),
+      has_live u x j hx]
+    by_cases h1 : x = j
+    · subst h1; simp
+    · simp [h1, Ne.symm h1]
+
+theorem has_upOps (cb : Body) (u : Cells) (hu : u.size = cb.locals.size) (j : LocalId) :
+    (u.run (upOps cb)).has j = ((upOf cb j).isSome || u.has j) := by
+  rw [upOps, has_lives u j _ (fun l hl => by
+    have := (List.mem_filter.mp (List.mem_reverse.mp hl)).1
+    rw [hu]; exact List.mem_range.mp this)]
+  congr 1
+  simp only [upLocals, List.mem_reverse, List.mem_filter, List.mem_range]
+  cases h : upOf cb j with
+  | none => simp
+  | some x => simp [upOf_lt h]
+
+theorem sitePairs_nil {cb : Body} (h : ∀ l, upOf cb l = none) (f : Frame) :
+    sitePairs cb f = [] := by
+  rw [sitePairs_eq]
+  simp [pairsA, h]
+
+theorem upOps_nil {cb : Body} (h : ∀ l, upOf cb l = none) : upOps cb = [] := by
+  simp [upOps, upLocals, h]
+
+/-- The site conditions of the lent cells of a body `cb` that starts at frame `f`
+in state `s`: each source local has a cell and no view, the sources are distinct, and the
+cell of a source has a value of the kind of the upvar local. -/
+structure LendOk (tys : Tys) (cb : Body) (s : State) (f : Frame) : Prop where
+  site : SiteOk cb f
+  src : ∀ l₁ l₂ x, upOf cb l₁ = some x → upOf cb l₂ = some x → l₁ = l₂
+  val : ∀ l x a, upOf cb l = some x → f.cells[x]? = some (some a) →
+    ∃ k v, kindOf tys cb l = some k ∧ s.heap[a]? = some (some v) ∧ ValOk k v
+  distinct : ∀ (x₁ x₂ : LocalId) (a : Addr), f.cells[x₁]? = some (some a) →
+    f.cells[x₂]? = some (some a) → x₁ = x₂
+
+/-- The checked conditions on the upvar locals of a body `cb` at a site of body
+`bd` with the values `i` (step R2): each source local has a value of the kind of the upvar
+local and is not an environment local, and no two upvar locals have the
+same source. -/
+structure UpSite (tys : Tys) (bd cb : Body) (i : Cells) : Prop where
+  init : ∀ l x, upOf cb l = some x → i.has x = true
+  kind : ∀ l x, upOf cb l = some x → ∃ k, kindOf tys bd x = some k ∧ kindOf tys cb l = some k
+  env : ∀ l x, upOf cb l = some x → isEnvL bd x = false
+  src : ∀ l₁ l₂ x, upOf cb l₁ = some x → upOf cb l₂ = some x → l₁ = l₂
+
+/-- The checked conditions and the frame invariant of the site give `LendOk`. -/
+theorem lendOk_of_site {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f) (hu : UpSite tys bd cb i) :
+    LendOk tys cb s f := by
+  have hval : ∀ l x, upOf cb l = some x → ∃ a v k, f.cells[x]? = some (some a) ∧
+      s.heap[a]? = some (some v) ∧ kindOf tys bd x = some k ∧ kindOf tys cb l = some k ∧
+      ValOk k v := by
+    intro l x hx
+    obtain ⟨k, hk, hk'⟩ := hu.kind l x hx
+    obtain ⟨a, v, k', ha, hv, hk2, hvk⟩ := hinv.init x (hu.init l x hx) (refKindOf_of_kind hk)
+      (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
+      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
+    rw [hk] at hk2; cases hk2
+    exact ⟨a, v, k, ha, hv, hk, hk', hvk⟩
+  refine ⟨fun l x hx => ⟨?_, ?_⟩, hu.src, fun l x a hx ha => ?_, hinv.distinct⟩
+  · cases e : f.views.lookup x with
+    | none => rfl
+    | some caps => have := hvw.keys x caps e; rw [hu.env l x hx] at this; cases this
+  · obtain ⟨a, -, -, ha, -⟩ := hval l x hx
+    exact ⟨a, ha⟩
+  · obtain ⟨a', v, k, ha', hv, -, hk', hvk⟩ := hval l x hx
+    rw [ha] at ha'; cases ha'
+    exact ⟨k, v, hk', hv, hvk⟩
+
+/-- The lent cells of the site for a new frame `G1` of body `cb` (the entry of a scope
+body or of a handled body). The site frame `f` has the state `s`; `R1` is the state with
+`G1` on top, and the cells of `s` have their values in it. Each cell of `G1` is new, and
+no upvar local has one. A frame below `G1` has the cells of `f`. Then the frame with the
+lent cells has the frame invariant, and each of its cells is a new cell of its own or a
+lent cell of `f`. -/
+theorem lend_site {tys : Tys} {cb : Body} {s R1 : State} {f G1 : Frame} {C I : Cells}
+    (M : FrameInv tys cb R1 G1 C I) (hlend : LendOk tys cb s f)
+    (hold : ∀ a : Addr, a < s.heap.size → R1.heap[a]? = s.heap[a]?)
+    (hlt : ∀ (x : LocalId) (a : Addr), f.cells[x]? = some (some a) → a < s.heap.size)
+    (hl0 : G1.lent = []) (hisz : I.size = cb.locals.size)
+    (hnew : ∀ (l : LocalId) (a : Addr), G1.cells[l]? = some (some a) →
+      s.heap.size ≤ a ∧ upOf cb l = none)
+    (hbelow : ∃ w ∈ R1.frames.tail, ∀ (x : LocalId) (a : Addr), f.cells[x]? = some (some a) →
+      w.cellOf x = some a)
+    (hni : ∀ r : LocalId, I.has r = true → (refKindOf tys cb r).isSome = false ∧
+      (vrefOf tys cb r).isSome = false ∧ fnOf tys cb r = false) :
+    let G := lendAll G1 (sitePairs cb f)
+    FrameInv tys cb (withTop R1 G) G (C.run (upOps cb)) (I.run (upOps cb)) ∧
+    ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) →
+      (l ∉ G.lent ∧ s.heap.size ≤ a) ∨ (l ∈ G.lent ∧ ∃ x : LocalId, f.cells[x]? = some (some a)) := by
+  intro G
+  have hG : G = lendAll G1 (sitePairs cb f) := rfl
+  have hops : lendOps (sitePairs cb f) = upOps cb := lendOps_sitePairs cb f
+  have hn1 := sitePairs_nodup1 cb f
+  have hlk := sitePairs_reverse_lookup cb f
+  have hlent : ∀ l, l ∈ G.lent ↔ l < cb.locals.size ∧ (upOf cb l).isSome = true := fun l => by
+    rw [hG, lendAll_lent, hl0, List.append_nil, sitePairs_lent, lentOf_siteBinds, List.mem_filter,
+      List.mem_range]
+  have hpair : ∀ p ∈ sitePairs cb f, ∃ x, upOf cb p.1 = some x ∧ f.cells[x]? = some (some p.2) := by
+    intro p hp
+    obtain ⟨x, hx, e⟩ := sitePairs_mem hp
+    obtain ⟨-, a, ha⟩ := hlend.site p.1 x hx
+    exact ⟨x, hx, by rw [e, siteCell_eq ha]; exact ha⟩
+  have hn2 : ((sitePairs cb f).map Prod.snd).Nodup := by
+    refine List.pairwise_map.mpr ((List.pairwise_map.mp hn1).imp_of_mem
+      fun {p q} hp hq hne e => hne ?_)
+    obtain ⟨x, hx, hxa⟩ := hpair p hp
+    obtain ⟨y, hy, hya⟩ := hpair q hq
+    rw [e] at hxa
+    have := hlend.distinct x y _ hxa hya
+    subst this
+    exact hlend.src _ _ _ hx hy
+  refine ⟨hops ▸ bindAll_inv (tys := tys) (bd := cb) _ R1 G1 _ _ M hn1 hn2 (fun p hp => ?_) hni,
+    fun l a hl => ?_⟩
+  · obtain ⟨x, hx, hxa⟩ := hpair p hp
+    have halt := hlt x p.2 hxa
+    obtain ⟨k, v, hk, hv, hvk⟩ := hlend.val p.1 x p.2 hx hxa
+    obtain ⟨w, hw, hwc⟩ := hbelow
+    refine ⟨by rw [hisz]; exact upOf_lt hx, fun b hb => ?_, upvarL_of_upOf hx, isEnvL_of_upOf hx,
+      ⟨k, v, hk, by rw [hold _ halt]; exact hv, hvk⟩,
+      fun j hj => absurd (hnew j _ hj).1 (Nat.not_le.mpr halt), w, hw, x, hwc x p.2 hxa⟩
+    rw [(hnew _ b hb).2] at hx; cases hx
+  · rw [hG, lendAll_cells _ _ fun p hp => by
+      obtain ⟨x, hx, -⟩ := hpair p hp
+      rw [M.fsz, hisz]; exact upOf_lt hx, hlk] at hl
+    by_cases hln : l < cb.locals.size
+    · simp only [hln, ↓reduceIte] at hl
+      cases hu : upOf cb l with
+      | some x =>
+        obtain ⟨-, c, hc⟩ := hlend.site l x hu
+        simp only [hu, Option.map_some, Option.some.injEq, siteCell_eq hc] at hl
+        subst hl
+        exact .inr ⟨(hlent l).mpr ⟨hln, by simp [hu]⟩, x, hc⟩
+      | none =>
+        simp only [hu, Option.map_none] at hl
+        exact .inl ⟨fun hm => by have := ((hlent l).mp hm).2; simp [hu] at this, (hnew l a hl).1⟩
+    · simp only [hln, ↓reduceIte] at hl
+      exact .inl ⟨fun hm => hln ((hlent l).mp hm).1, (hnew l a hl).1⟩
 
 end Weft.Safety
