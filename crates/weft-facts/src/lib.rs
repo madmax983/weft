@@ -400,6 +400,15 @@ pub struct FnFacts {
     /// root). Diagnostics tell why they show the identity. This is not a
     /// relation of the spec.
     pub hidden_effects: Vec<String>,
+    /// The places that go through a part that the module of the body cannot
+    /// name, for example a private field of another module: each with the text
+    /// that a diagnostic shows, in the order of the places. Another place
+    /// shows its `display`. This is not a relation of the spec (ADR 0027).
+    pub shown_places: Vec<(PlaceId, String)>,
+    /// The same for the row of the signature: the smallest place around it that
+    /// the signature can name. For a `pub` function each caller must be able
+    /// to name it. W0703 proposes it.
+    pub row_places: Vec<(PlaceId, String)>,
     /// The arguments that `arg_at`, `uniq_param` and `fn_arg_effect` name, for
     /// diagnostics. This is not a relation of the spec.
     pub arg_sites: Vec<ArgSite>,
@@ -682,6 +691,23 @@ impl FnFacts {
     /// name for it (see [`FnFacts::hidden_effects`]).
     pub fn effect_hidden(&self, id: &str) -> bool {
         self.hidden_effects.iter().any(|e| e == id)
+    }
+
+    /// Returns the text of place `p` for a diagnostic: its display, or a text
+    /// with no private name ([`FnFacts::shown_places`]).
+    pub fn shown(&self, p: PlaceId) -> &str {
+        Self::text_in(&self.shown_places, p).unwrap_or(&self.place(p).display)
+    }
+
+    /// Returns the text of place `p` for a `mut(..)` of the signature
+    /// ([`FnFacts::row_places`]).
+    pub fn row_text(&self, p: PlaceId) -> &str {
+        Self::text_in(&self.row_places, p).unwrap_or(&self.place(p).display)
+    }
+
+    fn text_in(list: &[(PlaceId, String)], p: PlaceId) -> Option<&str> {
+        let i = list.binary_search_by_key(&p, |x| x.0).ok()?;
+        list.get(i).map(|x| x.1.as_str())
     }
 
     /// Returns the variable record.

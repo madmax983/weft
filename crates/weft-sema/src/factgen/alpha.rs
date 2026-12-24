@@ -389,6 +389,17 @@ impl Roots {
         self.params.get(&(body, i)).copied()
     }
 
+    /// The type of the value that root `r` is: of its local, or of its
+    /// parameter. `None` for another root.
+    pub fn root_ty(&self, p: &Program, r: RootId) -> Option<weft_ir::TyId> {
+        let (body, l) = match self.roles.get(&r)? {
+            Role::Local(key) | Role::Cell(key) => *key,
+            Role::Param(b, i) => (*b, *p.bodies.get(b.index())?.params.get(*i as usize)?),
+            _ => return None,
+        };
+        Some(p.bodies.get(body.index())?.locals.get(l.index())?.ty)
+    }
+
     /// The `Held` root of parameter `i` of body `body`, if α made it.
     pub fn held_of(&self, body: BodyId, i: u32) -> Option<PlaceId> {
         self.helds.get(&(body, i)).copied()

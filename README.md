@@ -116,6 +116,25 @@ mod time {
 }
 ```
 
+A signature states places, so a type can give a public name to a private place with
+`pub place`. Callers then know which calls are separate, and do not see the field:
+
+```weft
+pub struct Acct {
+    hits: u64,
+    log: Vec<u64>,
+    pub place counter = hits,
+    pub place entries = log[],
+}
+impl Acct {
+    pub fn hit(self) / mut(self.counter) { self.hits += 1 }        // keeps `first()` valid
+    pub fn first(self) -> &u64 in self.entries { &self.log[0] }
+}
+```
+
+A `pub` function names only places that its callers can name (W0122). Two exported places
+are separate. If one is inside the other, the struct says so: `pub place a in b = ..` (W0123).
+
 ## Layout
 
 | Path | Content |

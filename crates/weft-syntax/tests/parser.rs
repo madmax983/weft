@@ -855,6 +855,39 @@ fn struct_items() {
 }
 
 #[test]
+fn exported_places() {
+    let f = parse(
+        "struct S {\n pub place: u64\n log: Vec<u64>,\n pub place entries = log[]\n pub place first in entries = log[].x,\n}",
+    );
+    let ItemKind::Struct(s) = &f.items[0].kind else {
+        panic!()
+    };
+    // `place` is a name of a field too.
+    assert_eq!(s.fields.len(), 2);
+    assert_eq!(s.fields[0].name.name, "place");
+    let [a, b] = &s.exports[..] else { panic!() };
+    assert_eq!((a.name.name.as_str(), a.place.steps.len()), ("entries", 2));
+    assert!(a.within.is_none());
+    assert_eq!(b.within.as_ref().unwrap().name, "entries");
+    assert_eq!(
+        (b.place.root.name.as_str(), b.place.steps.len()),
+        ("self", 3)
+    );
+}
+
+#[test]
+fn bad_exported_places() {
+    for text in [
+        "struct S { a: u64, place x = a }",
+        "struct S { a: u64, pub place x = a.. }",
+        "struct S { a: u64, pub place x }",
+        "struct S { a: u64, pub place x in = a }",
+    ] {
+        assert!(weft_syntax::parse_file(text).is_err(), "{text}");
+    }
+}
+
+#[test]
 fn enum_items() {
     let f = parse("enum E<T> {\n A(T)\n B(u32, T),\n C\n}\nenum F {}");
     let ItemKind::Enum(e) = &f.items[0].kind else {

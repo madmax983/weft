@@ -1,0 +1,590 @@
+fn f0 acct() -> Acct: b0
+fn f1 book() -> Book: b1
+fn f2 Acct.hit(&Acct) -> () / (): b2
+fn f3 Acct.first(&Acct) -> &u64: b3
+fn f4 Acct.add(&Acct, u64) -> () / (): extern
+fn f5 Acct.spare(&Acct) -> &u64: extern
+fn f6 Acct.also(&Acct) -> () / (): extern
+fn f7 Acct.grow(&Acct, u64) -> () / (): b4
+fn f8 Acct.rename(&Acct) -> () / (): b5
+fn f9 Acct.clear(&Acct) -> () / (): b6
+fn f10 Acct.unstated(&Acct) -> (): b7
+fn f11 Acct.few(&Acct) -> () / (): b8
+fn f12 Acct.few_log(&Acct) -> () / (): b9
+fn f13 Node.set<T0>(&Node<T0>, T0) -> () / (): b10
+fn f14 Node.tick<T0>(&Node<T0>) -> () / (): b11
+fn f15 Book.count(&Book) -> () / (): b12
+fn f16 Book.count_other(&Book) -> () / (): b13
+fn f17 read(&Acct) -> u64: extern
+fn f18 deep(&Acct) -> () / (): b14
+fn f19 separate(&Acct) -> () / (): b15
+fn f20 separate_owner(&Acct) -> () / (): b16
+fn f21 overlap(&Acct) -> () / (): b17
+fn f22 relay(&Acct) -> () / (): b18
+fn f23 relay_ref(&Acct) -> &u64: b19
+fn f24 private_name(&Acct) -> () / (): extern
+fn f25 too_small(&Acct) -> () / (): b20
+fn f26 main() -> (): b21
+fn f27 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+cap_env e0
+
+body b0: fn acct; cap_env e0; unwind_exit bb1
+  _0: Acct (Return)
+  _1: Vec<u64> (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64, const 2u64]
+    _0 = Acct { const 0u64, move _1, const 0u64, const 7u64 }
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn book; cap_env e0; unwind_exit bb6
+  _0: Book (Return)
+  _1: Acct (Temp(Operand))
+  _2: Acct (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = call acct() / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Live(_2)
+    _2 = call acct() / e0 -> [bb2, unwind: bb3]
+  bb2:
+    _0 = Book { move _1, move _2 }
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b2: fn Acct.hit; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*_1).0, const 1u64)
+    (*_1).0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b3: fn Acct.first; cap_env e0; unwind_exit bb1
+  _0: &u64 (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const 0usize
+    Bounds((*_1).1, copy _2)
+    _0 = &(*_1).1[_2]
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b4: fn Acct.grow; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: u64 (Param(1) `x`)
+  _3: u64 (Temp(Operand))
+  _4: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = copy _2
+    Live(_4)
+    _4 = &(*_1).1
+    _0 = call Vec.push<u64>(move _4, move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b5: fn Acct.rename; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const 1u64
+    (*_1).3 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b6: fn Acct.clear; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const 0u64
+    (*_1).2 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b7: fn Acct.unstated; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*_1).0, const 1u64)
+    (*_1).0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b8: fn Acct.few; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*_1).0, const 1u64)
+    (*_1).0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b9: fn Acct.few_log; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &Acct (Param(0) `self`)
+  _2: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1).1
+    _0 = call Vec.push<u64>(move _2, const 1u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b10: fn Node.set; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Node<T0> (Param(0) `self`)
+  _2: T0 (Param(1) `x`)
+  _3: T0 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = move _2
+    Drop((*_1).0)
+    (*_1).0 = move _3
+    Dead(_3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b11: fn Node.tick; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Node<T0> (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*(*_1).1).0, const 1u64)
+    (*(*_1).1).0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b12: fn Book.count; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Book (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*_1).0.0, const 1u64)
+    (*_1).0.0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b13: fn Book.count_other; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Book (Param(0) `self`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Add<u64>(copy (*_1).1.0, const 1u64)
+    (*_1).1.0 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b14: fn deep; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const 1u64
+    (*_1).2 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b15: fn separate; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: &u64 (User `r`)
+  _3: &Acct (Temp(Receiver))
+  _4: () (Temp(Discarded))
+  _5: &Acct (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Acct.first(move _3) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1)
+    _4 = call Acct.hit(move _5) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_5)
+    Dead(_4)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b16: fn separate_owner; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: &u64 (User `r`)
+  _3: &Acct (Temp(Receiver))
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Acct.first(move _3) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = const 2u64
+    (*_1).3 = move _4
+    Dead(_4)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b17: fn overlap; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: &u64 (User `r`)
+  _3: &Acct (Temp(Receiver))
+  _4: () (Temp(Discarded))
+  _5: &Acct (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Acct.first(move _3) / e0 -> [bb1, unwind: bb5]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1)
+    _4 = call Acct.grow(move _5, const 1u64) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_5)
+    Dead(_4)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b18: fn relay; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: &Acct (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1)
+    _0 = call Acct.hit(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b19: fn relay_ref; cap_env e0; unwind_exit bb4
+  _0: &u64 (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: &Acct (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1)
+    _0 = call Acct.first(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b20: fn too_small; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: &Acct (Param(0) `a`)
+  _2: &Acct (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1)
+    _0 = call Acct.hit(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b21: fn main; cap_env e0; unwind_exit bb24
+  _0: () (Return)
+  _1: Acct (User `a`)
+  _2: () (Temp(Discarded))
+  _3: &Acct (Temp(Operand))
+  _4: () (Temp(Discarded))
+  _5: &Acct (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: &Acct (Temp(Operand))
+  _8: () (Temp(Discarded))
+  _9: &u64 (Temp(Operand))
+  _10: &Acct (Temp(Operand))
+  _11: Book (User `b`)
+  _12: () (Temp(Discarded))
+  _13: &Book (Temp(Receiver))
+  _14: &Book (Temp(Receiver))
+  bb0:
+    Live(_1)
+    _1 = call acct() / e0 -> [bb1, unwind: bb22]
+  bb1:
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    _2 = call separate(move _3) / e0 -> [bb2, unwind: bb20]
+  bb2:
+    Dead(_3)
+    Dead(_2)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    _4 = call separate_owner(move _5) / e0 -> [bb3, unwind: bb18]
+  bb3:
+    Dead(_5)
+    Dead(_4)
+    Live(_6)
+    Live(_7)
+    _7 = &_1
+    _6 = call relay(move _7) / e0 -> [bb4, unwind: bb16]
+  bb4:
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    Live(_9)
+    Live(_10)
+    _10 = &_1
+    _9 = call relay_ref(move _10) / e0 -> [bb5, unwind: bb13]
+  bb5:
+    Print(copy _9)
+    _8 = const ()
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Live(_11)
+    _11 = call book() / e0 -> [bb6, unwind: bb12]
+  bb6:
+    Live(_12)
+    Live(_13)
+    _13 = &_11
+    _12 = call Book.count(move _13) / e0 -> [bb7, unwind: bb10]
+  bb7:
+    Dead(_13)
+    Dead(_12)
+    Live(_14)
+    _14 = &_11
+    _0 = call Book.count_other(move _14) / e0 -> [bb8, unwind: bb9]
+  bb8:
+    Dead(_11)
+    Dead(_1)
+    Dead(_14)
+    Return
+  bb9 (cleanup):
+    Dead(_14)
+    Goto(bb12)
+  bb10 (cleanup):
+    Dead(_13)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_11, Drop)
+    Dead(_11)
+    Goto(bb22)
+  bb13 (cleanup):
+    Dead(_10)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_9)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_8)
+    Goto(bb22)
+  bb16 (cleanup):
+    Dead(_7)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_6)
+    Goto(bb22)
+  bb18 (cleanup):
+    Dead(_5)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_4)
+    Goto(bb22)
+  bb20 (cleanup):
+    Dead(_3)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_2)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb23)
+  bb23 (cleanup):
+    Dead(_0)
+    Goto(bb24)
+  bb24 (cleanup):
+    UnwindExit
+// Acct.add: no IR: a type error
+// Acct.spare: no IR: a type error
+// Acct.also: no IR: a type error
+// read: no IR: a type error
+// private_name: no IR: a type error

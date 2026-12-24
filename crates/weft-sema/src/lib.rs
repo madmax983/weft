@@ -312,7 +312,7 @@ pub fn analyze_with_emit(units: &[Unit], opts: Options, emit: factgen::Emit) -> 
 }
 
 fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis {
-    let (prog, mut diags) = program::Collector::collect(units);
+    let (prog, mut diags) = program::Collector::collect(units, opts.library);
     // The diagnostics that the `ir` pipeline keeps (`docs/ir.md` 2.4).
     let mut kept = diags.clone();
     let mut sigs: Vec<FnSig> = prog.fns.iter().map(|f| f.sig.clone()).collect();

@@ -388,3 +388,88 @@ fn unknown() / Priv {}\nfn main() {}\n",
         assert!(out.text.contains(w), "missing `{w}`:\n{}", out.text);
     }
 }
+
+/// The library of the tests of exported places.
+const BANK: &str = "pub struct Acct {\n    hits: u64,\n    log: Vec<u64>,\n    spare: u64,\n    pub place counter = hits,\n    pub place entries = log[],\n}\n\
+pub fn acct() -> Acct { Acct(0, [1], 0) }\n\
+impl Acct {\n    pub fn hit(self) / mut(self.counter) { self.hits += 1 }\n    pub fn first(self) -> &u64 in self.entries { &self.log[0] }\n    pub fn grow(self) / mut(self) { self.log.push(1) }\n    pub fn save(self) / mut(self) { self.spare = 1 }\n}\n";
+
+#[test]
+fn the_project_uses_the_exported_places_of_a_dependency() {
+    let main = "fn both(a: &json.Acct) / mut(a.counter) {\n    let r = a.first()\n    a.hit()\n    print(r)\n}\nfn main() {\n    let a = json.acct()\n    both(&a)\n}\n";
+    let pkg = scratch(
+        "exported_places",
+        &[
+            ("weft.toml", MANIFEST),
+            ("src/main.wf", main),
+            ("deps/json/src/lib.wf", BANK),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
+
+#[test]
+fn a_message_outside_a_module_has_no_private_field() {
+    // W0301 and W0703 show the exported name, and W0701 proposes it.
+    let main = "fn late(a: &json.Acct) / mut(a) {\n    let r = a.first()\n    a.grow()\n    print(r)\n}\nfn none(a: &json.Acct) / mut() { a.hit() }\npub fn unstated(a: &json.Acct) { a.hit() }\nfn main() {}\n";
+    let main = main.replace(" / mut() ", " / io ");
+    let pkg = scratch(
+        "exported_messages",
+        &[
+            ("weft.toml", MANIFEST),
+            ("src/main.wf", &main),
+            ("deps/json/src/lib.wf", BANK),
+        ],
+    );
+    let out = cmd(&["check", "--explain", &pkg]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    for want in [
+        "r : &u64 in a.entries ",
+        "error[W0703]: `hit` mutates `a.counter`, which the signature does not allow",
+        "add `mut(a.counter)` to the effects after `/`",
+        "error[W0701]: public function `unstated` must state its effects: `/ mut(a.counter)`",
+    ] {
+        assert!(out.text.contains(want), "missing `{want}`:\n{}", out.text);
+    }
+    for private in ["a.hits", "a.log", "a.spare"] {
+        assert!(
+            !out.text.contains(private),
+            "has `{private}`:\n{}",
+            out.text
+        );
+    }
+}
+
+#[test]
+fn a_public_signature_of_a_library_names_only_what_other_packages_see() {
+    // The same text is a library (`src/lib.wf`): its callers are outside.
+    let lib = "pub struct S { n: u64, pub m: u64 }\n\
+pub fn bad(s: &S) / mut(s.n) { s.n = 1 }\n\
+pub fn good(s: &S) / mut(s.m) { s.m = 1 }\n\
+fn private(s: &S) / mut(s.n) { s.n = 1 }\n";
+    let pkg = scratch(
+        "public_signature",
+        &[
+            ("weft.toml", "[package]\nname = \"lib\"\nkind = \"lib\"\n"),
+            ("src/lib.wf", lib),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 1, "{}", out.text);
+    let want = "error[W0122]: the place `s.n` of a `pub` function goes through a private field of `S`, which its callers cannot name";
+    assert!(out.text.contains(want), "{}", out.text);
+    let errors = out.text.lines().filter(|l| l.starts_with("error")).count();
+    assert_eq!(errors, 1, "{}", out.text);
+
+    // In a binary, each caller is in the root module, which sees the field.
+    let pkg = scratch(
+        "public_signature_of_a_binary",
+        &[
+            ("weft.toml", "[package]\nname = \"bin\"\n"),
+            ("src/main.wf", &format!("{lib}fn main() {{}}\n")),
+        ],
+    );
+    let out = cmd(&["check", &pkg]);
+    assert_eq!(out.code, 0, "{}", out.text);
+}
