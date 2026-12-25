@@ -312,7 +312,9 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The most bodies of the cases that have no proof while the checker accepts
 /// their function (the soundness gap of track P), at the last count. When a
 /// change closes a part of the gap, decrease the count.
-const GAP_BODIES: usize = 1494;
+/// The function values of calls and scopes in the mirror (PR #402) close
+/// 20 bodies: 1474.
+const GAP_BODIES: usize = 1474;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
