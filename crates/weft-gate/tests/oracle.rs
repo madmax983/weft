@@ -305,16 +305,64 @@ fn the_cache_reads_back_its_text() {
     // The rows are in the order of the paths. A tab or a line feed in a
     // detail becomes a space.
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3);
-    assert!(lines[1].starts_with("h1\ti1\tfault\t"));
-    assert!(lines[1].ends_with("\ta.wf"));
-    assert_eq!(lines[1].split('\t').count(), 5);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[1], "interp\ti1");
+    assert!(lines[2].starts_with("h1\tfault\t"));
+    assert!(lines[2].ends_with("\ta.wf"));
+    assert_eq!(lines[2].split('\t').count(), 4);
     let back = Cache::from_tsv(&text).expect("read the cache");
     assert_eq!(back.to_tsv(), text);
     assert_eq!(back.len(), 2);
     let r = back.get("h2", "i1").expect("a row");
     assert_eq!(r.path, "b c:d.wf");
     assert_eq!(r.detail, "seed 1, workers 1: a tab and a line feed");
+}
+
+/// A change of the interpreter changes one line of the file when the verdicts
+/// stay the same, so two branches do not conflict in each row.
+#[test]
+fn a_new_interpreter_changes_one_line() {
+    let text = |interp: &str| {
+        let mut cache = Cache::default();
+        cache.insert(row("h1", interp, Verdict::Clean, "a.wf"));
+        cache.insert(row("h2", interp, Verdict::Clean, "b.wf"));
+        cache.to_tsv()
+    };
+    let (old, new) = (text("i1"), text("i2"));
+    let changed = old.lines().zip(new.lines()).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, 1);
+    assert_eq!(old.lines().count(), new.lines().count());
+}
+
+/// The journal adds rows of a new interpreter at the end of an old file. Each
+/// row has the hash of the last interpreter line above it.
+#[test]
+fn a_cache_can_hold_rows_of_two_interpreters() {
+    let mut cache = Cache::default();
+    cache.insert(row("h1", "i1", Verdict::Clean, "a.wf"));
+    let mut text = cache.to_tsv();
+    text.push_str("interp\ti2\nh1\tfault\tx\ta.wf\n");
+    let back = Cache::from_tsv(&text).expect("read the cache");
+    assert_eq!(back.len(), 2);
+    assert_eq!(
+        back.get("h1", "i1").map(|r| r.verdict),
+        Some(Verdict::Clean)
+    );
+    assert_eq!(
+        back.get("h1", "i2").map(|r| r.verdict),
+        Some(Verdict::Fault)
+    );
+    assert_eq!(Cache::from_tsv(&back.to_tsv()).expect("read again"), back);
+}
+
+/// A tier-2 cache takes hours to compute, so a file of the old format (with the
+/// interpreter hash in each row) stays useful.
+#[test]
+fn a_cache_file_of_the_old_format_reads() {
+    let text = "hash\tinterp\tverdict\tdetail\tpath\nh1\ti1\tfault\tx\ta.wf\n";
+    let cache = Cache::from_tsv(text).expect("read the old format");
+    let r = cache.get("h1", "i1").expect("a row");
+    assert_eq!((r.verdict, r.path.as_str()), (Verdict::Fault, "a.wf"));
 }
 
 #[test]
@@ -328,9 +376,12 @@ fn a_row_of_another_interpreter_is_a_miss() {
 
 #[test]
 fn a_bad_cache_line_is_an_error() {
-    let text = format!("{}\nh1\ti1\tmaybe\tx\ta.wf\n", oracle::HEADER);
+    let text = format!("{}\ninterp\ti1\nh1\tmaybe\tx\ta.wf\n", oracle::HEADER);
     assert!(Cache::from_tsv(&text).is_err());
-    let text = format!("{}\nh1\ti1\n", oracle::HEADER);
+    let text = format!("{}\ninterp\ti1\nh1\tfault\n", oracle::HEADER);
+    assert!(Cache::from_tsv(&text).is_err());
+    // A row with no interpreter line above it.
+    let text = format!("{}\nh1\tfault\tx\ta.wf\n", oracle::HEADER);
     assert!(Cache::from_tsv(&text).is_err());
     // A line of the cache format before plan stage R4 (with an engine column).
     let text = format!("{}\nh1\tast\ti1\tfault\tx\ta.wf\n", oracle::HEADER);
@@ -415,6 +466,58 @@ fn the_committed_cache_covers_tier_1() {
     assert!(
         !repo.join("tests/gate/oracle-ast.tsv").exists(),
         "plan stage R4 removed the cache of the AST engine"
+    );
+}
+
+/// The verdicts of the committed cache are the verdicts of the interpreter of
+/// today, for the programs that people write (all of tier 1 but the probes).
+///
+/// The rows do not name the interpreter, so a merge can put rows of an old
+/// interpreter below a new interpreter line with no conflict. This test finds
+/// such a row. It does not compare a `timeout`, because that verdict depends on
+/// the speed of the build, and a run that does not end takes a long time.
+#[test]
+fn the_committed_cache_agrees_with_a_new_run() {
+    let repo = repo();
+    let read = |name: &str| {
+        std::fs::read_to_string(repo.join("tests/gate").join(name))
+            .unwrap_or_else(|e| panic!("read {name}: {e}"))
+    };
+    let manifest = Manifest::from_tsv(&read("manifest-tier1.tsv")).expect("parse the manifest");
+    let cache = Cache::from_tsv(&read(oracle::CACHE_NAME)).expect("parse the cache");
+    let interp = oracle::interp_hash(&repo).expect("hash the interpreter sources");
+    let entries: Vec<Entry> = manifest
+        .entries
+        .into_iter()
+        .filter(|e| e.set != "probes")
+        .filter(|e| {
+            let old = cache.get(&e.hash, &interp);
+            old.is_none_or(|r| r.verdict != Verdict::Timeout)
+        })
+        .collect();
+    assert!(entries.len() > 300, "{} programs", entries.len());
+    let s = Settings {
+        workers: std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+        ..isolated(
+            oracle::LIMIT,
+            Some(oracle::MAX_STEPS),
+            oracle::MAX_MEMORY_MB,
+        )
+    };
+    let mut stale = Vec::new();
+    oracle::oracle(&repo, entries, &Cache::default(), &interp, &s, |new, _| {
+        let old = cache.get(&new.hash, &interp).map(|r| r.verdict);
+        if new.verdict != Verdict::Timeout && old != Some(new.verdict) {
+            stale.push(format!("{}: {old:?}, now {:?}", new.path, new.verdict));
+        }
+    })
+    .expect("run the oracle");
+    assert!(
+        stale.is_empty(),
+        "tests/gate/{} is stale. Delete the file, run `cargo run -p weft-gate \
+         --release -- oracle --tier 1` and commit it:\n{}",
+        oracle::CACHE_NAME,
+        stale.join("\n")
     );
 }
 

@@ -6175,3 +6175,142 @@ fn main() {}
         assert!(!accepts(m));
     }
 }
+
+/// A closure body or a task gives a captured closure variable a new value
+/// (`carrier_values`: 101 bodies of "a kill that is not a binding or the
+/// end of a version"). The facts kill `x` at the run (the `Main` node of
+/// the `spawn`, or the `Ret` node of `apply`), and a later node runs `x`.
+/// A new node right after the run makes `x` again, with a new borrow of
+/// each group of the places of `x` (`foreign_clo_binds`). The first maker
+/// of `x` captures the new borrows too, so all makers have one list.
+///
+/// `spawnset` and `applyset` are in. With no new make (a `Nop`), the run
+/// of `x` reads an unbound variable, and the check fails. In `spawnbad`
+/// and `applybad`, the new value captures `r`, and a change of `v` after
+/// the run invalidates it: the checker rejects them (W0301), and they have
+/// no proof.
+///
+/// `nested`: an aggregate of an aggregate of a closure with no captures
+/// (`Some(G { x: || print(0) })`) into a closure value is a closure value
+/// with no captures (`closure_temp`, `Retry::clo_aggs`).
+#[test]
+fn a_closure_value_that_another_body_gives_a_new_value_is_made_again() {
+    let src = "struct G<T> { x: T }
+fn apply(f: fn()) { f() }
+fn spawnset(c: bool) {
+    let v = [1, 2]
+    let x: fn() = || print(0)
+    scope { s => s.spawn(|| { x = || print(v[0]) }); () }
+    x()
+}
+fn applyset(c: bool) {
+    let v = [1, 2]
+    let x: fn() = || print(0)
+    apply(|| { x = || print(v[0]) })
+    v.push(3)
+    x()
+}
+fn spawnbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x: fn() = || print(0)
+    scope { s => s.spawn(|| { x = || print(r) }); () }
+    v.push(9)
+    x()
+}
+fn applybad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x: fn() = || print(0)
+    apply(|| { x = || print(r) })
+    v.clear()
+    x()
+}
+fn nested(c: bool) {
+    let v = [1, 2]
+    let f = || print(v[0])
+    let o: Option<G<fn()>> = Some(G { x: || print(0) })
+    if c { o = Some(G { x: f }) }
+    let g = match o { Some(q) => q, None => G { x: || print(0) } }
+    let h = g.x
+    h()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    for name in ["spawnset", "applyset"] {
+        let m = body(name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        // The new makes: a `MkClosure` of a closure value that a run at
+        // most two nodes before it gets (the new borrows of its captured
+        // references do not count).
+        let pred = |k: usize| -> Vec<usize> {
+            let mut out = Vec::new();
+            let mut work = vec![k];
+            while let Some(x) = work.pop() {
+                for q in (0..m.nodes.len()).filter(|&q| m.nodes[q].succs.contains(&x)) {
+                    if matches!(m.nodes[q].instr, EmbedInstr::Borrow { .. }) {
+                        work.push(q);
+                    } else if !out.contains(&q) {
+                        out.push(q);
+                    }
+                }
+            }
+            out
+        };
+        let made: Vec<usize> = (0..m.nodes.len())
+            .filter(|&k| {
+                let EmbedInstr::MkClosure { clo, .. } = m.nodes[k].instr else {
+                    return false;
+                };
+                let runs = |q: usize| {
+                    matches!(&m.nodes[q].instr, EmbedInstr::CallClo { clos, .. } if clos.contains(&clo))
+                };
+                pred(k)
+                    .into_iter()
+                    .any(|q| runs(q) || pred(q).into_iter().any(runs))
+            })
+            .collect();
+        assert!(!made.is_empty(), "{name}: no new make: {m:?}");
+        let mut cut = body(name).expect("in");
+        for &k in &made {
+            cut.nodes[k].instr = EmbedInstr::Nop;
+        }
+        assert!(
+            !embed_errors(&cut).is_empty() || !accepts(&cut),
+            "{name}: no new make"
+        );
+    }
+    let n = body("nested").unwrap_or_else(|e| panic!("`nested` is out: {e}"));
+    assert!(embed_errors(&n).is_empty(), "{:?}", embed_errors(&n));
+    assert!(accepts(&n), "{n:?}");
+    for name in ["spawnbad", "applybad"] {
+        if let Ok(b) = body(name) {
+            assert!(
+                !embed_errors(&b).is_empty() || !accepts(&b),
+                "`{name}` has a proof: {b:?}"
+            );
+        }
+    }
+    let codes = mirrors_of(src).1;
+    assert!(
+        codes.iter().filter(|c| *c == "W0301").count() >= 2,
+        "{codes:?}"
+    );
+}
