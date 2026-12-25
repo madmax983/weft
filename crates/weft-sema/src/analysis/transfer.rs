@@ -5761,43 +5761,21 @@ fn once_to_nested(cx: &Cx<'_>, r: Run0<'_>, param: u32, fns: &BTreeSet<FnVal>) {
     }
 }
 
+/// Notes that the function of the run has no full facts ([`TASK_RUN`]): the
+/// functions that do not reach it keep their facts and proofs, as for
+/// [`NESTED_TASK_RUN`].
+fn note_task_run() {
+    super::clause::note_pending(crate::factgen::Unsupported {
+        group: crate::irbuild::scope::Group::C,
+        reason: TASK_RUN.to_string(),
+    });
+}
+
 /// The span of run node `r`: the origin of the terminator of its block.
 fn node_span(cx: &Cx<'_>, r: Run0<'_>) -> Option<weft_ir::Span> {
     cx.p.body(r.body)
         .and_then(|b| b.blocks.get(r.block.index()))
         .map(|blk| blk.term.origin.span)
-}
-
-/// Rule C of plan stage R0z (Z1): W0314 at the run node `r` if the function
-/// value `fv`, which the callee runs as a task of another stack, holds a
-/// continuation or the capability of a local handler that is not a `Fail`
-/// handler (a `Cap` or a `Kont` capture). The text is that of the old
-/// pipeline.
-fn task_run_w0314(cx: &Cx<'_>, r: Run0<'_>, fv: &FnVal) {
-    let (FnVal::Closure(c) | FnVal::Made(c)) = fv else {
-        return;
-    };
-    let Some(d) = cx.p.closures.get(c.index()) else {
-        return;
-    };
-    let holds = d
-        .captures
-        .iter()
-        .enumerate()
-        .any(|(k, cap)| match cap.mode {
-            weft_ir::CaptureMode::Kont => true,
-            weft_ir::CaptureMode::Cap => {
-                crate::factgen::checks::cap_capture_handler(cx.p, cx.tys, *c, k).is_some()
-            }
-            _ => false,
-        });
-    if let (true, Some(at)) = (holds, node_span(cx, r)) {
-        super::clause::note_error(crate::factgen::checks::error_at(
-            weft_syntax::diag::Code::W0314,
-            at,
-            "a task cannot perform through a handler of this task: the handler runs on another task",
-        ));
-    }
 }
 
 /// True if the function value `fv` of the body reads a place when it runs:
@@ -8010,16 +7988,11 @@ fn apply_runs(
             // value applies at the task nodes of the call, in the worst way
             // (`TaskHow::foreign`, stage R0f), also a value that changes
             // places or holds a nonportable value. A task of the callee that
-            // its facts do not describe (a task in a clause) stays with the
-            // old pipeline for such a value: the worst way of code of a
-            // caller does not have the places of the other tasks of the
-            // callee.
+            // its facts do not describe (a task in a clause) gets a note for
+            // such a value: the worst way of code of a caller does not have
+            // the places of the other tasks of the callee.
             if task && run.how.foreign && !run.how.no_body && !run.via_only && task_unsafe(cx, g) {
-                // Rule C of plan stage R0z: a value that holds a
-                // continuation or the capability of a local handler runs
-                // as a task of another stack.
-                task_run_w0314(cx, r, g);
-                return Err(AlphaError::Later(TASK_RUN));
+                note_task_run();
             }
             let start = apps.out.len();
             let fresh = !apps
@@ -9311,7 +9284,8 @@ fn apply_value_at(
                 }
             }
             if as_tasks && depth > 0 {
-                return Err(AlphaError::Later(TASK_RUN));
+                note_task_run();
+                as_tasks = false;
             }
             // The argument of each value, and the places of the arguments.
             let mut arg_of: BTreeMap<FnVal, u32> = BTreeMap::new();

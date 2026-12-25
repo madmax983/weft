@@ -18725,7 +18725,12 @@ same time. Four forms were not in it, and the checker accepted a data race:
 - A clause runs the value as a task, and the body runs it as a task too. The nodes of the
   clause are not in the flow of the body, so the run is the worst way (`foreign`,
   `tasks::clause_tasks`), also if the body has a how for the value. A call with a value
-  that changes a place is W0708.
+  that changes a place is an error (W0403, W0405).
+
+Such a run has no full facts for a value that can race (`transfer::note_task_run`): the
+functions that reach it get W0708, or errors of their own. The other functions keep their
+facts and proofs. Before, the refusal was a refusal of the whole program, and it removed
+381 proofs of `callee_values.rs`.
 
 The test `crates/weft-cli/tests/task_fn_values.rs` (8000 programs, three scheduler seeds for
 each accepted program) makes such functions, and the programs 364 and 365 have the cases.

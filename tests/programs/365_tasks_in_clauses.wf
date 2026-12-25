@@ -1,7 +1,8 @@
-// A clause of a handler runs a function parameter as a task, and the body of   //~ W0708
+// A clause of a handler runs a function parameter as a task, and the body of
 // the function runs the same parameter in a task of its own. The facts of the
 // body do not have the task of the clause, so the checker does not know what
-// runs at the same time as this task. It refuses a value that changes a place.
+// runs at the same time as this task. It takes the worst way for the value: on
+// another thread, at the same time as a second run.
 // Before, the checker accepted this program (a data race).
 effect Op { fn op() }
 fn clause_task(p: fn()) / async {
@@ -16,5 +17,5 @@ fn clause_task(p: fn()) / async {
 
 fn main() / async {
     let v = [1]
-    clause_task(|| { v[0] += 1 })
+    clause_task(|| { v[0] += 1 }) //~ W0403
 }
