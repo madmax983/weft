@@ -49,6 +49,7 @@ use crate::ir_embed::{
     spec_instr_vars_ok, spec_ret_node_ok, spec_result_ok, spec_below_at, spec_anchor_ok, spec_accepts,
     spec_succ_view, spec_gen_of, spec_kill_of, spec_has, spec_set_below, spec_inv_set, spec_set_below_at,
     spec_anchor_one, spec_prefix, spec_covers, spec_grow, spec_all_in, spec_is_own, spec_explicit,
+    spec_anchor_caps, spec_anchor_cap_one,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
@@ -99,8 +100,10 @@ pub open spec fn hid(n: int) -> Var {
 /// The B1 instruction of the mirror instruction at node `n` (`ir §9.1`). A
 /// `Call`, an `Invoke` and a `CallClo` have no result. A `CallRet` is a
 /// call whose result goes to the hidden variable `hid(n)`, and its `Ret`
-/// node copies that variable into the destination (the two-node call). A
-/// `Nop` is a call with no arguments. An `Invoke` is not one-shot.
+/// node copies that variable into the destination (the two-node call). An
+/// `InvokeRet` is an `Invoke` with no explicit argument whose result goes
+/// to `hid(n)` in the same way. A `Nop` is a call with no arguments. An
+/// `Invoke` is not one-shot.
 pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
     match i {
         EmbedInstr::Borrow { dst, x } => Instr::Borrow { dst: dst as nat, x: x as nat },
@@ -120,6 +123,12 @@ pub open spec fn embed_instr(i: EmbedInstr, n: int) -> Instr {
         EmbedInstr::MkClosure { clo, caps } => Instr::MkClosure { clo: clo as nat, caps: embed_args(caps@) },
         EmbedInstr::CopyClo { dst, src } => Instr::CopyClo { cdst: dst as nat, csrc: src as nat },
         EmbedInstr::Invoke { clo, args } => Instr::Invoke { clo: clo as nat, args: embed_args(args@), ret: None, once: false },
+        EmbedInstr::InvokeRet { clo, arg, up, path } => Instr::Invoke {
+            clo: clo as nat,
+            args: Seq::empty(),
+            ret: Some(Ret { dst: hid(n), arg: arg as nat, path: embed_path(path@), up: up as nat }),
+            once: false,
+        },
         EmbedInstr::CallClo { args, clos } => Instr::CallClo { args: embed_args(args@), clos: embed_cs(clos@), ret: None },
         EmbedInstr::BorrowPath { dst, x, path } => Instr::BorrowPath {
             dst: dst as nat,
@@ -178,9 +187,9 @@ pub open spec fn is_cv(b: EmbedBody, c: nat) -> bool {
     c < b.groups@.len() && spec_is_clo(b.clos@, c as usize)
 }
 
-/// Node `n` is the `Main` node of a call with a result.
+/// Node `n` is the `Main` node of a call or a run with a result.
 pub open spec fn is_call_ret(b: EmbedBody, n: int) -> bool {
-    0 <= n < b.nodes@.len() && b.nodes@[n].instr is CallRet
+    0 <= n < b.nodes@.len() && (b.nodes@[n].instr is CallRet || b.nodes@[n].instr is InvokeRet)
 }
 
 /// The B1 groups that the mirror group with the root `root`, the path
@@ -262,6 +271,10 @@ pub open spec fn ret_gset(b: EmbedBody, n: int) -> ISet<Group> {
     match b.nodes@[n].instr {
         EmbedInstr::CallRet { args, arg, path, .. } => ext_set(
             embed_gset(b.groups@[args@[arg as int].0 as int]@),
+            embed_path(path@),
+        ),
+        EmbedInstr::InvokeRet { clo, arg, path, .. } => ext_set(
+            embed_gset(b.groups@[spec_caps(b.clos@, clo)[arg as int].0 as int]@),
             embed_path(path@),
         ),
         _ => ISet::empty(),
@@ -822,6 +835,13 @@ pub proof fn lemma_sgroups(b: EmbedBody, n: int)
             assert(is_cv(b, clo as nat));
             lemma_sarg_concat(g, args@, spec_caps(b.clos@, clo));
         },
+        EmbedInstr::InvokeRet { clo, .. } => {
+            assert(clo as nat as usize == clo);
+            assert(is_cv(b, clo as nat));
+            lemma_sarg_concat(g, Seq::empty(), spec_caps(b.clos@, clo));
+            assert(Seq::<(usize, bool)>::empty() + spec_caps(b.clos@, clo) =~= spec_caps(b.clos@, clo));
+            assert(embed_args(Seq::<(usize, bool)>::empty()) =~= Seq::<(Var, bool)>::empty());
+        },
         EmbedInstr::CallClo { args, clos } => {
             assert forall|k: int| 0 <= k < clos@.len() implies #[trigger] is_cv(b, clos@[k] as nat) by {
                 assert(spec_is_clo(b.clos@, clos@[k]));
@@ -899,6 +919,11 @@ pub proof fn lemma_eff_refs(b: EmbedBody, n: int)
                     assert(e[k] == c[k - args@.len()]);
                     assert(b.clos@[clo as int]->0@[k - args@.len()].0 < b.clos@.len());
                 }
+            }
+        },
+        EmbedInstr::InvokeRet { clo, .. } => {
+            assert forall|k: int| 0 <= k < e.len() implies #[trigger] is_ref(b, e[k].0 as nat) by {
+                assert(b.clos@[clo as int]->0@[k].0 < b.clos@.len());
             }
         },
         EmbedInstr::CallClo { args, clos } => {
@@ -1356,6 +1381,26 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
             assert(is_ref(b, args@[arg as int].0 as nat));
             assert(sarg_sets(g, ea)[arg as int].0 == embed_gset(b.groups@[args@[arg as int].0 as int]@));
         },
+        EmbedInstr::InvokeRet { clo, arg, up, path } => {
+            assert(clo as nat as usize == clo);
+            assert(is_cv(b, clo as nat));
+            assert(is_call_ret(b, n));
+            let caps = spec_caps(b.clos@, clo);
+            assert forall|k: int| 0 <= k < caps.len() implies #[trigger] caps[k].0 < b.groups@.len() && !spec_is_clo(
+                b.clos@,
+                caps[k].0,
+            ) by {
+                assert(b.clos@[clo as int]->0@[k].0 < b.clos@.len());
+            }
+            lemma_anchor_caps_not_killed(b, caps, arg, up);
+            let ea = embed_args(caps);
+            assert(embed_args(Seq::<(usize, bool)>::empty()) =~= Seq::<(Var, bool)>::empty());
+            assert(sarg_sets(g, Seq::<(Var, bool)>::empty()) + cg[clo as nat] =~= sarg_sets(g, ea));
+            assert(arg_vars(Seq::<(Var, bool)>::empty()) =~= Seq::<Var>::empty());
+            assert(ea[arg as int].0 == caps[arg as int].0 as nat);
+            assert(is_ref(b, caps[arg as int].0 as nat));
+            assert(sarg_sets(g, ea)[arg as int].0 == embed_gset(b.groups@[caps[arg as int].0 as int]@));
+        },
         EmbedInstr::Ret { dst, call } => {
             assert(dst as nat as usize == dst);
             assert(is_ref(b, dst as nat));
@@ -1365,6 +1410,14 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
                 let sa = b.groups@[args@[arg as int].0 as int]@;
                 let gd = b.groups@[dst as int]@;
                 assert(spec_result_ok(args@, arg, path@, b.groups@, gd));
+                lemma_all_in(gd, sa, path@);
+                assert(g[hid(call as int)] == ext_set(embed_gset(sa), embed_path(path@)));
+            }
+            if let EmbedInstr::InvokeRet { clo, arg, path, .. } = b.nodes@[call as int].instr {
+                let caps = spec_caps(b.clos@, clo);
+                let sa = b.groups@[caps[arg as int].0 as int]@;
+                let gd = b.groups@[dst as int]@;
+                assert(spec_result_ok(caps, arg, path@, b.groups@, gd));
                 lemma_all_in(gd, sa, path@);
                 assert(g[hid(call as int)] == ext_set(embed_gset(sa), embed_path(path@)));
             }
@@ -1457,6 +1510,22 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody, ss0: SState)
             let c = v - usize::MAX - 1;
             assert(hid(c) == v);
             assert(is_call_ret(b, c));
+            if let EmbedInstr::InvokeRet { clo, arg, path, .. } = b.nodes@[c].instr {
+                let sa = b.groups@[spec_caps(b.clos@, clo)[arg as int].0 as int]@;
+                lemma_gset_fits(sa);
+                let f = |h: Group| Group { root: h.root, path: h.path + embed_path(path@) };
+                assert forall|q: Group| #[trigger] g[v].contains(q) implies fits(q.path) by {
+                    let h = choose|h: Group| embed_gset(sa).contains(h) && q == f(h);
+                    assert(fits(h.path));
+                    assert forall|k: int| 0 <= k < q.path.len() implies #[trigger] q.path[k] <= u32::MAX by {
+                        if k < h.path.len() {
+                            assert(q.path[k] == h.path[k]);
+                        } else {
+                            assert(q.path[k] == path@[k - h.path.len()] as nat);
+                        }
+                    }
+                }
+            }
             if let EmbedInstr::CallRet { args, arg, path, .. } = b.nodes@[c].instr {
                 assert(spec_node_shape(b.nodes@[c], nn as nat, nv as nat));
                 let sa = b.groups@[args@[arg as int].0 as int]@;
@@ -1694,6 +1763,65 @@ pub proof fn lemma_anchor_not_killed(b: EmbedBody, args: Seq<(usize, bool)>, arg
             assert(vs[k] == args[k].0 as nat);
         }
         assert(spec_anchor_one(args, up, b.groups@, sa[q], args[arg as int].0));
+        lemma_anchor_den(sa[q], up, h);
+        let sub = sa[q].path@.subrange(0, sa[q].path@.len() - up);
+        lemma_below_den(sk[x], sa[q].root, sub, sa[q].wild, m, a);
+        assert(spec_set_below_at(sk, sa[q].root, sub, sa[q].wild));
+    }
+}
+
+/// **`ret_ok` of a run is a lemma.** The check of an `InvokeRet`
+/// (`spec_anchor_caps`) gives `ret_ok_m` of B1m on the static captured
+/// sets: no possible group of a mutable captured reference kills a
+/// possible anchor group. A run has no explicit argument, so no argument is
+/// the reference of the result itself.
+pub proof fn lemma_anchor_caps_not_killed(b: EmbedBody, caps: Seq<(usize, bool)>, arg: usize, up: usize)
+    requires
+        b.groups@.len() <= usize::MAX,
+        forall|k: int| 0 <= k < caps.len() ==> #[trigger] caps[k].0 < b.groups@.len() && !spec_is_clo(b.clos@, caps[k].0),
+        spec_anchor_caps(caps, arg, up, b.groups@),
+    ensures
+        ret_ok_m(
+            sarg_sets(embed_groups(b), embed_args(caps)),
+            Seq::<Var>::empty(),
+            Some(Ret { dst: 0, arg: arg as nat, path: Seq::empty(), up: up as nat }),
+        ),
+{
+    lemma_doms(b);
+    let g = embed_groups(b);
+    let ea = embed_args(caps);
+    let gs = sarg_sets(g, ea);
+    let vs = Seq::<Var>::empty();
+    let r = Ret { dst: 0, arg: arg as nat, path: Seq::empty(), up: up as nat };
+    assert forall|k: int| 0 <= k < caps.len() implies #[trigger] gs[k].0 == embed_gset(b.groups@[caps[k].0 as int]@) by {
+        assert(caps[k].0 as nat as usize == caps[k].0);
+        assert(is_ref(b, caps[k].0 as nat));
+    }
+    let sa = b.groups@[caps[arg as int].0 as int]@;
+    let s = gs[arg as int].0;
+    assert(s == embed_gset(sa));
+    lemma_gset(sa);
+    assert forall|h: Group| #[trigger] s.contains(h) implies up as nat <= h.path.len() by {
+        let q = choose|q: int| 0 <= q < sa.len() && #[trigger] den(sa[q], h);
+        assert(spec_anchor_cap_one(caps, up, b.groups@, sa[q]));
+        lemma_anchor_den(sa[q], up, h);
+    }
+    assert(ret_own(vs, r) == None::<Var>);
+    if killed_mo(gs, vs, ret_own(vs, r), anchor_set(s, up as nat)) {
+        let (k, m, a) = choose|k: int, m: Group, a: Group|
+            #![trigger gs[k], strict_child(a, m)]
+            0 <= k < gs.len() && gs[k].1 && !is_own(vs, ret_own(vs, r), k) && gs[k].0.contains(m) && anchor_set(
+                s,
+                up as nat,
+            ).contains(a) && strict_child(a, m);
+        broadcast use vstd::iset::lemma_iset_new;
+        let h = choose|h: Group| s.contains(h) && a == anchor_group(h, up as nat);
+        let q = choose|q: int| 0 <= q < sa.len() && #[trigger] den(sa[q], h);
+        let sk = b.groups@[caps[k].0 as int]@;
+        lemma_gset(sk);
+        let x = choose|x: int| 0 <= x < sk.len() && #[trigger] den(sk[x], m);
+        assert(caps[k].1);
+        assert(spec_anchor_cap_one(caps, up, b.groups@, sa[q]));
         lemma_anchor_den(sa[q], up, h);
         let sub = sa[q].path@.subrange(0, sa[q].path@.len() - up);
         lemma_below_den(sk[x], sa[q].root, sub, sa[q].wild, m, a);

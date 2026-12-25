@@ -9,6 +9,7 @@ import Weft.IR.Wf
 import Weft.IR.Typed
 import Weft.IR.Init
 import Weft.IR.Mutate
+import Weft.Sem.Shape
 import Weft.Sem.Value
 import Weft.Sem.Machine
 import Weft.Spec.Datalog
@@ -30,10 +31,13 @@ import Weft.Safety.Drop
 import Weft.Safety.Targets
 import Weft.Safety.OwnOf
 import Weft.Safety.FnOf
+import Weft.Safety.ItrOf
 import Weft.Safety.Inv
 import Weft.Safety.Lent
 import Weft.Safety.SiteBinds
 import Weft.Safety.Path
+import Weft.Safety.Index
+import Weft.Safety.IxStmt
 import Weft.Safety.Show
 import Weft.Safety.Rv
 import Weft.Safety.Uses
@@ -45,6 +49,7 @@ import Weft.Safety.EnvRead
 import Weft.Safety.Linear
 import Weft.Safety.Loose
 import Weft.Safety.OwnAgg
+import Weft.Safety.ItrStmt
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

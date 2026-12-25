@@ -23,7 +23,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, N, ids, n, hfr, hws, hB, hb, hat, hch, hvw,
     hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, hkc,
     hmr, hNW, hnk, hki, hnb⟩ := h
-  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
+  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys, hgd⟩ := hat
   have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
   have hcfe := hct.frames
   have hLW : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs),
@@ -53,7 +53,8 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct.grow hn hsc (.inl hrt) hsz
   refine ⟨f, ws, bd, k, r', f0, Q, i, c, o, g, fs, vk, N, ids, n, hf.trans hfr, hws, hB, hb,
     ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
-      inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch,
+      inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys,
+    fun blk' h' g hg => by rw [hh]; exact hgd blk' h' g hg⟩, hch,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
@@ -78,9 +79,10 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
     StackInv0 env tys B ann s' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hc, hd, hvw, hpm, hid, hfo, htk⟩ := h
-  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
+  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys, hgd⟩ := hat
   refine ⟨f, ws, bd, hf.trans hfr, hB, hb, ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
-    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys⟩, hch, ?_, hf ▸ hd,
+    inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)⟩, htys,
+    fun blk' h' g hg => by rw [hh]; exact hgd blk' h' g hg⟩, hch, ?_, hf ▸ hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
@@ -358,30 +360,19 @@ theorem below_lt (st : UInt64) (n : Nat) (h : 0 < n) : (below st n).2 < n := by
   exact Nat.mod_lt _ h
 
 theorem mem_candidates (qs : Array (List Nat)) (p : Nat × Nat) (h : p ∈ candidates qs) :
-    ∃ q, qs[p.1]? = some q ∧ q.head? = some p.2 := by
-  simp only [candidates, List.mem_filterMap, List.mem_range] at h
-  obtain ⟨w, -, hw⟩ := h
-  cases hq : qs[w]? with
-  | none => simp [hq] at hw
-  | some q =>
-    rw [hq] at hw
-    cases hh : q.head? with
-    | none => simp [hh] at hw
-    | some x => simp [hh] at hw; subst hw; exact ⟨q, hq, hh⟩
+    ∃ q, qs[p.1]? = some q ∧ p.2 ∈ q := by
+  simp only [candidates, List.mem_flatMap, List.mem_map, List.mem_range] at h
+  obtain ⟨w, hw, x, hx, rfl⟩ := h
+  rw [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hw] at hx
+  exact ⟨_, Array.getElem?_eq_getElem hw, hx⟩
 
 theorem candidates_ne (qs : Array (List Nat)) (w : Nat) (q : List Nat) (hq : qs[w]? = some q)
     (x : Nat) (hx : x ∈ q) : candidates qs ≠ [] := by
   intro he
-  have hw : w < qs.size := lt_of_getElem? hq
-  cases hh : q.head? with
-  | none => cases q with
-    | nil => cases hx
-    | cons => simp at hh
-  | some y =>
-    have : (w, y) ∈ candidates qs := by
-      simp only [candidates, List.mem_filterMap, List.mem_range]
-      exact ⟨w, hw, by simp [hq, hh]⟩
-    rw [he] at this; cases this
+  have : (w, x) ∈ candidates qs := by
+    simp only [candidates, List.mem_flatMap, List.mem_map, List.mem_range]
+    exact ⟨w, lt_of_getElem? hq, x, by rw [Array.getD_eq_getD_getElem?, hq]; exact hx, rfl⟩
+  rw [he] at this; cases this
 
 /-- The state after the push of the frame of `main` (body `b`, no arguments). -/
 def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=

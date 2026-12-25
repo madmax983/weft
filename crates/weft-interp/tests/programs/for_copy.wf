@@ -1,0 +1,28 @@
+// A loop over scalar elements gives a copy of each element, not a reference
+// into the buffer (`docs/ir.md` 5.14). So the value stays good after the end of
+// the `Vec` (Track M, stage E2).
+fn last(v: Vec<u64>) -> u64 {
+    let l = 0
+    for x in v[] { l = x }
+    l
+}
+
+fn longest(v: Vec<String>) -> String {
+    let l = ""
+    for x in v[] { l = x }
+    l
+}
+
+fn main() / io {
+    let v = Vec.new()
+    v.push(3)
+    v.push(4)
+    let r = last(v)
+    let w = Vec.new()
+    w.push("a")
+    w.push("b")
+    let s = longest(w)
+    let u = Vec.new()
+    u.push(9)
+    print("{r} {s} {u[0]}")
+}

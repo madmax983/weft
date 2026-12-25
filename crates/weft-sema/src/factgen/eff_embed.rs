@@ -1340,6 +1340,84 @@ fn resume_aborts_only(p: &weft_ir::Program, ix: &Index, cfg: &Cfg, n: usize, ss:
     })
 }
 
+/// The abort destinations of a later run at the `Post` node of site `s`, in
+/// frame `fi` (the frame of the node). A later run runs the rest of the
+/// handled body and the code of a clause after its `resume`. So its aborts
+/// are the aborts of the nodes in the frames of the handled body and of the
+/// nodes of the clauses of the handler (and of the bodies inside them),
+/// other than a `resume`. Each such node that can abort (`may_abort`) must
+/// have an abort edge, and each abort edge goes to a site whose frame is
+/// around `fi` (a [`Tok::Local`]) or past the function ([`Tok::Once`]).
+/// `None` if a node that can abort has no abort edge, or the handled body
+/// has no frame.
+fn post_dests(
+    p: &weft_ir::Program,
+    ix: &Index,
+    cfg: &Cfg,
+    fs: &Frames,
+    (s, fi): (usize, usize),
+    smulti: &dyn Fn(usize) -> bool,
+) -> Option<BTreeSet<Tok>> {
+    let site = cfg.sites.get(s)?;
+    let hf = fs.list.iter().position(|fr| fr.site == Some(s))?;
+    // Body `b` is a clause of the handler of the site, or a body inside one.
+    let in_clause = |mut b: weft_ir::BodyId| {
+        for _ in 0..=p.bodies.len() {
+            if p.body(b).is_some_and(
+                |x| matches!(x.kind, weft_ir::BodyKind::Clause(h, _) if h == site.handler),
+            ) {
+                return true;
+            }
+            match p.body(b).and_then(|x| x.parent) {
+                Some(q) => b = q,
+                None => return false,
+            }
+        }
+        false
+    };
+    let mut out = BTreeSet::new();
+    for (m, key) in cfg.keys.iter().enumerate() {
+        if !flag(&ix.may_abort, m) || flag(&ix.resumes, m) || flag(&cfg.dead, m) {
+            continue;
+        }
+        let ours = fs.at(m).is_some_and(|g| fs.inside(g, hf))
+            || key.is_some_and(|k| fs.at(m).is_none() && in_clause(k.body));
+        if !ours {
+            continue;
+        }
+        let edges: Vec<usize> = at(&cfg.all, m)
+            .iter()
+            .copied()
+            .filter(|&q| flag(&cfg.abort, q))
+            .collect();
+        if edges.is_empty() {
+            return None;
+        }
+        for q in edges {
+            let d = cfg.keys.get(q).copied().flatten().map(|k| k.dest);
+            // An abort to the site itself ends the `handle` at its
+            // `Landing`: a clause that ends the call with no `resume`.
+            if d == Some(site.dest) {
+                continue;
+            }
+            let mut g = fi;
+            let mut local = None;
+            while g != 0 {
+                let Some(fr) = fs.list.get(g) else { break };
+                if let Some(x) = fr.site {
+                    if cfg.sites.get(x).map(|y| y.dest) == d {
+                        local = Some(x);
+                        break;
+                    }
+                }
+                g = fr.parent;
+            }
+            out.insert(local.map_or(Tok::Once, |x| Tok::Local(x, smulti(x))));
+        }
+    }
+    Some(out)
+}
+
 /// The handler of [`Site`] `s` has clauses that resume first, and `once`
 /// operations: the mirror gives its handled body the flag `near`.
 fn near_frame(cfg: &Cfg, s: usize) -> bool {
@@ -1836,12 +1914,30 @@ fn one_body(
             })
             && slot_of.keys().any(|v| !at(&ix.spared, n).contains(v));
         let near_post = near_post && !post_out;
+        // The aborts of a later run at such a `Post` node: the aborts of the
+        // nodes of the handled body and of the clauses of the site
+        // ([`post_dests`]). If each one goes to a site around the node, the
+        // node is an abort point of these sites, not of `A`.
+        let post_toks = if post_out {
+            isl.iter()
+                .copied()
+                .find(|&s| cfg.sites.get(s).is_some_and(|x| x.post == Some(n)))
+                .and_then(|s| post_dests(p, ix, cfg, &fs, (s, fi), &smulti))
+        } else {
+            None
+        };
+        let post_dest = post_toks.is_some();
+        if let Some(ts) = post_toks {
+            toks.extend(ts);
+        }
         let only_near = !near_toks.is_empty()
             && near_toks.iter().any(|t| matches!(t, Tok::Near(_, true))) == flag(&ix.multi, n);
         if only_near {
             toks.extend(near_toks);
         }
-        if (flag(&ix.may_abort, n) && !aborts && !only_near && !near_post && !resumed) || cancel {
+        if (flag(&ix.may_abort, n) && !aborts && !only_near && !near_post && !resumed && !post_dest)
+            || cancel
+        {
             toks.insert(Tok::Once);
         }
         if flag(&ix.multi, n) && !only_near {

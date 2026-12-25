@@ -33,16 +33,17 @@
 use vstd::prelude::*;
 use crate::copies::{FactRows, RowPlace};
 use crate::ir_refine::Refinement;
-use crate::ir_embed::{EmbedBody, EmbedNode, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_accepts};
+use crate::ir_embed::{EmbedBody, EmbedNode, EmbedGroup, EmbedInstr, spec_embed_ok, spec_bound_ok, spec_accepts, spec_caps,
+    spec_clos_shape, spec_is_clo, spec_kinds_ok};
 use crate::ir_rc::{
     EmbedRc, spec_rc_ok, spec_rc_node, spec_is_handle, spec_hroot, spec_cell, spec_plain, spec_no_cell,
     spec_args_no_cell, spec_has_handle, spec_rc_moves_ok, spec_moves_handle, spec_borrowed, spec_in_body,
     spec_held_place, rc_moves_ok, spec_cell_call, spec_cell_arg,
 };
-use crate::model::{Instr, SState, Group, Var, Local, Label, ub, root_group};
+use crate::model::{Instr, SState, Group, Var, CVar, Local, Label, ub, root_group};
 use crate::cfg::Cfg;
 use crate::multi::{MState, cfg_check_m, instr_ok_m, arg_sets};
-use crate::multi_link::{lfp_ann_m, thm_lfp_annotation_checks_m};
+use crate::multi_link::{lfp_ann_m, thm_lfp_annotation_checks_m, sarg_sets};
 use crate::dataflow_link::fits;
 use crate::embed_link::{
     embed, embed_instr, embed_args, embed_path, embed_groups, embed_cgroups, embed_gset, embed_ms0, embed_ls,
@@ -138,6 +139,9 @@ pub open spec fn ann_groups(b: EmbedBody, ann: Seq<MState>) -> bool {
     &&& forall|n: int, v: Var|
         0 <= n < ann.len() && #[trigger] ann[n].vars.contains_key(v) ==> embed_groups(b).contains_key(v)
             && ann[n].vars[v] == embed_groups(b)[v]
+    &&& forall|n: int, c: CVar|
+        0 <= n < ann.len() && #[trigger] ann[n].clos.contains_key(c) ==> embed_cgroups(b).contains_key(c)
+            && ann[n].clos[c] == embed_cgroups(b)[c]
 }
 
 /// The annotation of the fixpoint has the group sets of the mirror.
@@ -201,6 +205,7 @@ proof fn lemma_den_root(g: EmbedGroup, h: Local)
 /// mirror, for an accepted annotation with the group sets of the mirror.
 pub proof fn lemma_rc_cfg_ok(b: EmbedBody, rc: EmbedRc, ms0: MState, ann: Seq<MState>)
     requires
+        spec_embed_ok(b),
         spec_rc_ok(b, rc),
         cfg_check_m(embed(b), ms0, ann),
         ann_groups(b, ann),
@@ -258,6 +263,40 @@ pub proof fn lemma_rc_cfg_ok(b: EmbedBody, rc: EmbedRc, ms0: MState, ann: Seq<MS
                             assert(args@[j].1);
                             lemma_ref_set(b, args@[j].0);
                             let gl = b.groups@[args@[j].0 as int]@;
+                            if gs[j].0.contains(root_group(h)) {
+                                lemma_gset(gl);
+                                let kk = choose|kk: int| 0 <= kk < gl.len() && #[trigger] den(gl[kk], root_group(h));
+                                lemma_den_root(gl[kk], h);
+                                assert(spec_cell(rc, gl[kk]));
+                                assert(false);
+                            }
+                        }
+                        assert(no_cell_mut(hg, eff_sets(ann[n], i)));
+                    },
+                    EmbedInstr::InvokeRet { clo, .. } => {
+                        let i = cfg[n].instr;
+                        assert(instr_ok_m(ann[n], i));
+                        assert(spec_kinds_ok(b.nodes@[n].instr, b.clos@));
+                        let caps = spec_caps(b.clos@, clo);
+                        let ea = embed_args(caps);
+                        lemma_doms(b);
+                        assert(clo as nat as usize == clo);
+                        assert(ann[n].clos.contains_key(clo as nat));
+                        let gs = eff_sets(ann[n], i);
+                        assert(gs =~= arg_sets(ann[n], Seq::empty()) + embed_cgroups(b)[clo as nat]);
+                        assert(gs =~= sarg_sets(embed_groups(b), ea));
+                        assert forall|j: int, h: Local|
+                            0 <= j < gs.len() && (#[trigger] gs[j]).1 && #[trigger] hg.contains_key(h) implies !gs[j].0.contains(
+                            Group { root: h, path: Seq::empty() }) by {
+                            assert(spec_clos_shape(b));
+                            assert(spec_is_clo(b.clos@, clo));
+                            assert(b.clos@[clo as int]->0@[j].0 < b.clos@.len());
+                            assert(ea[j].0 == caps[j].0 as nat);
+                            assert(caps[j].1);
+                            assert(caps[j].0 as nat as usize == caps[j].0);
+                            assert(is_ref(b, caps[j].0 as nat));
+                            let gl = b.groups@[caps[j].0 as int]@;
+                            assert(gs[j].0 == embed_gset(gl));
                             if gs[j].0.contains(root_group(h)) {
                                 lemma_gset(gl);
                                 let kk = choose|kk: int| 0 <= kk < gl.len() && #[trigger] den(gl[kk], root_group(h));

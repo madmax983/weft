@@ -31,7 +31,7 @@
 #![allow(clippy::len_zero, clippy::needless_range_loop)]
 
 use crate::copies::FactRows;
-use crate::ir_embed::{EmbedBody, EmbedGroup, EmbedInstr};
+use crate::ir_embed::{caps_of, EmbedBody, EmbedGroup, EmbedInstr};
 use crate::ir_refine::Refinement;
 use vstd::prelude::*;
 
@@ -81,11 +81,12 @@ pub open spec fn spec_plain(rc: EmbedRc, i: EmbedInstr, nl: usize) -> bool {
     }
 }
 
-/// A call with a result has no mutable argument with the root group of a
-/// handle.
+/// A call or a run with a result has no mutable argument with the root
+/// group of a handle (for a run, its captured references).
 pub open spec fn spec_no_cell(b: EmbedBody, rc: EmbedRc, i: EmbedInstr) -> bool {
     match i {
         EmbedInstr::CallRet { args, .. } => spec_args_no_cell(b, rc, args@),
+        EmbedInstr::InvokeRet { clo, .. } => spec_args_no_cell(b, rc, crate::ir_embed::spec_caps(b.clos@, clo)),
         _ => true,
     }
 }
@@ -220,6 +221,10 @@ fn no_cell(b: &EmbedBody, rc: &EmbedRc, i: &EmbedInstr) -> (r: bool)
 {
     match i {
         EmbedInstr::CallRet { args, .. } => args_no_cell(b, rc, args.as_slice()),
+        EmbedInstr::InvokeRet { clo, .. } => {
+            let caps = caps_of(b.clos.as_slice(), *clo);
+            args_no_cell(b, rc, caps.as_slice())
+        },
         _ => true,
     }
 }

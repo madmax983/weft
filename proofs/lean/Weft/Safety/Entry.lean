@@ -888,7 +888,7 @@ def RefArg (tys : Tys) (cb : Body) (s : State) (l : LocalId) (v : Val) : Prop :=
 
 /-- A `Vec` value for a `Vec` parameter `l` of `cb` (M6 part 4). -/
 def VecArg (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
-  ∃ e b, vecOf tys cb l = some e ∧ v = .vec b
+  ∃ e b, vecOf tys cb l = some e ∧ v = .vec b (some e)
 
 /-- Cell `a` of field `j` of closure `c` in an argument (M7 part 4): a cell of a frame
 of `s` or a capture cell, with a value of the shape of the field; a reference field
@@ -1006,7 +1006,7 @@ theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId
   · exact cellVal_moved
   · exact cellVal_valOk hk hv
   · exact cellVal_ref _
-  · exact .inr (.inl ⟨by rw [he]; rfl, b, rfl⟩)
+  · exact .inr (.inl ⟨by rw [he]; rfl, b, _, rfl⟩)
   · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩
     · exact cellVal_of (by simp [NoLin, NoLinD]) (vrefOf_of_fn hfl)
     · exact .inr (.inr (.inr (.inl ⟨hfl, c, cs, os, e, rfl⟩)))
@@ -1040,6 +1040,18 @@ theorem ArgR.tskVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId}
   · rw [tskOf_of_fn hfl] at htk; cases htk
   · rw [tskOf_of_own hk] at htk; cases htk
   · rw [tskOf_of_vref hk] at htk; cases htk
+
+/-- A parameter is no iterator over elements. -/
+theorem ArgV.noItr {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
+    (h : ArgV tys cb s H l v) : itrOf tys cb l = none := by
+  rcases h with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, -, he, -⟩ | ⟨hf, -⟩ | ⟨k, hk, -⟩ |
+      ⟨k, -, -, hk, -⟩
+  · exact itrOf_of_kind hk
+  · exact itrOf_of_ref hk
+  · exact itrOf_of_vec he
+  · exact itrOf_of_fn hf
+  · exact itrOf_of_own hk
+  · exact itrOf_of_vref hk
 
 /-- The value of a cell of a new frame of a local of a flat shape has no address. -/
 theorem ArgR.flatv {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
@@ -1184,14 +1196,17 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     fun l a v k ha hv hk hf => by
       obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
-      exact hq.flatv hk hf⟩, hfr, ?_, ?_, ?_⟩
+      exact hq.flatv hk hf,
+    fun r hr hv => by
+      obtain ⟨a, v, -, -, hq⟩ := hpar r hr
+      rw [hq.noItr] at hv; cases hv⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
     rw [hSk]
     exact hP2.newk a hge
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl hn hvn hvrn hon hfn _ _ _
+  · intro l hl hn hvn hvrn hon hfn _ _ _ _
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
     rcases hq with ⟨k, hk, hvk⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, -, he', -⟩ | ⟨hf, -⟩ | ⟨k, hk, -⟩ | ⟨k, b, ps, hk, hrv⟩
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
@@ -1284,10 +1299,10 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
   · -- A `Vec` parameter with a value holds a `Vec`.
     intro l hl hv0
     obtain ⟨a, v, ha, hv, hq⟩ := hpar l hl
-    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, b, -, rfl⟩ | ⟨hf, -⟩ | ⟨k, hk, -⟩ | ⟨k, b, ps, hk, hrv⟩
+    rcases hq with ⟨k, hk, -⟩ | ⟨k, -, -, -, hk, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hf, -⟩ | ⟨k, hk, -⟩ | ⟨k, b, ps, hk, hrv⟩
     · rw [vecOf_of_kind hk] at hv0; cases hv0
     · rw [vecOf_of_ref hk] at hv0; cases hv0
-    · exact ⟨a, b, ha, hv⟩
+    · exact ⟨a, b, ha, by rw [he]; exact hv⟩
     · rw [vecOf_of_fn hf] at hv0; cases hv0
     · rw [vecOf_of_own hk] at hv0; cases hv0
     · rw [vecOf_of_vref hk] at hv0; cases hv0
@@ -1477,7 +1492,12 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       rcases hq with ⟨-, rfl⟩ | ⟨k', hk', hvk⟩ | ⟨k', hk', -⟩
       · exact addrFree_moved _
       · rw [hk] at hk'; cases hk'; exact addrFree_of_flat hf hvk
-      · rw [kindOf_of_own hk'] at hk; cases hk⟩
+      · rw [kindOf_of_own hk'] at hk; exact absurd hk (by simp),
+    fun r hr hv => by
+      obtain ⟨a, v, -, -, -, hq⟩ := hpar r hr
+      rcases hq with ⟨k, hk, -⟩ | ⟨k, hk, -⟩
+      · rw [itrOf_of_kind hk] at hv; cases hv
+      · rw [itrOf_of_own hk] at hv; cases hv⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, ?_⟩
@@ -1487,7 +1507,7 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       · exact cellVal_valOk hk hvk
       · exact .inr (.inr (.inl ⟨k, hk, hvk⟩))
   · intro l₁ l₂ a h₁ h₂; rw [hGc] at h₁ h₂; exact hP2.distinct l₁ l₂ a h₁ h₂
-  · intro l hl _ _ _ hon _ _ _ _
+  · intro l hl _ _ _ hon _ _ _ _ _
     obtain ⟨a, v, ha, hv, -, hq⟩ := hpar l hl
     rcases hq with ⟨k, hk, hvk⟩ | ⟨k, hk, -⟩
     · exact ⟨a, v, k, ha, hv, hk, hvk⟩
@@ -1683,7 +1703,7 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
-      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
+      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
       unfold Safe
       rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
       exact ⟨pres_store _ ha (hm y (by simp [Operand.moved])) (lt_of_getElem? hv),
@@ -1826,8 +1846,9 @@ theorem vecArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hfree : freeOf (targets tys bd) i x = true) (hu : upvarL bd x = false) :
     Safe (readOperand (.Move ⟨x, #[]⟩)) s fun v s' =>
       (FrameInv tys bd s' f c (i.run (Operand.Move ⟨x, #[]⟩).initOps) ∧ Foot f O s s' ∧
-        Pres f prot s s' ∧ MoveOut s v s') ∧ ∃ b, v = .vec b := by
+        Pres f prot s s' ∧ MoveOut s v s') ∧ ∃ b, v = .vec b (some e) := by
   obtain ⟨a, b, ha, hb, hinv', hft⟩ := move_vec_inv (O := O) hinv x hx (by rw [he]; rfl) hfree hu
+  rw [he] at hb
   unfold Safe
   rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hb]
   have hi : i.run (Operand.initOps (.Move ⟨x, #[]⟩)) = i.run [.kill x] := by
@@ -1954,7 +1975,7 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     | val k =>
       have hyk : kindOf tys bd y = some k := hyf
       obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init y hyi (refKindOf_of_kind hyk)
-        (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk)
+        (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk) (itrOf_of_kind hyk)
       rw [hya] at ha'; cases ha'
       rw [hyk] at hk'; cases hk'
       exact ⟨⟨v', hv', hvk⟩, fun _ _ hr => by cases hr⟩
@@ -2116,7 +2137,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       · exact hall x hx
     · refine safe_bind _ _ s _ _ (vecArg_safe (O := O) hinv prot x e hx hxp he hfree hux) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, rfl⟩
-      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b]) hinv1 (hE.keep hft1) hty
+      refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b _]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_
       rintro vs s2 ⟨hinv2, hft2, hp2, hlen, hall, hL2, hcp2, hl2⟩
       refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,

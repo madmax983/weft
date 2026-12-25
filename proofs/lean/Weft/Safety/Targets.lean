@@ -263,6 +263,17 @@ def fnOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
     | _ => false
   | none => false
 
+/-- The shape of the elements of an iterator local `l` over the elements of a `Vec`
+(stage E2): `l` has an iterator type, and some assignment gives it the elements of a place
+(`iterElems`). -/
+def itrOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match STy.unfold tys 64 (.mk d.ty []) with
+    | some (.Iter t, env) => if iterElems bd l then vtyOf tys 16 (.mk t env) else none
+    | _ => none
+  | none => none
+
 /-- The path of a list of `Field` steps only. -/
 def fieldPath : List Proj → Option (List Nat)
   | [] => some []
@@ -284,14 +295,18 @@ inductive RefSrc where
 reference local from `&x.ps` of a local (`Field` steps only), or from a copy or a move
 of a whole reference local, or from `&(*r').ps` of a whole reference local (a copy of
 `r'`). A function local gets the sources of a function local that it copies or moves,
-and of each receiver that its closure aggregate moves (a `ByRef` capture, M7 part 3). -/
+and of each receiver that its closure aggregate moves (a `ByRef` capture, M7 part 3). An
+iterator over the elements of a place `x.ps` or `(*x).ps` points to `x`, or to the targets
+of `x` (stage E2). -/
 def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
   bd.blocks.toList.flatMap fun blk => blk.stmts.toList.flatMap fun st =>
     match st.kind with
     | .Assign ⟨r, proj⟩ rv =>
       if proj.isEmpty && ((refKindOf tys bd r).isSome || (vrefOf tys bd r).isSome ||
-          fnOf tys bd r) then
+          fnOf tys bd r || (itrOf tys bd r).isSome) then
         match rv with
+        | .Iter (.Elems ⟨x, px⟩) =>
+          if (px.toList.head?) matches some (.Deref .Ref) then [(r, .copy x)] else [(r, .addr x)]
         | .Ref ⟨x, px⟩ =>
           if (fieldPath px.toList).isSome then [(r, .addr x)]
           else if (derefPath px.toList).isSome then [(r, .copy x)] else []

@@ -199,7 +199,10 @@ inductive Timer where
 
 /-- A simulation (`SimState`). -/
 structure SimSt where
+  /-- The time of the machine when the simulation started. -/
   start : Nat
+  /-- The time that `sim.clock.advance` added to the clock of the simulation. -/
+  skew : Nat := 0
   sched : UInt64
   rand : UInt64
   queues : Array (List Nat)
@@ -239,10 +242,16 @@ structure State where
   /-- The timers, by time and number. -/
   timers : List ((Nat × Nat) × Timer) := []
   timerSeq : Nat := 0
+  /-- The simulation whose clock each `with_timeout` block uses, by the id of the block:
+  `none` is the clock of the run (`TimerRec::sim`). -/
+  timeoutSims : List (Nat × Option Nat) := []
   /-- The `with_timeout` blocks whose deadline passed. -/
   expired : List Nat := []
-  /-- The virtual time in milliseconds. -/
+  /-- The virtual time of the machine in milliseconds. -/
   now : Nat := 0
+  /-- The time that `sim.clock.advance` outside a simulation added to the clock of the
+  run. -/
+  skew : Nat := 0
   sched : UInt64 := 0
   rand : UInt64 := 0
   sims : Array SimSt := #[]
@@ -324,8 +333,8 @@ def dropVal.go (fuel : Nat) (v : Val) : M Unit :=
   | 0 => throw .fuel
   | fuel + 1 => do
       match v with
-      | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list vs => for x in vs do dropVal.go fuel x
-      | .vec a | .boxed a =>
+      | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list _ vs => for x in vs do dropVal.go fuel x
+      | .vec a _ | .boxed a =>
         match (← get).heap[a]? with
         | some (some inner) => dropVal.go fuel inner; free a
         | _ => pure ()
@@ -435,7 +444,7 @@ def evalPlace.go (fuel : Nat) (pl : Place) : M Ptr :=
         | .Index l =>
           let i ← intOf (← load ⟨← cellOf l, []⟩)
           match ← derefVal (← load p) with
-          | .vec a =>
+          | .vec a _ =>
             if i < 0 then fault "a negative index"
             p := ⟨a, [i.toNat]⟩
           | .slice a lo _ =>
@@ -452,8 +461,8 @@ def evalPlace (pl : Place) : M Ptr := evalPlace.go deepFuel pl
 /-- The elements of a `Vec` or a slice place: its buffer and the range. -/
 def elemsOf (v : Val) : M (Addr × Nat × Nat) := do
   match ← derefVal v with
-  | .vec a => match ← load ⟨a, []⟩ with
-    | .list vs => return (a, 0, vs.length)
+  | .vec a _ => match ← load ⟨a, []⟩ with
+    | .list _ vs => return (a, 0, vs.length)
     | _ => ub "a Vec buffer that is not a list"
   | .slice a lo hi => return (a, lo, hi)
   | _ => ub "elements of a value that is not a Vec"
@@ -502,7 +511,7 @@ def valEq.go (fuel : Nat) (a b : Val) : M Bool :=
       | .int x, .int y => return x == y
       | .str x, .str y => return x == y
       | .dur x, .dur y => return x == y
-      | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list xs, .list ys =>
+      | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list _ xs, .list _ ys =>
         if xs.length != ys.length then return false
         for (x, y) in xs.zip ys do
           unless ← valEq.go fuel x y do return false
@@ -512,7 +521,7 @@ def valEq.go (fuel : Nat) (a b : Val) : M Bool :=
         for (x, y) in xs.zip ys do
           unless ← valEq.go fuel x y do return false
         return true
-      | .vec p, .vec q => valEq.go fuel (← load ⟨p, []⟩) (← load ⟨q, []⟩)
+      | .vec p _, .vec q _ => valEq.go fuel (← load ⟨p, []⟩) (← load ⟨q, []⟩)
       | _, _ => unsupported "an equality of these values"
 
 @[inherit_doc valEq.go]
@@ -603,12 +612,12 @@ def showVal.go (fuel : Nat) (env : Env) (v : Val) (topLevel : Bool) (depth : Nat
         if fs.isEmpty then return name
         let parts ← fs.mapM (fun x => showVal.go fuel env x false (depth + 1))
         return name ++ "(" ++ ", ".intercalate parts ++ ")"
-      | .list vs => list vs
-      | .vec a => match (← get).heap[a]? with
-        | some (some (.list vs)) => list vs
+      | .list _ vs => list vs
+      | .vec a _ => match (← get).heap[a]? with
+        | some (some (.list _ vs)) => list vs
         | _ => ub "a read of a freed buffer (a dangling reference)"
       | .slice a lo hi => match (← get).heap[a]? with
-        | some (some (.list vs)) => list ((vs.drop lo).take (hi - lo))
+        | some (some (.list _ vs)) => list ((vs.drop lo).take (hi - lo))
         | _ => ub "a read of a freed buffer (a dangling reference)"
       | .boxed a | .rc a => match (← get).heap[a]? with
         | some (some x) => showVal.go fuel env x topLevel (depth + 1)
@@ -712,7 +721,7 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     let vs ← ops.toList.mapM readOperand
     match k with
     | .Tuple => return .tuple vs
-    | .Array | .Vec => return .vec (← alloc (.list vs))
+    | .Array | .Vec => return .vec (← alloc (.list none vs)) none
     | .Struct t =>
       let a ← adtOf env t
       match env.tys.adts[a]? with
@@ -805,8 +814,8 @@ def extractLinear.go (fuel : Nat) (v : Val) : M (Val × List Val) :=
         return (v, [])
       | .enm a k fs => let (fs', f) ← many fs; return (.enm a k fs', f)
       | .tuple vs => let (vs', f) ← many vs; return (.tuple vs', f)
-      | .list vs => let (vs', f) ← many vs; return (.list vs', f)
-      | .vec c | .boxed c =>
+      | .list t vs => let (vs', f) ← many vs; return (.list t vs', f)
+      | .vec c _ | .boxed c =>
         match (← get).heap[c]? with
         | some (some inner) =>
           let (r, f) ← extractLinear.go fuel inner
@@ -1028,12 +1037,12 @@ def jsonVal.go (fuel : Nat) (env : Env) (v : Val) (depth : Nat) : M String :=
       | .boxed c | .rc c => match ← heapAt ⟨c, []⟩ with
         | some x => jsonVal.go fuel env x (depth + 1)
         | none => return "null"
-      | .list vs => list vs
-      | .vec c => match ← heapAt ⟨c, []⟩ with
-        | some (.list vs) => list vs
+      | .list _ vs => list vs
+      | .vec c _ => match ← heapAt ⟨c, []⟩ with
+        | some (.list _ vs) => list vs
         | _ => return "null"
       | .slice c lo hi => match ← heapAt ⟨c, []⟩ with
-        | some (.list vs) =>
+        | some (.list _ vs) =>
           let lo' := min lo vs.length
           list ((vs.drop lo').take ((max hi lo' |> min vs.length) - lo'))
         | _ => return "null"
@@ -1042,28 +1051,36 @@ def jsonVal.go (fuel : Nat) (env : Env) (v : Val) (depth : Nat) : M String :=
 @[inherit_doc jsonVal.go]
 def jsonVal (env : Env) (v : Val) (depth : Nat) : M String := jsonVal.go deepFuel env v depth
 
-/-- A native function of the standard library (`machine/natives.rs`). -/
-def native (env : Env) (name : String) (args : List Val) : M Val := do
+/-- The ghost tag of a new `Vec` that goes to place `dest` of the top frame (stage E1). -/
+def destTag (env : Env) (dest : Place) : M (Option Weft.Safety.VTy) := do
+  let f ← top
+  return if dest.proj.isEmpty then
+    (env.prog.bodies[f.body]?).bind fun bd => Weft.Safety.tagOf env.tys bd dest.local
+  else none
+
+/-- A native function of the standard library (`machine/natives.rs`). The result goes to
+place `dest`: only the ghost tag of a new `Vec` uses it. -/
+def native (env : Env) (name : String) (args : List Val) (dest : Place) : M Val := do
   let arg (i : Nat) : Val := args.getD i .unit
   match name with
-  | "Vec.new" => return .vec (← alloc (.list []))
+  | "Vec.new" => let t ← destTag env dest; return .vec (← alloc (.list t [])) t
   | "Vec.push" =>
     match ← derefVal (arg 0) with
-    | .vec a => match ← load ⟨a, []⟩ with
-      | .list vs => store ⟨a, []⟩ (.list (vs ++ [arg 1])); return .unit
+    | .vec a _ => match ← load ⟨a, []⟩ with
+      | .list t vs => store ⟨a, []⟩ (.list t (vs ++ [arg 1])); return .unit
       | _ => ub "a Vec buffer that is not a list"
     | _ => fault "cannot push to a slice"
   | "Vec.pop" =>
     let (a, _, _) ← elemsOf (arg 0)
     match ← load ⟨a, []⟩ with
-    | .list vs => match vs.getLast? with
-      | some x => store ⟨a, []⟩ (.list vs.dropLast); mkOption env (some x)
+    | .list t vs => match vs.getLast? with
+      | some x => store ⟨a, []⟩ (.list t vs.dropLast); mkOption env (some x)
       | none => mkOption env none
     | _ => ub "a Vec buffer that is not a list"
   | "Vec.clear" =>
     let (a, _, _) ← elemsOf (arg 0)
     match ← load ⟨a, []⟩ with
-    | .list vs => store ⟨a, []⟩ (.list []); for x in vs do dropVal x
+    | .list t vs => store ⟨a, []⟩ (.list t []); for x in vs do dropVal x
     | _ => ub "a Vec buffer that is not a list"
     return .unit
   | "Vec.len" => let (_, lo, hi) ← elemsOf (arg 0); return .int (hi - lo)
@@ -1116,7 +1133,7 @@ def native (env : Env) (name : String) (args : List Val) : M Val := do
   | "Stdout.write_all" =>
     let (a, lo, hi) ← elemsOf (arg 1)
     match ← load ⟨a, []⟩ with
-    | .list vs =>
+    | .list _ vs =>
       for x in (vs.drop lo).take (hi - lo) do
         let line ← showVal env x true 0
         modify fun s => { s with out := s.out.push line }
@@ -1349,6 +1366,10 @@ def simOf (t : Nat) : M (Option Nat) := do
   | some s => return some s
   | none => return ((← get).tasks[t]?).bind (·.sim)
 
+/-- The simulation that the running task is in. -/
+def curSim (s : State) : Option Nat :=
+  (simIn s.frames).orElse fun _ => (s.tasks[s.cur]?).bind (·.sim)
+
 /-- Puts ready task `t` in the run queue of its worker (`enqueue`). -/
 def enqueue (t : Nat) : M Unit := do
   let task ← taskOf t
@@ -1473,7 +1494,7 @@ def addTimer (at_ : Nat) (tm : Timer) : M Unit := do
   let after := ts.filter fun (k, _) => !(k.1 < at_ || (k.1 == at_ && k.2 < n))
   modify fun s => { s with timerSeq := n, timers := before ++ [(key, tm)] ++ after }
 
-/-- Fires each timer that is due (`fire_timers`). -/
+/-- Fires each timer that is due (`advance_to_next_timer`). -/
 def fireTimers : M Unit := do
   for _ in [0:(← get).timers.length + 1] do
     match (← get).timers with
@@ -1502,6 +1523,34 @@ def advanceToNextTimer : M Bool := do
     if at_ > (← get).now then modify fun s => { s with now := at_ }
     fireTimers
     return true
+
+/-- The simulation whose clock timer `tm` uses. A task that sleeps keeps its frames, so
+its simulation is the one that it had when it went to sleep. -/
+def timerSim : Timer → M (Option Nat)
+  | .wake t _ _ => simOf t
+  | .timeout _ id => return ((← get).timeoutSims.lookup id).getD none
+
+/-- `sim.clock.advance`: moves only the clock of simulation `sim`, or of the run
+(`advance_clock`). The time of the machine stays, so each timer of this clock comes `ms`
+closer, and the timers of the other clocks do not change. -/
+def advanceClock (sim : Option Nat) (ms : Nat) : M Unit := do
+  match sim with
+  | some si => modify fun s => { s with sims := s.sims.modify si fun sm =>
+      { sm with skew := sm.skew + ms } }
+  | none => modify fun s => { s with skew := s.skew + ms }
+  let now := (← get).now
+  let mut due := []
+  let mut kept := []
+  let mut later := []
+  for ((at_, n), tm) in (← get).timers do
+    if (← timerSim tm) != sim then kept := kept ++ [((at_, n), tm)]
+    else if at_ ≤ now + ms then due := due ++ [((at_, n), tm)]
+    else later := later ++ [((at_ - ms, n), tm)]
+  -- The timers that are due fire first: each of them comes before the others.
+  modify fun s => { s with timers := due.map fun ((_, n), tm) => ((0, n), tm) }
+  fireTimers
+  let rest := (kept ++ later).mergeSort fun a b => a.1.1 < b.1.1 || (a.1.1 == b.1.1 && a.1.2 ≤ b.1.2)
+  modify fun s => { s with timers := rest }
 
 /-! ## Interrupts -/
 
@@ -1761,8 +1810,11 @@ def rootOp (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) : M Unit 
     abortTask (.failed msg)
   | "Clock", "now" =>
     let sims := (← get).sims
-    let start := (sim.bind fun si => sims[si]?.map (·.start)).getD 0
-    deliver env (.dur ((← get).now - start))
+    let s ← get
+    let t := match sim.bind fun si => sims[si]? with
+      | some sm => s.now - sm.start + sm.skew
+      | none => s.now + s.skew
+    deliver env (.dur t)
   | "Clock", "sleep" =>
     let ms ← match args with
       | a :: _ => durArg a
@@ -1815,11 +1867,11 @@ def ownedCells.go (fuel : Nat) (v : Val) (acc : List Addr) : M (List Addr) :=
   | 0 => throw .fuel
   | fuel + 1 => do
       match v with
-      | .tuple vs | .list vs | .strct _ vs _ | .enm _ _ vs =>
+      | .tuple vs | .list _ vs | .strct _ vs _ | .enm _ _ vs =>
         let mut acc := acc
         for x in vs do acc ← ownedCells.go fuel x acc
         return acc
-      | .vec c | .boxed c =>
+      | .vec c _ | .boxed c =>
         if acc.contains c then return acc
         match (← get).heap[c]? with
         | some (some inner) => ownedCells.go fuel inner (c :: acc)
@@ -1843,10 +1895,10 @@ def remapVal.go (fuel : Nat) (m : List (Addr × Addr)) (km : List (Nat × Nat)) 
       let a (x : Addr) : Addr := (m.lookup x).getD x
       match v with
       | .tuple vs => return .tuple (← vs.mapM (remapVal.go fuel m km))
-      | .list vs => return .list (← vs.mapM (remapVal.go fuel m km))
+      | .list t vs => return .list t (← vs.mapM (remapVal.go fuel m km))
       | .strct ad fs l => return .strct ad (← fs.mapM (remapVal.go fuel m km)) l
       | .enm ad k fs => return .enm ad k (← fs.mapM (remapVal.go fuel m km))
-      | .vec c => return .vec (a c)
+      | .vec c t => return .vec (a c) t
       | .boxed c => return .boxed (a c)
       | .slice c lo hi => return .slice (a c) lo hi
       | .rc c =>
@@ -1868,6 +1920,7 @@ def copyTimeout (old new : Nat) : M Unit := do
     | .timeout task x => if x == old then some (k.1, task) else none
     | _ => none
   if let some (at_, task) := deadline then addTimer at_ (.timeout task new)
+  modify fun s => { s with timeoutSims := (new, (s.timeoutSims.lookup old).getD none) :: s.timeoutSims }
   if (← get).expired.contains old then
     modify fun s => { s with expired := s.expired ++ [new] }
 
@@ -2131,7 +2184,8 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
     | "with_timeout", [dv, body] =>
       let ms ← durArg dv
       let id := (← get).nextId
-      modify fun s => { s with nextId := s.nextId + 1 }
+      modify fun s => { s with nextId := s.nextId + 1
+                               timeoutSims := (s.nextId, curSim s) :: s.timeoutSims }
       addTimer ((← get).now + ms) (.timeout (← get).cur id)
       await dest next
       push (.timeout id henv)
@@ -2162,13 +2216,16 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
         let op := ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "sleep"))).getD 0
         perform env e op [dv] henv
       | none => sleepFor (← durArg dv)
-    | "sim.clock.advance", [dv] =>
+    -- The IR names a native function by the last part of its path: `advance` is
+    -- `sim.clock.advance`, `partition` and `heal` are functions of `sim.net`.
+    | "advance", [dv] =>
+      if env.externs.any (·.f == f) then unsupported s!"a user function `{d.name}`"
       let ms ← durArg dv
-      modify fun s => { s with now := s.now + ms }
-      fireTimers
+      advanceClock (curSim (← get)) ms
       await dest next
       deliver env .unit
-    | "sim.net.partition", _ | "sim.net.heal", _ =>
+    | "partition", _ | "heal", _ =>
+      if env.externs.any (·.f == f) then unsupported s!"a user function `{d.name}`"
       for a in args do dropVal a
       await dest next
       deliver env .unit
@@ -2180,7 +2237,7 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
         if ux.blocking then blockingCall (defaultOf env d.ret)
         else deliver env (defaultOf env d.ret)
         return
-      let v ← native env d.name args
+      let v ← native env d.name args dest
       await dest next
       deliver env v
 
@@ -2320,6 +2377,11 @@ def switchKey (v : Val) : M Nat := do
   | .int i => return if i < 0 then 2 ^ 128 - 1 else i.toNat
   | _ => ub "a switch on a value that is not an integer"
 
+/-- A scalar value: a loop over elements copies it. -/
+def Val.isScalar : Val → Bool
+  | .int _ | .bool _ | .unit | .str _ | .dur _ => true
+  | _ => false
+
 def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
   match t with
   | .Goto b => goto env b
@@ -2352,11 +2414,17 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
         goto env next
       else goto env done
     | .iter (.elems buf i hi) =>
-      if i < hi then
-        store p (.iter (.elems buf (i + 1) hi))
-        store (← evalPlace dest) (.ref ⟨buf, [i]⟩)
-        goto env next
-      else goto env done
+      -- The length is read at each step. A scalar element is a copy; another element is a
+      -- reference into the buffer (`docs/ir.md` 5.14).
+      match ← load ⟨buf, []⟩ with
+      | .list _ vs =>
+        match if i < hi then vs[i]? else none with
+        | some x =>
+          store p (.iter (.elems buf (i + 1) hi))
+          store (← evalPlace dest) (if x.isScalar then x else .ref ⟨buf, [i]⟩)
+          goto env next
+        | none => goto env done
+      | _ => ub "a Vec buffer that is not a list"
     | _ => ub "a next of a value that is not an iterator"
   | .Call callee args dest _ next _ =>
     match callee with
@@ -2566,9 +2634,15 @@ def runQuantum (env : Env) (t : Nat) (fuel : Nat) : M Unit := do
   startQuantum env t
   quantumLoop env t fuel
 
-/-- The ready tasks that a worker can run: the front of each queue. -/
+/-- The ready tasks, each with the worker that has it: each entry of each queue. The
+scheduler can pick each of them (ADR 0010). The interpreter keeps them in one list, in
+the order in which they became ready. This machine has no steal, so the tasks that a
+differential test runs stay in the queue of the first worker, and the order is the same. -/
 def candidates (qs : Array (List Nat)) : List (Nat × Nat) :=
-  (List.range qs.size).filterMap fun w => (qs[w]?.bind (·.head?)).map (w, ·)
+  (List.range qs.size).flatMap fun w => (qs.getD w []).map (w, ·)
+
+/-- Takes task `t` out of a queue. -/
+def dequeue (t : Nat) (q : List Nat) : List Nat := q.erase t
 
 /-- Picks a simulation (or none), a worker and a task (`pick`). -/
 def pick : M (Option (Option Nat × Nat × Nat)) := do
@@ -2609,8 +2683,8 @@ def schedRound (env : Env) (fuel : Nat) : M Bool := do
     match sim with
     | some si =>
       modify fun s => { s with sims := s.sims.modify si fun sm =>
-        { sm with queues := sm.queues.modify w List.tail } }
-    | none => modify fun s => { s with queues := s.queues.modify w List.tail }
+        { sm with queues := sm.queues.modify w (dequeue t) } }
+    | none => modify fun s => { s with queues := s.queues.modify w (dequeue t) }
     runQuantum env t fuel
     return false
 

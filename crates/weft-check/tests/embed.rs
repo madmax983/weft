@@ -1153,6 +1153,274 @@ fn main() {}
     assert!(c.diags.iter().any(|d| d.code == "W0301"), "{:?}", c.diags);
 }
 
+/// A copy of a function value with no maker in the body into a closure
+/// value (`fn_value_copy`). In `ok`, `x2 = id(x1)` is the result of a
+/// call, so the mirror reads `x2` as a reference. `x3` is a closure value
+/// (the other branch makes a closure). The copy `x3 = copy x2` is a maker
+/// of `x3` that captures `x2`, and the run of `x3` uses it. The mirror
+/// passes the check. Mutation: with no captures at that maker, the run of
+/// `x3` does not use `x2`, and the check fails. In `bad`, a push between
+/// the copy and the run invalidates the reference that `x2` holds: the
+/// checker rejects the body (W0301) and the body has no proof.
+#[test]
+fn a_copy_of_a_function_value_result_is_a_maker() {
+    let src = "fn id<T>(x: T) -> T { x }
+fn ok(c: bool) {
+    let v = [1, 2]
+    let r0 = &v[0]
+    let x1 = || print(r0)
+    let x2 = id(x1)
+    let x3 = if c { x2 } else { || print(0) }
+    x3()
+}
+fn bad(c: bool) {
+    let v = [1, 2]
+    let r0 = &v[0]
+    let x1 = || print(r0)
+    let x2 = id(x1)
+    let x3 = if c { x2 } else { || print(0) }
+    v.push(9)
+    x3()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let codes = mirrors_of(src).1;
+    let m = body("ok").unwrap_or_else(|e| panic!("`ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    let makers: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| {
+            matches!(&m.nodes[n].instr, EmbedInstr::MkClosure { caps, .. } if !caps.is_empty())
+        })
+        .collect();
+    assert!(!makers.is_empty(), "{m:?}");
+    let mut cut = body("ok").expect("in");
+    for &n in &makers {
+        if let EmbedInstr::MkClosure { caps, .. } = &mut cut.nodes[n].instr {
+            caps.clear();
+        }
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "a maker with no captures"
+    );
+    assert!(codes.iter().any(|c| c == "W0301"), "{codes:?}");
+    if let Ok(b) = body("bad") {
+        assert!(!embed_errors(&b).is_empty() || !accepts(&b), "{b:?}");
+    }
+}
+
+/// A local that holds a closure and later the result of a call
+/// (`Retry::fn_refs`). In `ok`, `x5` holds `|| print(0)`, and on one path
+/// `id(x1)`. The maker of `|| print(0)` cannot capture the result of the
+/// call, because the call comes later. So `x5` is a reference: the closure
+/// with no captures is a new parameter, the copy of the result is a `Copy`,
+/// and the run of `x5` uses it. The mirror passes the check. Mutation: with
+/// no `Copy` of the result, the run reads an unbound reference, and the
+/// check fails. In `bad`, a push before the run invalidates the reference
+/// that `x5` holds: the checker rejects the body (W0301) and the body has
+/// no proof.
+#[test]
+fn a_local_with_a_closure_and_a_result_is_a_reference() {
+    let src = "fn id<T>(x: T) -> T { x }
+fn ok(c: bool) {
+    let v = [1, 2]
+    let r0 = &v[0]
+    let x1 = || print(r0)
+    let x5: fn() = || print(0)
+    if c { x5 = id(x1) }
+    x5()
+}
+fn bad(c: bool) {
+    let v = [1, 2]
+    let r0 = &v[0]
+    let x1 = || print(r0)
+    let x5: fn() = || print(0)
+    if c { x5 = id(x1) }
+    v.push(9)
+    x5()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("ok").unwrap_or_else(|e| panic!("`ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    // One closure value (`x1`): `x5` is a reference.
+    assert_eq!(m.clos.iter().filter(|k| k.is_some()).count(), 1, "{m:?}");
+    let copies: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { .. }))
+        .collect();
+    assert!(!copies.is_empty(), "{m:?}");
+    let mut cut = body("ok").expect("in");
+    for &n in &copies {
+        cut.nodes[n].instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "no copy of the result"
+    );
+    assert!(mirrors_of(src).1.iter().any(|c| c == "W0301"));
+    if let Ok(b) = body("bad") {
+        assert!(!embed_errors(&b).is_empty() || !accepts(&b), "{b:?}");
+    }
+}
+
+/// The value of a `scope` body that is a closure value
+/// (`closure_values`, `exit_dest`). In `ok`, `x3 = scope { s => x1 }`
+/// gives `x3` the closure value `x1`: `x3` is a closure value, and the
+/// `Exit` node of the scope copies the closure value of `_0` of the scope
+/// body into it (`CopyClo`). The mirror passes the check. Mutation: with
+/// no copy at that node, the run of `x3` reads an unbound closure value,
+/// and the check fails. In `bad`, a push before the run invalidates the
+/// reference that `x1` captures: the mirror passes the embedding check,
+/// and its facts have a use of an invalid reference, as the checker says
+/// (W0301).
+#[test]
+fn the_value_of_a_scope_can_be_a_closure_value() {
+    let src = "fn ok(c: bool) {
+    let v = [1, 2]
+    let r0 = &v[0]
+    let x1 = || print(r0)
+    let x3 = scope { s => x1 }
+    x3()
+}
+fn bad(c: bool) {
+    let v = [1, 2]
+    let r0 = &v[0]
+    let x1 = || print(r0)
+    let x3 = scope { s => x1 }
+    v.push(9)
+    x3()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("ok").unwrap_or_else(|e| panic!("`ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    let copies: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::CopyClo { .. }))
+        .collect();
+    assert!(!copies.is_empty(), "{m:?}");
+    let mut cut = body("ok").expect("in");
+    for &n in &copies {
+        cut.nodes[n].instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "no copy of the closure value"
+    );
+    let b = body("bad").unwrap_or_else(|e| panic!("`bad` is out: {e}"));
+    assert!(embed_errors(&b).is_empty(), "{:?}", embed_errors(&b));
+    assert!(!accepts(&b), "{b:?}");
+    assert!(mirrors_of(src).1.iter().any(|c| c == "W0301"));
+}
+
+/// A callee that runs a function value of its arguments and returns a
+/// reference (`call_rets`). In `ok`, `ap1(|q: &u64| q, r)` runs the closure
+/// in the callee: the nodes of that run are between the `Main` node and the
+/// `Ret` node of the call. The `Ret` node gets a new `CallRet` node right
+/// before it (`reentered_rets`), and the mirror passes the check. The new
+/// node uses the arguments again, so it is stricter than the facts.
+/// Mutation: with no use of the argument at the new node, the mirror does
+/// not refine the facts of the `Ret` node, and the check fails. In `bad`,
+/// a push after the call invalidates the result: the checker rejects the
+/// body (W0301) and the body has no proof.
+#[test]
+fn a_result_after_a_run_of_a_function_value_is_in_the_fragment() {
+    let src = "fn ap1<T>(f: fn(T) -> T, x: T) -> T { f(x) }
+fn ok(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x3 = ap1(|q: &u64| q, r)
+    print(x3)
+}
+fn bad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x3 = ap1(|q: &u64| q, r)
+    v.push(9)
+    print(x3)
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let m = body("ok").unwrap_or_else(|e| panic!("`ok` is out: {e}"));
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m), "{m:?}");
+    // The `Ret` node follows a new `CallRet` node, and the `Main` node of
+    // the call is not the node before it.
+    let ret = (0..m.nodes.len())
+        .find(|&n| matches!(m.nodes[n].instr, EmbedInstr::Ret { .. }))
+        .expect("a `Ret` node");
+    let EmbedInstr::Ret { call, .. } = m.nodes[ret].instr else {
+        unreachable!()
+    };
+    assert!(
+        matches!(m.nodes[call].instr, EmbedInstr::CallRet { .. }),
+        "{m:?}"
+    );
+    let mut cut = body("ok").expect("in");
+    cut.nodes[call].uses.clear();
+    if let EmbedInstr::CallRet { args, .. } = &mut cut.nodes[call].instr {
+        args.clear();
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "a new call node with no arguments"
+    );
+    assert!(mirrors_of(src).1.iter().any(|c| c == "W0301"));
+    if let Ok(b) = body("bad") {
+        assert!(!embed_errors(&b).is_empty() || !accepts(&b), "{b:?}");
+    }
+}
+
 /// The mirrors of the bodies of one component: for each body the number
 /// of its fact nodes and its mirror.
 type BodyMirrors = Vec<(usize, Result<EmbedBody, &'static str>)>;
@@ -5726,5 +5994,184 @@ fn main() {
             "{src}: {:?}",
             embed_errors(&bad)
         );
+    }
+}
+
+/// A task that gives back a reference or a closure value (`task_binds`,
+/// `task_ret_instr`). In `refret`, `h.join()` gives back the reference `r`
+/// that the task captures. The mirror copies the task closure into the
+/// handle at the spawn (`CopyClo`), and the join is an `InvokeRet` of the
+/// handle: its result is below the captured reference, so a change of `v`
+/// makes it invalid. In `cloret`, the join gives back the closure value `f`:
+/// the mirror copies the handle into the result. Mutation: with an `Invoke`
+/// with no result in place of the `InvokeRet`, or with no copy of a closure
+/// value, the check fails. In `refbad` and `clobad`, a push after the join
+/// invalidates the result: the checker rejects the bodies (W0301) and the
+/// bodies have no proof.
+#[test]
+fn a_task_gives_back_a_reference_or_a_closure_value() {
+    let src = "fn refret(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = scope { s => let h = s.spawn(|| r); h.join() }
+    print(x)
+}
+fn cloret(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || print(r)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+    g()
+}
+fn refbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = scope { s => let h = s.spawn(|| r); h.join() }
+    v.push(9)
+    print(x)
+}
+fn clobad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let f = || print(r)
+    let g = scope { s => let h = s.spawn(|| f); h.join() }
+    v.push(9)
+    g()
+}
+fn main() {}
+";
+    let body = |name: &str| {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    let r = body("refret").unwrap_or_else(|e| panic!("`refret` is out: {e}"));
+    assert!(embed_errors(&r).is_empty(), "{:?}", embed_errors(&r));
+    assert!(accepts(&r), "{r:?}");
+    let runs: Vec<usize> = (0..r.nodes.len())
+        .filter(|&n| matches!(r.nodes[n].instr, EmbedInstr::InvokeRet { .. }))
+        .collect();
+    assert_eq!(runs.len(), 1, "{r:?}");
+    let mut cut = body("refret").expect("in");
+    for &n in &runs {
+        if let EmbedInstr::InvokeRet { clo, .. } = cut.nodes[n].instr {
+            cut.nodes[n].instr = EmbedInstr::Invoke { clo, args: vec![] };
+        }
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "a run with no result"
+    );
+    let g = body("cloret").unwrap_or_else(|e| panic!("`cloret` is out: {e}"));
+    assert!(embed_errors(&g).is_empty(), "{:?}", embed_errors(&g));
+    assert!(accepts(&g), "{g:?}");
+    let copies: Vec<usize> = (0..g.nodes.len())
+        .filter(|&n| matches!(g.nodes[n].instr, EmbedInstr::CopyClo { .. }))
+        .collect();
+    assert!(!copies.is_empty(), "{g:?}");
+    let mut cut = body("cloret").expect("in");
+    for &n in &copies {
+        cut.nodes[n].instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&cut).is_empty() || !accepts(&cut),
+        "no copy of the closure value"
+    );
+    for name in ["refbad", "clobad"] {
+        if let Ok(b) = body(name) {
+            assert!(
+                !embed_errors(&b).is_empty() || !accepts(&b),
+                "`{name}` has a proof: {b:?}"
+            );
+        }
+    }
+    let codes = mirrors_of(src).1;
+    assert!(
+        codes.iter().filter(|c| *c == "W0301").count() >= 2,
+        "{codes:?}"
+    );
+}
+
+/// A struct with two closure values, and a copy of each field
+/// (`nested_fn_values` g267, g3687, g3738, g4522). The facts are field
+/// sensitive: `a` points only into `first` and `b` only into `m`. The
+/// mirror makes the struct one closure value with the captures of both
+/// fields (`JoinClo`), and a copy of a field copies all of them. So a free
+/// or a change of `first` invalidates `b` in the mirror, but not in the
+/// facts. The mirror states the larger change for the copies of the join
+/// (`joined_copy_gens`) and holds when no node reads such a copy after it.
+///
+/// - `ends`: the frees at the end invalidate the copies. The body is in
+///   (before, the check of the embedding failed with `Gen` errors).
+/// - `after`: a run of `b` after a change of `first`. The checker accepts
+///   it, but the mirror with the larger change does not: the body is out
+///   with a reason, and it is not a disagreement.
+/// - `bad`: a run of `a` after a change of `first` (W0301).
+///
+/// Mutation: with no larger change, `ends` has `Gen` errors.
+#[test]
+fn a_copy_of_a_field_of_a_struct_of_closure_values_is_in_the_fragment() {
+    let src = "struct P { a: fn(), b: fn() -> fn() }
+fn ends() {
+    let m = [1]
+    let first = [3]
+    let old = &first[0]
+    let x1 = || print(old)
+    let P(x3, x4) = P { a: x1, b: || || { m.push(7)
+        print(m.len()) } }
+    x3()
+}
+fn after() {
+    let m = [1]
+    let first = [3]
+    let old = &first[0]
+    let P(x3, x4) = P { a: || print(old), b: || || m.push(7) }
+    first.push(4)
+    let y = x4()
+    y()
+}
+fn bad() {
+    let m = [1]
+    let first = [3]
+    let old = &first[0]
+    let P(x3, x4) = P { a: || print(old), b: || || m.push(7) }
+    first.push(4)
+    x3()   //~ W0301
+}
+fn main() {}
+";
+    let (comps, codes) = mirrors_of(src);
+    assert_eq!(codes, vec!["W0301".to_string()]);
+    let first = |name: &str| -> &Result<EmbedBody, &'static str> {
+        &comps
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1[0]
+            .1
+    };
+    let m = first("ends").as_ref().expect("`ends` is in the fragment");
+    assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+    assert!(accepts(m));
+    assert!(
+        m.nodes
+            .iter()
+            .any(|d| matches!(d.instr, EmbedInstr::JoinClo { .. })),
+        "{m:?}"
+    );
+    assert_eq!(
+        first("after").as_ref().err(),
+        Some(&"a copy of a part of a value with more closure values")
+    );
+    if let Ok(m) = first("bad") {
+        assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+        assert!(!accepts(m));
     }
 }
