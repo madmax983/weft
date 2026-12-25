@@ -572,8 +572,14 @@ fn each_fault_of_a_carried_value_is_an_error() {
 /// give a value back (`EmbedInstr::InvokeRet`) close 103 bodies: 436. The
 /// closure values that a run of another body gives a new value
 /// (`foreign_clo_binds`) and the aggregates of aggregates of closures
-/// (`closure_temp`) close 158 more: 278.
-const GAP_BODIES: usize = 278;
+/// (`closure_temp`) close 158 more: 278. More glue for the values that
+/// other bodies give (the `Ret` node of a plain call, the merged captures
+/// that a maker binds again, the `ByMove` captures, the closures that hold
+/// closure values, the references that a run gives a new value, the kept
+/// values of kept values and of the `join` of a task, the copies of kept
+/// function values) and a refinement check in each retry close 242 more:
+/// 36.
+const GAP_BODIES: usize = 36;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
