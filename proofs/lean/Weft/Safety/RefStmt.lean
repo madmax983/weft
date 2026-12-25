@@ -60,8 +60,11 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (fun l' hl' hne => by rw [has_setOps i r l' hsz] at hl'; simpa [Ne.symm hne] using hl')
       (by obtain ⟨_, b, _, _, _, _, hvb, _⟩ := hv; rw [hvb]; intro _ e; cases e)
       (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact .inl (tskOf_of_ref hk)), h.lent,
-    flatv_storeCell h ha hasz fun k' hk' _ => by
-      obtain ⟨k, -, -, -, -, hk, -⟩ := hv; rw [kindOf_of_ref hk] at hk'; cases hk'⟩
+    flatv_storeCell h ha hasz (fun k' hk' _ => by
+      obtain ⟨k, -, -, -, -, hk, -⟩ := hv; rw [kindOf_of_ref hk] at hk'; cases hk'),
+    itrs_set h ha hasz hsz (by obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact itrOf_of_ref hk)
+      fun _ _ _ _ => by
+        obtain ⟨k, -, -, -, -, hk, -⟩ := hv; exact not_heavyL (vecOf_of_ref hk) (ownOf_of_ref hk)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -71,12 +74,12 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       obtain ⟨_, b, ps, _, _, _, rfl, _⟩ := hv
       exact ⟨.ref ⟨b, ps⟩, by simp, cellVal_ref _⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
     have hne : r ≠ l' := by
       intro e; subst e; rw [hn] at hrk; cases hrk
     rw [has_setOps i r l' hsz] at hl'
     simp only [hne, ↓reduceIte] at hl'
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' v hasz]
     simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'
@@ -312,7 +315,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
         obtain ⟨⟨hpk, hu⟩, hxt⟩ := h
         obtain ⟨a, w, k', ha, hw, hk', hwk⟩ :=
-          hinv.init x hx (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0)
+          hinv.init x hx (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0) (itrOf_of_kind hk0)
         rw [hk0] at hk'; cases hk'
         unfold Safe
         rw [run_ref_path env s f x a hinv.top (plain_of_inv hinv ha) px js hfp, hi]

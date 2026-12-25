@@ -186,9 +186,12 @@ use weft_sema::Options;
 /// more: 6315.
 /// Program 312 (a failure of a clause that lands at a local handler)
 /// brings in 34 more: 6349.
+/// and handlers) bring the count to 6290. A result after a run of a function
+/// value of the arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`)
+/// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 3
-/// more: 6352.
-const BORROWING_BODIES: usize = 6352;
+/// more: 6353.
+const BORROWING_BODIES: usize = 6353;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -395,9 +398,12 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// Program 363 (runs of a closure that a closure gives back) brings in 25
 /// more: 5903.
 /// Program 312 brings in 32 more: 5935.
+/// and handlers) bring the count to 5878. A result after a run of a function
+/// value of the arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`)
+/// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 3
-/// more: 5938.
-const PROVED_BODIES: usize = 5938;
+/// more: 5939.
+const PROVED_BODIES: usize = 5939;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -477,9 +483,12 @@ const PROVED_BODIES: usize = 5938;
 /// Program 363 (runs of a closure that a closure gives back) brings in 6
 /// more: 2888.
 /// Program 312 brings in 13 more: 2901.
+/// and handlers) bring the count to 2882. A result after a run of a function
+/// value of the arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`)
+/// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 1
-/// more: 2902.
-const PROVED_FUNCTIONS: usize = 2902;
+/// more: 2903.
+const PROVED_FUNCTIONS: usize = 2903;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

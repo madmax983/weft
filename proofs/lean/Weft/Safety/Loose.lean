@@ -53,7 +53,7 @@ theorem loose_nil (s : State) : Loose s [] := by
 theorem looseIds_nil_ids {s : State} {vs : List Val} (h : linIds vs = []) : LooseIds s vs :=
   ⟨by rw [h]; exact List.nodup_nil, fun n hn => by rw [h] at hn; cases hn⟩
 
-theorem looseIds_vec {s : State} {b : Addr} : LooseIds s [.vec b] := looseIds_nil_ids rfl
+theorem looseIds_vec {s : State} {b : Addr} {t : Option VTy} : LooseIds s [.vec b t] := looseIds_nil_ids rfl
 
 theorem linIds_snoc (vs : List Val) (v : Val) :
     linIds (vs ++ [v]) = linIds vs ++ (match linIdOf v with | some n => [n] | none => []) := by
@@ -154,7 +154,7 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
       · simp [e, linIdOf] at hn
       · simp only [e, ↓reduceIte] at hn; exact ⟨hn, e⟩
     have hfl' : BufsFlat (storeCell s c .moved) (bx ++ bc) := by
-      intro y hy xs hxs
+      intro y hy _ xs hxs
       rw [hs1 y fun e => hnc y hy (e ▸ hc)] at hxs
       rcases List.mem_append.mp hy with hy | hy
       · exact hfl y hy xs hxs
@@ -341,7 +341,7 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
       · simp [cellId, Array.getElem?_eq_none h3] at hn
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne y hy hy' => ?_,
     fun a y ha hy => ?_, fun a ha => ?_, fun a y ha hy => ?_, hcsz, fun a n ha hn => ?_,
-    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a y ha hy xs hxs => ?_,
+    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a y ha hy _ xs hxs => ?_,
     fun a k ha hv => ?_⟩
   rotate_left 6
   · rcases idC a n ha hn with ⟨h1, h2⟩ | ⟨j, hj, -, h2⟩

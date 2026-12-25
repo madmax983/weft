@@ -402,7 +402,9 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (fun hv => by rw [vecOf_of_tsk hk] at hv; cases hv),
     kontsAt_storeCell h ha hasz (.inl (kontOf_of_tsk hk)) hi,
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_tsk hk)) hi, ?_, h.lent,
-    flatv_storeCell h ha hasz fun k' hk' _ => by rw [kindOf_of_tsk hk] at hk'; cases hk'⟩
+    flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_tsk hk] at hk'; cases hk'),
+    itrs_set h ha hasz hsz (itrOf_of_tsk hk)
+      fun _ _ _ _ => not_heavyL (vecOf_of_tsk hk) (ownOf_of_tsk hk)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -413,11 +415,11 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       subst this
       exact ⟨_, by simp, .inr (.inr (.inr (.inr ⟨hk, t, rfl⟩)))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
     by_cases he : l' = l
     · subst he; rw [hk] at htkt; cases htkt
     obtain ⟨a', v', k', ha', hv', hk', hvk⟩ :=
-      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt
+      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' _ hasz]
     have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)

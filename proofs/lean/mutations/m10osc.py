@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Block.lean"
 s = p.read_text()
-old = '      pd.isEmpty && kindOf tys bd d == some .int && !upvarL bd d && !isEnvL bd d && n != m\n'
+old = '      pd.isEmpty && !upvarL bd d && !isEnvL bd d && n != m\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '      pd.isEmpty && kindOf tys bd d == some .int && !upvarL bd d && !isEnvL bd d && n == n\n'))
+p.write_text(s.replace(old, '      pd.isEmpty && !upvarL bd d && !isEnvL bd d && n == n\n'))

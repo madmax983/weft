@@ -987,7 +987,7 @@ theorem topKont_moved {env : Env} {s : State} {f g : Frame} {ws : List SFrame} {
   intro k rest hws bd' hbd' hK hr
   rw [hgb, hb] at hbd'; cases hbd'
   refine absurd ?_ (hout hK ⟨k, rest, hws⟩)
-  rcases hm.2.2.2.1 with e | ⟨blk, hblk, hs⟩
+  rcases hm.2.2.2.1 with ⟨e, -⟩ | ⟨blk, hblk, hs, -⟩
   · exact e ▸ hr
   · exact hK.closed _ blk _ hblk hs hr
 
@@ -1048,6 +1048,12 @@ theorem wterm_waitDest {env : Env} {b gb : BodyId} {k : TermKind} {args : Array 
     {l : LocalId} {n : BlockId} (hw : WTerm env b gb k args l n) : waitDest k = some l := by
   rcases hw with ⟨callee, caps, u, he, -⟩ | ⟨hh, hd, u, he, -⟩ |
       ⟨kl', arg, u, hh, hd, he, -⟩ | ⟨sc, sd, u, he, -⟩ <;> rw [he] <;> rfl
+
+/-- The local that a frame waits for is the destination of its terminator. -/
+theorem wterm_termDest {env : Env} {b gb : BodyId} {k : TermKind} {args : Array Operand}
+    {l : LocalId} {n : BlockId} (hw : WTerm env b gb k args l n) : termDest k = some l := by
+  have h := wterm_waitDest hw
+  revert h; cases k <;> simp [waitDest, termDest]
 
 /-- A terminator that waits does not write the continuation local (`KontRule.dest`). -/
 theorem region_wterm_dest {env : Env} {b gb : BodyId} {bd : Body} {kb : BlockId} {blk : Block}
@@ -1587,22 +1593,24 @@ theorem pairwise_swap {A C : List SFrame} (h : List.Pairwise Disj (A ++ C)) (hA 
   exact hAC y hy c hc l' l₁ a hy' (ownCell_cellOf h₁)
 
 /-- The top frame of the stack is not at the entry block of a body with a `Vec` field
-in its environment: the strong form of `PreMove`, which needs no look at the heap. -/
+in its environment: the strong form of `PreMove`, which needs no look at the heap. No index
+is checked right before its next statement (stage E1). -/
 def PreMoveS (env : Env) (tys : Tys) (s : State) : Prop :=
   ∀ f ws bd, s.frames = .code f :: ws → env.prog.bodies[f.body]? = some bd →
-    f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)
+    (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
+      NoGuard bd f
 
 /-- The top frame `g` of `s` is not at the entry block of its body `bd`, or `bd` has no
 `Vec` field: `PreMoveS`. -/
 theorem preMoveS_top {env : Env} {tys : Tys} {s : State} {g : Frame} {xs : List SFrame}
     {bd : Body} (hfr : s.frames = .code g :: xs) (hb : env.prog.bodies[g.body]? = some bd)
-    (h : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) :
-    PreMoveS env tys s := by
+    (h : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e))
+    (hg : NoGuard bd g := by exact noGuard_zero rfl) : PreMoveS env tys s := by
   intro f ws bd' hf hb'
   rw [hfr] at hf
   cases hf
   rw [hb] at hb'; cases hb'
-  exact h
+  exact ⟨h, hg⟩
 
 /-- A step that keeps the flow, or ends with the strong `PreMove` (M10 part 2): a task
 that a step preempts is not at the entry block of a body with a `Vec` field. -/
@@ -4011,7 +4019,8 @@ theorem frame_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
     {bd : Body} (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = .code g :: ws)
     (hown : OwnInv s) (hown' : OwnInv s') (hks : s'.kept.size ≤ s'.heap.size)
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
-    (hvw : ViewsOk tys bd s f ws) (hnew : NewCells f g s) (hgv : Moved bd f g)
+    (hvw : ViewsOk tys bd s f ws) (hnew : NewCells f g s)
+    (hgv : g.views = f.views ∧ g.henv = f.henv)
     (hft : FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
     Chain env tys B ann s' f.body g.henv ws ∧ List.Pairwise Disj s'.frames ∧
       ViewsOk tys bd s' g ws := by
@@ -4030,7 +4039,7 @@ theorem frame_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact (hown.out a' a ha' hm).1 hca
   have hcap := foot_captureP hown hfr (fun b ⟨a, ha, hm⟩ => hown.capB a b ha hm) hft
   refine ⟨?_, ?_, views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w hw y a hy).1) hcap⟩
-  · rw [hgv.2.2.1]
+  · rw [hgv.2]
     refine chain_keep _ f.body f.henv hc hbelow hcap hks hown'
       (fun w hw => .inl (by rw [hfr']; exact List.mem_cons_of_mem _ hw))
       (fun w hw l a ha => linKeep_below hfr hft.2.2.2.2 rfl (List.mem_append_left _ hw) ha
@@ -4051,7 +4060,8 @@ theorem frame_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {bd : Body} (hfr : s.frames = .code f :: ws) (hfr' : s'.frames = .code g :: ws)
     (hown : OwnInv s) (hown' : OwnInv s') (hks : s'.kept.size ≤ s'.heap.size)
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
-    (hvw : ViewsOk tys bd s f ws) (hnew : NewCells f g s) (hgv : Moved bd f g)
+    (hvw : ViewsOk tys bd s f ws) (hnew : NewCells f g s)
+    (hgv : g.views = f.views ∧ g.henv = f.henv)
     (hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
     Chain env tys B ann s' f.body g.henv ws ∧ List.Pairwise Disj s'.frames ∧
       ViewsOk tys bd s' g ws :=
@@ -4071,6 +4081,7 @@ theorem stack_framePost (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hfe : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → bd.entry ∉ blk.term.kind.succs)
     (s' : State)
     (htk : ∀ g, s'.frames = .code g :: ws → g.body = f.body → Moved bd f g → TopKont env s' g ws)
+    (hfl : (∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) → s'.flow = s.flow)
     (hpost : (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
         g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
       FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
@@ -4094,15 +4105,23 @@ theorem stack_framePost (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [List.tail_cons] at htl
   subst htl
   have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
-    rcases hgv.2.2.2.1 with h' | ⟨blk, hblk, hs⟩
+    rcases hgv.2.2.2.1 with ⟨h', -⟩ | ⟨blk, hblk, hs, -⟩
     · rcases hpm with h | h
       · exact .inl (by rw [h']; exact h)
       · exact .inr h
     · exact .inl fun he => hfe _ _ hblk (he ▸ hs)
-  refine ⟨⟨⟨?_, hft.2.2.2.1⟩, hOS⟩, .inr (preMoveS_top hxs (hgb ▸ hb) hpmS)⟩
+  -- A statement keeps the flow; a terminator comes to the start of a block.
+  have hflow : FlowPM env tys s s' := by
+    rcases hgv.2.2.2.1 with ⟨h', h''⟩ | ⟨-, -, -, h0⟩
+    · refine .inl (hfl fun blk hblk => ?_)
+      obtain ⟨blk', -, -, hblk', -, -, -, hle, -⟩ := hat'.pos
+      rw [h', hblk] at hblk'; cases hblk'
+      omega
+    · exact .inr (preMoveS_top hxs (hgb ▸ hb) hpmS (noGuard_zero h0))
+  refine ⟨⟨⟨?_, hft.2.2.2.1⟩, hOS⟩, hflow⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hat.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
-    hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw hnew hgv hft
+    hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw hnew ⟨hgv.1, hgv.2.2.1⟩ hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgc ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo,
     htk g hxs hgb hgv⟩
@@ -4123,19 +4142,27 @@ theorem stack_frame (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hreg : (KontRule env.tys bd → (∃ k rest, ws = .clause k :: rest) → f.block ∉ resumeRegion bd) ∨
       ∀ P, Safe (step env) s P → Safe (step env) s fun _ s' => ∀ g, s'.frames = .code g :: ws →
         TopKont env s' g ws)
+    (hfl : (∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) →
+      Safe (step env) s fun _ s' => s'.flow = s.flow)
     (hstep : Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd (ann f.body).1 (ann f.body).2 s' g ∧ NewCells f g s ∧
         g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
       FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s') :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' :=
+  have hfl' : Safe (step env) s fun _ s' =>
+      (∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size) → s'.flow = s.flow := by
+    by_cases h : ∀ blk, bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
+    · exact safe_mono _ s _ _ (hfl h) fun _ _ h' _ => h'
+    · exact safe_mono _ s _ _ hstep fun _ _ _ h' => absurd h' h
   hreg.elim
-    (fun hreg => safe_mono _ s _ _ hstep fun _ s' h =>
+    (fun hreg => safe_mono _ s _ _ (safe_and _ _ _ _ hstep hfl') fun _ s' ⟨h, h2⟩ =>
       stack_framePost env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO hfe s'
-        (fun _ _ hgb hm => topKont_moved hkt hb hgb hm hreg) h)
-    (fun hk => safe_mono _ s _ _ (safe_and _ _ _ _ hstep (hk _ hstep)) fun _ s' ⟨h, h'⟩ =>
+        (fun _ _ hgb hm => topKont_moved hkt hb hgb hm hreg) h2 h)
+    (fun hk => safe_mono _ s _ _ (safe_and _ _ _ _ (safe_and _ _ _ _ hstep hfl') (hk _ hstep))
+      fun _ s' ⟨⟨h, h2⟩, h'⟩ =>
       stack_framePost env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO hfe s'
-        (fun g hg _ _ => h' g hg) h)
+        (fun g hg _ _ => h' g hg) h2 h)
 
 /-- A step of the top frame inside its body keeps the stack invariant. -/
 theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -4165,11 +4192,14 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact chain_lt _ f.body hc w hw' x a hx
     · exact lt_park hnc hO hw hx
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
+  have hvr : ViewRefs tys bd s f := fun l caps hl j hj k b ps hek hrf hb' => by
+    rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb'
   exact stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO
     (frag_unique hP f.body bd hB hb).1.entry hkt hreg
-    (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals
-      (fun l caps hl j hj k b ps hek hrf hb' => by
-        rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb') hnr
+    (fun hk0 => safe_mono _ s _ _ (stmt_at (O := fun _ => True) env tys bd _ _ s f
+      (frag_unique hP f.body bd hB hb).1 hat hvw.vals hvr (fun _ _ _ _ _ => trivial)
+      (hP.clo f.body bd hB hb f.block) hlt0 hk0) fun _ _ h => h.2.2.2.2.1.2.1)
+    (step_at env tys bd _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals hvr hnr
       (fun l a h _ hb => ⟨a, (.inl ⟨_, by rw [hfr]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr h⟩), hb⟩)
       (hP.clo f.body bd hB hb f.block) hlt0 hwb)
 
@@ -5301,7 +5331,7 @@ theorem at_entry (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : Stat
   obtain ⟨t', ht', hsub'⟩ := hfrag.init.2.1
   have hlt : cb.entry < cb.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine ⟨hb, hr, ⟨cb.blocks[cb.entry], t, t', ?_, ?_, ?_, hcl _ (Array.getElem?_eq_getElem hlt),
-    ?_, ?_⟩, htys⟩
+    ?_, ?_⟩, htys, noGuard_start hst⟩
   · rw [hblk]; exact Array.getElem?_eq_getElem hlt
   · rw [hblk]; exact ht
   · rw [hblk]; exact ht'
@@ -5416,6 +5446,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
       (frag_unique hP f.body bd hB hb).1.entry htk.1
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
+      (fun h => absurd (h blk hblk) (by omega))
       (new_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty l caps nn u hk d hd' hdb hi hx
         hnm e he hch hlt0 b hbc (hfrag.udests _ _ hblk _ (by rw [hk]; rfl)) fun l a h x hx =>
           ⟨a, (.inl ⟨_, by rw [hfr]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr h⟩), hx⟩)
@@ -5427,6 +5458,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
       (frag_unique hP f.body bd hB hb).1.entry htk.1
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
+      (fun h => absurd (h blk hblk) (by omega))
       (push_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
         hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
         fun a h x hx => ⟨a, h, hx⟩)
@@ -5438,6 +5470,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
       (frag_unique hP f.body bd hB hb).1.entry htk.1
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
+      (fun h => absurd (h blk hblk) (by omega))
       (len_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
         hx hnm hch fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
   · exact absurd hsl (hns i0 hi0)
@@ -5446,7 +5479,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   subst hproj
   have hat0 : At env tys bd (ann f.body).1 (ann f.body).2 s f :=
     ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
-      htys⟩
+      htys, (noGuard_term hblk hend).guard _ _⟩
   -- The arguments: of the fragment, or the move of a `Vec` field at the entry (M7 part 5).
   obtain ⟨O0, hO1, hO2, hrd⟩ : ∃ O0 : Addr → Prop, (∀ a, IsCell s a → ¬ O0 a) ∧
       (∀ a, O0 a → s.capture.getD a false = false) ∧
@@ -5464,7 +5497,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨caps', hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.vals.has x hxe)
       obtain ⟨hcsz, -⟩ := hvw.vals.vals x caps' hcaps
       have hj : j < caps'.size := by rw [hcsz]; exact envFieldB_lt hje
-      have hL : VecLoose s caps'[j] := by
+      have hL : VecLoose s e caps'[j] := by
         rcases hpm with h | h
         · exact absurd hent h
         · exact h x caps' hcaps j hj e hje
@@ -5655,7 +5688,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
   subst hproj
   have hat0 : At env tys bd (ann f.body).1 (ann f.body).2 s f :=
     ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
-      htys⟩
+      htys, (noGuard_term hblk hend).guard _ _⟩
   refine safe_mono _ s _ _ (call_step_value (O := fun _ => False) env tys bd _ _ s f hat0 blk c0 i0
     hblk hc0 hi0 hend x args ⟨l, #[]⟩ caps nn u hk v ⟨a, ha, hv⟩ cb_id cb h' vcaps hvc he hty hlt0) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
@@ -5836,7 +5869,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       | val k =>
         have hyk : kindOf tys bd y = some k := hyf
         obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv1.init y hyi1 (refKindOf_of_kind hyk)
-          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk)
+          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk) (itrOf_of_kind hyk)
         rw [hya] at ha'; cases ha'
         rw [hyk] at hk'; cases hk'
         exact ⟨hal, .val k, hef, ⟨v', by rw [(hold _ hal).1]; exact hv', hvk⟩,
@@ -6044,18 +6077,18 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨a, v, ha, hv, hV⟩ : ∃ (a : Addr) (v : Val), f.cells[bd.ret]? = some (some a) ∧
       s.heap[a]? = some (some v) ∧
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
-        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
+        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0 (some e)) ∨
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
         (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t) ∨
         (∃ k, ownOf tys bdg l = some k ∧ ValOk k v ∧ linIdOf v = none)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩ |
       ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
-      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, by rw [hecb]⟩)⟩
     · obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns _ k hret (linOf_own hkcb).1
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
     · -- A task handle (step T).
@@ -6293,6 +6326,10 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hlsz : l < ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
       (args.toList.flatMap Operand.initOps)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
+  have hit : itrFree tys bdg ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
+      (args.toList.flatMap Operand.initOps)) l = true :=
+    itrFree_mono (hfragg.idests g.block blkg i0g hblkg hi0g l (wterm_termDest hwt))
+      (has_of_initOps _ _)
   -- The store of the result to the caller's cell.
   have h2 : FrameInv tys bdg (storeCell (dropBufs P.heap P b) b v) g
       (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
@@ -6310,7 +6347,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hdrop : dropBufs P.heap P b = P := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       -- The id of the result was in the result cell `a` only, which the pop ended.
-      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz (fun m hm => ?_)
+      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz hit (fun m hm => ?_)
         (linLive_of_eq hPl hlv)
       have hma : cellId s.heap a = some m := by rw [cellId_some hv]; exact hm
       refine ⟨by rw [hPl]; exact hinv.own.lid a m hca hma, fun c hc _ hcm => ?_,
@@ -6354,9 +6391,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
             exact hown0.disj z y hzc hyc hzy x hxz hm
       have hx : treeBufs P.heap treeDepth v = some bx :=
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
-      refine store_own_inv h1 l b hbc k hkl hlsz v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
+      refine store_own_inv h1 l b hbc k hkl hlsz hit v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
@@ -6413,11 +6450,11 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
           · have hzc : IsCell s z := (hcsR w hw l' z hz)
             have hzy : z ≠ y := fun e => (hnfR w hw l' z hz).1 (e ▸ hy)
             exact hown0.disj z y hzc hyc hzy x hxz hm
-      have hx : treeBufs P.heap treeDepth (.vec b0) = some bx :=
+      have hx : treeBufs P.heap treeDepth (.vec b0 (some e)) = some bx :=
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
-      refine store_vec_inv h1 l b hbc e hel hlsz b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
+      refine store_vec_inv h1 l b hbc e hel hlsz hit b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
@@ -6547,7 +6584,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨⟨⟨h0, hcm⟩, hOS⟩, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_⟩
+      Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
   · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own
@@ -6587,7 +6624,7 @@ theorem at_entryCI (env : Env) (tys : Tys) (cb : Body) (ca ia : CellAnn) (s : St
   obtain ⟨t', ht', hsub'⟩ := hfrag.init.2.1
   have hlt : cb.entry < cb.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   refine ⟨hb, hr, ⟨cb.blocks[cb.entry], t, t', ?_, ?_, ?_, hcl _ (Array.getElem?_eq_getElem hlt),
-    ?_, ?_⟩, htys⟩
+    ?_, ?_⟩, htys, noGuard_start hst⟩
   · rw [hblk]; exact Array.getElem?_eq_getElem hlt
   · rw [hblk]; exact ht
   · rw [hblk]; exact ht'
@@ -8625,7 +8662,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨⟨{ f0 with pending := none, chain := false, block := n0, stmt := 0 },
     Q ++ .handle i c o :: .code f1 :: .clause k' :: .code g :: fs, bd0, hxs, hB0, hb0,
     ⟨hb0, hrg, ⟨bd0.blocks[n0], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_, ?_, ?_, hwo0,
+      Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_, ?_, ?_, hwo0,
       topKont_head (topKont_ret (hNF3.topKont htk0) hb0 hblk0 (by rw [hterm0]; rfl) (by simp [pendNext, hpend0])
         rfl rfl rfl fun y x hy hx => by
           have hxb : x ≠ b := fun e => hy (h1.distinct y l0 x hx (e ▸ hbc))
@@ -8765,7 +8802,7 @@ theorem deliver_parked (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨⟨{ f0 with pending := none, chain := false, block := n0, stmt := 0 },
     W, bd0, hxs, hB0, hb0,
     ⟨hb0, hrg, ⟨bd0.blocks[n0], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_, ?_, ?_, hwo0,
+      Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_, ?_, ?_, hwo0,
       topKont_head (topKont_ret (hNF3.topKont htk0) hb0 hblk0 (by rw [hterm0]; rfl) (by simp [pendNext, hpend0])
         rfl rfl rfl fun y x hy hx => by
           have hxb : x ≠ b := fun e => hy (h1.distinct y l0 x hx (e ▸ hbc))

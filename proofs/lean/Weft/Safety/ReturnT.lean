@@ -224,18 +224,18 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨a, v, ha, hv, hV⟩ : ∃ (a : Addr) (v : Val), f.cells[bd.ret]? = some (some a) ∧
       s.heap[a]? = some (some v) ∧
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
-        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0) ∨
+        (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0 (some e)) ∨
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
         (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t) ∨
         (∃ k, ownOf tys bdg l = some k ∧ ValOk k v ∧ linIdOf v = none)) := by
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩ |
       ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
-      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, rfl⟩)⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inl ⟨e, b0, hel, by rw [hecb]⟩)⟩
     · obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns _ k hret (linOf_own hkcb).1
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
     · -- A task handle (step T).
@@ -608,6 +608,10 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hlsz : l < ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
       (args.toList.flatMap Operand.initOps)).size := by
     rw [← hinvg.fsz]; exact lt_of_getElem? hbc
+  have hit : itrFree tys bdg ((i0g.run (stmtsInit blkg blkg.stmts.size)).run
+      (args.toList.flatMap Operand.initOps)) l = true :=
+    itrFree_mono (hfragg.idests g.block blkg i0g hblkg hi0g l (wterm_termDest hwt))
+      (has_of_initOps _ _)
   -- The store of the result to the caller's cell.
   have h2 : FrameInv tys bdg (storeCell (dropBufs T.heap T b) b v) g
       (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
@@ -625,7 +629,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hdrop : dropBufs T.heap T b = T := by simp [dropBufs, dropAt_nil hB]
       rw [hdrop]
       -- The id of the result was in the result cell `a` only, which the pop ended.
-      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz (fun m hm => ?_)
+      refine storeOwn_inv h1 l b hbc k hown v hvk (flat_of_linOf hkl hvk) hlsz hit (fun m hm => ?_)
         (linLive_of_eq (eTl'.trans hPl) hlv)
       have hma : cellId s.heap a = some m := by rw [cellId_some hv]; exact hm
       refine ⟨by rw [eTl', hPl]; exact hinv.own.lid a m hca hma, fun c hc _ hcm => ?_,
@@ -669,9 +673,9 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
             exact hown0.disj z y hzc hyc hzy x hxz hm
       have hx : treeBufs T.heap treeDepth v = some bx :=
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
-      refine store_own_inv h1 l b hbc k hkl hlsz v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
+      refine store_own_inv h1 l b hbc k hkl hlsz hit v hvk hwl bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [eTc', hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
@@ -728,11 +732,11 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
           · have hzc : IsCell s z := (hcsR w hw l' z hz)
             have hzy : z ≠ y := fun e => (hnfR w hw l' z hz).1 (e ▸ hy)
             exact hown0.disj z y hzc hyc hzy x hxz hm
-      have hx : treeBufs T.heap treeDepth (.vec b0) = some bx :=
+      have hx : treeBufs T.heap treeDepth (.vec b0 (some e)) = some bx :=
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
-      refine store_vec_inv h1 l b hbc e hel hlsz b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
+      refine store_vec_inv h1 l b hbc e hel hlsz hit b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [eTc', hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm
@@ -859,7 +863,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨⟨h0, hstdy, hcmD⟩, hOS, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, ?_, ?_⟩
+      Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
   · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own

@@ -7,7 +7,7 @@ cell of a local and each buffer of a `Vec`, a `Box` or an `Rc` is an allocation 
 the heap. An address is never used two times, so a freed allocation stays freed:
 a read of it is a dangling read.
 -/
-import Weft.IR.Syntax
+import Weft.Sem.Shape
 
 namespace Weft.Sem
 
@@ -50,9 +50,11 @@ inductive Val where
   if it is live, consumed or finished by `on abort`. A copy keeps the record. -/
   | strct (adt : AdtId) (fields : List Val) (lin : Option Nat)
   | enm (adt : AdtId) (variant : Nat) (fields : List Val)
-  /-- The elements of a `Vec` buffer (only in a heap allocation). -/
-  | list (vs : List Val)
-  | vec (buf : Addr)
+  /-- The elements of a `Vec` buffer (only in a heap allocation). `tag` is a ghost (stage
+  E1): the shape of the elements, if the machine knows it. No step reads it. -/
+  | list (tag : Option Weft.Safety.VTy) (vs : List Val)
+  /-- A `Vec`: the address of its buffer, and the ghost tag of the buffer. -/
+  | vec (buf : Addr) (tag : Option Weft.Safety.VTy)
   | slice (buf : Addr) (lo hi : Nat)
   | boxed (a : Addr)
   | rc (a : Addr)
@@ -85,7 +87,7 @@ namespace Val
 
 /-- Part `i` of a value with parts (a tuple, a struct, an enum payload, a list). -/
 def part? : Val → Nat → Option Val
-  | .tuple vs, i | .strct _ vs _, i | .enm _ _ vs, i | .list vs, i => vs[i]?
+  | .tuple vs, i | .strct _ vs _, i | .enm _ _ vs, i | .list _ vs, i => vs[i]?
   | _, _ => none
 
 /-- Replaces part `i`. -/
@@ -94,7 +96,7 @@ def setPart? (v : Val) (i : Nat) (x : Val) : Option Val :=
   | .tuple vs => if i < vs.length then some (.tuple (vs.set i x)) else none
   | .strct a vs l => if i < vs.length then some (.strct a (vs.set i x) l) else none
   | .enm a k vs => if i < vs.length then some (.enm a k (vs.set i x)) else none
-  | .list vs => if i < vs.length then some (.list (vs.set i x)) else none
+  | .list t vs => if i < vs.length then some (.list t (vs.set i x)) else none
   | _ => none
 
 /-- The value at a path. -/

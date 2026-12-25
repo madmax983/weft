@@ -9,6 +9,7 @@ to a `Return`.
 -/
 import Weft.Safety.Foot
 import Weft.Safety.Term
+import Weft.Safety.IxStmt
 
 namespace Weft.Safety
 
@@ -73,11 +74,13 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     h.tsks.keep (fun _ hl _ => hl) (fun _ _ => by rw [hc])
       (fun _ _ _ _ => keeps_of_eq (by rw [hh])) (fun _ _ x => x) hsc,
     lent_mono h.lent (.of_eq htl) hle (fun l _ => by rw [hc]),
-    fun l a v k ha hv hk hf => h.flatv l a v k (by rw [← hc]; exact ha) (by rw [← hh]; exact hv) hk hf⟩
+    fun l a v k ha hv hk hf => h.flatv l a v k (by rw [← hc]; exact ha) (by rw [← hh]; exact hv) hk hf,
+    itrs_keep h hc (fun _ hr => hr) (fun _ _ _ => keeps_of_eq (by rw [hh])) (.of_eq htl)
+      fun _ _ _ _ _ => keeps_of_eq (by rw [hh])⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn hvr ho hf hkt hsct htkt; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt
+  · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
     exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
@@ -111,7 +114,8 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
       exact keptClosed_has hkc hl ho (fnVal_clo hfv hex) hcx (hi.1 ▸ lt_of_has hx),
     fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk,
     ⟨fun l hl hk => h.tsks.1 l (has_of_sub hi l hl) hk,
-      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent, h.flatv⟩
+      fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent, h.flatv,
+    fun r hr => h.itrs r (has_of_sub hi r hr)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -158,9 +162,18 @@ theorem keyKind_some {k : Option VTy} (h : keyKind k = true) :
   | some .int, _ => exact ⟨_, rfl, Or.inl rfl⟩
   | some .bool, _ => exact ⟨_, rfl, Or.inr rfl⟩
 
+/-- The local `d` gets the item of the next step of the iterator local `x`: `x` is a range
+iterator and `d` an integer, or `x` is an iterator over the elements of a scalar shape and
+`d` has this shape. -/
+def iterNextOk (tys : Tys) (bd : Body) (x d : LocalId) : Bool :=
+  (kindOf tys bd x == some .rng && kindOf tys bd d == some .int) ||
+    match itrOf tys bd x with
+    | some e => scalarK e && kindOf tys bd d == some e
+    | none => false
+
 /-- A terminator of the fragment in init state `i`: a `Goto`, a `Switch` on an integer or a
 bool of the fragment (a copy, or a move of a whole local), a `ScopeWait` on a scope local, an
-`Unreachable`, or the next step of a range iterator (stage O6). -/
+`Unreachable`, or the next step of an iterator (stages O6 and E2). -/
 def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Goto _ => true
   | .Switch on _ _ => keyKind (opKindM tys bd i on)
@@ -168,10 +181,11 @@ def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   -- The arm of a `match` that no value takes: a fault, not an undefined step (stage O6).
   | .Unreachable => true
   -- The next step of a range iterator (stage O6): the counter goes to a whole integer
-  -- local on the edge to the loop body.
+  -- local on the edge to the loop body. Or the next step of an iterator over the elements of
+  -- a `Vec` (stage E2): a copy of a scalar element goes to a whole local of its shape.
   | .IterNext ⟨x, px⟩ ⟨d, pd⟩ n m =>
-    px.isEmpty && i.has x && kindOf tys bd x == some .rng && !upvarL bd x &&
-      pd.isEmpty && kindOf tys bd d == some .int && !upvarL bd d && !isEnvL bd d && n != m
+    px.isEmpty && i.has x && iterNextOk tys bd x d && !upvarL bd x &&
+      pd.isEmpty && !upvarL bd d && !isEnvL bd d && n != m
   | _ => false
 
 /-- A copy or a move of a whole reference local with a value: an argument for a
@@ -345,12 +359,15 @@ def NormalOk (bd : Body) (blk : Block) : Prop :=
   ∀ k ∈ blk.term.kind.normalSuccs, ∃ b', bd.blocks[k]? = some b' ∧ b'.cleanup = false
 
 /-- A block of the fragment from the cell state `c0` and the init state `i0`: each
-statement is of the fragment in the states before it, the terminator is a
+statement is of the fragment in the states before it (or reads an index that is checked
+right before it), the terminator is a
 `Return`, a call of the fragment, or of the fragment, and no normal edge goes to a
 cleanup block. -/
 def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   (∀ k (hk : k < blk.stmts.size), stmtFrag tys bd (c0.run (stmtsOps bd blk k))
-    (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true) ∧
+      (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true ∨
+    ixFrag tys bd (guardsAt blk k) (c0.run (stmtsOps bd blk k))
+      (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true) ∧
   (blk.term.kind = .Return ∨
     callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true ∨
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true) ∧
@@ -613,6 +630,11 @@ structure Frag (tys : Tys) (bd : Body) (ca ia : CellAnn) : Prop where
     ∀ d, termDest blk.term.kind = some d → upvarL bd d = false
   /-- The result local is not an upvar local. -/
   uret : upvarL bd bd.ret = false
+  /-- No iterator over elements with a value can point to the local that a terminator
+  writes its result to: the store frees the old buffer (Track M, stage E2). -/
+  idests : ∀ (b : BlockId) (blk : Block) (i0 : Cells), bd.blocks[b]? = some blk →
+    ia[b]? = some (some i0) → ∀ d, termDest blk.term.kind = some d →
+      itrFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) d = true
 
 /-- The top frame `f` is in body `bd`, at a block that the analyses reach and that is
 not a cleanup block, and the frame invariant holds with the states before its next
@@ -627,6 +649,34 @@ structure At (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State) (
     FrameInv tys bd s f (c0.run (stmtsOps bd blk f.stmt)) (i0.run (stmtsInit blk f.stmt))
   /-- The type table of the program is the table of the checks. -/
   tyEq : env.tys = tys
+  /-- The indexes that are checked right before the next statement are in range. -/
+  guard : ∀ blk, bd.blocks[f.block]? = some blk → ∀ g ∈ guardsAt blk f.stmt,
+    Guard s.heap f.cells g
+
+/-- A frame at the start of a block has no checked index. -/
+theorem noGuard_start {bd : Body} {f : Frame} {H : Array (Option Val)} (h : f.stmt = 0) :
+    ∀ blk, bd.blocks[f.block]? = some blk → ∀ g ∈ guardsAt blk f.stmt, Guard H f.cells g :=
+  fun blk _ g hg => by rw [h, guardsAt_zero] at hg; cases hg
+
+/-- No index is checked right before the next statement of frame `f`: a task can wait at
+such a position, because another task can change the heap (Track M, stage E1). -/
+def NoGuard (bd : Body) (f : Frame) : Prop :=
+  ∀ blk, bd.blocks[f.block]? = some blk → guardsAt blk f.stmt = []
+
+theorem noGuard_zero {bd : Body} {f : Frame} (h : f.stmt = 0) : NoGuard bd f :=
+  fun blk _ => by rw [h, guardsAt_zero]
+
+/-- A frame at the terminator of its block has no checked index. -/
+theorem noGuard_term {bd : Body} {f : Frame} {blk : Block} (hb : bd.blocks[f.block]? = some blk)
+    (h : f.stmt = blk.stmts.size) : NoGuard bd f :=
+  fun blk' h' => by
+    rw [hb] at h'; cases h'
+    exact guardsAt_end blk (by omega)
+
+theorem NoGuard.guard {bd : Body} {f : Frame} (h : NoGuard bd f) (H : Array (Option Val))
+    (cs : Array (Option Addr)) : ∀ blk, bd.blocks[f.block]? = some blk → ∀ g ∈ guardsAt blk f.stmt,
+      Guard H cs g :=
+  fun blk hb g hg => by rw [h blk hb] at hg; cases hg
 
 theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
     StateT.run (ExceptT.run (setTop g)) s = (.ok (), withTop s g) := by
@@ -634,11 +684,23 @@ theorem run_setTop (s : State) (f g : Frame) (ht : TopIs s f) :
   simp only [setTop, run_modify, withTop, h]
 
 /-- The new position `g` of a frame after a step from `f` in body `bd`: the same views
-and owned cells, and the same block or a successor of the block (M7 part 5). -/
+and owned cells, and the next statement of the same block or the start of a successor of
+the block (M7 part 5). -/
 def Moved (bd : Body) (f g : Frame) : Prop :=
   g.views = f.views ∧ g.owned = f.owned ∧ g.henv = f.henv ∧
-    (g.block = f.block ∨ ∃ blk, bd.blocks[f.block]? = some blk ∧ g.block ∈ blk.term.kind.succs) ∧
+    (g.block = f.block ∧ g.stmt = f.stmt + 1 ∨
+      ∃ blk, bd.blocks[f.block]? = some blk ∧ g.block ∈ blk.term.kind.succs ∧ g.stmt = 0) ∧
     g.lent = f.lent
+
+/-- A step from a terminator comes to the start of a block: no checked index. -/
+theorem noGuard_moved {env : Env} {tys : Tys} {bd : Body} {ca ia : CellAnn} {s : State}
+    {f g : Frame} {blk : Block} (hat : At env tys bd ca ia s g) (hm : Moved bd f g)
+    (hblk : bd.blocks[f.block]? = some blk) (he : f.stmt = blk.stmts.size) : NoGuard bd g := by
+  rcases hm.2.2.2.1 with ⟨h', h''⟩ | ⟨-, -, -, h0⟩
+  · obtain ⟨blk', -, -, hblk', -, -, -, hle, -⟩ := hat.pos
+    rw [h', hblk] at hblk'; cases hblk'
+    omega
+  · exact noGuard_zero h0
 
 /-- A `Goto` to a successor of a block of the fragment from the end of the block comes
 to the start of the successor. -/
@@ -665,8 +727,8 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
   rintro _ s' ⟨htop, hh, hk, hcp, htl, hli, hcm, -⟩
   refine ⟨⟨{ f with block := b, stmt := 0 }, ⟨hb, hr, ⟨bd.blocks[b], t, t',
     Array.getElem?_eq_getElem hbl, ht, ht', hbc _ (Array.getElem?_eq_getElem hbl),
-    Nat.zero_le _, ?_⟩, htys⟩,
-    fun l a h => Or.inl ⟨l, h, id⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs⟩, rfl⟩⟩,
+    Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩,
+    fun l a h => Or.inl ⟨l, h, id⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs, rfl⟩, rfl⟩⟩,
     footP_frames f s s' hh hk hcp htl hcm⟩
   have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
@@ -704,20 +766,6 @@ theorem opsOk_uses (bd : Body) (u : Cells) (ops : List CellOp) (hu : UsesOnly op
     · rw [hst] at h
       exact ih (fun o ho => hu o (List.mem_cons_of_mem _ ho)) h.2 hl
 
-/-- A write to a local that has a value keeps the init state. -/
-theorem run_setOps_has {u : Cells} {l : LocalId} (h : u.has l = true) :
-    u.run (setOps l) = u := by
-  have hl : l < u.size := lt_of_has h
-  apply Array.ext (size_run u _)
-  intro j h1 h2
-  have e := has_setOps u l j hl
-  simp only [Cells.has, Array.getD, h1, h2, ↓reduceDIte] at e
-  rw [show (u.run (setOps l))[j] = _ from e]
-  split
-  · subst_vars
-    simp only [Cells.has, Array.getD, h2, ↓reduceDIte] at h; exact h.symm
-  · rfl
-
 /-- The next step of a range iterator (stage O6): it goes to the block after the loop with
 no change, or it stores the next iterator and the counter and goes to the loop body. -/
 theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -731,7 +779,7 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
   obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init x hx (refKindOf_of_kind hkx)
     (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx)
+    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx)
   rw [hkx] at hk; cases hk
   obtain ⟨p, q, rfl⟩ := valOk_rng.mp hvk
   unfold execTerm
@@ -752,6 +800,25 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       run_store_cell _ b _ _ ho]
   · refine .inl ?_
     simp only [hpq, ↓reduceIte]
+
+/-- The next step of an iterator of the fragment (`iterNextOk`). -/
+theorem iterNextOk_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (hinv : FrameInv tys bd s f c i) (x d : LocalId) (n m : BlockId) (hx : i.has x = true)
+    (hok : iterNextOk tys bd x d = true) (hux : upvarL bd x = false) (hud : upvarL bd d = false)
+    (hcd : c.has d = true) :
+    StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
+        StateT.run (ExceptT.run (goto env m)) s ∨
+      ∃ s', StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
+          StateT.run (ExceptT.run (goto env n)) s' ∧
+        FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
+  simp only [iterNextOk, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hok
+  rcases hok with ⟨hkx, hkd⟩ | hok
+  · exact iterNext_run env hinv x d n m hx hkx hux hkd hud hcd
+  · split at hok
+    · rename_i e he
+      simp only [Bool.and_eq_true, beq_iff_eq] at hok
+      exact itrNext_run env hinv x d n m e hx he hux hok.1 hok.2 hud hcd
+    · cases hok
 
 /-- A terminator of the fragment changes no cell state. -/
 theorem termFrag_uses {tys : Tys} {bd : Body} {i : Cells} {tk : TermKind}
@@ -835,22 +902,26 @@ block and a cleanup block). -/
 theorem stmt_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame)
     (hb : env.prog.bodies[f.body]? = some bd) (htys : env.tys = tys) (blk : Block) (c0 i0 : Cells)
     (hblk : bd.blocks[f.block]? = some blk)
-    (hsf : ∀ k (hk : k < blk.stmts.size), stmtFrag tys bd (c0.run (stmtsOps bd blk k))
-      (i0.run (stmtsInit blk k)) blk.stmts[k].kind = true)
+    (hk : f.stmt < blk.stmts.size)
+    (hst : stmtFrag tys bd (c0.run (stmtsOps bd blk f.stmt))
+        (i0.run (stmtsInit blk f.stmt)) blk.stmts[f.stmt].kind = true ∨
+      (ixFrag tys bd (guardsAt blk f.stmt) (c0.run (stmtsOps bd blk f.stmt))
+        (i0.run (stmtsInit blk f.stmt)) blk.stmts[f.stmt].kind = true ∧
+        ∀ g ∈ guardsAt blk f.stmt, Guard s.heap f.cells g))
     (hinv : FrameInv tys bd s f (c0.run (stmtsOps bd blk f.stmt)) (i0.run (stmtsInit blk f.stmt)))
     (hvw : ViewVals tys bd s f) (hvr : ViewRefs tys bd s f)
     (hO : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → ∀ b ∈ bufsAt s.heap a, O b)
     (hclo : ∀ blk, bd.blocks[f.block]? = some blk → ∀ (j : Nat) (hj : j < blk.stmts.size),
-      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size)
-    (hk : f.stmt < blk.stmts.size) :
+      StmtClo env tys blk.stmts[j].kind) (hlt : ∀ a, IsCell s a → a < s.heap.size) :
     Safe (step env) s fun _ s' =>
       (∃ cs, FrameInv tys bd s' { f with stmt := f.stmt + 1, cells := cs }
           (c0.run (stmtsOps bd blk (f.stmt + 1))) (i0.run (stmtsInit blk (f.stmt + 1))) ∧
-        NewCells f { f with stmt := f.stmt + 1, cells := cs } s) ∧ Foot f O s s' := by
+        NewCells f { f with stmt := f.stmt + 1, cells := cs } s ∧
+        ((∀ g ∈ guardsAt blk f.stmt, Guard s.heap f.cells g) →
+          ∀ g ∈ guardsAt blk (f.stmt + 1), Guard s'.heap cs g)) ∧ Foot f O s s' := by
   obtain ⟨fs, hfr⟩ := hinv.top
   refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
   simp only [hk, ↓reduceDIte]
-  have hst := hsf f.stmt hk
   have h1 := inv_move (s' := withTop s { f with stmt := f.stmt + 1 }) hinv
     (topIs_withTop s f _ ⟨fs, hfr⟩) rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
     (capture_withTop _ _) (tail_withTop' _ _)
@@ -864,16 +935,65 @@ theorem stmt_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame)
     rw [heap_withTop]
     exact hlt a (isCell_withTop_sub (g := { f with stmt := f.stmt + 1 }) ⟨fs, hfr⟩
       (fun l b hb => ⟨l, hb⟩) ha)
-  have h2 := safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst
-    (hclo blk hblk f.stmt hk) hlt1)
-    (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk)
-      (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)) hlt1))
-    (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk) hlt1)
+  have h2 : Safe (execStmt env bd blk.stmts[f.stmt].kind)
+      (withTop s { f with stmt := f.stmt + 1 }) fun _ s' =>
+      ((∃ cs, FrameInv tys bd s' { f with stmt := f.stmt + 1, cells := cs }
+          ((c0.run (stmtsOps bd blk f.stmt)).run (bd.stmtOps blk.stmts[f.stmt].kind))
+          ((i0.run (stmtsInit blk f.stmt)).run blk.stmts[f.stmt].kind.initOps)) ∧
+        Foot { f with stmt := f.stmt + 1 } O (withTop s { f with stmt := f.stmt + 1 }) s') ∧
+        ∀ g, TopIs s' g → NewCells { f with stmt := f.stmt + 1 } g
+          (withTop s { f with stmt := f.stmt + 1 }) := by
+    rcases hst with hst | ⟨hst, hG⟩
+    · exact safe_and _ _ _ _ (safe_and _ _ _ _ (stmt_inv env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst
+        (hclo blk hblk f.stmt hk) hlt1)
+        (stmt_foot (O := O) env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk)
+          (fun l a h b hb => hO l a h b (by rwa [heap_withTop] at hb)) hlt1))
+        (stmt_new env tys bd _ _ _ _ htys _ h1 hvw1 hvr1 hst (hclo blk hblk f.stmt hk) hlt1)
+    · refine safe_mono _ _ _ _ (ix_step (O := O) env htys h1 _
+        (fun g hg => by rw [heap_withTop]; exact hG g hg) _ hst) ?_
+      rintro _ s' ⟨h3, h4⟩
+      refine ⟨⟨⟨f.cells, h3⟩, h4⟩, fun g hg => ?_⟩
+      have : g = _ := topIs_unique hg h3.top
+      subst this
+      exact fun l' a' h' => Or.inl ⟨l', h', id⟩
+  -- A bounds check adds its index to the checked indexes.
+  have h2g : Safe (execStmt env bd blk.stmts[f.stmt].kind)
+      (withTop s { f with stmt := f.stmt + 1 }) fun _ s' =>
+      (∀ g ∈ guardsAt blk f.stmt, Guard s.heap f.cells g) →
+        ∀ cs, TopIs s' { f with stmt := f.stmt + 1, cells := cs } →
+          ∀ g ∈ guardsAt blk (f.stmt + 1), Guard s'.heap cs g := by
+    by_cases hbd : ∃ p j, blk.stmts[f.stmt].kind = .Bounds p (.Copy ⟨j, #[]⟩)
+    · obtain ⟨p, j, he⟩ := hbd
+      have hs : stmtFrag tys bd (c0.run (stmtsOps bd blk f.stmt))
+          (i0.run (stmtsInit blk f.stmt)) (.Bounds p (.Copy ⟨j, #[]⟩)) = true := by
+        rw [he] at hst
+        rcases hst with hst | ⟨hst, _⟩
+        · exact hst
+        · simp [ixFrag] at hst
+      rw [he]
+      refine safe_mono _ _ _ _ (bounds_guard env h1 p j hs) ?_
+      rintro _ s' ⟨hs', hgd⟩ hG cs hcs g hg
+      subst hs'
+      have hc := topIs_unique hcs h1.top
+      have hc' : cs = f.cells := by injection hc
+      subst hc'
+      obtain ⟨p', j', he', hg'⟩ := guardsAt_succ blk hk hg
+      rw [he] at he'
+      injection he' with e1 e2
+      injection e2 with e2
+      injection e2 with e2
+      subst e1 e2
+      rcases hg' with rfl | hg'
+      · exact hgd
+      · rw [heap_withTop]; exact hG g hg'
+    · refine safe_mono _ _ _ _ h2 fun _ _ _ _ _ _ g hg => ?_
+      obtain ⟨p', j', he', -⟩ := guardsAt_succ blk hk hg
+      exact absurd ⟨p', j', he'⟩ hbd
   refine safe_bind _ _ s _ (fun _ s' => s' = withTop s { f with stmt := f.stmt + 1 })
     (by unfold Safe; rw [run_setTop s f _ ⟨fs, hfr⟩]) ?_
   rintro _ s1 rfl
-  refine safe_mono _ _ _ _ h2 ?_
-  rintro _ s' ⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩
+  refine safe_mono _ _ _ _ (safe_and _ _ _ _ h2 h2g) ?_
+  rintro _ s' ⟨⟨⟨⟨cs, h3⟩, hft⟩, hnew⟩, hgd⟩
   have hfoot : Foot f O s s' :=
     foot_pre f _ s _ s' (heap_withTop _ _) (kept_withTop _ _) (capture_withTop' _ _) (tail_withTop _ _)
       (calm_withTop _ _) rfl hft
@@ -882,7 +1002,7 @@ theorem stmt_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame)
     rcases hnew _ h3.top l a h with ⟨l', h'⟩ | h'
     · exact Or.inl ⟨l', h'⟩
     · rw [heap_withTop] at h'; exact Or.inr h'
-  refine ⟨⟨cs, ?_, hnc⟩, hfoot⟩
+  refine ⟨⟨cs, ?_, hnc, fun hG => hgd hG cs h3.top⟩, hfoot⟩
   rw [stmtsOps_succ bd blk f.stmt hk, stmtsInit_succ blk f.stmt hk, run_append, run_append]
   exact h3
 
@@ -898,14 +1018,15 @@ theorem stmt_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧
         Moved bd f g ∧ g.block = f.block ∧ g.stmt = f.stmt + 1) ∧ Foot f O s s' := by
-  obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys⟩ := hat
+  obtain ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys, hgd⟩ := hat
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
   have hk := hk0 blk hblk
-  refine safe_mono _ s _ _ (stmt_gen env tys bd s f hb htys blk c0 i0 hblk hbf.1 hinv hvw hvr hO
-    hclo hlt hk) ?_
-  rintro _ s' ⟨⟨cs, h3, hnc⟩, hfoot⟩
+  refine safe_mono _ s _ _ (stmt_gen env tys bd s f hb htys blk c0 i0 hblk hk
+    ((hbf.1 f.stmt hk).imp id fun h => ⟨h, hgd blk hblk⟩) hinv hvw hvr hO hclo hlt) ?_
+  rintro _ s' ⟨⟨cs, h3, hnc, hgd'⟩, hfoot⟩
   exact ⟨⟨{ f with stmt := f.stmt + 1, cells := cs }, ⟨hb, hr, ⟨blk, c0, i0, hblk, hc0, hi0,
-    hcl, hk, h3⟩, htys⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl rfl, rfl⟩, rfl, rfl⟩, hfoot⟩
+    hcl, hk, h3⟩, htys, fun blk' h' => by
+      rw [hblk] at h'; cases h'; exact hgd' (hgd blk hblk)⟩, hnc, rfl, rfl, ⟨rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩, rfl⟩, rfl, rfl⟩, hfoot⟩
 
 /-- A step of the machine from a state at a body of the fragment, not at a `Return`,
 has no UB and comes to a state at the body again. -/
@@ -1035,9 +1156,9 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     | IterNext it dst n m =>
       obtain ⟨x, px⟩ := it
       obtain ⟨d, pd⟩ := dst
-      simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff, beq_iff_eq,
+      simp only [termFrag, Bool.and_eq_true, Array.isEmpty_iff,
         Bool.not_eq_true', bne_iff_ne, ne_eq] at htf
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, hx⟩, hkx⟩, hux⟩, rfl⟩, hkd⟩, hud⟩, hne⟩, hnm⟩ := htf
+      obtain ⟨⟨⟨⟨⟨⟨⟨rfl, hx⟩, hok⟩, hux⟩, rfl⟩, hud⟩, hne⟩, hnm⟩ := htf
       have hcd : (c0.run (stmtsOps bd blk blk.stmts.size)).has d = true := by
         simp only [Bool.and_eq_true] at hops
         exact opsOk_uses bd _ _ (fun op ho => hu op (List.mem_filter.mp ho).1) hops.2 d
@@ -1046,7 +1167,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
           (TermKind.initOps bd.ret (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m)) =
           i0.run (stmtsInit blk blk.stmts.size) := run_usesOnly _ _ (usesOnly_readOps _)
       rw [hi] at hge
-      rcases iterNext_run (O := O) env hinv x d n m hx hkx hux hkd hud hcd with he | ⟨s1, he, h1, hf1⟩
+      rcases iterNextOk_run (O := O) env hinv x d n m hx hok hux hud hcd with he | ⟨s1, he, h1, hf1⟩
       · refine (safe_congr _ _ s _ he).mpr (hge s m ?_ (foot_refl f s)
           (by simp [TermKind.normalSuccs]))
         simp only [TermKind.edgeOps, hnm, ↓reduceIte]
@@ -1151,7 +1272,9 @@ theorem jump_at {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia :
 /-- `BlockFrag` as a check. -/
 def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
   (List.finRange blk.stmts.size).all (fun k =>
-    stmtFrag tys bd (c0.run (stmtsOps bd blk k)) (i0.run (stmtsInit blk k)) blk.stmts[k].kind) &&
+    stmtFrag tys bd (c0.run (stmtsOps bd blk k)) (i0.run (stmtsInit blk k)) blk.stmts[k].kind ||
+      ixFrag tys bd (guardsAt blk k) (c0.run (stmtsOps bd blk k)) (i0.run (stmtsInit blk k))
+        blk.stmts[k].kind) &&
   ((blk.term.kind matches .Return) ||
     callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind ||
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind) &&
@@ -1241,18 +1364,28 @@ def fragB (tys : Tys) (bd : Body) (ca ia : CellAnn) : Bool :=
   (bd.blocks.toList.all fun blk => match termDest blk.term.kind with
     | some d => !upvarL bd d
     | none => true) &&
-  !upvarL bd bd.ret
+  !upvarL bd bd.ret &&
+  ((List.range bd.blocks.size).all fun b =>
+    match bd.blocks[b]?, ia[b]? with
+    | some blk, some (some i0) => match termDest blk.term.kind with
+      | some d => itrFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) d
+      | none => true
+    | _, _ => true)
 
 theorem fragB_sound (tys : Tys) (bd : Body) (ca ia : CellAnn) (h : fragB tys bd ca ia = true) :
     Frag tys bd ca ia := by
   simp only [fragB, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩, htr⟩, hte⟩, hten⟩, hud⟩, hur⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hi⟩, hb⟩, hk⟩, he⟩, hds⟩, hrt⟩, htr⟩, hte⟩, hten⟩, hud⟩, hur⟩, hid⟩ := h
   refine ⟨cellsOkBE_sound bd ca hc, initOkBE_sound bd ia hi, ?blocks, fun b i0 hi0 => ?closed,
     fun b blk hblk hm => ?entry, fun b blk hblk callee args d caps n u hkd => ?dests,
     fun b blk hblk h d n u hkd => ?hdests, fun b blk hblk kont arg d n u hkd => ?rdests,
     fun b blk hblk cap op args d n u hkd => ?pdests, fun b blk hblk sc d n u hkd => ?sdests,
     by simpa using hrt, retTskB_sound htr, fun l hl hne => by simpa [hne] using hten l hl,
-    tedgesB_sound hte, fun b blk hblk d hd => ?udests, by simpa using hur⟩
+    tedgesB_sound hte, fun b blk hblk d hd => ?udests, by simpa using hur,
+    fun b blk i0 hblk hi0 d hd => ?idests⟩
+  case idests =>
+    have := hid b (lt_of_getElem? hblk)
+    simpa only [hblk, hi0, hd] using this
   case udests =>
     have := hud blk (Array.mem_toList_iff.mpr (Array.mem_of_getElem? hblk))
     rw [hd] at this

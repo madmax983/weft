@@ -33,9 +33,9 @@ theorem flatL_tree (h : Array (Option Val)) {n : Nat} (hn : flatDepth < n) :
 `flatDepth + 1` (stage O1). So a `Vec` has the same buffers in a cell and in a field of
 a struct in a cell. -/
 theorem tree_vec_flat (h : Array (Option Val)) {b : Addr} {xs : List Val}
-    (hb : h[b]? = some (some (.list xs))) (hx : ∀ x ∈ xs, Flat x) {n : Nat}
-    (hn : flatDepth < n) : treeBufs h (n + 1) (.vec b) = some [b] := by
-  simp only [treeBufs, hb, flatL_tree h hn xs hx]
+    {t : Option VTy} (hb : h[b]? = some (some (.list t xs))) (hx : ∀ x ∈ xs, Flat x) {n : Nat}
+    (hn : flatDepth < n) : treeBufs h (n + 1) (.vec b t) = some [b] := by
+  simp only [treeBufs, bufOf_eq.mpr hb, flatL_tree h hn xs hx]
   rfl
 
 theorem storeCell_heap (s : State) (a b : Addr) (x : Val) :
@@ -162,8 +162,8 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
         rw [hb0]
         exact bufsAt_some (by rw [e1]; exact hv) hbs'
   have hflat : ∀ a' b, IsCell (storeCell s a x) a' → b ∈ bufsAt (storeCell s a x).heap a' →
-      ∀ xs, (storeCell s a x).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, NoLin y := by
-    intro a' b hc' hb xs hxs y hy
+      ∀ {t : Option VTy} xs, (storeCell s a x).heap[b]? = some (some (.list t xs)) → ∀ y ∈ xs, ElemOk t y := by
+    intro a' b hc' hb _ xs hxs y hy
     have hc'' := (hc a').mp hc'
     have hbc : ¬ IsCell s b := by
       by_cases e : a' = a
@@ -492,7 +492,7 @@ theorem own_cells {s s' : State} (h : OwnInv s) (hh : s'.heap = s.heap) (hk : s'
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, by rw [hcp, hh]; exact h.csz,
     fun a n ha hn => ?_, fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_,
-    fun a b ha hb xs hxs y hy => ?_, fun a k ha hv => ?_⟩
+    fun a b ha hb _ xs hxs y hy => ?_, fun a k ha hv => ?_⟩
   rotate_left 6
   · rw [hh] at hn
     rcases hc a ha with ha | ⟨-, -, -, h0, -⟩
@@ -584,8 +584,8 @@ theorem own_alloc {s : State} {v : Val} (h : OwnInv s) (hv : Flat v)
           show (s.heap.push (some v)).size ≤ a; rw [Array.size_push]; exact hge'
         simp [bufsAt, Array.getElem?_eq_none this]
   have hflat : ∀ a b, IsCell (allocState s v) a → b ∈ bufsAt (allocState s v).heap a →
-      ∀ xs, (allocState s v).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, NoLin y := by
-    intro a b ha hb xs hxs
+      ∀ {t : Option VTy} xs, (allocState s v).heap[b]? = some (some (.list t xs)) → ∀ y ∈ xs, ElemOk t y := by
+    intro a b ha hb _ xs hxs
     have ha' := (hc a).mp ha
     rw [keep a ha'] at hb
     rw [hget b (h.out a b ha' hb).2.1] at hxs
@@ -675,8 +675,8 @@ theorem own_alloc_lt {s : State} {v : Val} (h : OwnInv s)
         simp [bufsAt, Array.getElem?_eq_none hge]
       exact absurd (hlt0 a ha) (Nat.not_lt.mpr hge)
   have hflat : ∀ a b, IsCell (allocState s v) a → b ∈ bufsAt (allocState s v).heap a →
-      ∀ xs, (allocState s v).heap[b]? = some (some (.list xs)) → ∀ y ∈ xs, NoLin y := by
-    intro a b ha hb xs hxs
+      ∀ {t : Option VTy} xs, (allocState s v).heap[b]? = some (some (.list t xs)) → ∀ y ∈ xs, ElemOk t y := by
+    intro a b ha hb _ xs hxs
     have ha' := (hc a).mp ha
     rw [keep a ha'] at hb
     rw [hget b (h.out a b ha' hb).2.1] at hxs
@@ -763,7 +763,7 @@ theorem own_freeCell {s : State} {a : Addr} (h : OwnInv s) (ha : IsCell s a) :
     fun b x hb hx => ?_, fun b hb => h.capC b ((hc b).mp hb),
     fun b x hb hx => h.capB b x ((hc b).mp hb) (kb b hb hx),
     by simp only [freeState, Array.size_set!]; exact h.csz, fun b n hb hn => ?_,
-    fun b n hb hn => ?_, fun b b' n hb hb' hn hn' => ?_, fun b x hb hx xs hxs y hy => ?_,
+    fun b n hb hn => ?_, fun b b' n hb hb' hn hn' => ?_, fun b x hb hx _ xs hxs y hy => ?_,
     fun b k hb hw => ?_⟩
   rotate_left 4
   · rw [cellId_free] at hn
@@ -1025,7 +1025,7 @@ theorem own_extend {s S : State} (h : OwnInv s) (hsz : s.heap.size ≤ S.heap.si
     fun a ha hlt => ⟨(hc a ha).resolve_right (Nat.not_le.mpr hlt), cellId_congr (hold a hlt).1⟩
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, hcpC, fun a b ha hb => ?_, hcsz, fun a n ha hn => ?_,
-    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a b ha hb xs hxs y hy => by
+    fun a n ha hn => ?_, fun a b n ha hb hna hnb => ?_, fun a b ha hb _ xs hxs y hy => by
       obtain ⟨h1, hb1⟩ := sub a ha b hb
       rw [(hold b (h.out a b h1 hb1).2.1).1] at hxs
       exact h.nolin a b h1 hb1 xs hxs y hy, fun a k ha hv => by
@@ -1144,7 +1144,7 @@ theorem own_change {s s' : State} (h : OwnInv s) (hc : ∀ a, IsCell s' a → Is
         exact treeBufs_congr _ _ _ _ _ hbs fun b hb => keepAt a ha b (hb0 ▸ hb)
   refine ⟨fun a ha v hv => ?_, fun a ha => ?_, fun a a' ha ha' ne b hb hb' => ?_,
     fun a b ha hb => ?_, fun a ha => ?_, fun a b ha hb => ?_, ?_, ?_, ?_, ?_,
-    fun a b ha hb xs hxs y hy => by
+    fun a b ha hb _ xs hxs y hy => by
       rw [keepB a ha] at hb; rw [keepAt a ha b hb] at hxs
       exact h.nolin a b (hc a ha) hb xs hxs y hy, fun a k ha hv => by
       rw [same a ha] at hv

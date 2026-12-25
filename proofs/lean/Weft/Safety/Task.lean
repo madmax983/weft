@@ -717,7 +717,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
         intro k hkd
         obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv.init bd.ret hret (refKindOf_of_kind hkd)
           (vecOf_of_kind hkd) (vrefOf_of_kind hkd) (ownOf_of_kind hkd) (fnOf_of_kind hkd)
-          (kontOf_of_kind hkd) (scpOf_of_kind hkd) (tskOf_of_kind hkd)
+          (kontOf_of_kind hkd) (scpOf_of_kind hkd) (tskOf_of_kind hkd) (itrOf_of_kind hkd)
         rw [ha] at ha'; cases ha'
         rw [hv] at hv'; cases hv'
         rw [hkd] at hk'; cases hk'

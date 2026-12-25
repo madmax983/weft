@@ -200,7 +200,7 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
     (k : VTy) (hkl : kindOf tys bd l = some k) (v : Val) (hv : ValOk k v) :
     Safe (deliver env v) W fun _ s' =>
       (∃ g', At env tys bd ca ia s' g' ∧ g'.cells = g.cells ∧ g'.body = g.body ∧
-        g'.chain = g.chain ∧ Moved bd g g' ∧ g'.block = n) ∧ FootP g O W s' ∧
+        g'.chain = g.chain ∧ Moved bd g g' ∧ g'.block = n ∧ g'.stmt = 0) ∧ FootP g O W s' ∧
       (g.block < n → s'.flow = W.flow) ∧
       ∀ x : Addr, g.cells[l]? ≠ some (some x) → s'.heap[x]? = W.heap[x]? := by
   have hlt : g.block < bd.blocks.size := lt_of_getElem? hblk
@@ -255,10 +255,11 @@ theorem call_wait_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (
   have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
-      by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
+      by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys,
+      noGuard_start rfl⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩,
-    rfl⟩, ?_, hfl, fun x hx => ?_⟩
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs], rfl⟩, rfl⟩,
+    rfl, rfl⟩, ?_, hfl, fun x hx => ?_⟩
   rotate_left
   · have hxb : x ≠ b := fun e' => hx (e' ▸ hbc)
     rw [hheap, storeCell_heap]
@@ -442,7 +443,7 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (capture_withTop _ _) (by rw [hW, hWf, hs1f]; rfl) (lins_withTop _ _)
   obtain ⟨hcW, hdW, hvwW⟩ := frame_keep (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
     hfr hWf hinv.own hinvW.own hinvW.ksz hc hd hvw (fun l' a h => .inl ⟨l', h, id⟩)
-    ⟨rfl, rfl, rfl, .inl rfl, rfl⟩ hftW
+    ⟨rfl, rfl⟩ hftW
   exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo,
@@ -463,7 +464,7 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
     hch hp hinv .unit hkl .unit trivial) ?_
-  rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, -⟩, hft, -⟩
+  rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, -, hg0⟩, hft, -⟩
   have _hcm : CalmP s s' := hft.2.2.2.1
   obtain ⟨xs, hxs⟩ := hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.top
   have htl := hft.2.2.1
@@ -471,7 +472,7 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [List.tail_cons] at htl
   subst htl
   have hpmS : g.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) := by
-    rcases hgv.2.2.2.1 with h' | ⟨blk', hblk', hs⟩
+    rcases hgv.2.2.2.1 with ⟨h', -⟩ | ⟨blk', hblk', hs, -⟩
     · rcases hpm with h | h
       · exact .inl (by rw [h']; exact h)
       · exact .inr h
@@ -481,11 +482,12 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     cellsFrom_top hfr hxs (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) _hcm.conts.frames,
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft,
     markFrom_top hfr hxs _hcm.conts.frames _hcm.expired⟩,
-    preMoveS_top hxs (hgb ▸ hb) hpmS⟩
+    preMoveS_top hxs (hgb ▸ hb) hpmS (noGuard_zero hg0)⟩
   obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
-    (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩) hgv hft
+    (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩)
+    ⟨hgv.1, hgv.2.2.1⟩ hft
   refine ⟨g, xs, bd, hxs, hgb ▸ hB, hgb ▸ hb, hgb ▸ hat', hgch ▸ hch, hgb ▸ hc', hd', hvw', ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId, hgv.2.1.trans hfo,
     topKont_moved hkt hb hgb hgv hout⟩

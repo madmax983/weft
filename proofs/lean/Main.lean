@@ -318,7 +318,9 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
       for k in List.finRange blk.stmts.size do
         let st := blk.stmts[k].kind
         if !Weft.Safety.stmtFrag tys bd (c0.run (Weft.Safety.stmtsOps bd blk k))
-            (i0.run (Weft.Safety.stmtsInit blk k)) st then
+              (i0.run (Weft.Safety.stmtsInit blk k)) st &&
+            !Weft.Safety.ixFrag tys bd (Weft.Safety.guardsAt blk k)
+              (c0.run (Weft.Safety.stmtsOps bd blk k)) (i0.run (Weft.Safety.stmtsInit blk k)) st then
           let i := i0.run (Weft.Safety.stmtsInit blk k)
           let extra := match st with
             | .Assign p (.Binary op _ x y) =>

@@ -127,7 +127,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [htys] at hkcb
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
-    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb)
+    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   have hfl : Flat v := flat_of_valOk hvk (kindOf_depth hkcb)
   -- The own cells of the frame are no cells of the frames below it or of other tasks.
