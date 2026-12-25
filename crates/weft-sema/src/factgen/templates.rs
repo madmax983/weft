@@ -128,6 +128,10 @@ pub struct Em<'a> {
     /// that a callee made, a callee or a closure that lends. The summary of
     /// the body gets their interface places (part `lends`, follow-up F13.2).
     pub own_lends: Vec<(NodeId, PlaceId)>,
+    /// The rows of `lends_mut` of the values of the interface that the body
+    /// runs: the caller applies these values again with the values that it
+    /// knows. `own_lends` has the other rows of the function values.
+    pub run_lends: Vec<(NodeId, PlaceId)>,
     /// The `lends_mut` of the environment of a function value of the
     /// interface at a run node of it (an entry of `runs`): the caller
     /// applies the value that it gives there, so the summary has no row
@@ -144,6 +148,9 @@ pub struct Em<'a> {
     /// runs at `Ret` or at the task nodes of another slot of the call
     /// (`analysis::tasks::add_with`).
     pub task_with: Vec<(weft_facts::TaskId, u32, bool)>,
+    /// The pairs of `Summary::cap_kept` of the closures that the body makes,
+    /// in the places of the body (`made_kept`).
+    pub made_kept: Vec<(PlaceId, PlaceId)>,
     /// How the code of a task of the body runs the values of the interface
     /// in tasks of its own (`analysis::tasks::add_inner`).
     pub inner_hows: Vec<crate::analysis::tasks::RawHow>,
@@ -1298,6 +1305,59 @@ pub fn dead(em: &mut Em<'_>, n: NodeId, l: LocalId) -> R {
     Ok(())
 }
 
+/// The pairs of `Summary::cap_kept` of closure `c` at the node `n` that makes
+/// it: `Em::made_kept` gets them in the places of the body.
+///
+/// In a closure body, the pairs with a parameter go to the caller of the body
+/// (`Summary::self_kept`). In a clause, a parameter points into the places of
+/// the arguments of the perform too. So the node knows both places: a change
+/// that makes the reference invalid is W0312 there.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn made_kept(em: &mut Em<'_>, n: NodeId, st: &State, c: weft_ir::ClosureId) -> R {
+    use crate::analysis::apply;
+    let Ok(sum) = em.sums.closure(c) else {
+        return Ok(());
+    };
+    if sum.cap_kept.is_empty() {
+        return Ok(());
+    }
+    let pairs = sum.cap_kept.clone();
+    let body = em.body;
+    let sigma = apply::capture_sigma(&mut em.cx(), body, st, c)?;
+    let clause =
+        em.p.body(body)
+            .is_some_and(|b| matches!(b.kind, weft_ir::BodyKind::Clause(..)));
+    for (m, k) in &pairs {
+        let ms = apply::iplaces(&mut em.cx(), &sigma, m)?;
+        let ks = apply::iplaces(&mut em.cx(), &sigma, k)?;
+        // A place with no parameter of the clause is a place of the site: the
+        // run of the closure checks it (W0301).
+        let given = clause
+            && ms.iter().chain(&ks).any(|&q| {
+                let root = em.facts.places.get(q.index()).map(|i| i.root);
+                root.is_some_and(|r| {
+                    matches!(
+                        em.roots.role(r),
+                        Some(super::alpha::Role::Param(b, _) | super::alpha::Role::Held(b, _)) if b == body
+                    )
+                })
+            });
+        for &x in &ks {
+            for &q in &ms {
+                em.made_kept.push((q, x));
+                if given && apply::may_invalidate(em.facts, q, x) {
+                    em.facts.call_arg.push((n, x, crate::roots::KEPT));
+                    em.facts.call_mut.push((n, q, crate::roots::KEPT_CHANGE));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `Assign(p, rv)`: the operands of `rv` (a borrow uses its place and reads
 /// its pointers; `Len` and `Discriminant` read their place), then the
 /// destination:
@@ -1400,6 +1460,7 @@ pub fn assign(
     dup_moves(em, st, &moving, at)?;
     if let Rvalue::Aggregate(weft_ir::AggKind::Closure(c), ops) = rv {
         linear_fn_captures(em, st, *c, ops)?;
+        made_kept(em, n, st, *c)?;
     }
     match rv {
         // An iterator over the elements borrows them (`docs/ir.md` 5.14).
@@ -6475,9 +6536,11 @@ fn emit_apps(
             // The caller of the body does not apply this value again (no
             // entry of `runs`): its lends go into the summary of the body
             // (follow-up F13.2: `let f = mk_call(push1, w); f()`).
+            let lends = em.facts.lends_mut.get(lent..).unwrap_or_default().to_vec();
             if app.run.is_none() {
-                let lends = em.facts.lends_mut.get(lent..).unwrap_or_default().to_vec();
                 em.own_lends.extend(lends);
+            } else {
+                em.run_lends.extend(lends);
             }
             // A `once` closure that a callee runs more than once (part
             // `runs`): the run moves the value that holds it, and the run

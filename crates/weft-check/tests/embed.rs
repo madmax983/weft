@@ -228,11 +228,13 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         let (EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. }) = &node.instr else {
             continue;
         };
-        // One group of a mutable argument above one group of `v`.
+        // One group of a mutable argument above one group of `v`. The
+        // argument `v` itself stays valid (`spec_is_own`).
         let hit = node.gen.iter().position(|&v| {
             groups.get(v).is_some_and(|gv| {
                 args.iter().any(|&(a, is_mut)| {
                     is_mut
+                        && a != v
                         && groups
                             .get(a)
                             .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| above(x, y))))

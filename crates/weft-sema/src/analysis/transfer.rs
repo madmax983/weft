@@ -534,7 +534,7 @@ pub fn place_value(
                 .is_some_and(|i| matches!(cx.roots.role(i.root), Some(Role::Group)));
             if group && !a.handles.is_empty() {
                 if !props.holds_refs {
-                    v.refs.extend(handle_refs.iter().copied());
+                    v.add_refs(handle_refs.iter().copied());
                 }
                 v.fns.extend(by_handle.iter().cloned());
                 let slot = stored_fns_at(cx.facts, st, at);
@@ -552,9 +552,9 @@ pub fn place_value(
                             .is_some_and(|i| matches!(cx.roots.role(i.root), Some(Role::Group)))
                     });
                     if into_group {
-                        v.refs.extend(a.handles.iter().copied());
+                        v.add_refs(a.handles.iter().copied());
                     }
-                    v.refs.extend(stored);
+                    v.add_refs(stored);
                 }
                 // The copy of a closure that owns a linear value moves it
                 // out of the object, as out of an element (below).
@@ -599,7 +599,7 @@ pub fn place_value(
             if cx.roots.path_of(cx.facts, at).is_none() {
                 let slot = stored_fns_at(cx.facts, st, at);
                 if !props.holds_refs && has_env(&slot) {
-                    v.refs.extend(stored_at(cx.facts, st, at));
+                    v.add_refs(stored_at(cx.facts, st, at));
                 }
                 v.fns.extend(slot);
             }
@@ -634,7 +634,7 @@ pub fn place_value(
         if !props.holds_refs {
             held.retain(|&q| is_result(cx, q));
         }
-        v.refs.extend(held);
+        v.add_refs(held);
     }
     Ok(Tree::leaf(v))
 }
@@ -772,6 +772,7 @@ fn copy_env_value(
     }
     if props.holds_refs || fns_ty || props.generic {
         v.refs = whole.refs;
+        v.cells.clear();
     }
     // A `Kept` capture whose variable is a variable of the frame of the
     // region: the value of the variable too (`apply::made_sigma`).
@@ -1051,6 +1052,9 @@ fn closure_value(
         .ok_or_else(|| AlphaError::BadPlace(format!("no closure c{}", c.0)))?;
     let mut v = AbsVal::plain();
     v.fns.insert(FnVal::Closure(c));
+    // The cells of the `ByRef` captures, and those that no other capture
+    // points into (`AbsVal::cells`).
+    let mut cells = BTreeSet::new();
     for (cap, part) in decl.captures.iter().zip(parts) {
         match cap.mode {
             weft_ir::CaptureMode::ByRef => {
@@ -1067,7 +1071,8 @@ fn closure_value(
                 };
                 match owner {
                     Some(k) => {
-                        v.refs.insert(cx.roots.cell(p, cx.tys, cx.facts, k)?);
+                        let cell = cx.roots.cell(p, cx.tys, cx.facts, k)?;
+                        cells.insert(cell);
                     }
                     // A capture of a capture of the maker: the place that
                     // the reference of the maker points into.
@@ -1098,6 +1103,8 @@ fn closure_value(
         }
     }
     v.empty = !v.linear;
+    v.cells = cells.difference(&v.refs).copied().collect();
+    v.refs.extend(cells);
     Ok(Tree::leaf(v))
 }
 
@@ -3457,6 +3464,11 @@ fn fns_of_role(cx: &Cx<'_>, st: &State, at: PlaceId) -> BTreeSet<FnVal> {
                 out.insert(FnVal::Param(if closure { i - 1 } else { i }));
             }
         }
+        // The references that a value of a type parameter can hold say
+        // nothing about a function value in it. The caller knows the type,
+        // and it finds the functions of the value (`env_value`).
+        Some(Role::CaptureHeld(b, k) | Role::CaptureDeep(b, k))
+            if cx.roots.is_generic_held(b, k) => {}
         Some(Role::Capture(_, k) | Role::CaptureHeld(_, k) | Role::CaptureDeep(_, k)) => {
             out.insert(FnVal::Capture(k));
         }
@@ -4621,7 +4633,7 @@ fn capture_slot_keys(
 fn back_ret(cx: &Cx<'_>, inst: u32, mut ret: Tree, ret_ty: TyId) -> Tree {
     if ir_props(cx.tys, ret_ty).holds_refs {
         if let Some(back) = cx.hx.back.get(&inst) {
-            ret.top.refs.extend(back.iter().copied());
+            ret.top.add_refs(back.iter().copied());
         }
     }
     ret
@@ -5500,7 +5512,7 @@ fn with_fns(
             t.top.empty = false;
         }
         t.top.fns.extend(fns);
-        t.top.refs.extend(refs);
+        t.top.add_refs(refs);
     }
     t
 }
@@ -8710,7 +8722,7 @@ fn ret_changed_into(
         for (key, refs) in more.rebinds {
             for (k, v) in &mut a.rebinds {
                 if *k == key {
-                    v.top.refs.extend(refs.iter().copied());
+                    v.top.add_refs(refs.iter().copied());
                 }
             }
         }
@@ -9073,7 +9085,7 @@ fn apply_value_at(
                     let mut v = super::apply::ret_value(cx, &summary, &sigma, t)?;
                     let refs = ir_props(cx.tys, t).holds_refs;
                     if refs || crate::props::ir_has_fns(cx.tys, t) {
-                        v.top.refs.extend(env.iter().copied());
+                        v.top.add_refs(env.iter().copied());
                     }
                     // A result that holds a reference, or whose type names a
                     // type parameter (plan stage R0z GENERIC, gret): a type
@@ -9083,7 +9095,7 @@ fn apply_value_at(
                     // fact generator finds where the body holds it across
                     // code of a caller (`factgen::gret`).
                     if let (Some(g), true) = (gret_key(cx.tys, fv, t), depth == 0) {
-                        v.top.refs.insert(result_place(cx, r.body, fv, g, t));
+                        v.top.add_refs([result_place(cx, r.body, fv, g, t)]);
                     }
                     Some(v)
                 }
@@ -9780,7 +9792,7 @@ fn apply_value_at(
                             v.fns.extend(fns);
                             // The environments of the closures there
                             // (`|| { g = f }` with a closure `f`).
-                            v.refs.extend(refs);
+                            v.add_refs(refs);
                             if v.fns.is_empty() {
                                 v.fns.insert(FnVal::Unknown);
                             }
@@ -9793,7 +9805,7 @@ fn apply_value_at(
                 for (into, refs) in &summary.puts {
                     if *into == root {
                         for r in refs {
-                            v.refs.extend(super::apply::iplaces(cx, &sigma, r)?);
+                            v.add_refs(super::apply::iplaces(cx, &sigma, r)?);
                         }
                     }
                 }
@@ -9805,7 +9817,7 @@ fn apply_value_at(
                     v.empty = false;
                 }
                 if ty.is_some_and(|t| cx.tys.mentions_param(t)) {
-                    v.refs.extend(&results);
+                    v.add_refs(results.iter().copied());
                 }
                 whole.push((k, key));
                 rebinds.push((key, Tree::leaf(v)));
@@ -9873,8 +9885,21 @@ fn apply_value_at(
                 }
             }
             let mut runs = summary.runs.clone();
+            let callee_fns = operand(cx, cb, st, callee)?.flat().fns;
             for run in &mut runs {
-                if !run.result && (run.capture || seeded.contains(&run.param)) {
+                // The body of a closure that a callee made does not know the
+                // values of its captures, and no body knows a value of a
+                // caller: the node gives each place.
+                let known = !run.result
+                    && !made
+                    && if run.capture {
+                        capture_fns(cx, r, *c, run.param, made, &callee_fns)?
+                            .iter()
+                            .all(|f| matches!(f, FnVal::Item(..) | FnVal::Closure(_)))
+                    } else {
+                        seeded.contains(&run.param)
+                    };
+                if known {
                     run.kept.retain(|x| {
                         !matches!(
                             x.root,
@@ -10742,6 +10767,7 @@ pub fn arg_results(
     v.fns = results_of(cx, r, &own)?;
     if !v.fns.is_empty() {
         v.refs = refs;
+        v.cells.clear();
     }
     v.linear = v.fns.iter().any(|f| linear_closure(cx, f));
     v.empty = !v.linear;

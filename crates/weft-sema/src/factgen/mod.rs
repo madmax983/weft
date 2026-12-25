@@ -1203,9 +1203,11 @@ pub fn emit_parts(
             run_nodes: Vec::new(),
             run_multi: Vec::new(),
             own_lends: Vec::new(),
+            run_lends: Vec::new(),
             value_lends: Vec::new(),
             task_runs: Vec::new(),
             task_with: Vec::new(),
+            made_kept: Vec::new(),
             inner_hows: Vec::new(),
             ifaces: None,
             maker_site: None,
@@ -2085,10 +2087,17 @@ fn kept_runs(
 /// The pairs of `Summary::self_kept` (stage ALIASRUN): each place that a
 /// node changes (`mutates_at`, `lends_mut`) with each place that a variable
 /// that is live after the node points into.
-fn self_kept(facts: &FnFacts) -> Vec<(PlaceId, PlaceId)> {
+///
+/// The rows `run_lends` ([`only_run_lends`]) give no pair: the run has the
+/// places (part `kept`, [`kept_runs`]), and the caller knows what its value
+/// changes.
+fn self_kept(
+    facts: &FnFacts,
+    run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
+) -> Vec<(PlaceId, PlaceId)> {
     use std::collections::BTreeSet;
     let mut writes: Vec<(weft_facts::NodeId, PlaceId)> = facts.mutates_at.clone();
-    writes.extend(facts.lends_mut.iter().copied());
+    writes.extend(facts.lends_mut.iter().filter(|r| !run_lends.contains(r)));
     let at: BTreeSet<weft_facts::NodeId> = writes.iter().map(|&(n, _)| n).collect();
     let live = live_points(facts, &at);
     let mut out = Vec::new();
@@ -2096,6 +2105,127 @@ fn self_kept(facts: &FnFacts) -> Vec<(PlaceId, PlaceId)> {
         for &k in live.get(&n).into_iter().flatten() {
             out.push((m, k));
         }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The `CaptureHeld` root of each capture of closure body `cb` that has one:
+/// what the references in the value of the capture point into.
+fn capture_roots(
+    p: &weft_ir::Program,
+    roots: &alpha::Roots,
+    cb: weft_ir::BodyId,
+) -> Vec<(u32, PlaceId)> {
+    let n = p.closure_of(cb).map_or(0, |(_, d)| d.captures.len());
+    (0..u32::try_from(n).unwrap_or(0))
+        .filter_map(|k| Some((k, roots.capture_held_at(cb, k)?)))
+        .collect()
+}
+
+/// The rows of `lends_mut` that only a run of a value of the interface makes:
+/// `run_lends` has the rows of these runs (`templates::Em::run_lends`).
+fn only_run_lends(
+    facts: &FnFacts,
+    run_lends: &[(weft_facts::NodeId, PlaceId)],
+) -> std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)> {
+    let mut left: std::collections::BTreeMap<(weft_facts::NodeId, PlaceId), usize> =
+        std::collections::BTreeMap::new();
+    for r in run_lends {
+        let e = left.entry(*r).or_default();
+        *e = e.saturating_add(1);
+    }
+    let mut out: std::collections::BTreeSet<_> = left.keys().copied().collect();
+    for r in &facts.lends_mut {
+        if let Some(e) = left.get_mut(r) {
+            if *e == 0 {
+                out.remove(r);
+            }
+            *e = e.saturating_sub(1);
+        }
+    }
+    out
+}
+
+/// The pairs of [`self_kept`] for the references in the captures `held` of
+/// closure body `cb`: each place that a node changes, with the places that a
+/// capture points into which a later node reads.
+///
+/// A capture is a part of the environment, not a variable, so it has no
+/// `uses` rows. A read of its place (`reads_at`) is the use. A new value of
+/// the capture on the way ends the reference that it had at the entry.
+///
+/// A run of a value of the interface keeps the same references (part `kept`
+/// of `runs`, [`kept_runs`]). The rows `run_lends` of these runs give no
+/// pair: the caller knows what its value changes.
+fn env_kept(
+    (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
+    held: &[(u32, PlaceId)],
+    run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
+    clauses: &[crate::analysis::clause::ClauseRun],
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+) -> Vec<(PlaceId, PlaceId)> {
+    use std::collections::{BTreeMap, BTreeSet};
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let mut writes: BTreeMap<weft_facts::NodeId, Vec<PlaceId>> = BTreeMap::new();
+    let lends = facts.lends_mut.iter().filter(|r| !run_lends.contains(r));
+    for &(n, m) in facts.mutates_at.iter().chain(lends) {
+        writes.entry(n).or_default().push(m);
+    }
+    let run_nodes: Vec<BTreeSet<weft_facts::NodeId>> = runs
+        .iter()
+        .map(|(r, _)| {
+            let mut ns = clause_perform_nodes(clauses, r.body);
+            ns.extend(r.nodes.iter().copied());
+            ns
+        })
+        .collect();
+    if writes.is_empty() && run_nodes.is_empty() {
+        return Vec::new();
+    }
+    let mut preds: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        preds.entry(b).or_default().push(a);
+    }
+    let mut out = Vec::new();
+    for &(k, root) in held {
+        let part = |q: PlaceId| roots.env_part(facts, cb, q);
+        let start: BTreeSet<weft_facts::NodeId> = facts
+            .reads_at
+            .iter()
+            .filter(|(_, q)| part(*q).is_some_and(|(j, _)| j == k))
+            .map(|&(n, _)| n)
+            .collect();
+        let ends: BTreeSet<weft_facts::NodeId> = facts
+            .mutates_at
+            .iter()
+            .filter(|(_, q)| part(*q) == Some((k, true)))
+            .map(|&(n, _)| n)
+            .collect();
+        // The nodes with a read on a path after them.
+        let mut before: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+        let mut work: Vec<weft_facts::NodeId> = start.into_iter().collect();
+        while let Some(q) = work.pop() {
+            for &x in preds.get(&q).into_iter().flatten() {
+                if !ends.contains(&x) && before.insert(x) {
+                    work.push(x);
+                }
+            }
+        }
+        for n in &before {
+            out.extend(writes.get(n).into_iter().flatten().map(|&m| (m, root)));
+        }
+        for ((r, _), ns) in runs.iter_mut().zip(&run_nodes) {
+            if ns.iter().any(|n| before.contains(n)) && !r.kept.contains(&root) {
+                r.kept.push(root);
+            }
+        }
+    }
+    for (r, _) in runs {
+        r.kept.sort();
     }
     out.sort();
     out.dedup();
@@ -2394,6 +2524,27 @@ struct ClosureOut<'a, 'b> {
     runs: &'b mut Vec<crate::analysis::clause::ClauseRun>,
 }
 
+/// The `CaptureHeld` root of capture `k` of closure body `cb`, if its type
+/// `ty` can hold a reference, also through a type parameter.
+fn capture_held(
+    cx: &mut crate::analysis::Cx<'_>,
+    cb: weft_ir::BodyId,
+    k: u32,
+    ty: Option<weft_ir::TyId>,
+) -> Option<weft_facts::PlaceId> {
+    let t = ty?;
+    let props = crate::props::ir_props(cx.tys, t);
+    if !props.holds_refs {
+        if !props.generic {
+            return None;
+        }
+        if !crate::props::ir_has_fns(cx.tys, t) {
+            cx.roots.note_generic_held(cb, k);
+        }
+    }
+    Some(cx.roots.capture_held_of(cx.p, cx.facts, cb, k))
+}
+
 /// The value of the environment local of closure body `cb` at its entry
 /// (`docs/ir.md` 6.5).
 ///
@@ -2430,15 +2581,13 @@ fn env_value(
                 let a = crate::analysis::transfer::alpha(cx, decl.maker, st, &cap.source)?;
                 Tree::leaf(AbsVal::refs(a.places))
             }
+            // A value of a type parameter can be or hold a reference: the
+            // caller knows the type (`fn konst<B>(b: B) -> fn() -> B { || b }`).
             (CaptureMode::ByMove, None) => {
-                let props = alpha::capture_ty(p, cx.tys, c, k32)
-                    .map(|t| crate::props::ir_props(cx.tys, t))
-                    .unwrap_or_default();
-                let mut v = AbsVal::of_type(props.linear);
-                if props.holds_refs {
-                    v.refs
-                        .insert(cx.roots.capture_held_of(p, cx.facts, cb, k32));
-                }
+                let ty = alpha::capture_ty(p, cx.tys, c, k32);
+                let linear = ty.is_some_and(|t| crate::props::ir_props(cx.tys, t).linear);
+                let mut v = AbsVal::of_type(linear);
+                v.refs.extend(capture_held(cx, cb, k32, ty));
                 Tree::leaf(v)
             }
             (CaptureMode::ByMove, Some(st)) => {
@@ -2447,13 +2596,9 @@ fn env_value(
             // A `Kept` reference points into the `CaptureHeld` root, as a
             // reference through the capture does (stage F12).
             (CaptureMode::Kept, None) => {
-                let holds = alpha::capture_ty(p, cx.tys, c, k32)
-                    .is_some_and(|t| crate::props::ir_props(cx.tys, t).holds_refs);
+                let ty = alpha::capture_ty(p, cx.tys, c, k32);
                 let mut v = AbsVal::plain();
-                if holds {
-                    v.refs
-                        .insert(cx.roots.capture_held_of(p, cx.facts, cb, k32));
-                }
+                v.refs.extend(capture_held(cx, cb, k32, ty));
                 Tree::leaf(v)
             }
             // A captured capability (stage R0d): the field of the
@@ -2652,6 +2797,8 @@ fn closure_summary(
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inherited: Vec<crate::analysis::tasks::Inherited>;
     let closure_opaque: Vec<weft_facts::TaskId>;
+    let closure_made_kept: Vec<(PlaceId, PlaceId)>;
+    let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let closure_unknown: bool;
     let (returns, aborts, runs, made, (run_nodes, own_lends, started, closure_task_effects)) = {
         let mut em = templates::Em {
@@ -2680,9 +2827,11 @@ fn closure_summary(
             run_nodes: Vec::new(),
             run_multi: Vec::new(),
             own_lends: Vec::new(),
+            run_lends: Vec::new(),
             value_lends: Vec::new(),
             task_runs: Vec::new(),
             task_with: Vec::new(),
+            made_kept: Vec::new(),
             inner_hows: Vec::new(),
             ifaces: None,
             maker_site: None,
@@ -2729,6 +2878,8 @@ fn closure_summary(
         closure_maker_runs = std::mem::take(&mut em.maker_runs);
         closure_run_at = em.run_at.clone();
         closure_inherited = std::mem::take(&mut em.run_during);
+        closure_made_kept = std::mem::take(&mut em.made_kept);
+        closure_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         closure_opaque = std::mem::take(&mut em.code_opaque);
         closure_then = then_runs(em.facts, &em.run_at, &em.then_runs);
         closure_waits = std::mem::take(&mut em.waits);
@@ -2854,7 +3005,14 @@ fn closure_summary(
     runs_after(&mut runs, &cycles);
     kept_runs(&facts, &hx.runs, &mut runs);
     mark_ret_changed(gret::changed_keys(&facts, &roots), &mut runs);
-    let self_kept = self_kept(&facts);
+    let mut self_kept = self_kept(&facts, &closure_run_lends);
+    self_kept.extend(env_kept(
+        (&facts, &roots, cb),
+        &capture_roots(p, &roots, cb),
+        &closure_run_lends,
+        &hx.runs,
+        &mut runs,
+    ));
     let rebind_nodes = rebind_nodes(p, &table, cb);
     let joins = crate::analysis::tasks::must_joins(
         &facts.cfg_edge,
@@ -2934,6 +3092,7 @@ fn closure_summary(
         &aborts,
         &crate::analysis::summarize::FnParts {
             self_kept: &self_kept,
+            made_kept: &closure_made_kept,
             runs: &runs,
             returns: &returns,
             code_multi: false,
@@ -3259,9 +3418,11 @@ fn emit_closure(
         run_nodes: Vec::new(),
         run_multi: Vec::new(),
         own_lends: Vec::new(),
+        run_lends: Vec::new(),
         value_lends: Vec::new(),
         task_runs: Vec::new(),
         task_with: Vec::new(),
+        made_kept: Vec::new(),
         inner_hows: Vec::new(),
         ifaces: None,
         maker_site: None,
@@ -3654,9 +3815,11 @@ fn emit_clause(
         run_nodes: Vec::new(),
         run_multi: Vec::new(),
         own_lends: Vec::new(),
+        run_lends: Vec::new(),
         value_lends: Vec::new(),
         task_runs: Vec::new(),
         task_with: Vec::new(),
+        made_kept: Vec::new(),
         inner_hows: Vec::new(),
         ifaces: None,
         maker_site: None,
@@ -7221,7 +7384,7 @@ fn perform_sites(
 #[cfg(test)]
 mod kept_tests {
     #![allow(clippy::unwrap_used)]
-    use super::{live_points, self_kept};
+    use super::{live_points, only_run_lends, self_kept};
     use std::collections::BTreeSet;
     use weft_facts::{FnFacts, NodeId, RootKind, VarId};
 
@@ -7260,7 +7423,24 @@ mod kept_tests {
     #[test]
     fn a_change_pairs_with_the_live_references() {
         let (f, w) = facts();
-        assert_eq!(self_kept(&f), vec![(w, w)]);
+        assert_eq!(self_kept(&f, &BTreeSet::new()), vec![(w, w)]);
+    }
+
+    /// A lend of a run of a value of a caller gives no pair. A lend that the
+    /// body makes at the same node too gives one.
+    #[test]
+    fn a_lend_of_a_run_gives_no_pair() {
+        let (mut f, w) = facts();
+        let lend = (NodeId(2), w);
+        f.mutates_at.clear();
+        f.lends_mut.push(lend);
+        let runs = only_run_lends(&f, &[lend]);
+        assert!(runs.contains(&lend));
+        assert_eq!(self_kept(&f, &runs), vec![]);
+        f.lends_mut.push(lend);
+        let runs = only_run_lends(&f, &[lend]);
+        assert!(runs.is_empty());
+        assert_eq!(self_kept(&f, &runs), vec![(w, w)]);
     }
 }
 

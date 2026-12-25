@@ -573,6 +573,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                             &e.aborts,
                             &super::summarize::FnParts {
                                 self_kept: &[],
+                                made_kept: &[],
                                 runs: &e.runs,
                                 returns: &e.returns,
                                 code_multi: e.code_multi,

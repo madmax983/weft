@@ -1,0 +1,133 @@
+// A closure that a function gives back keeps the references of its captures,
+// also if their type is a type parameter. It can also change a place and then
+// read a captured reference into that place, or run a captured function value
+// that does so. The checker must know both places.
+
+struct P { n: u64 }
+
+fn p(n: u64) -> P { P { n: n } }
+
+fn konst<A, B>(b: B) -> fn(A) -> B { |a: A| b }
+
+fn eta<A, B>(f: fn(A) -> B) -> fn(A) -> B { |a: A| f(a) }
+
+fn call<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }
+
+fn run_then_read(f: fn(), b: &P) -> fn() {
+    || {
+        f()
+        print(b.n)
+    }
+}
+
+fn give_then_read(f: fn(&Vec<P>), b: &P) -> fn(&Vec<P>) {
+    |a: &Vec<P>| {
+        f(a)
+        print(b.n)
+    }
+}
+
+// The result points into `v`: `konst` keeps `b`.
+fn generic_result(v: &Vec<P>) {
+    let k = konst(&v[0])
+    let r = k(1)
+    v.push(p(7))
+    print(r.n)   //~ W0301
+}
+
+// The closure changes `w`, which can be `v`, and then reads `q`.
+fn change_then_read(v: &Vec<P>) {
+    let q = &v[0]
+    let m = |w: &Vec<P>| {
+        w.push(p(7))
+        print(q.n)
+    }
+    m(v)   //~ W0312
+}
+
+// The maker knows both places at its call.
+fn maker_knows(v: &Vec<P>) {
+    let m = |q: &P| || {
+        v.push(p(7))
+        print(q.n)
+    }
+    let f = m(&v[0])   //~ W0312
+    f()
+}
+
+// The maker runs in a generic function.
+fn maker_in_a_callee(v: &Vec<P>) {
+    let f = call(|q: &P| |x: u64| {   //~ W0312
+        v.push(p(7))
+        print(q.n)
+    }, &v[0])
+    f(0)
+}
+
+fn captured_value_changes(v: &Vec<P>) {
+    let g = run_then_read(|| v.push(p(7)), &v[0])
+    g()   //~ W0312
+}
+
+fn captured_value_gets_the_place(v: &Vec<P>) {
+    let g = give_then_read(|x: &Vec<P>| x.push(p(7)), &v[0])
+    g(v)   //~ W0312
+}
+
+// The closure runs a parameter of its maker.
+fn runs_a_parameter(f: fn(&Vec<P>), v: &Vec<P>, b: &P) {
+    let g = |a: &Vec<P>| {
+        f(a)
+        print(b.n)
+    }
+    g(v)
+}
+
+fn gives_the_parameter(v: &Vec<P>) {
+    runs_a_parameter(|x: &Vec<P>| x.push(p(7)), v, &v[0])   //~ W0312
+}
+
+// The same closures with other places, and with no change.
+fn other_places(v: &Vec<P>, w: &Vec<P>) {
+    let k = konst(&v[0])
+    let r = k(1)
+    w.push(p(1))
+    print(r.n)
+    let g = run_then_read(|| w.push(p(7)), &v[0])
+    g()
+    let h = give_then_read(|x: &Vec<P>| x.push(p(7)), &v[0])
+    h(w)
+    let i = give_then_read(|x: &Vec<P>| print(x[0].n), &v[0])
+    i(v)
+    runs_a_parameter(|x: &Vec<P>| x.push(p(7)), w, &v[0])
+    runs_a_parameter(|x: &Vec<P>| print(x[0].n), v, &v[0])
+}
+
+// A function value goes through a generic closure: `eta` does not change its
+// environment.
+fn function_values(v: &Vec<P>) {
+    let e = eta(|x: fn()| {
+        print(v[0].n)
+        x
+    })
+    let f = e(|| print(v[0].n))
+    f()
+}
+
+// `y` gets the value of `x`, not a reference to the variable `y`.
+fn copy_in_a_closure<T>(x: T, y: T) -> T {
+    let c = || {
+        y = x
+        ()
+    }
+    c()
+    y
+}
+
+fn main() {
+    let v = [p(1), p(2)]
+    let w = [p(3), p(4)]
+    other_places(&v, &w)
+    function_values(&v)
+    print(copy_in_a_closure(&v[0], &w[0]).n)
+}

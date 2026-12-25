@@ -156,6 +156,9 @@ pub struct Roots {
     captures: HashMap<(BodyId, u32), PlaceId>,
     /// The `CaptureHeld` root of each capture of a closure body.
     capture_helds: HashMap<(BodyId, u32), PlaceId>,
+    /// The captures of `capture_helds` whose type can hold a reference only
+    /// through a type parameter ([`Roots::note_generic_held`]).
+    generic_helds: std::collections::HashSet<(BodyId, u32)>,
     /// The `CaptureDeep` root of each capture of a closure body.
     capture_deeps: HashMap<(BodyId, u32), PlaceId>,
     /// The cell root of each local that a closure captures `ByRef`.
@@ -643,6 +646,42 @@ impl Roots {
     /// table made it ([`Roots::capture`]).
     pub fn capture_of(&self, body: BodyId, k: u32) -> Option<PlaceId> {
         self.captures.get(&(body, k)).copied()
+    }
+
+    /// The `CaptureHeld` root of capture `k` of closure body `body`, if the
+    /// table made it.
+    #[must_use]
+    pub fn capture_held_at(&self, body: BodyId, k: u32) -> Option<PlaceId> {
+        self.capture_helds.get(&(body, k)).copied()
+    }
+
+    /// The capture of closure body `body` whose value has fact place `q`, and
+    /// true if `q` is the whole value: a part of the environment, or a place
+    /// of the variable of a `ByRef` capture.
+    #[must_use]
+    pub fn env_part(&self, facts: &FnFacts, body: BodyId, q: PlaceId) -> Option<(u32, bool)> {
+        let info = facts.places.get(q.index())?;
+        let up = info.parent;
+        match self.role(info.root)? {
+            Role::Capture(b, k) if b == body => Some((k, up.is_none())),
+            Role::Local((b, l)) if b == body && l == LocalId(1) => match info.steps.first()?.kind {
+                weft_facts::StepKind::Field { id } => Some((id, info.steps.len() == 1)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Notes that capture `k` of closure body `body` can hold a reference
+    /// or a function value only through a type parameter.
+    pub fn note_generic_held(&mut self, body: BodyId, k: u32) {
+        self.generic_helds.insert((body, k));
+    }
+
+    /// True for a capture of [`Roots::note_generic_held`].
+    #[must_use]
+    pub fn is_generic_held(&self, body: BodyId, k: u32) -> bool {
+        self.generic_helds.contains(&(body, k))
     }
 
     /// The `CaptureHeld` root of capture `k` of closure body `body` (the

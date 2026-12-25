@@ -862,6 +862,13 @@ pub struct Summary {
     /// make the reference invalid. A node that runs the closure checks each
     /// pair with its σ (W0312).
     pub self_kept: Vec<(IPlace, IPlace)>,
+    /// As [`Summary::self_kept`], for a change through one capture and a
+    /// live reference in another capture. The node that makes the closure
+    /// knows the values of the captures. If one of them comes from a
+    /// parameter of the maker, only the caller of the maker knows that the
+    /// two places are one (`|q| || { v.push(1); print(q) }`): the pair goes
+    /// to the part `self_kept` of the maker.
+    pub cap_kept: Vec<(IPlace, IPlace)>,
     /// The parameters whose function value the body can use more than one
     /// time, where one use at least is a copy that it gives back or stores:
     /// a later run of the copy is a use too (`fn f(g: fn()) -> (fn(), fn())

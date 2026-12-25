@@ -218,10 +218,22 @@ fn at_or_below(facts: &weft_facts::FnFacts, p: PlaceId, e: PlaceId) -> bool {
 /// # Errors
 ///
 /// The errors of σ.
+///
+/// A generic callee has no place for an argument of the type of a type
+/// parameter (`fn call<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }`): a
+/// parameter with no place can have each place of the other arguments of the
+/// call (`Sigma::others`).
 fn self_kept(cx: &mut Cx<'_>, n: NodeId, sum: &Summary, s: &Sigma) -> Result<(), AlphaError> {
+    let given = |cx: &mut Cx<'_>, ip: &IPlace| -> Result<Vec<PlaceId>, AlphaError> {
+        let own = own_places(cx, s, ip)?;
+        if own.is_empty() && matches!(ip.root, IRoot::Param(_)) {
+            return Ok(s.others.clone());
+        }
+        Ok(own)
+    };
     for (m, k) in &sum.self_kept {
-        let ms = own_places(cx, s, m)?;
-        let ks = own_places(cx, s, k)?;
+        let ms = given(cx, m)?;
+        let ks = given(cx, k)?;
         for &x in &ks {
             let bad: Vec<PlaceId> = ms
                 .iter()
@@ -689,7 +701,7 @@ pub fn sigma(
             .ok_or_else(|| AlphaError::BadPlace(format!("an argument {i} with no parameter")))?;
         params.push((declared, subst(cx.tys, declared, targs)));
     }
-    sigma_of(cx, body, st, &params, args, inst)
+    sigma_of(cx, body, st, &params, args, inst, false)
 }
 
 /// σ of a run node with the arguments `args`: `params` has the declared
@@ -707,7 +719,7 @@ pub fn sigma_with(
     args: &[Operand],
     inst: u32,
 ) -> Result<Sigma, AlphaError> {
-    sigma_of(cx, body, st, params, args, inst)
+    sigma_of(cx, body, st, params, args, inst, false)
 }
 
 /// The places that the references at the places `start` point into, and
@@ -858,6 +870,7 @@ fn sigma_of(
     params: &[(TyId, TyId)],
     args: &[Operand],
     inst: u32,
+    closure: bool,
 ) -> Result<Sigma, AlphaError> {
     let mut s = Sigma {
         inst,
@@ -873,7 +886,16 @@ fn sigma_of(
             .iter()
             .copied()
             .partition(|&r| !cx.roots.is_handle(r));
-        let placed = is_ref(cx.tys, ty) || byval_refs(cx.tys, declared);
+        // The summary of a closure names the references of a parameter of a
+        // generic type with its `Param` root (`decls::arg_params`). An
+        // argument with no reference in its type, such as a function value,
+        // gives no place, as for an item: the body does not change its
+        // environment.
+        let generic = closure
+            && !matches!(cx.tys.try_get(declared), Some(Ty::Fn(_)))
+            && cx.tys.mentions_param(declared)
+            && may_hold_refs(cx, body, op);
+        let placed = is_ref(cx.tys, ty) || byval_refs(cx.tys, declared) || generic;
         let mut helds = Vec::new();
         if is_ref(cx.tys, ty) && pointee_refs(cx.tys, ty) {
             // A handle place on the way gives what the `rc` object holds,
@@ -896,6 +918,18 @@ fn sigma_of(
     Ok(s)
 }
 
+/// True if the type of operand `op` of body `body` holds a reference, or
+/// names a type parameter that can be one.
+fn may_hold_refs(cx: &mut Cx<'_>, body: BodyId, op: &Operand) -> bool {
+    let (Operand::Copy(q) | Operand::Move(q)) = op else {
+        return false;
+    };
+    crate::factgen::alpha::place_ty(cx.p, cx.tys, body, q).is_none_or(|t| {
+        let props = crate::props::ir_props(cx.tys, t);
+        !matches!(cx.tys.try_get(t), Some(Ty::Fn(_))) && (props.holds_refs || props.generic)
+    })
+}
+
 /// σ of a `Call` of closure `c` in state `st` of body `body`: `callee` is
 /// the operand of the closure value and `args` the arguments (`docs/ir.md`
 /// 6.7, "The kinds of run node").
@@ -906,7 +940,8 @@ fn sigma_of(
 /// `CaptureHeld(k)` to what the references in the value of the variable
 /// point into now (RR7, V103). `Capture(k)` of a `ByMove` capture maps to
 /// the place of the closure value, and `CaptureHeld(k)` to the references of
-/// the closure value.
+/// the closure value, without those that only a `ByRef` capture gives
+/// ([`super::AbsVal::cells`]).
 ///
 /// # Errors
 ///
@@ -946,7 +981,15 @@ pub fn closure_sigma(
     let mut s = match given {
         transfer::Given::Args(args) => {
             let n = args.len().min(params.len());
-            sigma_of(cx, body, st, params.get(..n).unwrap_or(&[]), args, inst)?
+            sigma_of(
+                cx,
+                body,
+                st,
+                params.get(..n).unwrap_or(&[]),
+                args,
+                inst,
+                true,
+            )?
         }
         transfer::Given::Opaque(places, _) => opaque_sigma(cx, st, &params, places, inst),
     };
@@ -977,7 +1020,7 @@ pub fn closure_sigma(
                     Operand::Copy(q) | Operand::Move(q) => {
                         let a = transfer::alpha(cx, callee_body, st, q)?;
                         let v = transfer::operand(cx, callee_body, st, callee)?.flat();
-                        (a.places, v.refs.into_iter().collect())
+                        (a.places, v.refs.difference(&v.cells).copied().collect())
                     }
                     Operand::Const(_) => (Vec::new(), Vec::new()),
                 };
@@ -1004,6 +1047,45 @@ pub fn closure_sigma(
                 s.cap_deeps.push(Vec::new());
             }
         }
+    }
+    Ok(s)
+}
+
+/// σ of the captures of closure `c` at a node of its maker `body` that makes
+/// it: `Capture(k)` is the place of the variable, and `CaptureHeld(k)` the
+/// places that its value points into.
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn capture_sigma(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    c: weft_ir::ClosureId,
+) -> Result<Sigma, AlphaError> {
+    let p = cx.p;
+    let decl = p
+        .closures
+        .get(c.index())
+        .ok_or_else(|| AlphaError::BadPlace(format!("no closure c{}", c.0)))?;
+    let mut s = Sigma::default();
+    for cap in &decl.captures {
+        if matches!(
+            cap.mode,
+            weft_ir::CaptureMode::Kont | weft_ir::CaptureMode::Cap
+        ) {
+            s.captures.push(Vec::new());
+            s.cap_helds.push(Vec::new());
+            s.cap_deeps.push(Vec::new());
+            continue;
+        }
+        let a = transfer::alpha(cx, body, st, &cap.source)?;
+        let v = transfer::place_value(cx, body, st, &cap.source)?.flat();
+        let refs: Vec<PlaceId> = v.refs.into_iter().collect();
+        s.cap_deeps.push(held_closure(cx, st, &refs));
+        s.captures.push(a.places);
+        s.cap_helds.push(refs);
     }
     Ok(s)
 }
@@ -1045,7 +1127,15 @@ pub fn made_sigma(
     let mut s = match given {
         transfer::Given::Args(args) => {
             let n = args.len().min(params.len());
-            sigma_of(cx, body, st, params.get(..n).unwrap_or(&[]), args, inst)?
+            sigma_of(
+                cx,
+                body,
+                st,
+                params.get(..n).unwrap_or(&[]),
+                args,
+                inst,
+                true,
+            )?
         }
         transfer::Given::Opaque(places, _) => opaque_sigma(cx, st, &params, places, inst),
     };
@@ -1708,12 +1798,12 @@ pub fn add_gives(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: &mut Tree) {
     let more = with_gives(cx, s, s.ret_ty, true);
     let flows = sum.ret.given && !sum.ret.flows.is_empty();
     if flows || from_caller(&sum.ret.places) {
-        ret.top.refs.extend(more.iter().copied());
+        ret.top.add_refs(more.iter().copied());
     }
     for (k, ps, _) in &sum.ret.parts {
         if from_caller(ps) {
             if let Some(kid) = ret.kids.get_mut(&PathStep::Field(*k)) {
-                kid.top.refs.extend(more.iter().copied());
+                kid.top.add_refs(more.iter().copied());
             }
         }
     }
@@ -1786,7 +1876,11 @@ pub fn stores(
             continue;
         };
         // The pointee of a reference argument.
-        if let Some(holder) = pointee(cx.tys, tj).filter(|_| pointee_refs(cx.tys, tj)) {
+        // A type parameter in the pointee can be a reference: the summary of
+        // a closure says what it stores (`|a| v.push(a)` with `a: A`).
+        if let Some(holder) =
+            pointee(cx.tys, tj).filter(|&t| pointee_refs(cx.tys, tj) || cx.tys.mentions_param(t))
+        {
             let into = in_changed(cx, s.args.get(j).map_or(&[][..], Vec::as_slice));
             if !into.is_empty() {
                 let refs = flow_refs(cx, s, &st.flows, &[holder])?;

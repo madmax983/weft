@@ -4902,7 +4902,8 @@ the default set):
   the environment root `env`, and the references in the value of a capture point into
   `CaptureHeld(k)` (one level) and `CaptureDeep(k)` (each deeper level, a wildcard), as
   `Param(i)` and `Held(i)` do for a parameter. The parameters after the environment have
-  `Param` roots. Then the function body, with the closure summaries at its calls. Then
+  `Param` roots. A capture or a by-value parameter of the type of a type parameter has these
+  roots too, because the type can be a reference; it is no function value of the closure. Then the function body, with the closure summaries at its calls. Then
   each closure body, *instantiated*, into the tables of the function: a `Kept` capture is
   the place of the variable of the maker (α of the source of the capture, through the
   makers), a `ByRef` capture points into the value root of its variable, and the analysis
@@ -5774,7 +5775,7 @@ and the post-passes.
 
 | Key | Abstract value |
 | --- | --- |
-| each move path (`S`, `H` variables) | `AbsVal { refs, fns, inner, many, caps, tasks, linear, empty, uniq }`: the places that the value can point into; the closures (with the abstract value of their environment), items with type arguments, function parameters and unknown values that it can be; which of them only a closure of the value owns (`inner`); whether it can hold more than one function value at the same time (`many`); the capabilities and continuations that it holds; the task sites that it can be a handle of; whether it can hold a linear value; whether it holds nothing linear (`None`); whether it is `@ uniq` |
+| each move path (`S`, `H` variables) | `AbsVal { refs, cells, fns, inner, many, caps, tasks, linear, empty, uniq }`: the places that the value can point into; the places of these that only a `ByRef` capture of a closure gives (`cells`); the closures (with the abstract value of their environment), items with type arguments, function parameters and unknown values that it can be; which of them only a closure of the value owns (`inner`); whether it can hold more than one function value at the same time (`many`); the capabilities and continuations that it holds; the task sites that it can be a handle of; whether it can hold a linear value; whether it holds nothing linear (`None`); whether it is `@ uniq` |
 | each heap slot | the same, for values stored behind a reference, in a `Box`, in a `Vec` or in an `rc` object; the slot is the fact place of the storage, cut at a fixed depth |
 | each move path (may and must) | can hold a value, must hold a value (for an overwrite at `Assign`, for `drops`, `holds`, and W0304 notes) |
 | each task | the move paths that can hold its handle (may) and the paths that must (must, for `joined_at`) |
@@ -6317,7 +6318,7 @@ As built (plan stage F11, `analysis::transfer::value_out`, `apply::closure_sigma
   at the run node, `CaptureHeld(k)` to what the value of the source points into now, and
   `CaptureDeep(k)` to what the references there point into (RR7, V103); `Capture(k)` of a
   `ByMove` capture maps to the place of the closure value, and `CaptureHeld(k)` to its
-  references. So a closure that writes a `Kept` counter changes the root of the counter at
+  references, without those that only a `ByRef` capture gives. So a closure that writes a `Kept` counter changes the root of the counter at
   each call (`mutates_at`; a task does so as `task_writes`, W0405, with stage F18).
 - The parts of a closure summary (`summarize::closure`): `muts`, `reads` and `lends` are
   the places of `mutates_at`, `reads_at` and `lends_mut` with an interface root (callee

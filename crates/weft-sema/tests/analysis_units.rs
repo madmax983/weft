@@ -453,6 +453,28 @@ fn a_join_is_a_union_of_the_may_parts_and_an_intersection_of_the_must_parts() {
     assert_eq!(a.clone().joined(&AbsVal::none()), a);
 }
 
+/// A place is in `cells` only if each side that has it has it from a `ByRef`
+/// capture, and a place that comes from another source leaves the set.
+#[test]
+fn a_join_keeps_the_cells_that_no_other_source_gives() {
+    let cell = |q: u32| {
+        let mut v = AbsVal::refs([PlaceId(q)]);
+        v.cells.insert(PlaceId(q));
+        v
+    };
+    let both = cell(1).joined(&cell(1)).joined(&cell(2));
+    assert_eq!(both.cells, [PlaceId(1), PlaceId(2)].into());
+    let mut one = cell(1);
+    assert!(one.join(&AbsVal::refs([PlaceId(1)])));
+    assert!(one.cells.is_empty());
+    assert!(!one.join(&cell(1)));
+    assert!(one.cells.is_empty());
+    let mut given = cell(1);
+    given.add_refs([PlaceId(1), PlaceId(2)]);
+    assert!(given.cells.is_empty());
+    assert_eq!(given.refs, [PlaceId(1), PlaceId(2)].into());
+}
+
 #[test]
 fn uniq_is_the_meet() {
     let t = tys();

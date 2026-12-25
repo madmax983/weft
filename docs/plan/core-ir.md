@@ -18804,8 +18804,39 @@ The test `rc_task_values.rs` (8000 programs) shares `rc` objects between tasks, 
 clauses. The test `kept_callbacks.rs` (368 programs) gives a value with and without a handle
 to a task that keeps or runs it. The programs 341 to 345 have the cases.
 
+Four forms of closures that a function gives back were not in the facts, and the checker
+accepted them:
+
+- A value of the type of a type parameter lost its references in a closure (`fn konst<A,
+  B>(b: B) -> fn(A) -> B { |a| b }`). Such a capture now has a `CaptureHeld` root and such a
+  parameter a `Param` root (`factgen::capture_held`, `decls::arg_params`).
+- A closure changes a place and then reads a captured reference that points into it
+  (`|w| { w.push(1); print(q) }`). A capture is no variable, so the liveness of `self_kept`
+  did not have it. `factgen::env_kept` gives these pairs. A pair of two captures
+  (`Summary::cap_kept`) goes to the body that makes the closure
+  (`templates::made_kept`): in a closure body it is a part `self_kept` of that body, and in
+  a clause it is a W0312 at the closure. A generic callee gives no place for its argument,
+  so `apply::self_kept` then uses the other arguments of the call.
+- A closure runs a captured function value and then reads a captured reference
+  (`|| { f(); print(b) }`). The part `kept` of the run now has the reference, and a run of a
+  closure that a callee made gives it to the value.
+- A closure in its maker runs a parameter of the maker (`let g = |a| { f(a); print(b) };
+  g(v)`). The call of `g` removed the captured places from `kept`, as for a known value. It
+  now keeps them for a value of a caller.
+
+The caller checks what its value changes, so the lends of a run of a value of the interface
+give no pair of `self_kept` (`factgen::only_run_lends`). This removes false W0312 errors.
+
+The test `returned_closures.rs` (4000 programs) makes such closures. The test `shared_refs.rs`
+(4000 programs) changes data through `@ shared` references and compares the data. The program
+346 has the cases.
+
 Known limits:
 
+- A clause or a generic callee that makes a closure of the second form gives the error where
+  the closure is made, also if no code runs the closure.
+- The captures of a closure that a callee made share the references of the closure value. So
+  `bind(|q| { w.push(1); q }, &v[0])()` can be a false W0301.
 - A branch of a `fork` that only keeps a function value counts as a run of the value. A value
   that changes a place is then a false W0403, or W0405 if the other branch runs it.
 - `let y = f()` with a `y` that no code reads is not `ret_dropped`. A later store of the
