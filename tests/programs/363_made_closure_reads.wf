@@ -1,0 +1,82 @@
+// A closure that a closure gives back reads the cell of the variable that it
+// captures where it runs, also in another closure of the function. Before, the
+// run of such a closure in another closure had no read of the variable: the
+// checker accepted a task that changes the variable while the closure reads it.
+
+// The task changes `n` while the closure reads it.
+fn read_in_a_closure() / async {
+    let n = 5
+    let f = || || print(n)
+    let a = f()
+    let b = |w: fn()| {
+        scope { s =>
+            let t = s.spawn(w)
+            a()   //~ W0405
+            t.join()
+        }
+    }
+    b(|| n = 6)
+}
+
+// The same in a closure that reads `n` too.
+fn read_twice() / async {
+    let n = 5
+    let f = || || print(n)
+    let a = f()
+    let b = |w: fn()| {
+        scope { s =>
+            let t = s.spawn(w)
+            a()   //~ W0405
+            t.join()
+        }
+        print(n)
+    }
+    b(|| n = 6)
+}
+
+// Clean: the task only reads `n`.
+fn only_reads() / async {
+    let n = 5
+    let f = || || print(n)
+    let a = f()
+    let b = |w: fn()| {
+        scope { s =>
+            let t = s.spawn(w)
+            a()
+            t.join()
+        }
+        print(n)
+    }
+    b(|| print(n))
+}
+
+// Clean: the task ends before the run.
+fn joined_first() / async {
+    let n = 5
+    let f = || || print(n)
+    let a = f()
+    let b = |w: fn()| {
+        scope { s =>
+            let t = s.spawn(w)
+            t.join()
+            a()
+        }
+    }
+    b(|| n = 6)
+}
+
+// Clean: no task, and `n` does not change (the facts had no read of `n` here).
+fn no_task() {
+    let n = 5
+    let f = || || print(n)
+    let a = f()
+    let b = || { a()
+        print(n) }
+    b()
+}
+
+fn main() / async {
+    only_reads()
+    joined_first()
+    no_task()
+}

@@ -5227,11 +5227,20 @@ repro = [
     "tests/gate/probes/fixes/f15/abort/c03_inner_resumes_outer_aborts.wf",
     "tests/gate/probes/fixes/f15/abort/c04_call_resumes_callee_fails.wf",
     "tests/gate/probes/fixes/f15/abort/c05_clause_fails_some_path.wf",
-    "tests/gate/probes/fixes/f15/abort/e02_clause_moves_then_fails_outer.wf",
     "tests/gate/probes/fixes/f15/abort/f02_site_on_abort_spared.wf",
 ]
 code = "W0602"
 note = "a clause that resumes on each path can still abort past its handler (an outer clause with no `resume`, a failure of the callee or of the clause on one path): the node keeps those destinations (`Frames::runs`), and a linear value with no `on abort` is live there"
+
+[[claim]]
+finding = "F15-ABORT"
+kind = "unsound"
+verdict = "construction"
+group = "AD"
+stage = "F15"
+repro = ["tests/gate/probes/fixes/f15/abort/e02_clause_moves_then_fails_outer.wf"]
+code = "W0601"
+note = "a clause that resumes on each path fails to a local handler of `Fail` outside the `handle`: the abort does not unwind `t`, which is outside that handler (no W0602), but it skips the consume of `t`, so `t` goes away with no consume at the end of `main` (the fault of the oracle)"
 
 [[claim]]
 finding = "F15-ABORT"
