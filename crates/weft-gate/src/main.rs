@@ -759,9 +759,10 @@ fn read_cache(file: &Path) -> Result<Cache> {
     }
 }
 
-/// Opens the oracle cache `file` to add rows at its end. Writes the header
-/// first if the file does not exist.
-fn open_journal(file: &Path) -> Result<std::fs::File> {
+/// Opens the oracle cache `file` to add rows of the interpreter hash `interp`
+/// at its end. Writes the header first if the file does not exist, then the
+/// line of the interpreter hash.
+fn open_journal(file: &Path, interp: &str) -> Result<std::fs::File> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
     }
@@ -774,6 +775,8 @@ fn open_journal(file: &Path) -> Result<std::fs::File> {
     if new {
         writeln!(f, "{}", oracle::HEADER).with_context(|| format!("write {}", file.display()))?;
     }
+    writeln!(f, "{}", oracle::interp_line(interp))
+        .with_context(|| format!("write {}", file.display()))?;
     Ok(f)
 }
 
@@ -814,7 +817,7 @@ fn run_oracle(flags: &Flags) -> Result<()> {
         groups: None,
         runs: oracle::CONFIGS.len(),
     };
-    let mut journal = open_journal(&out)?;
+    let mut journal = open_journal(&out, &interp)?;
     snapshot::install_panic_hook();
     let total = m.entries.len();
     println!(
