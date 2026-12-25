@@ -348,8 +348,8 @@ fn each_fault_of_a_function_that_gives_back_a_function_is_an_error() {
 /// aggregates of aggregates of closures (`closure_temp`) close more: 313.
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
-/// refinement check in each retry) closes more: NEWGAP.
-const GAP_BODIES: usize = 0;
+/// refinement check in each retry) closes more: 231.
+const GAP_BODIES: usize = 231;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
