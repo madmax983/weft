@@ -1222,16 +1222,16 @@ fn main() {}
     }
 }
 
-/// A local that holds a closure and later the result of a call
-/// (`Retry::fn_refs`). In `ok`, `x5` holds `|| print(0)`, and on one path
-/// `id(x1)`. The maker of `|| print(0)` cannot capture the result of the
-/// call, because the call comes later. So `x5` is a reference: the closure
-/// with no captures is a new parameter, the copy of the result is a `Copy`,
-/// and the run of `x5` uses it. The mirror passes the check. Mutation: with
-/// no `Copy` of the result, the run reads an unbound reference, and the
-/// check fails. In `bad`, a push before the run invalidates the reference
-/// that `x5` holds: the checker rejects the body (W0301) and the body has
-/// no proof.
+/// A local that holds a closure and later the result of a call. In `ok`,
+/// `x5` holds `|| print(0)`, and on one path `id(x1)`. The two closures are
+/// one family with merged captures (`bind_merged_caps`): the maker of
+/// `|| print(0)` captures a new borrow of `v[0]`, the place that `x1`
+/// captures. The new borrow is a new node before the maker. The mirror
+/// passes the check. Mutation: with no new borrow, the maker reads an
+/// unbound reference, and the check fails. In `bad`, a push before the run
+/// invalidates the reference that `x5` holds: the checker rejects the body
+/// (W0301) and the body has no proof. (Before the late merged captures, the
+/// glue made `x5` a reference, in the retry `Retry::fn_refs`.)
 #[test]
 fn a_local_with_a_closure_and_a_result_is_a_reference() {
     let src = "fn id<T>(x: T) -> T { x }
@@ -1266,22 +1266,31 @@ fn main() {}
             .expect("a body")
             .1
     };
-    let m = body("ok").unwrap_or_else(|e| panic!("`ok` is out: {e}"));
+    let (n, m) = mirrors_of(src)
+        .0
+        .into_iter()
+        .find(|c| c.0 == "ok")
+        .expect("a component `ok`")
+        .1
+        .into_iter()
+        .next()
+        .expect("a body");
+    let m = m.unwrap_or_else(|e| panic!("`ok` is out: {e}"));
     assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
     assert!(accepts(&m), "{m:?}");
-    // One closure value (`x1`): `x5` is a reference.
-    assert_eq!(m.clos.iter().filter(|k| k.is_some()).count(), 1, "{m:?}");
-    let copies: Vec<usize> = (0..m.nodes.len())
-        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { .. }))
+    // Two closure values: `x1` and the family of `x5`.
+    assert_eq!(m.clos.iter().filter(|k| k.is_some()).count(), 2, "{m:?}");
+    let borrows: Vec<usize> = (n..m.nodes.len())
+        .filter(|&k| matches!(m.nodes[k].instr, EmbedInstr::BorrowPath { .. }))
         .collect();
-    assert!(!copies.is_empty(), "{m:?}");
-    let mut cut = body("ok").expect("in");
-    for &n in &copies {
-        cut.nodes[n].instr = EmbedInstr::Nop;
+    assert!(!borrows.is_empty(), "{m:?}");
+    let mut cut = m;
+    for &k in &borrows {
+        cut.nodes[k].instr = EmbedInstr::Nop;
     }
     assert!(
         !embed_errors(&cut).is_empty() || !accepts(&cut),
-        "no copy of the result"
+        "no new borrow"
     );
     assert!(mirrors_of(src).1.iter().any(|c| c == "W0301"));
     if let Ok(b) = body("bad") {
