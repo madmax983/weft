@@ -836,6 +836,25 @@ structure ViewsOk (tys : Tys) (bd : Body) (s : State) (f : Frame) (fs : List SFr
     s.heap[caps[j]]? = some (some (.ref ⟨b, ps⟩)) →
     (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧ ∃ w ∈ fs, ∃ y : LocalId, w.cellOf y = some b
 
+/-- `ViewsOk` gives the flat fields of the environment for the arguments of a call
+(M7 part 7), with a set `O` that has no cell with a flat value. -/
+theorem ViewsOk.envArg {tys : Tys} {bd : Body} {s : State} {f : Frame} {fs : List SFrame}
+    {O : Addr → Prop} (h : ViewsOk tys bd s f fs)
+    (hO : ∀ (a : Addr) (v : Val), s.heap[a]? = some (some v) → Flat v → ¬ O a) :
+    EnvArgVals tys bd s f O := by
+  intro l hl
+  obtain ⟨caps, hc⟩ := Option.ne_none_iff_exists'.mp (h.vals.has l hl)
+  obtain ⟨hsz, hv⟩ := h.vals.vals l caps hc
+  refine ⟨caps, hc, hsz, fun j hj k hk => ?_⟩
+  have hf := envFieldB_of_kindB hk
+  obtain ⟨e, he, hfv⟩ := hv j hj
+  rw [hf] at he; cases he
+  obtain ⟨w, hw, hwk⟩ := hfv
+  refine ⟨⟨w, hw, hwk⟩, ?_, hO _ w hw (flat_of_valOk hwk (envKindB_flat hk))⟩
+  rcases h.cells l caps hc j hj with ⟨e, he⟩ | ⟨hnc, -⟩
+  · rw [hf] at he; cases he
+  · exact fun y _ => hnc y
+
 /-- The views keep `ViewsOk` in a new state and a new frame with the same views, new
 cells that are cells of `f` or new addresses, and the same values in the cells of the
 frames below (or values of the same shape). -/
@@ -5492,7 +5511,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hend] at hinv'
     rcases hty with hty | ⟨hent, x, j, e, rest, l0, ls, hargs, hpars, hxe, hxi, hje, hl0, hty⟩
     · exact ⟨fun _ => False, fun _ _ h => h, fun _ h => h.elim,
-        safe_mono _ s _ _ (mapM_read (O := fun _ => False) _ _ _ _ s [] hinv' hty (loose_nil s))
+        safe_mono _ s _ _ (mapM_read (O := fun _ => False) _ _ _ _ s [] hinv'
+          (hvw.envArg fun _ _ _ _ h => h) hty (loose_nil s))
           fun vs s1 h => ⟨h.1, h.2.1, h.2.2.2.1, h.2.2.2.2.1, by simpa using h.2.2.2.2.2.1⟩⟩
     · obtain ⟨caps', hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.vals.has x hxe)
       obtain ⟨hcsz, -⟩ := hvw.vals.vals x caps' hcaps
@@ -5504,7 +5524,10 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨b0, -, hnc, hcp, -⟩ := id hL
       refine ⟨(· = caps'[j]), fun a ha e => hnc (e ▸ ha), fun a e => e ▸ hcp, ?_⟩
       rw [hargs, hpars]
-      exact safe_mono _ s _ _ (entryArgs_read hinv' x caps' j e hcaps hj hL hxi rest l0 ls hl0 hty)
+      exact safe_mono _ s _ _ (entryArgs_read hinv' x caps' j e hcaps hj hL hxi rest l0 ls hl0 hty
+        (hvw.envArg fun a v hv hfl ha => by
+          obtain ⟨b1, hb1, -⟩ := id hL
+          rw [ha, hb1] at hv; cases hv; cases hfl))
         fun vs s1 h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩
   refine safe_mono _ s _ _ (call_step (O := O0) env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
     args ⟨l, #[]⟩ caps nn u hk d cb_id cb hd' hdb he hrd hlt0) ?_
@@ -5690,7 +5713,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
       htys, (noGuard_term hblk hend).guard _ _⟩
   refine safe_mono _ s _ _ (call_step_value (O := fun _ => False) env tys bd _ _ s f hat0 blk c0 i0
-    hblk hc0 hi0 hend x args ⟨l, #[]⟩ caps nn u hk v ⟨a, ha, hv⟩ cb_id cb h' vcaps hvc he hty hlt0) ?_
+    hblk hc0 hi0 hend x args ⟨l, #[]⟩ caps nn u hk v ⟨a, ha, hv⟩ cb_id cb h' vcaps hvc he hty hlt0
+    (hvw.envArg fun _ _ _ _ h => h)) ?_
   rintro _ s' ⟨vs, s1, fs, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
   rw [hfr] at hfs; cases hfs
   have _hcm : Calm s s' := Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _ vcaps) hft.2.2.2.1

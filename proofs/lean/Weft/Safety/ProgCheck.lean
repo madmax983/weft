@@ -255,6 +255,37 @@ theorem vrefArgOf_sound {tys : Tys} {bd cb : Body} {i : Cells} {prot : List Loca
     · cases h
   | Const _ => simp [vrefArgOf] at h
 
+/-- A copy of a flat field of the environment as an argument of the kind of the
+parameter (M7 part 7). -/
+def envArgB (tys : Tys) (bd cb : Body) (o : Operand) (l : LocalId) : Bool :=
+  match o with
+  | .Copy ⟨x, px⟩ => isEnvL bd x && match px.toList with
+    | [.Field j] => match envKindB tys bd j with
+      | some k => kindOf tys cb l == some k
+      | none => false
+    | _ => false
+  | _ => false
+
+theorem envArgB_sound {tys : Tys} {bd cb : Body} {o : Operand} {l : LocalId}
+    (h : envArgB tys bd cb o l = true) :
+    ∃ (x : LocalId) (j : Nat) (k : VTy), o = .Copy ⟨x, #[.Field j]⟩ ∧ isEnvL bd x = true ∧
+      envKindB tys bd j = some k ∧ kindOf tys cb l = some k := by
+  unfold envArgB at h
+  split at h
+  · rename_i x px
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hx, h⟩ := h
+    rcases px with ⟨pl⟩
+    simp only at h
+    split at h
+    · rename_i j
+      split at h
+      · rename_i k hk
+        exact ⟨x, j, k, rfl, hx, hk, by simpa using h⟩
+      · cases h
+    · cases h
+  · cases h
+
 /-- `ArgsTyped` as a check. -/
 def argsTypedB (tys : Tys) (bd cb : Body) :
     List LocalId → Cells → List Operand → List LocalId → Bool
@@ -289,7 +320,8 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
      | _ => false) ||
     (match vrefArgOf tys bd cb i prot o l with
      | some r => argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
-     | none => false)
+     | none => false) ||
+    (envArgB tys bd cb o l && argsTypedB tys bd cb prot (i.run o.initOps) os ls)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -300,13 +332,17 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
   | _ :: _, [], _, _, h => by simp [argsTypedB] at h
   | o :: os, l :: ls, prot, i, h => by
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with ((((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩) | h) | h
+    rcases h with (((((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩) | h) | h) | ⟨he, ht⟩
+    rotate_right
+    · obtain ⟨x, j, k, ho, hx, hk, hl⟩ := envArgB_sound he
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨x, j, k, ho, hx, hk, hl,
+        argsTypedB_sound tys bd cb os ls _ _ ht⟩)))))
     rotate_right
     · split at h
       · rename_i r hr
         obtain ⟨k, ho, hi, hp, hk, hl, ht⟩ := vrefArgOf_sound hr
-        exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨r, k, ho, hi, hp, hk, hl, ht,
-          argsTypedB_sound tys bd cb os ls _ _ h⟩))))
+        exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨r, k, ho, hi, hp, hk, hl, ht,
+          argsTypedB_sound tys bd cb os ls _ _ h⟩)))))
       · cases h
     rotate_right
     · split at h

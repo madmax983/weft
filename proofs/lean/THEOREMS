@@ -686,6 +686,11 @@ Weft.Safety.contFrames_resume_nest
 Weft.Safety.freshK_resume
 Weft.Safety.contsGrowOn_resume
 Weft.Safety.stack_resume_nest
+Weft.Safety.envKindB_flat
+Weft.Safety.EnvArgVals.keep
+Weft.Safety.envArg_safe
+Weft.Safety.ViewsOk.envArg
+Weft.Safety.envArgB_sound
 Weft.Safety.tagOf_of_vec
 Weft.Safety.bufOf_eq
 Weft.Safety.heavyPlace_steps
