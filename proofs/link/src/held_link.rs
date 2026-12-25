@@ -255,6 +255,17 @@ pub proof fn lemma_step_keeps(i: EmbedInstr, n: int, s: DState, s2: DState, v: u
             let ps = crate::model::invoke_ptrs(s, clo as nat, crate::embed_link::embed_args(args@));
             lemma_call_vars(consume(s, clo as nat, false), ps, None, s2, v as nat);
         },
+        EmbedInstr::InvokeRet { clo, arg, up, path } => {
+            assert(hid(n) != v as nat);
+            let ps = crate::model::invoke_ptrs(s, clo as nat, Seq::empty());
+            lemma_call_vars(
+                consume(s, clo as nat, false),
+                ps,
+                Some(Ret { dst: hid(n), arg: arg as nat, path: crate::embed_link::embed_path(path@), up: up as nat }),
+                s2,
+                v as nat,
+            );
+        },
         EmbedInstr::CallClo { args, clos } => {
             let ps = crate::model::hcall_ptrs(s, crate::embed_link::embed_args(args@), crate::embed_link::embed_cs(clos@));
             lemma_call_vars(s, ps, None, s2, v as nat);
