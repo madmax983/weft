@@ -197,7 +197,8 @@ theorem entryArgs_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
     (hv : f.views.lookup x = some caps) (hj : j < caps.size) (hL : VecLoose s e caps[j])
     (hx : i.has x = false) (rest : List Operand) (l0 : LocalId) (ls : List LocalId)
     (hl0 : vecOf tys cb l0 = some e)
-    (hty : ArgsTyped tys bd cb [] (i.run (Operand.Move ⟨x, #[.Field j]⟩).initOps) rest ls) :
+    (hty : ArgsTyped tys bd cb [] (i.run (Operand.Move ⟨x, #[.Field j]⟩).initOps) rest ls)
+    (hE : EnvArgVals tys bd s f (· = caps[j])) :
     Safe ((Operand.Move ⟨x, #[.Field j]⟩ :: rest).mapM readOperand) s fun vs s' =>
       FrameInv tys bd s' f c
         (i.run ((Operand.Move ⟨x, #[.Field j]⟩ :: rest).flatMap Operand.initOps)) ∧
@@ -207,7 +208,7 @@ theorem entryArgs_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
   rw [List.mapM_cons]
   refine safe_bind _ _ s _ _ (envMove_safe hinv x caps j hv hj hL hx) ?_
   rintro v s1 ⟨⟨hinv1, hft1, hcp1⟩, b, rfl, hL1⟩
-  refine safe_bind _ _ s1 _ _ (mapM_read (O := (· = caps[j])) rest ls [] _ s1 [.vec b (some e)] hinv1 hty
+  refine safe_bind _ _ s1 _ _ (mapM_read (O := (· = caps[j])) rest ls [] _ s1 [.vec b (some e)] hinv1 (hE.keep hft1) hty
     hL1) ?_
   rintro vs s2 ⟨hinv2, hft2, -, hlen, hall, hL2, hcp2, -⟩
   refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,

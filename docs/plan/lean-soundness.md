@@ -919,6 +919,22 @@ checker rejects) the gain is 67 bodies in each fragment. Mutation m7zze.
   structs (8), or move a linear struct (2, M8).
 
 
+**As built (part 7, 2026-12-24): flat environment fields as arguments.** A call
+argument can be `copy env.j` of a field of a flat kind, when the kind of the field is the
+kind of the parameter (a new case of `ArgsTyped`, `envArgB`). The read of an argument
+must keep the values of the view cells, so `mapM_read` takes `EnvArgVals`: each
+environment local has a view, and the view cell of a flat field holds a value of the
+kind, is not a cell of the frame and is not in the set `O` of the step. A step with a
+`Foot` keeps it (`EnvArgVals.keep`, with `keeps_valOk`). The stack gives it from
+`ViewsOk` (`ViewsOk.envArg`); at the entry call of a closure body that moves a `Vec`
+field first, the moved cell holds a `Vec`, so it is not a flat view cell. Yield on the
+185 accepted programs: 968 scalar, 707 program bodies (257 with a call), was 959 and 700.
+With the `Vec` element shapes (PR 396) on `main`: 1000 scalar, 732 program bodies (264 with
+a call) on 187 programs, was 991 and 725.
+Mutations me7a (`envArgB` with no kind check), me7b and me7c (`EnvArgVals` with no `O`
+part or no cell part). The remaining refusals of this kind are arguments that move a
+`ByMove` capture of an owning or linear value (22 bodies).
+
 ### 4.4m M8 design, part 1: linear structs in the sequential fragment
 
 A struct of a linear type gets a linear id when it is made (`lins`, a table of states:
