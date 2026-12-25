@@ -413,7 +413,10 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// The most bodies of the cases that have no proof while the checker accepts
 /// their function (the soundness gap of track P), at the last count. When a
 /// change closes a part of the gap, decrease the count.
-const GAP_BODIES: usize = 89;
+/// More mirror glue (the bindings that a run of another body
+/// gives, merged captures, joins of kept values and task results, and a
+/// refinement check in each retry) closes 5 more: 84.
+const GAP_BODIES: usize = 84;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

@@ -316,7 +316,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// 20 bodies: 1474. The closure values that a run of another body gives a
 /// new value (`foreign_clo_binds`) and the aggregates of aggregates of
 /// closures (`closure_temp`) close 13 more: 1461.
-const GAP_BODIES: usize = 1461;
+/// More mirror glue (the bindings that a run of another body
+/// gives, merged captures, joins of kept values and task results, and a
+/// refinement check in each retry) closes 49 more: 1412.
+const GAP_BODIES: usize = 1412;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

@@ -191,8 +191,11 @@ use weft_sema::Options;
 /// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 3
 /// more: 6353.
-/// Programs 364 and 365 (function parameters that run in tasks) add 49 bodies.
-const BORROWING_BODIES: usize = 6402;
+/// More mirror glue (the bindings that a run of another body gives,
+/// merged captures, joins of kept values and task results) brings in
+/// 6 more: 6359.
+/// Programs 364 and 365 (function parameters that run in tasks) add 49.
+const BORROWING_BODIES: usize = 6408;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -404,7 +407,11 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 3
 /// more: 5939.
-const PROVED_BODIES: usize = 5988;
+/// More mirror glue (the bindings that a run of another body gives,
+/// merged captures, joins of kept values and task results) brings in
+/// 6 more: 5945.
+/// Programs 364 and 365 (function parameters that run in tasks) add 49.
+const PROVED_BODIES: usize = 5994;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -489,7 +496,11 @@ const PROVED_BODIES: usize = 5988;
 /// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 1
 /// more: 2903.
-const PROVED_FUNCTIONS: usize = 2921;
+/// More mirror glue (the bindings that a run of another body gives,
+/// merged captures, joins of kept values and task results) brings in
+/// 1 more: 2904.
+/// Programs 364 and 365 (function parameters that run in tasks) add 18.
+const PROVED_FUNCTIONS: usize = 2922;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

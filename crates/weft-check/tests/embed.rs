@@ -6314,3 +6314,252 @@ fn main() {}
         "{codes:?}"
     );
 }
+
+/// More glue for closure values and references that other bodies give a
+/// value (`carrier_values`). Each good body is in, and the check of its
+/// mirror holds:
+///
+/// - `retcall`: the `Ret` node of `apply` is a plain `Call` (the closure
+///   captures a reference `y`, the result of a call). The closure body
+///   gives `w` a new value, and a new node after the `Ret` node makes `w`
+///   again (`foreign_clo_binds`).
+/// - `merged`: the makers of the family of `x` capture other references,
+///   so each maker captures all of them (`Retry::merge`). The first maker
+///   runs before the borrow of `v`: a new node right before it does that
+///   borrow again (`bind_merged_caps`).
+/// - `moved`: `f = || w` captures the closure value `w` and no other
+///   variable: it holds `w` (`JoinClo`). The closure body copies its
+///   `ByMove` capture: the source is the variable `E(c, k)`
+///   (`part_srcs`).
+/// - `refset`: the closure body gives the `Rc` handle `h` a new value (a
+///   reference of the mirror: the handle of a value of a call): a new node
+///   after the `Ret` node borrows each group of the places of `h`
+///   (`foreign_ref_binds`).
+/// - `kept2`: a run of `f` gets the kept value `y`, and `y` keeps `x`: the
+///   run gets `x` too (`kept_runs_add`).
+/// - `taskkept`: the `join` of a task that keeps `y` gets `y` too: a new
+///   closure value holds the handle and `y`, and the run of it gives the
+///   result (`kept_task_rets`).
+/// - `partcopy`: the closure body copies a kept closure value `x` that it
+///   does not make: a maker that captures its references
+///   (`fn_value_copy`).
+///
+/// A mutation of each new node (a `Nop`), or of the new instruction, must
+/// fail the check. The bad bodies change `v` after the reference `r` goes
+/// into the value: the checker rejects them (W0301), and they have no
+/// proof.
+#[test]
+fn values_that_other_bodies_give_are_in_the_fragment() {
+    let src = "struct G<T> { x: T }
+fn apply(f: fn()) { f() }
+fn mk_o<T>(x: T) -> Option<T> { Some(x) }
+fn call0<T>(f: fn() -> T) -> T { f() }
+fn mk_g<T>(x: T) -> G<T> { G { x: x } }
+fn mk_t<T>(x: T) -> (T, u64) { (x, 1) }
+fn un_t<T>(p: (T, u64)) -> T { p.0 }
+fn retcall(c: bool) {
+    let v = [1, 2]
+    let x = || print(v[0])
+    let t = || x
+    let y = t()
+    let w: Vec<fn()> = [|| print(0)]
+    apply(|| { w = [y] })
+    let z = w[0]
+    z()
+}
+fn retcallbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = || print(r)
+    let t = || x
+    let y = t()
+    let w: Vec<fn()> = [|| print(0)]
+    apply(|| { w = [y] })
+    v.push(9)
+    let z = w[0]
+    z()
+}
+fn merged(c: bool) {
+    let v = [1, 2]
+    let x: fn() = || print(0)
+    if c { x = || print(v[0]) }
+    let o = mk_o(x)
+    let y = match o { Some(q) => q, None => || print(0) }
+    apply(y)
+}
+fn mergedbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x: fn() = || print(0)
+    if c { x = || print(r) }
+    let o = mk_o(x)
+    v.push(9)
+    let y = match o { Some(q) => q, None => || print(0) }
+    apply(y)
+}
+fn moved(c: bool) {
+    let v = [1, 2]
+    let x = || print(v[0])
+    let w = [x]
+    let f = || w
+    let u = f()
+    let z = u[0]
+    z()
+}
+fn refset(v: &Vec<u64>) {
+    let x = || print(v[0])
+    let t = mk_t(Rc.new(mk_g(x)))
+    let h: Rc<G<fn()>> = Rc.new(G { x: || print(0) })
+    apply(|| { h = un_t(t) })
+    let y = h.clone().x
+    y()
+}
+fn refsetbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = || print(r)
+    let t = mk_t(Rc.new(mk_g(x)))
+    let h: Rc<G<fn()>> = Rc.new(G { x: || print(0) })
+    apply(|| { h = un_t(t) })
+    v.push(9)
+    let y = h.clone().x
+    y()
+}
+fn kept2(c: bool) {
+    let v = [1, 2]
+    let x = || print(v[0])
+    let y = scope { s => let h = s.spawn(|| x); h.join() }
+    let f = || y
+    let g = call0(f)
+    g()
+}
+fn taskkept(c: bool) {
+    let v = [1, 2]
+    let x = || print(v[0])
+    let o = G { x: x }
+    let y: G<fn()> = G { x: || print(0) }
+    scope { s => let h = s.spawn(|| { y = o }); h.join() }
+    let f = || y
+    let p = scope { s => let h = s.spawn(f); h.join() }
+    let z = p.x
+    z()
+}
+fn taskkeptbad(c: bool) {
+    let v = [1, 2]
+    let r = &v[0]
+    let x = || print(r)
+    let o = G { x: x }
+    let y: G<fn()> = G { x: || print(0) }
+    scope { s => let h = s.spawn(|| { y = o }); h.join() }
+    let f = || y
+    let p = scope { s => let h = s.spawn(f); h.join() }
+    v.push(9)
+    let z = p.x
+    z()
+}
+fn partcopy(c: bool) {
+    let v = [1, 2]
+    let x = || print(v[0])
+    let y: fn() = || print(0)
+    apply(|| { y = match c { true => x, false => || print(0) } })
+    y()
+}
+fn main() {}
+";
+    let (all, codes) = mirrors_of(src);
+    // A fresh copy of the mirrors of a component (a mutation changes one).
+    let fresh = |name: &str| -> Vec<(usize, EmbedBody)> {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .map(|(n, m)| (n, m.unwrap_or_else(|e| panic!("`{name}` is out: {e}"))))
+            .collect()
+    };
+    let holds = |m: &EmbedBody| embed_errors(m).is_empty() && accepts(m);
+    for name in [
+        "retcall", "merged", "moved", "refset", "kept2", "taskkept", "partcopy",
+    ] {
+        for (k, (_, m)) in fresh(name).iter().enumerate() {
+            assert!(
+                embed_errors(m).is_empty(),
+                "{name} {k}: {:?}",
+                embed_errors(m)
+            );
+            assert!(accepts(m), "{name} {k}: {m:?}");
+        }
+    }
+    // The new nodes of the entry body (the nodes after the fact nodes) of
+    // `retcall`, `merged`, `refset` and `taskkept`: each one with an
+    // instruction of `kind` is a `Nop` in the mutation.
+    let new_nodes = |name: &str, kind: &dyn Fn(&EmbedInstr) -> bool| {
+        let (n, m) = fresh(name).into_iter().next().expect("a body");
+        let at: Vec<usize> = (n..m.nodes.len())
+            .filter(|&k| kind(&m.nodes[k].instr))
+            .collect();
+        assert!(!at.is_empty(), "{name}: no new node: {m:?}");
+        let mut cut = m;
+        for &k in &at {
+            cut.nodes[k].instr = EmbedInstr::Nop;
+        }
+        assert!(!holds(&cut), "{name}: the mutation holds");
+    };
+    new_nodes("retcall", &|i| matches!(i, EmbedInstr::MkClosure { .. }));
+    new_nodes("merged", &|i| matches!(i, EmbedInstr::Borrow { .. }));
+    new_nodes("refset", &|i| {
+        matches!(i, EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. })
+    });
+    new_nodes("taskkept", &|i| matches!(i, EmbedInstr::JoinClo { .. }));
+    // `moved`: the `JoinClo` of `f` in the entry body, and the copy of the
+    // capture in the closure body of `f`.
+    let mut found = (false, false);
+    for (k, (_, m)) in fresh("moved").into_iter().enumerate() {
+        for at in 0..m.nodes.len() {
+            let join = matches!(m.nodes[at].instr, EmbedInstr::JoinClo { .. });
+            let copy = k > 0 && matches!(m.nodes[at].instr, EmbedInstr::Copy { .. });
+            if !(join || copy) {
+                continue;
+            }
+            found.0 |= join;
+            found.1 |= copy;
+            let mut cut = fresh("moved").into_iter().nth(k).expect("a body").1;
+            cut.nodes[at].instr = EmbedInstr::Nop;
+            assert!(!holds(&cut), "moved {k}: a `Nop` at {at} holds");
+        }
+    }
+    assert_eq!(found, (true, true), "moved: no join or no copy");
+    // `partcopy`: the maker of the copy of `x` in the closure body of
+    // `apply` captures the references of `x`; with none, the kinds differ.
+    let mut cut_any = false;
+    for (k, (_, m)) in fresh("partcopy").into_iter().enumerate().skip(1) {
+        for at in 0..m.nodes.len() {
+            let EmbedInstr::MkClosure { caps, .. } = &m.nodes[at].instr else {
+                continue;
+            };
+            if caps.is_empty() || !m.params.iter().any(|p| caps.iter().any(|c| c.0 == *p)) {
+                continue;
+            }
+            let mut cut = fresh("partcopy").into_iter().nth(k).expect("a body").1;
+            if let EmbedInstr::MkClosure { caps, .. } = &mut cut.nodes[at].instr {
+                caps.clear();
+            }
+            assert!(!holds(&cut), "partcopy {k}: a maker with no captures holds");
+            cut_any = true;
+        }
+    }
+    assert!(cut_any, "partcopy: no maker of a copy");
+    // The entry body of each bad body has no proof.
+    for name in ["retcallbad", "mergedbad", "refsetbad", "taskkeptbad"] {
+        let comp = &all.iter().find(|c| c.0 == name).expect("a component").1;
+        if let Some((_, Ok(b))) = comp.first() {
+            assert!(!holds(b), "`{name}` has a proof: {b:?}");
+        }
+    }
+    assert!(
+        codes.iter().filter(|c| *c == "W0301").count() >= 4,
+        "{codes:?}"
+    );
+}
