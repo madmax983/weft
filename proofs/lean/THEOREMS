@@ -738,3 +738,7 @@ Weft.Safety.advance_step
 Weft.Safety.advanceB_sound
 Weft.Safety.wake_coreU
 Weft.Safety.wake_coreN
+Weft.Safety.eqD_of_valOk
+Weft.Safety.run_derefVal_eqD
+Weft.Safety.safe_eqLoop
+Weft.Safety.valEq_go_safe

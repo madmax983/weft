@@ -60,14 +60,16 @@ def opKind (tys : Tys) (bd : Body) (i : Cells) : Operand → Option VTy
 
 /-- The kind of the value of operator `op` on two values of kind `kx`: an
 arithmetic operator on integers gives an integer, a comparison of two integers or
-two bools gives a bool. -/
+two bools gives a bool, and `==` or `!=` of two data values of a flat kind gives a bool
+(stage Q). -/
 def binKind (op : BinOp) (kx : VTy) : Option VTy :=
   if op.arith then
     (if kx = .int then some .int
      else if kx = .str ∧ op = .Add then some .str
      else if kx = .dur ∧ (op = .Add ∨ op = .Sub) then some .dur
      else none)
-  else (if kx = .int ∨ kx = .bool ∨ kx = .str ∨ kx = .dur then some .bool else none)
+  else (if kx = .int ∨ kx = .bool ∨ kx = .str ∨ kx = .dur then some .bool
+    else if (op = .Eq ∨ op = .Ne) ∧ kx.flat then some .bool else none)
 
 /-- An operand of the fragment whose text `showVal` gives with no UB. -/
 def showOk (tys : Tys) (bd : Body) (i : Cells) (o : Operand) : Bool :=
@@ -190,6 +192,133 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
   | .Const (.Duration _), h => cases h; exact ⟨rfl, trivial⟩
   | .Const (.Fn _ _), h => cases h
 
+/-- A value that `valEq` compares with no read of the heap, to depth `n` (stage Q): a
+scalar, a capability, an iterator, or a tuple, struct or enum of such values. -/
+def EqD : Nat → Val → Prop
+  | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .cap _ _ | _, .iter _ => True
+  | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, EqD n x
+  | _, _ => False
+
+theorem eqD_mono : ∀ (n m : Nat) (v : Val), EqD n v → n ≤ m → EqD m v := by
+  intro n
+  induction n with
+  | zero => intro m v h _; cases v <;> simp_all [EqD]
+  | succ n ih =>
+    intro m v h hm
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    cases v with
+    | tuple vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | strct a vs l => exact fun x hx => ih m x (h x hx) (by omega)
+    | enm a k vs => exact fun x hx => ih m x (h x hx) (by omega)
+    | _ => simp_all [EqD]
+
+mutual
+theorem eqD_of_valOk : ∀ (k : VTy) (v : Val), k.noVec = true → ValOk k v → EqD k.depth v
+  | .int, v, _, h | .bool, v, _, h | .unit, v, _, h | .str, v, _, h | .dur, v, _, h
+  | .cap _, v, _, h => by
+    cases v <;> first | exact h.elim | simp [EqD]
+  | .rng, v, _, h => by obtain ⟨_, _, rfl⟩ := valOk_rng.mp h; simp [EqD]
+  | .kont, _, hn, _ | .tsk _, _, hn, _ | .scp, _, hn, _ => by simp [VTy.noVec] at hn
+  | .tuple ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i vs
+    exact fun x hx => eqD_of_valOks ks vs hn h x hx
+  | .strct a ks, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' vs l
+    obtain ⟨rfl, -, h⟩ := h
+    exact fun x hx => eqD_of_valOks ks vs hn h x hx
+  | .enm a kss, v, hn, h => by
+    cases v <;> try exact h.elim
+    rename_i a' j vs
+    exact fun x hx => eqD_of_variantOk kss j vs hn h.2 x hx
+  | .vec _, _, hn, _ | .lin _ _, _, hn, _ => by simp [VTy.noVec] at hn
+theorem eqD_of_valOks : ∀ (ks : List VTy) (vs : List Val), noVecs ks = true → ValOks ks vs →
+    ∀ x ∈ vs, EqD (depths ks) x
+  | [], [], _, _, x, hx => by cases hx
+  | k :: ks, v :: vs, hn, h, x, hx => by
+    simp only [noVecs, Bool.and_eq_true] at hn
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact eqD_mono _ _ _ (eqD_of_valOk k x hn.1 h.1)
+        (by simp only [depths]; exact Nat.le_max_left _ _)
+    · exact eqD_mono _ _ _ (eqD_of_valOks ks vs hn.2 h.2 x hx)
+        (by simp only [depths]; exact Nat.le_max_right _ _)
+  | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => h.elim
+theorem eqD_of_variantOk : ∀ (kss : List (List VTy)) (j : Nat) (vs : List Val),
+    noVecss kss = true → VariantOk kss j vs → ∀ x ∈ vs, EqD (depthss kss) x
+  | [], _, _, _, h, _, _ => h.elim
+  | ks :: kss, 0, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact eqD_mono _ _ _ (eqD_of_valOks ks vs hn.1 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_left _ _)
+  | ks :: kss, j + 1, vs, hn, h, x, hx => by
+    simp only [noVecss, Bool.and_eq_true] at hn
+    exact eqD_mono _ _ _ (eqD_of_variantOk kss j vs hn.2 h x hx)
+      (by simp only [depthss]; exact Nat.le_max_right _ _)
+end
+
+theorem run_derefVal_eqD {n : Nat} {v : Val} (h : EqD n v) (s : State) :
+    StateT.run (ExceptT.run (derefVal v)) s = (.ok v, s) := by
+  cases n <;> cases v <;> first | rfl | exact h.elim
+
+/-- The loop of `valEq` over the pairs of parts keeps the state. -/
+theorem safe_eqLoop (fuel : Nat) (zs : List (Val × Val)) (s : State)
+    (h : ∀ p ∈ zs, Safe (valEq.go fuel p.1 p.2) s fun _ s' => s' = s) :
+    Safe (forIn zs ((none : Option Bool), ()) fun x (_ : Option Bool × Unit) =>
+      match x with
+      | (x, y) => do
+        let d ← valEq.go fuel x y
+        if d = true then pure (ForInStep.yield ((none : Option Bool), ()))
+        else pure (ForInStep.done (some false, ()))) s fun _ s' => s' = s := by
+  induction zs with
+  | nil => exact safe_pure _ _ _ rfl
+  | cons p zs ih =>
+    rw [List.forIn_cons]
+    obtain ⟨x, y⟩ := p
+    refine safe_bind _ _ s _ (fun r s' => s' = s ∧ (r = .yield (none, ()) ∨ r = .done (some false, ()))) ?_ ?_
+    · refine safe_bind _ _ s _ _ (h _ (List.mem_cons_self ..)) ?_
+      rintro d s2 hs2
+      rw [hs2]
+      split
+      · exact safe_pure _ _ _ ⟨rfl, .inl rfl⟩
+      · exact safe_pure _ _ _ ⟨rfl, .inr rfl⟩
+    rintro r s1 ⟨hs1, hr | hr⟩ <;> rw [hs1] <;> subst hr
+    · exact ih fun q hq => h q (List.mem_cons_of_mem _ hq)
+    · exact safe_pure _ _ _ rfl
+
+/-- `valEq` of two values of `EqD` has no UB and keeps the state (stage Q). -/
+theorem valEq_go_safe : ∀ (fuel n : Nat) (a b : Val) (s : State), EqD n a → EqD n b →
+    Safe (valEq.go fuel a b) s fun _ s' => s' = s
+  | 0, _, _, _, _, _, _ => by unfold valEq.go; exact trivial
+  | fuel + 1, n, a, b, s, ha, hb => by
+    unfold valEq.go
+    refine safe_bind _ _ s _ (fun v s' => v = a ∧ s' = s) (by unfold Safe; rw [run_derefVal_eqD ha]; exact ⟨rfl, rfl⟩) ?_
+    rintro _ s1 ⟨rfl, hs1⟩
+    rw [hs1]
+    refine safe_bind _ _ s _ (fun v s' => v = b ∧ s' = s) (by unfold Safe; rw [run_derefVal_eqD hb]; exact ⟨rfl, rfl⟩) ?_
+    rintro _ s2 ⟨rfl, hs2⟩
+    rw [hs2]
+    split
+    all_goals first
+      | exact safe_pure _ _ _ rfl
+      | exact trivial
+      | skip
+    all_goals first
+      | (cases n <;> exact ha.elim)
+      | skip
+    all_goals
+      obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := by
+        cases n with
+        | zero => exact ha.elim
+        | succ m => exact ⟨m, rfl⟩
+      split
+      · exact safe_pure _ _ _ rfl
+      refine safe_bind _ _ s _ _ (safe_eqLoop fuel _ s fun p hp =>
+        valEq_go_safe fuel m p.1 p.2 s (ha _ (List.of_mem_zip hp).1) (hb _ (List.of_mem_zip hp).2)) ?_
+      rintro r s' hs'
+      rw [hs']
+      obtain ⟨o, u⟩ := r
+      cases o <;> exact safe_pure _ _ _ rfl
 /-- An operator on two values of kind `k`: no UB, and a value of the kind that
 `rvKind` gives. -/
 theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : VTy) (a b : Val) (s : State)
@@ -248,7 +377,25 @@ theorem binary_kind (op : BinOp) (t : Option IntTy) (kx : VTy) (a b : Val) (s : 
     split
     · exact safe_fault _ _ _
     · exact safe_pure _ s _ ⟨rfl, trivial⟩
-  · split at hk <;> simp_all
+  split at hk
+  · simp_all
+  split at hk
+  · simp_all
+  split at hk
+  · rename_i hq
+    cases hk
+    have hea := eqD_of_valOk kx a hq.2.2 ha
+    have heb := eqD_of_valOk kx b hq.2.2 hb
+    rcases hq.1 with rfl | rfl
+    · show Safe (valEq a b >>= fun r => pure (Val.bool r)) s _
+      refine safe_bind _ _ s _ _ (valEq_go_safe deepFuel _ a b s hea heb) ?_
+      rintro r s1 hs1
+      exact safe_pure _ _ _ ⟨hs1, trivial⟩
+    · show Safe (valEq a b >>= fun r => pure (Val.bool !r)) s _
+      refine safe_bind _ _ s _ _ (valEq_go_safe deepFuel _ a b s hea heb) ?_
+      rintro r s1 hs1
+      exact safe_pure _ _ _ ⟨hs1, trivial⟩
+  · cases hk
 
 theorem placeKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (p : Place) (k : VTy)

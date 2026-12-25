@@ -2525,6 +2525,21 @@ the destination as after a call of a native function (`native_tail`, `stack_fram
 `advance_step`). Mutations mad1-mad3. 737 theorems. Yield on the corpus of `ir-corpus`:
 1011 scalar / 765 program (292 with a call), from 1011 / 749 (279).
 
+**As built (stage Q, 2026-12-25).** `==` and `!=` of two values of one flat shape: a tuple,
+a struct or an enum of scalars, capabilities and range iterators (`binKind`). The machine
+compares them with `valEq`, which reads no heap cell for such values (`EqD`: no reference,
+no `Vec`, no box; `run_derefVal_eqD`). Values of two variants or of two lengths compare as
+`false`, and other pairs stop the run as unsupported, which is not UB. So the comparison
+has no UB and keeps the state (`valEq_go_safe`, by induction on the fuel; `safe_eqLoop`
+for the loop over the parts). Mutations mq1-mq3. 741 theorems. Yield on the corpus of
+`ir-corpus`: 1020 scalar / 765 program (292 with a call), from 1011 / 765.
+
+Trials (checks only, 2026-12-25): a `spawn` of a closure whose captures are all `Cap`
+captures gives +6 program bodies. It needs the capture mode in `KeptOk`: a field of a kept
+capture is a cell of a frame of the parent, and a `Cap` field is a capture cell, but
+`KeptOk` does not say which, and a child task can view only capture cells. A result shape
+for each spawned body (not one shape for all handles, `RetAll`) gives +4 more.
+
 Trials for the next steps (checks only, 2026-12-25): `assert` as a terminator gives at most
 11 scalar / 4 program bodies (a false condition aborts the task, as a `fail` to the root,
 so it needs `AllAbort`); `Vec` literals of flat elements give 4 scalar / 1 program (the
