@@ -195,7 +195,9 @@ use weft_sema::Options;
 /// merged captures, joins of kept values and task results) brings in
 /// 6 more: 6359.
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
-const BORROWING_BODIES: usize = 6408;
+/// The mirror glue of the last carried values (`clo_refs`, `fn_tasks` and
+/// more) brings in 4 more bodies of these programs: 6412.
+const BORROWING_BODIES: usize = 6412;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -270,7 +272,9 @@ const BORROWING_BODIES: usize = 6408;
 /// Program 312 brings in 32 more (its two bad functions are out): 6491.
 /// A case of program 305 (a list with one of two closures) brings in 3
 /// more: 6494.
-const EFFECTS_BODIES: usize = 6543;
+/// Programs 364 and 365 add 49, and the mirror glue of the last carried
+/// values brings in 4 more: 6547.
+const EFFECTS_BODIES: usize = 6547;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -411,7 +415,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// merged captures, joins of kept values and task results) brings in
 /// 6 more: 5945.
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
-const PROVED_BODIES: usize = 5994;
+/// The mirror glue of the last carried values brings in 4 more: 5998.
+const PROVED_BODIES: usize = 5998;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -500,7 +505,8 @@ const PROVED_BODIES: usize = 5994;
 /// merged captures, joins of kept values and task results) brings in
 /// 1 more: 2904.
 /// Programs 364 and 365 (function parameters that run in tasks) add 18.
-const PROVED_FUNCTIONS: usize = 2922;
+/// The mirror glue of the last carried values brings in 1 more: 2923.
+const PROVED_FUNCTIONS: usize = 2923;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
