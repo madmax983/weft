@@ -452,17 +452,18 @@ fn apply_hows(
     hows: &[crate::analysis::tasks::RawHow],
     iface: &dyn Fn(&PlaceId) -> Option<IPlace>,
 ) {
-    let all: std::collections::BTreeSet<u32> = runs
+    let all: std::collections::BTreeSet<(u32, bool)> = runs
         .iter()
-        .filter(|r| !r.result && !r.capture)
-        .map(|r| r.param)
+        .filter(|r| !r.result)
+        .map(|r| (r.param, r.capture))
         .collect();
     for r in runs.iter_mut() {
-        if r.task
-            && !hows
-                .iter()
-                .any(|h| h.param == r.param && h.capture == r.capture)
-        {
+        let mut mine = hows
+            .iter()
+            .filter(|h| h.param == r.param && h.capture == r.capture)
+            .peekable();
+        let unknown = r.task && mine.peek().is_none();
+        if unknown || (!r.result && mine.any(|h| h.foreign)) {
             r.how.foreign = true;
             // The worst way of code of a caller (as the old lowering, stage
             // R0f): on another thread (W0401, W0403), at the same time as
@@ -473,7 +474,7 @@ fn apply_hows(
             r.how.thread = true;
             r.how
                 .with
-                .extend(all.iter().copied().filter(|&j| r.capture || j != r.param));
+                .extend(all.iter().copied().filter(|&j| j != (r.param, r.capture)));
         }
     }
     for h in hows {
@@ -483,21 +484,23 @@ fn apply_hows(
         else {
             continue;
         };
-        r.task = true;
+        // A task of a scope of the maker of a closure is a task of the maker
+        // (`TaskHow::tasks`).
+        r.task |= !h.maker;
         // A task of the body that is no run of the value by its own code
         // (issue #165).
-        r.self_via &= h.self_via;
+        r.self_via &= h.self_via || h.maker;
         r.how.thread |= h.thread;
         r.how.twice |= h.twice;
         r.how.with.extend(h.with.iter().copied());
-        let mut ws: Vec<IPlace> = h.writes.iter().filter_map(iface).collect();
-        let mut rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
-        ws.sort();
-        ws.dedup();
-        rs.sort();
-        rs.dedup();
-        r.how.writes = ws;
-        r.how.reads = rs;
+        let ws: Vec<IPlace> = h.writes.iter().filter_map(iface).collect();
+        let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
+        // A value can have a how of the body and one of a maker.
+        for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {
+            have.extend(more);
+            have.sort();
+            have.dedup();
+        }
     }
 }
 

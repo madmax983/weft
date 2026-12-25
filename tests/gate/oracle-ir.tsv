@@ -1,5 +1,5 @@
 hash	verdict	detail	path
-interp	77bae225afd8c20a0001db729faf305d5b13f258f41eb8f376a0477741e5318a
+interp	a998066fd04a5ccd5c4262ec7fc3254046dc9f357159954d9ecb2a5093d989a9
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	clean		crates/weft-interp/tests/programs/abort_block_cells.wf
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	clean		crates/weft-interp/tests/programs/abort_cancelled_start.wf
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	clean		crates/weft-interp/tests/programs/abort_closure_cells.wf
@@ -6118,7 +6118,7 @@ d7990ee1c971357af8287978e92ea01d8efd8b14906ee7817f1b975b5b6d4b61	fault	seed 1, w
 55a80e93debabb0118e907677c227e28ab42f45943415127d8f00f4ec08dacf5	fault	seed 1, workers 1: runtime error: a linear value of type `Tx` has no `on abort`, so the unwinder cannot finish it at tests/gate/probes/r3/fidelity/p/fk4.wf:13:9	tests/gate/probes/r3/fidelity/p/fk4.wf
 155ee29103aa2a03c3272c94afad8500a8ad3f49f076e18803f0d87dcc05cf06	clean		tests/gate/probes/r3/fidelity/p/fr1.wf
 133433d542dcc1bf1ac6c177c52585a08670ac8bc541c80e1fd926a17ce4a004	not-runnable	no `main` and no test block	tests/gate/probes/r3/fidelity/p/gk1.wf
-a699e0df615029eaf839ecc4708621d20c3e23f7ba0a0aa26ef6511c8a0d68c7	timeout	seed 1, workers 1: the run takes more than 10000 ms	tests/gate/probes/r3/fidelity/p/hs1.wf
+a699e0df615029eaf839ecc4708621d20c3e23f7ba0a0aa26ef6511c8a0d68c7	benign	seed 1, workers 1: runtime error: cannot listen on 127.0.0.1:8080: Address already in use (os error 98) at tests/gate/probes/r3/fidelity/p/hs1.wf:3:5	tests/gate/probes/r3/fidelity/p/hs1.wf
 237ca01c1c66e454f1ea21e7d55d8c0cd5a8d21c9274ec39776ca4fa505ecec1	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/r3/fidelity/p/lx1.wf:15:9	tests/gate/probes/r3/fidelity/p/lx1.wf
 83225a2d1fd94a53eb3f67f0bbe39444d3508cf9f5034770b779cf0ffe91f0ec	clean		tests/gate/probes/r3/fidelity/p/mc1.wf
 4cb6913757c0eba70e5d02d64edf5a7f870d01ea50de81a877f27822bd8a1ebd	clean		tests/gate/probes/r3/fidelity/p/mk1.wf
@@ -8277,7 +8277,9 @@ e304187f533d80481a0fa4395fb3617d49a8098e1a274259b37995a6ed8504e1	not-runnable	no
 833605898ecae4524e2387e4768752c8cd2c1d682b59819a0b98e3bb74999a36	not-runnable	the program has no IR: `structs` has no IR: a type error	tests/programs/340_operator_types.wf
 26312287af6c7905e75539293350d86508ae3f3be56a50007593a60e56469f79	not-runnable	no `main` and no test block	tests/programs/34_task_frees.wf
 3911578d1cdf1295f5e535eae8aff519c60bac5849f76e05ccb402bd30175dbe	not-runnable	no `main` and no test block	tests/programs/35_wild_places.wf
-18d31c1e214df79ade9d62a904a805dfeccb96d41ae1178b4be0b20280b1811b	clean		tests/programs/363_made_closure_reads.wf
+7e7de845a759286d5a729424e8337d64975895b0eb139a5d026c65f51a3f4ee4	clean		tests/programs/363_made_closure_reads.wf
+f9b2e510dfcbe3a1406de3da3409c1c6b199c735ad91128a8821d0241d65e6b8	clean		tests/programs/364_tasks_of_parameters.wf
+394a19ab4c1fc0f6b962f4a871449dcf25e14a487c389d37f1e774c7ee536163	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a buffer at [0], and task 2 wrote it at [0] with no join between at tests/programs/365_tasks_in_clauses.wf:20:22	tests/programs/365_tasks_in_clauses.wf
 1be9d2950d31ddd2a511bf6bb4a16d702e82341a8def771a7aad3423208978d4	not-runnable	no `main` and no test block	tests/programs/36_captures.wf
 783528ab2df10d4252a74640d5d5bd619fa79184ea7cc09a555f555e0048bf50	not-runnable	no `main` and no test block	tests/programs/37_fn_values.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf

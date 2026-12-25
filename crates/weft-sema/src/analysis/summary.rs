@@ -372,9 +372,10 @@ pub struct TaskHow {
     /// Two tasks of the value can run at the same time (a spawn in a loop,
     /// two spawns): each run of the task conflicts with the other one.
     pub twice: bool,
-    /// The function values of the interface (by parameter, or by capture
-    /// for a closure body) that the body runs while the task runs.
-    pub with: BTreeSet<u32>,
+    /// The function values of the interface (the parameter or the capture,
+    /// true for a capture) that the body runs while the task runs. A closure
+    /// body has values of both kinds.
+    pub with: BTreeSet<(u32, bool)>,
     /// The interface places that the body changes while the task runs.
     pub writes: Vec<IPlace>,
     /// The interface places that the body reads while the task runs.
