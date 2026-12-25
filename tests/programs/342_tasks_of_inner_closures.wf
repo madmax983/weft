@@ -1,0 +1,24 @@
+// A closure that `apply` runs starts a task in a scope of the function. The task
+// runs the parameter while the closure runs it too (W0405).
+// The same code in a closure of the function is in 344_inner_tasks_refused.wf.
+fn apply(f: fn()) { f() }
+
+fn later(p: fn()) / async {
+    scope { s => apply(|| { let t = s.spawn(|| p()); p(); t.join() }) }
+}
+fn in_order(p: fn()) / async {
+    scope { s => apply(|| { let t = s.spawn(|| p()); t.join() }) }
+}
+
+fn later_bad() / async {
+    let v = [1]
+    later(|| { v[0] += 1 })   //~ W0405
+}
+
+fn clean() / async {
+    let v = [1]
+    later(|| print(v[0]))
+    in_order(|| print(v.len()))
+    print(v[0])
+}
+fn main() / async { clean() }

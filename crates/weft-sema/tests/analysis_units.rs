@@ -7459,11 +7459,21 @@ mod r0zc10 {
         // (skips and values).
         let c = counts(&probe("n17_mutual_reader_value_rev_ok"));
         assert!(c.skips > 0 && c.values > 0, "{c:?}");
-        // With `y` first, the definition side refuses first (no skip), as
-        // for `n17_mutual_caller_ok`: a loss of precision only. The program keeps the note of main.
+        // With `y` first, the definition side refuses, as for
+        // `n17_mutual_caller_ok`: a loss of precision only. The program keeps the
+        // note of main.
+        // In the first pass the closure of `y` has no run of `f`, so its task
+        // keeps `f` (`templates::kept_value`). The self form then skips the note
+        // until `y` has the summary of `z`. The last pass gives the note of main,
+        // and the use side can note the value too.
+        let c = counts(&probe("n17_mutual_caller_ok"));
+        assert_eq!((c.values, c.escapes), (0, 0), "{c:?}");
         for name in ["n17_mutual_caller_ok", "n17_mutual_reader_value_ok"] {
-            let c = counts(&probe(name));
-            assert_eq!((c.skips, c.values), (0, 0), "{name}: {c:?}");
+            let r = reasons(&probe(name));
+            assert!(
+                r.iter().any(|r| r.contains("with no nested slot")),
+                "{name}: {r:?}"
+            );
         }
         // The item as a value (R-SELF-ESCAPE).
         // Through a field, a result, an argument and a `Vec`, with an inert

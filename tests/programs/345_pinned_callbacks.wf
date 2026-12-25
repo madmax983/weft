@@ -1,0 +1,35 @@
+// A task captures a function value of the caller and does not run it. The value
+// can hold an `rc` handle of the thread of the caller, so work stealing must not
+// move the task.
+// Before, the checker said that these tasks are stealable.
+struct N { n: u64 }
+struct Job { f: fn(), id: u64 }
+
+fn keeps(p: fn()) / async {
+    scope { s => s.spawn(|| { let g = p; () }); () }   //~ pinned
+}
+fn keeps_field(j: Job) / async {
+    scope { s => s.spawn(|| { let g = j; () }); () }   //~ pinned
+}
+fn keeps_list(fs: &Vec<fn()>) / async {
+    scope { s => s.spawn(|| print(fs.len())); () }   //~ pinned
+}
+// The task takes only a number.
+fn reads_id(j: Job) / async {
+    let id = j.id
+    scope { s => s.spawn(|| print(id)); () }   //~ stealable
+}
+// A callee starts a pinned task, so the task that calls it is pinned.
+fn calls() / async {
+    scope { s => s.spawn(|| { let a = Rc.new(N { n: 1 }); keeps(|| print(a.n)) }); () }   //~ pinned
+}
+
+fn main() / async {
+    let a = Rc.new(N { n: 1 })
+    let fs = [|| print(a.n)]
+    keeps(|| print(a.n))
+    keeps_field(Job { f: || print(a.n), id: 1 })
+    keeps_list(&fs)
+    reads_id(Job { f: || print(a.n), id: 2 })
+    calls()
+}
