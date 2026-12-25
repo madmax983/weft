@@ -6734,3 +6734,329 @@ fn main() {}
         }
     }
 }
+
+/// The proof of each body of function `name` of `src`: the checker accepts
+/// the program, and each certificate holds for each body of `name`.
+fn assert_proved(src: &str, name: &str) {
+    let c = check_source("t.wf", src, Options::from_markers(src));
+    assert!(c.ok(), "{name}: {:?}", c.diags);
+    let cov = weft_check::proof::coverage(&c);
+    let f = cov
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .unwrap_or_else(|| panic!("no function `{name}`"));
+    assert!(f.proved(), "{name}: {:?}", f.first_unproved());
+}
+
+/// A clause body runs a closure that gives a captured reference a new
+/// value (`s.spawn(|| { r = &w[0] })` in the clause of `b`), and no later
+/// node of the clause body reads the reference. The facts rebind `r` at the
+/// run, and the run also reads the old value of `r` (a captured reference
+/// of the closure value). The mirror must not end `r` at the run: a new
+/// node right after the run borrows the group of `r` (`foreign_ref_binds`,
+/// `read_after_or_at`). Before, the run ended `r` and read it (an
+/// `Unbound` error, a disagreement). Mutation: with the kill back at the
+/// run, the check of the embedding finds the `Unbound` error.
+#[test]
+fn a_run_that_rebinds_a_captured_reference_does_not_end_it() {
+    let src = "fn show(x: &u64) { print(x) }
+effect B { fn b() }
+fn rebind() {
+    let w: Vec<u64> = [3]
+    let r = &w[0]
+    handle B { fn b() { scope { s => s.spawn(|| { r = &w[0] }) }
+      resume(()) } } in { b() }
+    show(r)
+}
+fn main() { rebind() }
+";
+    assert_proved(src, "rebind");
+    let (comps, _) = mirrors_of(src);
+    let (_, bodies) = comps
+        .into_iter()
+        .find(|c| c.0 == "rebind")
+        .expect("the component");
+    let mut found = false;
+    for (_, m) in bodies {
+        let Ok(mut m) = m else { continue };
+        let Some((n, v)) = (0..m.nodes.len()).find_map(|n| match &m.nodes[n].instr {
+            EmbedInstr::CallClo { args, .. } => args.first().map(|a| (n, a.0)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if m.nodes[n].kill.contains(&v) {
+            continue;
+        }
+        found = true;
+        m.nodes[n].kill.push(v);
+        assert!(
+            embed_errors(&m)
+                .iter()
+                .any(|e| matches!(e, EmbedError::Unbound { node, var } if *node == n && *var == v)),
+            "{:?}",
+            embed_errors(&m)
+        );
+    }
+    assert!(found, "a run of a closure value with a captured reference");
+}
+
+/// A `handle` whose clauses are in other islands (a clause of an inner
+/// handler performs an operation of the outer handler): the facts give the
+/// destination `z` two versions, and the `Exit` and `PostValue` nodes of
+/// the `handle` end both. The node gives a value to the version that a
+/// later node reads (`ended_at`): a copy of `_0` of the handled body at
+/// `Exit`, a new result at `PostValue`. Before, no node bound `z` (an
+/// `Unbound` error, a disagreement). The second case: the version that the
+/// node binds has two groups (`&v[0]` or `&w[0]`), and only the retries of
+/// a kill that is not a binding (`Retry::values`) give the mirror; a mirror
+/// that fails the check of the embedding with no reason of the glue runs
+/// these retries now.
+#[test]
+fn the_exit_of_a_handle_binds_the_version_of_its_destination() {
+    let one = "fn show(x: &u64) { print(x) }
+effect T { fn ta(), fn tb(), fn tc() }
+effect B { fn b() }
+fn either(c: bool) / T { if c { } else { } }
+fn versions(d: bool) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let z = handle T { fn ta() { &v[0] }
+fn tc() { w.clear()
+    &w[0] } } in {
+    handle B { fn b() { either(d)
+    resume(()) } } in {
+    () }
+    &v[0] }
+    show(z)
+}
+fn main() { versions(true); versions(false) }
+";
+    assert_proved(one, "versions");
+    let two = "linear struct Tx { id: u64 }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn eat(o: Option<Tx>) { match o { Some(x) => rollback(x), None => () } }
+fn show(x: &u64) { print(x) }
+effect T { fn ta(), fn tb(), fn tc() }
+effect B { fn b() }
+fn one() / T { ta() }
+fn chosen() {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let o: Option<Tx> = None
+    let z = handle T { fn ta() { &v[0] }
+fn tb() { let x = resume(())
+    x }
+fn tc() { let x = resume(())
+    x } } in { o = Some(begin(4))
+    handle B { fn b() { one()
+    resume(()) } } in { b()
+    () }
+    &w[0] }
+    show(z)
+    eat(o)
+}
+fn main() { chosen() }
+";
+    assert_proved(two, "chosen");
+}
+
+/// A call of a closure value in a handled body has the abort path of a
+/// clause that gives the `handle` a value (`AbortValue`), but the closure
+/// performs no operation: the facts bind no value of the `handle` there
+/// (`handlers::call_clauses`), and no run takes the path. The destination
+/// `z` is unbound on the path to `show(z)`, in the facts too. A new node
+/// right after the `AbortValue` node borrows the groups of `z`
+/// (`abort_binds`). Before, `show(z)` read an unbound `z` (a
+/// disagreement). Mutation: with the new borrow a `Nop` with no kill, the
+/// check of the embedding finds the `Unbound` error.
+#[test]
+fn an_abort_path_that_no_clause_takes_binds_the_destination() {
+    let src = "struct J { f: fn() }
+fn show(x: &u64) { print(x) }
+fn noop() { }
+effect T { fn ta(), fn tb(), fn tc() }
+fn unbound_abort() {
+    let w: Vec<u64> = [3]
+    let g = noop
+    let j = J { f: noop }
+    let z = handle T { fn ta() { let x = resume(())
+    x }
+fn tb() { let x = resume(())
+    x }
+fn tc() { &w[0] } } in { let f1 = || { g = j.f
+    () }
+    f1()
+    &w[0] }
+    show(z)
+}
+fn main() { unbound_abort() }
+";
+    assert_proved(src, "unbound_abort");
+    let (mut m, ..) = one_mirror(src, "unbound_abort").expect("in");
+    // The new borrows: nodes with no node of the facts that bind the
+    // destination right after a node with no successor but them.
+    let k = (0..m.nodes.len())
+        .rev()
+        .find(|&k| {
+            matches!(
+                m.nodes[k].instr,
+                EmbedInstr::Borrow { .. } | EmbedInstr::BorrowPath { .. }
+            ) && m.nodes[k].kill.len() == 1
+                && m.nodes.iter().any(|d| d.succs == vec![k])
+        })
+        .expect("the new borrow");
+    m.nodes[k].instr = EmbedInstr::Nop;
+    m.nodes[k].kill.clear();
+    assert!(
+        embed_errors(&m)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { .. })),
+        "{:?}",
+        embed_errors(&m)
+    );
+}
+
+/// The nodes that no entry reaches (`unreached_into`) come into the mirror
+/// after a retry. Here the `Post` node of a `handle` whose handled body
+/// always aborts (`ta()` has no `resume`) invalidates the reference that a
+/// maker of a merged closure family captures (`g = noop`, with
+/// `Retry::merge`). The retry must hold with these nodes too, else the
+/// next retry runs. Before, the retry held without them, and the mirror
+/// then failed `accepts` (a disagreement).
+#[test]
+fn a_retry_holds_with_the_nodes_that_no_entry_reaches() {
+    let src = "struct J { f: fn() }
+fn give(v: Vec<u64>) { }
+fn noop() { }
+effect T { fn ta(), fn tb(), fn tc() }
+fn landed() {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let g = || v.clear()
+    let j = J { f: noop }
+    let z = handle T { fn ta() { &v[0] }
+fn tc() { j.f = || v.clear()
+    let x = resume(())
+    give(v)
+    x } } in { ta()
+    &w[0] }
+    g = noop
+}
+fn main() { landed() }
+";
+    assert_proved(src, "landed");
+}
+
+/// A destination of a `handle` with two versions, where the abort path of
+/// a clause (`AbortValue` of a call that runs the clause of `b`) has a kill
+/// of another variable at each node (the part `j.f`): the new borrow of the
+/// destination needs no empty kill list at the node (`abort_binds`).
+#[test]
+fn an_abort_value_with_other_kills_binds_the_destination() {
+    let src = "struct J { f: fn() }
+fn show(x: &u64) { print(x) }
+fn noop() { }
+effect T { fn ta(), fn tb(), fn tc() }
+effect B { fn b() }
+fn either(c: bool) / T { if c { tb() } else { tc() } }
+fn other_kills(d: bool) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let j = J { f: noop }
+    let z = handle T { fn ta() { let x = resume(())
+    x }
+fn tb() { &v[0] }
+fn tc() { w.clear()
+    &v[0] } } in {
+    handle B { fn b() { either(d)
+    resume(()) } } in { b()
+    () }
+    &v[0] }
+    j.f = || v.clear()
+    show(z)
+}
+fn main() { other_kills(true); other_kills(false) }
+";
+    assert_proved(src, "other_kills");
+}
+
+/// Effects glue: a clause that moves a value and gives it a new value
+/// (`x = x`, `renews_at`, ADR 0026). The value is not moved after the node
+/// of the run (`moved` of the spec), so the token of the value stays live
+/// around the loop (`tokens`, `Index::lin_moved`). Before, the token
+/// flow had the value moved after the node: an edge dropped the token,
+/// and the next run consumed an empty slot (a disagreement).
+#[test]
+fn a_renewed_value_keeps_its_token() {
+    let src = "struct P { n: u64 }
+effect E { fn op() }
+fn p(n: u64) -> P { P { n: n } }
+fn renewed<T>(g: fn() -> T) -> T {
+    let x = g()
+    for i in 0..2 { handle E { fn op() { x = x; resume(()) } } in { op() } }
+    g()
+}
+fn main() { let r = renewed(|| p(1)); print(r.n) }
+";
+    assert_proved(src, "renewed");
+}
+
+/// Effects glue: a task that captures a linear value with no `on abort`
+/// that does not move at the start of the task (`x7` is a copy of a
+/// function value in the `Rc` value `x6`, so the task captures `x6` in the
+/// facts). The task does not hold `x6`: a cancel of the task loses no
+/// value, and the stub of the node consumes the values that move there
+/// (`task_moves`). Before, the body was out.
+#[test]
+fn a_task_that_captures_a_value_that_does_not_move_is_in() {
+    let src = "struct G<T> { x: T }
+fn twice(f: fn()) { f(); f() }
+fn first<T, U>(a: T, b: U) -> T { a }
+effect E2 { fn op3() }
+fn captured() {
+    let x1: fn() = || print(0)
+    let x4 = handle E2 { fn op3() { x1 } } in { op3(); || print(0) }
+    let x5 = first(x4, 1)
+    let x6: Rc<G<fn()>> = Rc.new(G { x: || print(0) })
+    twice(|| { x6 = Rc.new(G { x: x5 }) })
+    let x7 = x6.x
+    scope { s => let h = s.spawn(|| { x7() }); h.join() }
+}
+fn main() / async { captured() }
+";
+    assert_proved(src, "captured");
+}
+
+/// Effects glue: a value that a local handler spares at a node where no
+/// binding of the value comes before the node (`x6` is bound after the
+/// `handle Fail`). The value has no value there, in the facts and in the
+/// mirror, so the spare does not matter (`Bound::reaches`). Before, the
+/// body was out.
+#[test]
+fn a_spared_value_with_no_binding_before_the_node_is_in() {
+    let src = "linear struct Tx { id: u64 }
+fn rollback(t: Tx) { let Tx(i) = t }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn id<T>(x: T) -> T { x }
+fn rec<T>(x: T, n: u64) -> T { if n > 0 { rec(x, n - 1) } else { x } }
+effect N { fn n() }
+effect E2 { fn op3() -> fn() }
+fn spared() {
+    let t0 = begin(1)
+    let x1 = || rollback(t0)
+    let x4 = handle E2 { fn op3() { resume(x1) } } in { id(op3()) }
+    let x5: fn() = || print(0)
+    handle Fail { fn fail(m) { print(m) } } in { x5 = handle N { fn n() { resume(()) } } in { x4 }; fail(\"x\") }
+    let x6 = (x5, 1)
+    let x7 = x6.0
+    let x8: fn() = || print(0)
+    handle N { fn n() { print(2) } } in { x8 = rec(x7, 1) }
+    x8()
+}
+fn main() { spared() }
+";
+    assert_proved(src, "spared");
+}
