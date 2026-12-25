@@ -718,3 +718,16 @@ Weft.Safety.assert_kind
 Weft.Safety.assert_true_step
 Weft.Safety.not_onAbT_assert
 Weft.Safety.stack_assert
+Weft.Safety.mem_inner_cellOf
+Weft.Safety.mem_innerOwn
+Weft.Safety.ownCell_unwind_mem
+Weft.Safety.ownCell_unwind_of_mem
+Weft.Safety.innerOwn_stripC
+Weft.Safety.innerLent_stripC
+Weft.Safety.stripC_of_nil
+Weft.Safety.lentIn_cell
+Weft.Safety.lentIn_unwind
+Weft.Safety.MarkU.cellOf_none
+Weft.Safety.unwind_lentIn
+Weft.Safety.code_unw_lentIn
+Weft.Safety.NoKidsE.noUp

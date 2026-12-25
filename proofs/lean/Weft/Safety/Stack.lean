@@ -194,7 +194,8 @@ or it is a task handle local (stage X3: the unwinder cancels the task).
 It can make a scope and spawn a task (stage X5): the unwinder cancels the children of a
 scope and waits for them. The rule for a program with a scope is `InnerOk`. -/
 def Abortable (env : Env) (tys : Tys) (bd : Body) : Prop :=
-  LightBody bd ∧ ∀ l, unwL tys bd l = true ∨ LinAbL env tys bd l ∨ tskOf tys bd l = true
+  LightBody bd ∧ ∀ l, unwL tys bd l = true ∨
+    upvarL bd l = false ∧ (LinAbL env tys bd l ∨ tskOf tys bd l = true)
 
 /-- Body `b` is the body of a clause of handler `hd` (M9). -/
 def ClauseOf (hd : HandlerDecl) (b : BodyId) : Prop := ∃ op, (op, b) ∈ hd.clauses.toList
@@ -286,10 +287,26 @@ def NoSpawnE (env : Env) : Prop :=
 /-- No body of the program has a `Spawn` or a `Scope` terminator (stage X5): the frames of a
 fresh continuation in an unwinding hold no scope mark. -/
 def NoKidsE (env : Env) : Prop :=
-  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoScopeTerm bd
+  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd →
+    NoScopeTerm bd ∧ ∀ l, upvarL bd l = false
 
 theorem NoKidsE.noScopes {env : Env} {B : BodyId → Prop} (h : NoKidsE env) : NoScopes env B :=
-  fun b bd _ hb => ⟨h.2 b bd hb, h.1 b bd hb⟩
+  fun b bd _ hb => ⟨(h.2 b bd hb).1, h.1 b bd hb⟩
+
+/-- No body of a program of `NoKidsE` has an upvar local (stage UL). -/
+theorem NoKidsE.noUp {env : Env} (h : NoKidsE env) {b : BodyId} {bd : Body}
+    (hb : env.prog.bodies[b]? = some bd) (l : LocalId) : upvarL bd l = false :=
+  (h.2 b bd hb).2 l
+
+/-- A frame of an unwinding in a program of `NoKidsE` has no lent local (stage UL). -/
+theorem FrameU.lent_nil {env : Env} {s : State} {f : Frame} (h : FrameU env s f)
+    (hk : NoKidsE env) : f.lent = [] := by
+  obtain ⟨bd, hb, -⟩ := h.body
+  cases e : f.lent with
+  | nil => rfl
+  | cons l ls =>
+    have := h.lent bd hb l (by rw [e]; exact List.mem_cons_self ..)
+    rw [hk.noUp hb l] at this; cases this
 
 /-- The second form of a call of `sleep` in a clause (U5g.7 part 3): the call ends the
 entry block `b` (block 0), whose statements are `Live` statements of locals that are not
@@ -1357,8 +1374,11 @@ def BotFits (rest : List SFrame) : Prop :=
 list (`Frame.lent`, `LentOk`). -/
 def LentIn : List SFrame → Prop
   | [] => True
-  | x :: xs => (∀ g, x = .code g → ∀ l ∈ g.lent, ∃ a, g.cells[l]? = some (some a) ∧
-      ∃ w ∈ xs, ∃ l', w.cellOf l' = some a) ∧ LentIn xs
+  | x :: xs => ((∀ g, x = .code g → ∀ l ∈ g.lent, ∃ a, g.cells[l]? = some (some a) ∧
+      ∃ w ∈ xs, ∃ l', w.cellOf l' = some a) ∧
+    -- A cell of an unwinding that it does not own is a cell of a frame below (stage UL).
+    (∀ W ab af p k, x = .unwind W ab af p k → ∀ l a, x.cellOf l = some a →
+      (∃ l', x.ownCell l' = some a) ∨ ∃ w ∈ xs, ∃ l', w.cellOf l' = some a)) ∧ LentIn xs
 
 /-- The facts of the frames of an unwinding that hold while its task does not run
 (U5b.2a): `FramesU` without `own`, `nf` and `ot`, which the scheduler gives back
@@ -1491,11 +1511,11 @@ theorem LentIn.suffix : (ys : List SFrame) → {xs : List SFrame} → LentIn (ys
 theorem lentIn_top {g g' : Frame} {xs : List SFrame} (h : LentIn (.code g :: xs))
     (hle : g'.lent = g.lent) (hlc : ∀ l ∈ g.lent, g'.cells[l]? = g.cells[l]?) :
     LentIn (.code g' :: xs) := by
-  refine ⟨fun g0 e l hl => ?_, h.2⟩
+  refine ⟨⟨fun g0 e l hl => ?_, fun _ _ _ _ _ e => by cases e⟩, h.2⟩
   cases e
   rw [hle] at hl
   rw [hlc l hl]
-  exact h.1 g rfl l hl
+  exact h.1.1 g rfl l hl
 
 theorem ownedIn_of_lentIn : ∀ L : List SFrame, LentIn L → OwnedIn L
   | [], _ => fun x hx => by cases hx
@@ -1506,7 +1526,7 @@ theorem ownedIn_of_lentIn : ∀ L : List SFrame, LentIn L → OwnedIn L
     · cases y with
       | code g =>
         by_cases hl : l ∈ g.lent
-        · obtain ⟨a', ha', w, hw, l', hw'⟩ := hx g rfl l hl
+        · obtain ⟨a', ha', w, hw, l', hw'⟩ := hx.1 g rfl l hl
           have e : a' = a := by
             rw [cellOf_code] at ha; rw [ha] at ha'; cases ha'; rfl
           subst e
@@ -1514,10 +1534,63 @@ theorem ownedIn_of_lentIn : ∀ L : List SFrame, LentIn L → OwnedIn L
           exact ⟨z, List.mem_cons_of_mem _ hz, l'', hz'⟩
         · exact ⟨.code g, List.mem_cons_self .., l,
             ownCell_of_cellOf ha (fun f e => by cases e; exact hl) ⟨g, rfl⟩⟩
-      | unwind W ab af p k => exact ⟨_, List.mem_cons_self .., l, ha⟩
+      | unwind W ab af p k =>
+        rcases hx.2 W ab af p k rfl l a ha with ⟨l', hl'⟩ | ⟨w, hw, l', hw'⟩
+        · exact ⟨_, List.mem_cons_self .., l', hl'⟩
+        · obtain ⟨z, hz, l'', hz'⟩ := ih w hw l' a hw'
+          exact ⟨z, List.mem_cons_of_mem _ hz, l'', hz'⟩
       | _ => cases ha
     · obtain ⟨z, hz, l', hz'⟩ := ih y hy l a ha
       exact ⟨z, List.mem_cons_of_mem _ hz, l', hz'⟩
+
+/-- A cell of a code frame of `W` on the frames `Y` (stage UL): an own cell of a code frame
+of `W`, or a cell of a frame of `Y`. The frames of `W` are code frames or have no cell. -/
+theorem lentIn_cell : ∀ (W : List SFrame) {Y : List SFrame},
+    (∀ w ∈ W, (∃ f, w = .code f) ∨ ∀ l, w.cellOf l = none) → LentIn (W ++ Y) →
+    ∀ (g : Frame), SFrame.code g ∈ W → ∀ (l : LocalId) (a : Addr), g.cells[l]?.join = some a →
+      (∃ g', SFrame.code g' ∈ W ∧ ∃ l', (SFrame.code g').ownCell l' = some a) ∨
+        ∃ y ∈ Y, ∃ l', y.cellOf l' = some a
+  | [], _, _, _, _, hg, _, _, _ => by cases hg
+  | x :: W, Y, hcm, ⟨hx, hW⟩, g, hg, l, a, ha => by
+    have ih := lentIn_cell W (fun w hw => hcm w (List.mem_cons_of_mem _ hw)) hW
+    have lift : ((∃ g', SFrame.code g' ∈ W ∧ ∃ l', (SFrame.code g').ownCell l' = some a) ∨
+        ∃ y ∈ Y, ∃ l', y.cellOf l' = some a) →
+        (∃ g', SFrame.code g' ∈ x :: W ∧ ∃ l', (SFrame.code g').ownCell l' = some a) ∨
+        ∃ y ∈ Y, ∃ l', y.cellOf l' = some a :=
+      Or.imp (fun ⟨g', h1, h2⟩ => ⟨g', List.mem_cons_of_mem _ h1, h2⟩) id
+    rcases List.mem_cons.mp hg with e | hg
+    · subst e
+      by_cases hl : l ∈ g.lent
+      · obtain ⟨a', ha', w, hw, l', hw'⟩ := hx.1 g rfl l hl
+        have e : a' = a := by rw [ha'] at ha; cases ha; rfl
+        subst e
+        rcases List.mem_append.mp hw with hw | hw
+        · rcases hcm w (List.mem_cons_of_mem _ hw) with ⟨f, rfl⟩ | hn
+          · exact lift (ih f hw l' a' hw')
+          · rw [hn l'] at hw'; cases hw'
+        · exact .inr ⟨w, hw, l', hw'⟩
+      · exact .inl ⟨g, List.mem_cons_self .., l, ownCell_code hl (by
+          cases e : g.cells[l]? with
+          | none => rw [e] at ha; cases ha
+          | some o => rw [e] at ha; cases o with
+            | none => cases ha
+            | some b => cases ha; rfl)⟩
+    · exact lift (ih g hg l a ha)
+
+/-- An unwinding of frames `W` on the frames `Y` keeps `LentIn` (stage UL): a cell of it
+that it does not own is a cell of a frame of `Y`. -/
+theorem lentIn_unwind {W Y : List SFrame}
+    (hcm : ∀ w ∈ W, (∃ f, w = .code f) ∨ ∀ l, w.cellOf l = none) (h : LentIn (W ++ Y))
+    (ab : List Val) (af : After) (p : Bool) (k : List Nat) (l : LocalId) (a : Addr)
+    (ha : (SFrame.unwind W ab af p k).cellOf l = some a) :
+    (∃ l', (SFrame.unwind W ab af p k).ownCell l' = some a) ∨
+      ∃ y ∈ Y, ∃ l', y.cellOf l' = some a := by
+  obtain ⟨w, hw, l', hl'⟩ := cellOf_unwind_mem ha
+  rcases hcm w hw with ⟨f, rfl⟩ | hn
+  · rcases lentIn_cell W hcm h f hw l' a hl' with ⟨g', hg', l'', h''⟩ | h
+    · exact .inl (ownCell_unwind_of_mem hg' h'')
+    · exact .inr h
+  · rw [hn l'] at hl'; cases hl'
 
 /-- The lent locals of a frame with the invariant in a state whose stack is the frame on
 the frames `fs` hold cells of `fs`. -/
@@ -1539,11 +1612,63 @@ theorem waits_lentIn {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem lentIn_code {g : Frame} {fs : List SFrame}
     (hg : ∀ l ∈ g.lent, ∃ a, g.cells[l]? = some (some a) ∧ ∃ w ∈ fs, ∃ l', w.cellOf l' = some a)
     (h : LentIn fs) : LentIn (.code g :: fs) :=
-  ⟨fun g' e => by cases e; exact hg, h⟩
+  ⟨⟨fun g' e => by cases e; exact hg, fun _ _ _ _ _ e => by cases e⟩, h⟩
 
-theorem lentIn_mark {x : SFrame} {xs : List SFrame} (hx : ∀ g, x ≠ .code g) (h : LentIn xs) :
-    LentIn (x :: xs) :=
-  ⟨fun g e => (hx g e).elim, h⟩
+theorem lentIn_mark {x : SFrame} {xs : List SFrame} (hx : ∀ g, x ≠ .code g)
+    (hu : ∀ W ab af p k, x ≠ .unwind W ab af p k) (h : LentIn xs) : LentIn (x :: xs) :=
+  ⟨⟨fun g e => (hx g e).elim, fun W ab af p k e => (hu W ab af p k e).elim⟩, h⟩
+
+/-- A code frame of `unwList L` has its cells in a frame of `L`. -/
+theorem cellOf_unwList {L : List SFrame} {f : Frame} (hw : SFrame.code f ∈ unwList L) {l : LocalId}
+    {a : Addr} (ha : (SFrame.code f).cellOf l = some a) : ∃ w' ∈ L, ∃ l', w'.cellOf l' = some a := by
+  obtain ⟨x, hx, hm⟩ := List.mem_flatMap.mp hw
+  cases x with
+  | unwind fs ab af p k =>
+    obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hm ha
+    exact ⟨_, hx, l', hl'⟩
+  | _ =>
+    simp only [stripW, List.mem_singleton] at hm
+    first | (cases hm; exact ⟨_, hx, l, ha⟩) | cases hm
+
+/-- A mark of an unwinding has no cell. -/
+theorem MarkU.cellOf_none {s : State} {w : SFrame} (h : MarkU s w) (l : LocalId) :
+    w.cellOf l = none := by
+  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> rfl
+
+/-- An unwinding on the frames `rest` with `FramesUS` (stage UL): a cell of it that it does
+not own is a cell of a frame of `rest`. -/
+theorem unwind_lentIn {env : Env} {s : State} {W rest : List SFrame} {ab : List Val}
+    {af : After} {p : Bool} {k : List Nat} (hUS : FramesUS env s (W ++ unwList rest)) :
+    ∀ l a, (SFrame.unwind W ab af p k).cellOf l = some a →
+      (∃ l', (SFrame.unwind W ab af p k).ownCell l' = some a) ∨
+        ∃ w ∈ rest, ∃ l', w.cellOf l' = some a := by
+  intro l a ha
+  have hcm : ∀ w ∈ W, (∃ f, w = .code f) ∨ ∀ l, w.cellOf l = none := fun w hw =>
+    (hUS.each w (List.mem_append_left _ hw)).imp (fun ⟨f, e, _⟩ => ⟨f, e⟩) fun h => h.cellOf_none
+  rcases lentIn_unwind hcm hUS.lentIn ab af p k l a ha with h | ⟨y, hy, l', hl'⟩
+  · exact .inl h
+  · right
+    rcases hUS.each y (List.mem_append_right _ hy) with ⟨f, rfl, -⟩ | hm
+    · exact cellOf_unwList hy hl'
+    · rw [hm.cellOf_none l'] at hl'; cases hl'
+
+/-- A code frame `g` on an inner unwinding of frames `fs` on the frames `Y` (stage UL): a
+lent cell of `g` is a cell of the unwinding or of a frame of `Y`. -/
+theorem code_unw_lentIn {env : Env} {s : State} {g : Frame} {fs Y : List SFrame}
+    (hUS : FramesUS env s (.code g :: (fs ++ unwList Y))) (ab : List Val) (af : After)
+    (p : Bool) (k : List Nat) :
+    ∀ l ∈ g.lent, ∃ a, g.cells[l]? = some (some a) ∧
+      ∃ w ∈ SFrame.unwind fs ab af p k :: Y, ∃ l', w.cellOf l' = some a := by
+  intro l hl
+  obtain ⟨a, ha, w, hw, l', hw'⟩ := hUS.lentIn.1.1 g rfl l hl
+  refine ⟨a, ha, ?_⟩
+  rcases hUS.each w (List.mem_cons_of_mem _ hw) with ⟨f, rfl, -⟩ | hm
+  · rcases List.mem_append.mp hw with hw | hw
+    · obtain ⟨l2, h2⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hw hw'
+      exact ⟨_, List.mem_cons_self .., l2, h2⟩
+    · obtain ⟨w', hw2, l2, h2⟩ := cellOf_unwList hw hw'
+      exact ⟨w', List.mem_cons_of_mem _ hw2, l2, h2⟩
+  · rw [hm.cellOf_none l'] at hw'; cases hw'
 
 /-- The frames of a chain have their lent cells in the frames below them. -/
 theorem chain_lentIn {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -1562,34 +1687,34 @@ theorem chain_lentIn {env : Env} {tys : Tys} {B : BodyId → Prop}
     · trivial
     · rename_i g fs
       obtain ⟨hw, -, hc'⟩ := hc
-      exact ⟨fun g' e => by cases e; exact waits_lentIn hw,
+      exact ⟨⟨fun g' e => by cases e; exact waits_lentIn hw, fun _ _ _ _ _ e => by cases e⟩,
         ih fs _ _ (by simp at hn; omega) hc'⟩
     · rename_i i c o g fs
       obtain ⟨⟨hid, hd, -, -, -, -, -, -, -, -, hW⟩, hc'⟩ := hc
-      exact lentIn_mark (fun _ e => by cases e)
+      exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
         (lentIn_code (waits_lentIn (hW b (.inl rfl))) (ih fs _ _ (by simp at hn; omega) hc'))
     · rename_i k g fs
       obtain ⟨hw, -, -, hc', -⟩ := hc
-      exact lentIn_mark (fun _ e => by cases e)
+      exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
         (lentIn_code (waits_lentIn hw) (ih fs _ _ (by simp at hn; omega) hc'))
     · rename_i k g fs
       obtain ⟨hw, -, -, hc'⟩ := hc
-      exact lentIn_mark (fun _ e => by cases e)
+      exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
         (lentIn_code (waits_lentIn hw) (ih fs _ _ (by simp at hn; omega) hc'))
     · rename_i k th g fs
       obtain ⟨hw, -, -, -, hc'⟩ := hc
-      exact lentIn_mark (fun _ e => by cases e)
+      exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
         (lentIn_code (waits_lentIn hw) (ih fs _ _ (by simp at hn; omega) hc'))
     · rename_i si o g fs
       obtain ⟨hw, -, -, -, -, hc'⟩ := hc
-      exact lentIn_mark (fun _ e => by cases e)
+      exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
         (lentIn_code (waits_lentIn hw) (ih fs _ _ (by simp at hn; omega) hc'))
     · unfold OnAbBase at hc
-      obtain ⟨⟨-, -, -, -, -, -, hl, -, -⟩, -⟩ := hc
-      exact ⟨fun _ e => (by cases e), hl⟩
+      obtain ⟨⟨-, -, -, -, -, hUS, hl, -, -⟩, -⟩ := hc
+      exact ⟨⟨fun _ e => (by cases e), fun _ _ _ _ _ e => by cases e; exact unwind_lentIn hUS⟩, hl⟩
     · unfold OnAbBase at hc
-      obtain ⟨⟨-, -, -, -, -, -, hl, -, -⟩, -⟩ := hc
-      exact ⟨fun _ e => (by cases e), hl⟩
+      obtain ⟨⟨-, -, -, -, -, hUS, hl, -, -⟩, -⟩ := hc
+      exact ⟨⟨fun _ e => (by cases e), fun _ _ _ _ _ e => by cases e; exact unwind_lentIn hUS⟩, hl⟩
     · exact hc.elim
 
 /-- The stack of `StackInv0` (top frame `f` at a body of the fragment, a chain below it)
@@ -1599,8 +1724,8 @@ theorem stack_ownedIn {env : Env} {tys : Tys} {B : BodyId → Prop}
     {c i : Cells} (hfr : s.frames = .code f :: ws) (hinv : FrameInv tys bd s f c i)
     {b : BodyId} {h : HEnv} (hc : Chain env tys B ann s b h ws) :
     OwnedIn (.code f :: ws) :=
-  ownedIn_of_lentIn _ ⟨fun g e => by cases e; exact lentIn_head hinv hfr,
-    chain_lentIn _ ws b h (Nat.le_refl _) hc⟩
+  ownedIn_of_lentIn _ (lentIn_code (lentIn_head hinv hfr)
+    (chain_lentIn _ ws b h (Nat.le_refl _) hc))
 
 /-- `pairwise_swap` with frames `T` below both lists: a cell of `A` that is an own cell
 of a frame of `T` is not an own cell of `C` either. -/
@@ -2654,18 +2779,6 @@ theorem MarkU.keepSz {s s' : State} {w : SFrame} (h : MarkU s w)
   · exact .inr (.inr (.inr (.inl ⟨si, hw, Nat.lt_of_lt_of_le hs hz.sims⟩)))
   · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
     exact .inr (.inr (.inr (.inr ⟨sid, sc', hw, h1, h2⟩)))
-
-/-- A code frame of `unwList L` has its cells in a frame of `L`. -/
-theorem cellOf_unwList {L : List SFrame} {f : Frame} (hw : SFrame.code f ∈ unwList L) {l : LocalId}
-    {a : Addr} (ha : (SFrame.code f).cellOf l = some a) : ∃ w' ∈ L, ∃ l', w'.cellOf l' = some a := by
-  obtain ⟨x, hx, hm⟩ := List.mem_flatMap.mp hw
-  cases x with
-  | unwind fs ab af p k =>
-    obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hm ha
-    exact ⟨_, hx, l', hl'⟩
-  | _ =>
-    simp only [stripW, List.mem_singleton] at hm
-    first | (cases hm; exact ⟨_, hx, l, ha⟩) | cases hm
 
 /-- The frame rule for `FramesUS`: the cells of the frames keep their values. -/
 theorem FramesUS.keep {env : Env} {s s' : State} {W : List SFrame} (h : FramesUS env s W)
@@ -8583,10 +8696,10 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       · simp only [SFrame.cellOf]; rw [hf1c]
       · simp only [SFrame.ownCell]; rw [hf1c, hf1l]
     have hA : OwnedIn (SFrame.code f1 :: ws) := by
-      refine ownedIn_of_lentIn _ ⟨fun g' e => ?_, ?_⟩
+      refine ownedIn_of_lentIn _ ⟨⟨fun g' e => ?_, fun _ _ _ _ _ e => by cases e⟩, ?_⟩
       · cases e; intro l hl; rw [hf1l] at hl; rw [hf1c]; exact lentIn_head hinv hfr l hl
       · rw [hws]
-        exact lentIn_mark (fun _ e => by cases e)
+        exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
           (lentIn_code (waits_lentIn hwg) (chain_lentIn _ fs _ _ (Nat.le_refl _) hcg))
     rw [hws] at hA
     have hp2 := pairwise_swap3 hp1 hA

@@ -1250,7 +1250,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
       s.heap.size ≤ R.heap.size ∧
       (∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a) ∧
       R.lins = s.lins ∧ R.nextId = s.nextId ∧ OwnInv R ∧ R.kept.size ≤ R.heap.size ∧
-      FrameU env R G ∧ DropG env R G := by
+      G.lent = [] ∧ FrameU env R G ∧ DropG env R G := by
   -- The handler that takes the `fail`.
   obtain ⟨id', c, hmem, hfi, hget, hfind⟩ := findH_some _ e (failOp env e) gT.henv idx cl outer hfs
   simp only [List.findIdx?_cons, isMark, Bool.false_eq_true, ↓reduceIte] at hfi
@@ -1499,7 +1499,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact hrun
   exact ⟨R, G, g, Q, id', c, o', fs', hid', hd', cl.body, hrun', hRP, ⟨hRv, hRS.2.2.2.trans hSv.2.1⟩, hOS,
     rfl, hQu, hh, heff, ⟨cl.op, hcm'.1⟩, hWg, hcg, hlt, hRf, hRc', hold,
-    hSh ▸ E2, fun l a h => hSh ▸ E4 l a h, hRl, hRn, E1.own, E1.ksz, hGU, hGd⟩
+    hSh ▸ E2, fun l a h => hSh ▸ E4 l a h, hRl, hRn, E1.own, E1.ksz, by rw [← hG]; rfl, hGU, hGd⟩
 
 /-- The end of the unwinding after a timeout whose `fail` a handler of the program takes
 (U5e): the clause runs with a fresh continuation that holds the frames from the frame
@@ -1533,7 +1533,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
   subst m'
   have hFU' : FramesU env s (.code gT :: fs) := hW0 ▸ hFU
   obtain ⟨R, G, g, Q, id', c, o', fs', hid', hd', b, hrun, hRF, hRst, hOS, rfl, hQu, hh, heff, hcb, hWg,
-    hcg, hlt, hRf, hRc', hold, hszH, hGc, hRl, hRn, hRo, hRk, hGU, hGd⟩ :=
+    hcg, hlt, hRf, hRc', hold, hszH, hGc, hRl, hRn, hRo, hRk, hGl, hGU, hGd⟩ :=
     failWith_clause hP m hW.dropT hC hFU'.nf hFU'.own hFU'.disj hks hO
       (fun w hw => by rw [hfr]; exact List.mem_cons_of_mem _ hw) hH hty hfe hfs
   let S0 : State := { s with frames := .code gT :: (Q ++ .handle id' c o' :: .code g :: fs') }
@@ -1614,7 +1614,7 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
           (fun w hw => (List.mem_append.mp hw).elim (hQu w) fun h => by
             simp only [List.mem_cons, List.not_mem_nil, or_false] at h; subst h; rfl)
           htm hty hnsc (hF0 ▸ hlt) hRf hRc' rfl rfl rfl hold hszH
-          hGc hRl hRst.1 hRst.2 hRn hRo hRk hGU hGd hOS hL
+          hGc hRl hRst.1 hRst.2 hRn hRo hRk hGl hGU hGd hOS hL
         exact ⟨.inr ⟨.inl h1, h2⟩, h3⟩
     · exact ⟨.inl ⟨.inl hRF, hRst⟩, hOS⟩
   unfold Safe

@@ -2492,6 +2492,23 @@ of `B` with an `assert` asks that each body of `B` can abort (`ProgFrag.assert`,
 corpus of `ir-corpus`: 1011 scalar / 740 program (271 with a call), from 1000 / 737 (269).
 The other bodies with an `assert` are in a program whose bodies can not all abort.
 
+**As built (stage UL, 2026-12-25).** A body that can abort can have upvar locals (U5f.4c
+had `LightBody.noUp`). The lent cells of a frame of an unwinding are cells of its site, and
+the site can be below the unwinding: an unwinding to a `handle` mark holds the handled body,
+whose upvar locals have cells of the frame of the `handle`. So an unwinding owns only the
+own cells of the code frames inside it (`SFrame.ownCell`: `innerOwn`; `SFrame.cellOf` has
+the own cells first, then the lent cells, `innerLent`). `LentIn` gets a clause for an
+unwinding: a cell of it that it does not own is a cell of a frame below (`lentIn_cell`,
+`lentIn_unwind`, `unwind_lentIn`, `code_unw_lentIn`). The machine does not end a lent cell
+(`ownCells` skips foreign locals), and `Abortable` asks that an upvar local holds no linear
+value (`unwL`), so the unwinder takes nothing out of a lent cell (`frameInv_U`). Two cases
+keep "no lent cell" as a rule of the program: a clause frame at a late timeout is a new
+frame (`late_fresh` takes `G.lent = []`), and a program where a clause calls `sleep` has no
+upvar local (`NoKidsE`, `FrameU.lent_nil`), because the pad step reorders the frames
+(`framesU_perm`). Mutations mul1-mul3; muu, m10i, mvp, mvs and mxi are retargeted. 730
+theorems. Yield on the corpus of `ir-corpus`: 1011 scalar / 749 program (279 with a call),
+from 1011 / 740 (271).
+
 Trials for the next steps (checks only, 2026-12-25): `assert` as a terminator gives at most
 11 scalar / 4 program bodies (a false condition aborts the task, as a `fail` to the root,
 so it needs `AllAbort`); `Vec` literals of flat elements give 4 scalar / 1 program (the

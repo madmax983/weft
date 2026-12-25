@@ -1131,14 +1131,21 @@ theorem noSpawnEB_sound {env : Env} (h : noSpawnEB env = true) : NoSpawnE env :=
   exact noSpawnB_sound ((Array.all_eq_true.mp h) b hlt)
 
 /-- The check of `NoKidsE`: no body of the program spawns or makes a scope. -/
-def noKidsEB (env : Env) : Bool := noSpawnEB env && env.prog.bodies.all noScopeB
+def noKidsEB (env : Env) : Bool :=
+  noSpawnEB env && env.prog.bodies.all fun bd =>
+    noScopeB bd && (List.range bd.locals.size).all fun l => !upvarL bd l
 
 theorem noKidsEB_sound {env : Env} (h : noKidsEB env = true) : NoKidsE env := by
   simp only [noKidsEB, Bool.and_eq_true] at h
   refine ⟨noSpawnEB_sound h.1, fun b bd hb => ?_⟩
   have hlt : b < env.prog.bodies.size := lt_of_getElem? hb
   rw [Array.getElem?_eq_getElem hlt] at hb; cases hb
-  exact noScopeB_sound ((Array.all_eq_true.mp h.2) b hlt)
+  have h2 := (Array.all_eq_true.mp h.2) b hlt
+  simp only [Bool.and_eq_true] at h2
+  refine ⟨noScopeB_sound h2.1, fun l => ?_⟩
+  by_cases hl : l < env.prog.bodies[b].locals.size
+  · simpa using List.all_eq_true.mp h2.2 l (List.mem_range.mpr hl)
+  · unfold upvarL; rw [Array.getElem?_eq_none (Nat.le_of_not_lt hl)]; rfl
 
 /-- Each local of body `bd` is a local that the unwinder drops. -/
 def allUnwLB (tys : Tys) (bd : Body) : Bool :=
@@ -1624,7 +1631,8 @@ theorem linAbB_sound {env : Env} {tys : Tys} {bd : Body} {l : LocalId}
 def abortB (env : Env) (tys : Tys) (b : BodyId) : Bool :=
   match env.prog.bodies[b]? with
   | some bd => lightBodyB bd &&
-      (List.range bd.locals.size).all (fun l => unwL tys bd l || linAbB env tys bd l || tskOf tys bd l)
+      (List.range bd.locals.size).all (fun l => unwL tys bd l ||
+        !upvarL bd l && (linAbB env tys bd l || tskOf tys bd l))
   | none => false
 
 theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
@@ -1632,7 +1640,10 @@ theorem abortB_sound {env : Env} {tys : Tys} {b : BodyId} {bd : Body}
   simp only [abortB, hb, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.or_eq_true] at h
   refine ⟨lightBodyB_sound h.1, fun l => ?_⟩
   by_cases hl : l < bd.locals.size
-  · exact (h.2 l hl).elim (·.imp id (.inl ∘ linAbB_sound)) (.inr ∘ .inr)
+  · rcases h.2 l hl with h1 | h1
+    · exact .inl h1
+    · simp only [Bool.not_eq_true'] at h1
+      exact .inr ⟨h1.1, h1.2.imp linAbB_sound id⟩
   · exact .inl (unwL_of_plainL (plainL_none (Array.getElem?_eq_none (Nat.le_of_not_lt hl))))
 
 /-- The check of the terminator of block `b` for `RetT` (U5g): `Return`, or a `perform`
