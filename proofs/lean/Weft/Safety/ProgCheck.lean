@@ -516,6 +516,43 @@ theorem lenB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
       List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
   · cases ha
 
+/-- The check of a call of `Vec.clear(move r)` in init state `i` (stage E3). -/
+def clearB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "Vec.clear" &&
+    kindOf tys bd dest.local == some .unit &&
+    match args.toList with
+    | [.Move ⟨r, pr⟩] =>
+      pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
+        (match vrefOf tys bd r with
+         | some (.vec _) => true
+         | _ => false) &&
+        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r
+    | _ => false
+
+theorem clearB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : clearB env tys bd i fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : ClearCall env tys bd i fn args dest n := by
+  simp only [clearB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hi⟩, hx⟩, hnm⟩, hkl⟩, ha⟩ := h
+  refine ⟨d, nn, hn, hp, hd, hdb, hi, hx, hnm, ?_⟩
+  split at ha
+  · rename_i r pr hargs
+    simp only [Bool.and_eq_true] at ha
+    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩ := ha
+    obtain ⟨e, he⟩ : ∃ e, vrefOf tys bd r = some (.vec e) := by
+      split at he
+      · rename_i e he'; exact ⟨e, he'⟩
+      · cases he
+    have hpr' : pr = #[] := by simpa using hpr
+    subst hpr'
+    exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
+      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
+  · cases ha
+
 /-- The check of `SleepEnv`. -/
 def sleepEnvB (env : Env) : Bool :=
   match (List.range env.tys.effects.size).find? (fun e =>
@@ -2455,6 +2492,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
         | none => false
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
           lenB env tys bd i fn d args dest n || sleepB env tys bd i d args dest n ||
+          clearB env tys bd i fn d args dest n ||
           timeoutB env tys bs bd i d args dest n || simB env tys bs bd i d args dest n
     | none => false
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
@@ -2502,11 +2540,12 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
-      rcases h with ((((h | h) | h) | h) | h) | h
+      rcases h with (((((h | h) | h) | h) | h) | h) | h
       · exact Or.inr (.inl (.inl (newB_sound h hd hdb)))
       · exact Or.inr (.inl (.inr (.inl (pushB_sound h hd hdb))))
       · exact Or.inr (.inl (.inr (.inr (.inl (lenB_sound h hd hdb)))))
-      · exact Or.inr (.inl (.inr (.inr (.inr (sleepB_sound h hd hdb)))))
+      · exact Or.inr (.inl (.inr (.inr (.inr (.inl (sleepB_sound h hd hdb))))))
+      · exact Or.inr (.inl (.inr (.inr (.inr (.inr (clearB_sound h hd hdb))))))
       · exact Or.inr (.inr (.inl (timeoutB_sound h hd hdb)))
       · exact Or.inr (.inr (.inr (simB_sound h hd hdb)))
   · simp at h

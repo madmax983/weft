@@ -2469,6 +2469,23 @@ scalar shape (integer, string, bool, unit, duration).
 Mutations me2a-me2j; m10osa-m10osd and m10v have a new text. 702 theorems. Yield on the corpus
 of `ir-corpus`: 952 scalar / 704 program (254 with a call).
 
+**As built (E3, 2026-12-25).** A call `Vec.clear(move r)` on a receiver whose result goes
+to a whole local of kind `unit` (`ClearOk`, `ClearCall` in `NativeCall`, `clearB`). The machine
+stores an empty list with the same tag in the buffer, then drops the old elements. The tag of
+the buffer is the shape of the elements (E1), and the shape of a receiver to a `Vec` is flat
+(`vrefOf_depth`), so each element is flat and its drop does nothing (`run_drop_flats`,
+`run_native_clear`). The store of a new list to a buffer keeps the invariant when each
+element of the list is of the tag (`own_bufSet`, `inv_bufSet`; `own_bufStore` and
+`inv_bufStore` for `push` now use them). The buffer stays at its address, so an iterator over
+it stays good: the machine reads the length at each step (E2). Mutations me3a-me3c. 713
+theorems. Yield on the corpus of `ir-corpus`: 1000 scalar / 737 program (269 with a call),
+from 1000 / 732 (264).
+
+Trials for the next steps (checks only, 2026-12-25): `assert` as a terminator gives at most
+11 scalar / 4 program bodies (a false condition aborts the task, as a `fail` to the root,
+so it needs `AllAbort`); `Vec` literals of flat elements give 4 scalar / 1 program (the
+machine gives a literal no tag yet).
+
 ### 4.4r Plan: the general unwinder (stage U)
 
 Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show

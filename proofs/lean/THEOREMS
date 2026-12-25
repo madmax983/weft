@@ -708,3 +708,9 @@ Weft.Safety.itrNext_run
 Weft.Safety.iterNextOk_run
 Weft.Safety.guardsAt_succ
 Weft.Safety.noGuard_moved
+Weft.Safety.own_bufSet
+Weft.Safety.inv_bufSet
+Weft.Safety.run_drop_flats
+Weft.Safety.run_native_clear
+Weft.Safety.clear_step
+Weft.Safety.clearB_sound
