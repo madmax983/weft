@@ -7801,7 +7801,9 @@ From stage I5 the gate classifies the programs with the oracle of the `ir` engin
 **As built (R4).** Plan stage R4 removed the AST engine, so the engine differential
 (`weft-gate engines`, `engines.rs`), its ledger class `engine` (29 entries) and the
 cache `tests/gate/oracle-ast.tsv` are gone. The oracle cache has no engine column now
-(`hash`, `interp`, `verdict`, `detail`, `path`). A program with a body that has no IR
+(`hash`, `verdict`, `detail`, `path`). The hash of the interpreter sources is on one line
+above the rows (`interp`, then the hash), so a change of the interpreter does not change
+each row. A program with a body that has no IR
 is `not-runnable` in the cache.
 
 **As built (F8e): references into an enum payload.** The payload of an enum value is in
