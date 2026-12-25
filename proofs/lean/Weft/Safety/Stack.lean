@@ -789,6 +789,12 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
   tyEq : env.tys = tys
   /-- Each body of `B` keeps the rule for its continuation local (MM-d1). -/
   kontR : ∀ b bd, B b → env.prog.bodies[b]? = some bd → KontRule tys bd
+  /-- A program with an `assert` in a body of `B` has bodies that can abort (stage A): a
+  false condition aborts the task, as a `fail` that goes to the root. -/
+  assert : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
+    ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
+    (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
+    ∀ o n u, blk.term.kind = .Assert o n u → AllAbort env tys B
 
 /-- The rule for the continuation local of a body of `B`, with the types of the
 program. -/
@@ -8908,6 +8914,12 @@ def AtPerform (env : Env) (s : State) : Prop :=
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Perform cap op args dest n u
 
+/-- The top frame is at the end of a block whose terminator is an `assert` (stage A). -/
+def AtAssert (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk o n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Assert o n u
+
 /-- The top frame is at the end of a block whose terminator is a `Scope` (M10 part 3). -/
 def AtScopeT (env : Env) (s : State) : Prop :=
   ∃ f ws bd blk sc dest n u, s.frames = .code f :: ws ∧
@@ -9019,6 +9031,61 @@ theorem region_or {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       | _ => rw [hkd] at hRT; exact absurd hRT id
   · exact .inl fun _ ⟨k, rest, hws⟩ hr => hin ⟨k, rest, hws, hr⟩
 
+/-- The condition of an `assert` of the fragment (stage A) is a bool. -/
+theorem assert_kind {tys : Tys} {bd : Body} {c0 i0 : Cells} {blk : Block} {o : Operand}
+    {n : BlockId} {u : Option BlockId} (hbf : BlockFrag tys bd c0 i0 blk)
+    (hk : blk.term.kind = .Assert o n u) :
+    opKindM tys bd (i0.run (stmtsInit blk blk.stmts.size)) o = some .bool := by
+  rcases hbf.2.1 with h | h | h <;> rw [hk] at h
+  · cases h
+  · simpa [callFrag] using h
+  · simp [termFrag] at h
+
+/-- A step of a frame of the fragment at an `assert` whose condition reads `true` (stage
+A): the frame goes on at the next block, as for a `goto`. -/
+theorem assert_true_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
+    (s : State) (f : Frame) (hfrag : Frag tys bd ca ia) (hat : At env tys bd ca ia s f)
+    (blk : Block) (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
+    (o : Operand) (n : BlockId) (u : Option BlockId) (hk : blk.term.kind = .Assert o n u)
+    (hT : Safe (readOperand o) s fun v _ => v = .bool true) :
+    Safe (step env) s fun _ s' =>
+      (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧
+        Moved bd f g) ∧ FootP f O s s' := by
+  obtain ⟨hb, hr, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, htys⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  rw [hend] at hinv
+  obtain ⟨fs, hfr⟩ := hinv.top
+  have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
+  have hko := assert_kind hbf hk
+  refine (safe_congr _ _ s _ (run_step_code env s f fs bd blk hfr hb hblk)).mpr ?_
+  simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
+  refine (safe_congr _ (readOperand o >>= fun v => derefVal v >>= fun w => match w with
+    | .bool true => goto env n
+    | .bool false => abortTask (.failed "the condition is false")
+    | _ => ub "an assert of a value that is not a bool") s _ rfl).mpr ?_
+  refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step (O := O) hinv o .bool hko) hT) ?_
+  rintro v s1 ⟨⟨-, hinv1, hf1⟩, rfl⟩
+  refine safe_bind _ _ s1 _ (fun w s' => w = .bool true ∧ s' = s1) (by
+    unfold Safe derefVal; rw [deepFuel_succ]; unfold derefVal.go
+    exact ⟨rfl, rfl⟩) ?_
+  rintro w s2 ⟨hw, hs2⟩
+  rw [hw, hs2]
+  have hu : UsesOnly blk.term.kind.useOps := by
+    rw [hk]; exact usesOnly_operand o
+  have hinv' : FrameInv tys bd s1 f (c0.run (bd.blockOps blk))
+      ((i0.run (bd.initBlockOps blk)).run (blk.term.kind.edgeOps n)) := by
+    rw [Body.blockOps, Body.initBlockOps, run_append, run_append,
+      run_usesOnly _ _ hu, ← stmtsOps_all, ← stmtsInit_all, hk]
+    simpa [TermKind.initOps, TermKind.edgeOps, Cells.run] using hinv1
+  have hns : n ∈ blk.term.kind.normalSuccs := by rw [hk]; simp [TermKind.normalSuccs]
+  refine safe_mono _ s1 _ _ (goto_at (O := O) env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
+    hc0 hi0 n (List.mem_append_left _ hns) (fun blk' h' => by
+      obtain ⟨b', hb', hc'⟩ := hbf.2.2 n hns
+      rw [h'] at hb'; cases hb'; exact hc') hinv') ?_
+  rintro _ s' ⟨⟨g, hg, hn, hgb, hgc⟩, hf⟩
+  exact ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hf1.1), hgb, hgc⟩,
+    footP_trans hf1 hf⟩
+
 /-- A step of a stack of frames of the fragment with no continuation (`stack_step`), not at
 a `perform` not at a `Scope` and not at a `spawn`. -/
 theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -9028,7 +9095,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hO : Others s) (_hT : TemplsOk env tys B ann s) (hwb : ¬ AtWaitB env s) (hnsp : ¬ AtTask env s)
     (hnt : ¬ AtTimeoutC env tys B ann s) (hntr : ¬ AtTimeoutRet env s)
     (hnor : ¬ AtOnAbRet env s) (hnsm : ¬ AtSimC env tys B ann s) (hncr : ¬ AtClauseRet env s)
-    (hnrr : ¬ AtReResume env s)
+    (hnrr : ¬ AtReResume env s) (hnas : ¬ AtAssert env s)
     (hsw : ∃ t : Weft.Sem.Task, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
@@ -9110,6 +9177,8 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact absurd (.inl ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩) hnsp
     | Join task dest n u =>
       exact absurd (.inr ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, hst, hkd⟩) hnsp
+    | Assert o n u =>
+      exact absurd ⟨f, ws, bd, blk, o, n, u, hfr, hb, hblk, hst, hkd⟩ hnas
     | _ =>
       refine (stack_inner env tys B ann hP s f ws bd hfr hB hb hat hch hc hd hvw
         (entry_lite hP hB hb hblk hle fun _ _ _ _ _ _ _ _ _ _ hk' => by

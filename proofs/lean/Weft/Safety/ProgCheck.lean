@@ -2508,6 +2508,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
   | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) _ _ =>
     py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&
       freeOf (targets tys bd) i x && !upvarL bd x
+  | .Assert _ _ _ => allAbortB env tys bs
   | _ => true
 
 theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
@@ -2752,7 +2753,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1.1.1, this.1.1.1.1.2, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, htys, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, htys, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -2835,6 +2836,14 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     obtain ⟨bd', hbd', -, -, -, -, hk, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     exact kontRuleB_sound hk
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 o n u hk
+    obtain ⟨bd', hbd', -, -, -, -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk, callB] at this
+    exact allAbortB_sound this
 
 /-! ## The sources of the function parameters (M7 part 4)
 

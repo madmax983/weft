@@ -714,3 +714,7 @@ Weft.Safety.run_drop_flats
 Weft.Safety.run_native_clear
 Weft.Safety.clear_step
 Weft.Safety.clearB_sound
+Weft.Safety.assert_kind
+Weft.Safety.assert_true_step
+Weft.Safety.not_onAbT_assert
+Weft.Safety.stack_assert

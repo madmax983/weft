@@ -2481,6 +2481,17 @@ it stays good: the machine reads the length at each step (E2). Mutations me3a-me
 theorems. Yield on the corpus of `ir-corpus`: 1000 scalar / 737 program (269 with a call),
 from 1000 / 732 (264).
 
+**As built (stage A, 2026-12-25).** An `assert` terminator whose condition is a bool
+(`callFrag`, `assert_kind`). It is a leaf terminator: it pushes no frame. When the condition
+is `true`, the step goes to the next block, as for a `goto` (`assert_true_step`, a step of
+the frame through `stack_frame`). When it is `false`, the task aborts: the machine makes the
+frames an unwinding that ends the task with a failure. This is the same state as a `fail`
+that goes to the root, so `abort_ok` gives `UnwF` (`Assert.lean`: `stack_assert`). So a body
+of `B` with an `assert` asks that each body of `B` can abort (`ProgFrag.assert`, the
+`Assert` case of `callB` with `allAbortB`). Mutations ma1a-ma1c. 717 theorems. Yield on the
+corpus of `ir-corpus`: 1011 scalar / 740 program (271 with a call), from 1000 / 737 (269).
+The other bodies with an `assert` are in a program whose bodies can not all abort.
+
 Trials for the next steps (checks only, 2026-12-25): `assert` as a terminator gives at most
 11 scalar / 4 program bodies (a false condition aborts the task, as a `fail` to the root,
 so it needs `AllAbort`); `Vec` literals of flat elements give 4 scalar / 1 program (the

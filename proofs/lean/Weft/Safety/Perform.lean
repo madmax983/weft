@@ -10,6 +10,7 @@ keeps `StackInv`.
 import Weft.Safety.ReturnT
 import Weft.Safety.ResumeMulti
 import Weft.Safety.ResumeNest
+import Weft.Safety.Assert
 
 namespace Weft.Safety
 
@@ -2468,8 +2469,17 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
         obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
         exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
           ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl, hO4.2.2.1, hML⟩, .inr (.inr (.inr hT))⟩
+    by_cases has : AtAssert env s
+    · -- An `assert` (stage A): a step of the frame, or the task aborts.
+      refine safe_mono _ s _ _ (stack_assert env tys B ann hP s h0 hnf has hO) ?_
+      rintro _ s' (⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩ | h)
+      · have hnf' := hnf.keep hcm.conts
+        exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_okS hO hOS hcm.steady,
+          hpf.imp id fun h => .inl ⟨h0', hnf', h⟩⟩
+      · exact ⟨⟨.inr (.inr (.inl h.1.1)), h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady,
+          .inl h.1.2.2⟩
     refine safe_mono _ s _ _ (stack_step0 env tys B ann hP s h0 hnf hl hap (hns h0 hnf) hsct hO hTo (hnw h0 hnf)
-      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) hcr hrr ⟨t, ht, hsw⟩) ?_
+      (hnsp h0 hnf) (hntc h0 hnf) htr hor (hnsm h0 hnf) hcr hrr has ⟨t, ht, hsw⟩) ?_
     rintro _ s' ⟨⟨⟨h0', hcm⟩, hOS⟩, hpf⟩
     have hnf' := hnf.keep hcm.conts
     exact ⟨⟨.inl ⟨h0', hnf'⟩, hcm.steady⟩, others_okS hO hOS hcm.steady,
