@@ -143,6 +143,15 @@
 //! - the value of a `scope` body that is a closure value is a closure
 //!   value: the `Exit` node copies it (`exit_dest`, `CopyClo`).
 //!
+//! - a closure variable that a run of another body gives a new value (a
+//!   task or a callback that assigns it): a new node right after the run
+//!   makes it again, with a new borrow of each group of its places, and
+//!   each maker of its family captures these borrows too
+//!   (`foreign_clo_binds`);
+//! - in the retry `Retry::clo_aggs`, an aggregate of such aggregates
+//!   (`Some(G { x: || print(0) })`) is a closure value with no captures too
+//!   (`closure_temp`).
+//!
 //! A retry of these can add the retry of the reason of its mirror
 //! (`stacked_body`, `Retry::with_reason`).
 //!
@@ -1084,10 +1093,21 @@ fn whole_clo_copy(l: (BodyId, LocalId), dst: usize, view: &VarView<'_>) -> Optio
     }
 }
 
+/// The most aggregates in one another that [`closure_temp`] follows.
+const TEMP_DEPTH: usize = 4;
+
 /// True if the operand `o` of body `b` is a constant, or a local of `b`
 /// that each assignment of the body binds to a closure (a temporary
-/// `t = closure c()`), with one such assignment at least.
+/// `t = closure c()`), with one such assignment at least. A local that each
+/// assignment binds to a struct, a tuple, a variant or a vector of such
+/// operands (`Some(G { x: || print(0) })`) is such a local too, to a depth
+/// of [`TEMP_DEPTH`].
 fn closure_temp(p: &weft_ir::Program, b: BodyId, o: &Operand) -> bool {
+    closure_temp_at(p, b, o, TEMP_DEPTH)
+}
+
+/// [`closure_temp`] with at most `depth` aggregates in one another.
+fn closure_temp_at(p: &weft_ir::Program, b: BodyId, o: &Operand, depth: usize) -> bool {
     let q = match o {
         Operand::Const(_) => return true,
         Operand::Copy(q) | Operand::Move(q) if q.proj.is_empty() => q,
@@ -1115,8 +1135,19 @@ fn closure_temp(p: &weft_ir::Program, b: BodyId, o: &Operand) -> bool {
     for st in body.blocks.iter().flat_map(|blk| &blk.stmts) {
         if let StmtKind::Assign(lhs, rv) = &st.kind {
             if lhs.local == q.local {
-                if !lhs.proj.is_empty() || !matches!(rv, Rvalue::Aggregate(AggKind::Closure(_), _))
-                {
+                let fits = match rv {
+                    Rvalue::Aggregate(AggKind::Closure(_), _) => true,
+                    Rvalue::Aggregate(
+                        AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
+                        ops,
+                    ) => {
+                        depth > 0
+                            && !ops.is_empty()
+                            && ops.iter().all(|x| closure_temp_at(p, b, x, depth - 1))
+                    }
+                    _ => false,
+                };
+                if !lhs.proj.is_empty() || !fits {
                     return false;
                 }
                 made = true;
@@ -5991,6 +6022,78 @@ fn one_body_with(
         &|i| is_clo(i),
         &local_of,
     );
+    // A closure value that a run of another body gives a new value
+    // (`foreign_clo_binds`): a new node right after the run makes it again,
+    // with new borrows of the groups of its places. The places are the
+    // places of the variable and of each version of its local that a node
+    // of another island binds.
+    let foreign_vars: BTreeSet<VarId> = f
+        .rebound_at
+        .iter()
+        .filter(|(_, n)| !local.contains_key(&n.index()))
+        .map(|&(v, _)| v)
+        .collect();
+    // The variables of the facts that can hold the value of a closure
+    // variable after a run: the variable, and each version of its local
+    // that a node of another island binds.
+    let foreign_of = |i: usize| -> Vec<VarId> {
+        let Some(&v) = vars.get(i) else {
+            return Vec::new();
+        };
+        // The local that holds the value of a variable (of a part too).
+        let owner = |w: &VarId| {
+            locals
+                .get(w)
+                .copied()
+                .or_else(|| part_of.get(w).map(|(pk, _)| own(p, pk.0, pk.1)))
+                .or_else(|| match key_of.get(w) {
+                    Some(VarKey::S(b, x) | VarKey::C(b, x)) => Some(own(p, *b, *x)),
+                    Some(VarKey::H(b, pl) | VarKey::U(b, pl)) => Some(own(p, *b, pl.local)),
+                    _ => None,
+                })
+        };
+        let l = owner(&v);
+        let mut vs: Vec<VarId> = foreign_vars
+            .iter()
+            .copied()
+            .filter(|w| *w == v || (l.is_some() && owner(w) == l))
+            .collect();
+        if !vs.contains(&v) {
+            vs.push(v);
+        }
+        vs
+    };
+    let first_temp = vars.len();
+    let clo_frame_bound = foreign_clo_binds(
+        &mut out,
+        &ends,
+        (&mut temps, first_temp),
+        (&keys, nodes),
+        &|i| is_clo(i),
+        &|i| {
+            let mut all: Vec<EmbedGroup> = Vec::new();
+            for w in foreign_of(i) {
+                match all_groups.get(&w) {
+                    Some(Ok((_, g))) if g.iter().all(|x| !rc_roots.contains(&x.root)) => {
+                        for x in g {
+                            if !all
+                                .iter()
+                                .any(|y| y.root == x.root && y.path == x.path && y.wild == x.wild)
+                            {
+                                all.push(EmbedGroup {
+                                    root: x.root,
+                                    path: x.path.clone(),
+                                    wild: x.wild,
+                                });
+                            }
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            (!all.is_empty()).then_some(all)
+        },
+    );
     let joins = part_joins(&out, &ends, &params, &|i| {
         if is_clo(i) {
             None
@@ -6393,6 +6496,11 @@ fn one_body_with(
     // of the facts must hold with it, else the body is out.
     // A reference that the frame of a callee holds: the mirror must hold
     // with the new borrows at the `Ret` node.
+    // A closure value that a run of another body gives a new value: the
+    // mirror must hold with the new make (`foreign_clo_binds`).
+    if clo_frame_bound && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(KILL_NOT_BOUND);
+    }
     if frame_bound && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(FRAME_FAILS);
     }
@@ -8272,6 +8380,179 @@ fn task_binds(
         any = true;
     }
     any
+}
+
+/// A closure value that a run of another body (a closure body or a task)
+/// gives a new value. The facts kill the closure variable `v` at the node
+/// of the run (the `Main` node of a `spawn`, or the `Ret` node of a call),
+/// and a later node reads it. The mirror does not know the closure value
+/// that the other body makes. Its places in the facts (`points_into`) are
+/// the places that its captured references can point into. So a new node
+/// right after the node makes `v` again (`MkClosure`). `groups_of` gives
+/// the groups of these places: the places of `v` and of each version of
+/// its local that another island binds.
+///
+/// The captured references of the new make are the captured references of
+/// the makers of the family of `v` (the copies, `closure_kinds`), and a new
+/// reference for each group of the places of `v`. Each maker of the family
+/// captures these new references too, so all makers have one list: a new
+/// node right before each maker borrows each group (`temps`, with `first`:
+/// the first variable of the new references). A closure value with more
+/// captured references is only stricter.
+///
+/// The new node kills `v`, a mapped variable: `ir_refine::refines`
+/// permits it only where the facts have `v` valid. The run reads the old
+/// value of `v`, so it does not kill `v`. The caller uses the mirror only
+/// if `embed_errors` and `accepts` hold for it.
+///
+/// Returns true if a node is new.
+fn foreign_clo_binds(
+    out: &mut Vec<EmbedNode>,
+    ends: &[(usize, usize)],
+    (temps, first): (&mut Vec<(usize, EmbedInstr, EmbedGroup)>, usize),
+    (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
+    is_clo: &dyn Fn(usize) -> bool,
+    groups_of: &dyn Fn(usize) -> Option<Vec<EmbedGroup>>,
+) -> bool {
+    let read: Vec<(usize, usize)> = ends
+        .iter()
+        .copied()
+        .filter(|&(n, v)| is_clo(v) && !ends_unread(out, &[(n, v)]))
+        .collect();
+    // The families of the closure values (union-find over the copies). The
+    // variables of the mirror are below `first`.
+    let mut up: Vec<usize> = (0..first).collect();
+    for d in out.iter() {
+        if let EmbedInstr::CopyClo { dst, src } = d.instr {
+            let (a, b) = (find(&up, dst), find(&up, src));
+            if let Some(x) = up.get_mut(a) {
+                *x = b;
+            }
+        }
+    }
+    // For each family: its new references with their groups, and the nodes
+    // that make one of its closure values again.
+    let mut added: BTreeMap<usize, Vec<(usize, EmbedGroup)>> = BTreeMap::new();
+    let mut remade: Vec<usize> = Vec::new();
+    let mut next_var = first + temps.len();
+    for (n, v) in read {
+        let Some(d) = out.get(n) else { continue };
+        let &[next] = d.succs.as_slice() else {
+            continue;
+        };
+        // The node runs code of another body: a run of a closure value, or
+        // the `Ret` node of a call.
+        let ret = nodes
+            .get(n)
+            .and_then(|g| keys.get(g))
+            .is_some_and(|k| k.phase == Phase::Ret);
+        let runs = matches!(
+            d.instr,
+            EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. }
+        );
+        if !(runs || (ret && matches!(d.instr, EmbedInstr::Nop))) {
+            continue;
+        }
+        let Some(gs) = groups_of(v) else {
+            continue;
+        };
+        let fam = find(&up, v);
+        let refs = added.entry(fam).or_default();
+        for g in gs {
+            if !refs
+                .iter()
+                .any(|(_, x)| x.root == g.root && x.path == g.path && x.wild == g.wild)
+            {
+                refs.push((next_var, g));
+                next_var += 1;
+            }
+        }
+        // The run reads `v` (the old value): the new node kills it, not
+        // the run.
+        if let Some(d) = out.get_mut(n) {
+            d.kill.retain(|&x| x != v);
+        }
+        let k = out.len();
+        insert_from(
+            out,
+            &mut Some(vec![n]),
+            next,
+            EmbedInstr::MkClosure {
+                clo: v,
+                caps: Vec::new(),
+            },
+        );
+        if let Some(x) = out.get_mut(k) {
+            x.kill = vec![v];
+        }
+        remade.push(k);
+    }
+    if remade.is_empty() {
+        return false;
+    }
+    // The captured references of the makers of each family.
+    let mut own: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
+    for (k, d) in out.iter().enumerate() {
+        if let EmbedInstr::MkClosure { clo, caps } = &d.instr {
+            if !remade.contains(&k) {
+                let e = own.entry(find(&up, *clo)).or_default();
+                for c in caps {
+                    if !e.iter().any(|x| x.0 == c.0) {
+                        e.push(*c);
+                    }
+                }
+            }
+        }
+    }
+    // The first variable of `temps` must be `first + temps.len()`: give
+    // each new reference its binding nodes in the order of the variables.
+    let mut binds: Vec<(usize, usize, EmbedGroup)> = Vec::new();
+    for (k, d) in out.iter_mut().enumerate() {
+        let EmbedInstr::MkClosure { clo, caps } = &mut d.instr else {
+            continue;
+        };
+        let fam = find(&up, *clo);
+        let Some(refs) = added.get(&fam) else {
+            continue;
+        };
+        if remade.contains(&k) {
+            caps.clone_from(own.get(&fam).unwrap_or(&Vec::new()));
+        }
+        for (t, g) in refs {
+            caps.push((*t, false));
+            if !d.uses.contains(t) {
+                d.uses.push(*t);
+            }
+            binds.push((
+                *t,
+                k,
+                EmbedGroup {
+                    root: g.root,
+                    path: g.path.clone(),
+                    wild: g.wild,
+                },
+            ));
+        }
+        for c in caps.iter() {
+            if !d.uses.contains(&c.0) {
+                d.uses.push(c.0);
+            }
+        }
+    }
+    // The variable of a new reference is `first + j` for the slot `j` of
+    // `temps`: each new reference gets one slot (its first binding), in the
+    // order of the variables. Its other bindings are new nodes now.
+    binds.sort_by_key(|b| b.0);
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    for (t, k, g) in binds {
+        let instr = borrow_of(t, g.root, g.path.clone());
+        if seen.insert(t) {
+            temps.push((k, instr, g));
+        } else {
+            insert_before(out, k, instr);
+        }
+    }
+    true
 }
 
 /// Makes each closure value again right before each node that runs it or

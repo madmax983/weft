@@ -18613,6 +18613,52 @@ goes from 200 to 101, and "a closure value that is not in the fragment" from 168
 captures" goes from 33 to 45, and 8 bodies now have "a run of a closure value with no
 use of what it keeps". No rule of `spec/weft.dl` changes.
 
+### Closure values that another body gives a new value (as built)
+
+Track P. A closure body or a task can give a captured closure variable a new value
+(`scope { s => s.spawn(|| { x = || print(v[0]) }); () }`, or
+`apply(|| { x = ... })`). The facts kill `x` at the run: the `Main` node of the
+`spawn`, or the `Ret` node of the call. A later node reads `x`. Before, that kill was an
+end of `x` in the mirror, and the read was out ("a kill that is not a binding or the end
+of a version").
+
+The glue (`foreign_clo_binds` in `crates/weft-sema/src/factgen/embed.rs`), with no model
+change:
+
+- A new node right after the run makes `x` again (`MkClosure`). The run reads the old
+  value, so the run does not kill `x`; the new node kills it. `ir_refine::refines`
+  permits the new kill only where the facts have `x` valid (`spec_quiet`).
+- The mirror does not know the closure value of the other body. Its captured references
+  point into the places of `x` in the facts (`points_into`), and into the places of each
+  version of the local of `x` that another island binds. So the new make captures a new
+  borrow of each group of these places (a wildcard group at its base). These borrows are
+  new reference variables (`temps`); `temp_gens` gives their invalidations.
+- The new make captures the references of the other makers of the family of `x` too, and
+  each other maker captures the new borrows (a new borrow right before it). So all
+  makers have one list (`closure_kinds`). A closure value with more captured references
+  is only stricter.
+- A group of an `rc` group root puts the body out (no borrow through a handle).
+
+The new borrows are valid from the new node on. The facts also give `x` a new value at
+the run, so the mirror and the facts agree there. Each later invalidation of a new
+borrow must be a `gen` fact of `x` (`embed_errors`), and `accepts` checks the uses of
+`x` with the facts. A body with a new make is in only if `embed_errors` and `accepts`
+hold, else it is out with the reason of before.
+
+In the retry `Retry::clo_aggs`, an aggregate of aggregates of closures
+(`Some(G { x: || print(0) })`) into a closure value is a closure value with no captures
+too (`closure_temp`, to a depth of 4). No operand holds a reference of the mirror, as
+before.
+
+Test: `a_closure_value_that_another_body_gives_a_new_value_is_made_again`
+(`crates/weft-check/tests/embed.rs`): a task and a callback that give `x` a new value
+are in; with the new make as a `Nop`, the check fails; two bad bodies (W0301) have no
+proof; a nested aggregate is in.
+
+The gap of `carrier_values.rs`: 436 to 278 bodies, with no disagreement and no hole. No
+body comes into the gap. The corpus coverage does not change. No rule of `spec/weft.dl`
+changes and no Verus change.
+
 ### Payloads of enums (as built)
 
 `enum_values.rs` (6000 programs) has enums that own data, enums with references and

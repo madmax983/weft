@@ -569,8 +569,11 @@ fn each_fault_of_a_carried_value_is_an_error() {
 /// The most bodies of the cases that have no proof while the checker accepts
 /// their function (the soundness gap of track P), at the last count. When a
 /// change closes a part of the gap, decrease the count. The tasks that
-/// give a value back (`EmbedInstr::InvokeRet`) close 103 bodies: 436.
-const GAP_BODIES: usize = 436;
+/// give a value back (`EmbedInstr::InvokeRet`) close 103 bodies: 436. The
+/// closure values that a run of another body gives a new value
+/// (`foreign_clo_binds`) and the aggregates of aggregates of closures
+/// (`closure_temp`) close 158 more: 278.
+const GAP_BODIES: usize = 278;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
