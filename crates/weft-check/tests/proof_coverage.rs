@@ -191,7 +191,8 @@ use weft_sema::Options;
 /// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 3
 /// more: 6353.
-const BORROWING_BODIES: usize = 6353;
+/// Programs 364 and 365 (function parameters that run in tasks) add 49 bodies.
+const BORROWING_BODIES: usize = 6402;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -266,7 +267,7 @@ const BORROWING_BODIES: usize = 6353;
 /// Program 312 brings in 32 more (its two bad functions are out): 6491.
 /// A case of program 305 (a list with one of two closures) brings in 3
 /// more: 6494.
-const EFFECTS_BODIES: usize = 6494;
+const EFFECTS_BODIES: usize = 6543;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -403,7 +404,7 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 3
 /// more: 5939.
-const PROVED_BODIES: usize = 5939;
+const PROVED_BODIES: usize = 5988;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -488,7 +489,7 @@ const PROVED_BODIES: usize = 5939;
 /// gives the last count.
 /// A case of program 305 (a list with one of two closures) brings in 1
 /// more: 2903.
-const PROVED_FUNCTIONS: usize = 2903;
+const PROVED_FUNCTIONS: usize = 2921;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

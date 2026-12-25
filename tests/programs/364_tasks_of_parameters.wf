@@ -1,0 +1,86 @@
+// A function runs its function parameters in tasks. The caller knows what the
+// values access, so the summary of the function must say which runs can be at
+// the same time (W0405, or W0403 for a branch of a `fork`).
+// Before, the checker accepted the functions with `_bad` in their names (a data
+// race).
+effect Op { fn op() }
+fn both(f: fn(), g: fn()) / async { scope { s => s.spawn(|| f()); g(); () } }
+
+// A task runs the value in two tasks of its own.
+fn inner_tasks(p: fn()) / par { fork(|| print(1), || { fork(|| p(), || p()) }) }
+fn inner_task(p: fn()) / par { fork(|| print(1), || { fork(|| p(), || print(2)) }) }
+fn inner_thread(p: fn()) / par, async {
+    scope { s => s.spawn(|| { fork(|| p(), || print(1)) }); () }
+}
+
+// A closure starts the task in a scope of the function.
+fn helper_two_times(p: fn()) / async {
+    scope { s => let k = || { s.spawn(|| p()); () }; k(); k() }
+}
+fn helper_then_run(p: fn()) / async {
+    scope { s => let k = || { s.spawn(|| p()); () }; k(); p() }
+}
+fn helper_one_time(p: fn()) / async {
+    scope { s => let k = || { p(); s.spawn(|| p()); () }; k(); print(1) }
+}
+
+// A closure gets the value as its parameter and also as a capture.
+fn parameter_and_capture(p: fn()) / async {
+    let k = |f: fn()| both(f, p)
+    k(p)
+}
+fn parameter_and_other(p: fn(), q: fn()) / async {
+    let k = |f: fn()| both(f, q)
+    k(p)
+}
+
+fn inner_tasks_bad() / par {
+    let v = [1, 2]
+    let (l, r) = v.split_mut(1)
+    inner_tasks(|| { r[0] += 1 })   //~ W0405
+}
+
+fn inner_tasks_clean() / par {
+    let v = [1, 2]
+    let (l, r) = v.split_mut(1)
+    inner_tasks(|| print(r[0]))
+    inner_task(|| { r[0] += 1 })
+}
+
+fn inner_thread_bad() / par, async {
+    let w = [1]
+    inner_thread(|| { w[0] += 1 })   //~ W0403
+}
+
+fn helper_two_times_bad() / async {
+    let v = [1]
+    helper_two_times(|| { v[0] += 1 })   //~ W0405
+}
+
+fn helper_then_run_bad() / async {
+    let v = [1]
+    helper_then_run(|| { v[0] += 1 })   //~ W0405
+}
+
+fn helper_clean() / async {
+    let v = [1]
+    helper_two_times(|| print(v[0]))
+    helper_one_time(|| { v[0] += 1 })
+}
+
+fn parameter_and_capture_bad() / async {
+    let v = [1]
+    parameter_and_capture(|| { v[0] += 1 })   //~ W0405
+}
+
+fn parameter_and_capture_clean() / async {
+    let v = [1]
+    let w = [2]
+    parameter_and_other(|| { v[0] += 1 }, || { w[0] += 1 })
+}
+
+fn main() / par, async {
+    inner_tasks_clean()
+    helper_clean()
+    parameter_and_capture_clean()
+}

@@ -3013,6 +3013,9 @@ pub struct RunOf {
     /// generator sets it): the references that are live while the task can
     /// run are kept across the run (`kept`, stage ALIASRUN).
     pub task_id: Option<weft_facts::TaskId>,
+    /// A task of a scope of the maker of the closure body runs the value
+    /// (`tasks::MakerRun`).
+    pub maker: bool,
     /// The body changes a place that a result of the run points into
     /// (`Run::ret_changed`, issue #156; the fact generator sets it).
     pub ret_changed: bool,
@@ -3055,8 +3058,11 @@ pub struct TaskOf {
     pub seq: bool,
     /// `TaskHow::foreign`.
     pub foreign: bool,
+    /// A clause of the callee runs the value as a task
+    /// (`tasks::clause_tasks`): only `foreign` of an item with a body says so.
+    pub clause: bool,
     /// `TaskHow::with`.
-    pub with: BTreeSet<u32>,
+    pub with: BTreeSet<(u32, bool)>,
     /// The places of `TaskHow::writes`.
     pub writes: Vec<PlaceId>,
     /// The places of `TaskHow::reads`.
@@ -3185,6 +3191,10 @@ pub struct Applied {
     /// value (`TaskHow::tasks`, stage R0f): the run node gives the places
     /// of the value to these tasks too.
     pub maker_tasks: Vec<u32>,
+    /// With `maker_tasks`: how the callee runs the value at the same time as
+    /// these tasks (`tasks::maker_hows`), and the values of the interface of
+    /// the body that it runs with them (index, true for a capture).
+    pub maker_hows: Vec<MakerHow>,
     /// For a value of the interface (`run`): the parameters of the callee
     /// whose runs reach the value, also through the values that they run,
     /// and also a run that does not apply the value again (a value applies
@@ -3247,6 +3257,24 @@ pub struct Applied {
     /// [`crate::factgen::frames::item_row_ops`], plan stage R0z O97B,
     /// P-OP). `None`: each operation of each effect of its row.
     pub ops: Option<std::collections::BTreeMap<String, BTreeSet<u32>>>,
+}
+
+/// How a callee runs a value at the same time as the tasks of a scope of a
+/// maker that run it, and the values of the interface of the body (index,
+/// true for a capture) that it runs with them.
+pub type MakerHow = (TaskOf, Vec<(u32, bool)>);
+
+impl Applied {
+    /// The tasks of the sites `tasks` run the value too (`maker_tasks`), and
+    /// `how` has how the callee runs it with them (`maker_hows`).
+    fn add_maker(&mut self, tasks: &[u32], how: Option<&MakerHow>) {
+        for &t in tasks {
+            if !self.maker_tasks.contains(&t) {
+                self.maker_tasks.push(t);
+            }
+        }
+        self.maker_hows.extend(how.cloned());
+    }
 }
 
 /// A late slot of a run node (plan stage R0z Z9c-B, S1).
@@ -3830,6 +3858,26 @@ impl Apps {
                     have.sort();
                     have.dedup();
                 }
+            }
+            work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
+    /// The tasks `tasks` of a scope of a maker run value `g` too
+    /// ([`Applied::add_maker`]): the apps of `g` and of the values that it
+    /// runs get them.
+    fn add_maker(&mut self, g: &FnVal, tasks: &[u32], how: Option<&MakerHow>) {
+        if tasks.is_empty() {
+            return;
+        }
+        let mut done: BTreeSet<FnVal> = BTreeSet::new();
+        let mut work = vec![g.clone()];
+        while let Some(v) = work.pop() {
+            if !done.insert(v.clone()) {
+                continue;
+            }
+            if let Some(a) = self.seen.get(&v).and_then(|&k| self.out.get_mut(k)) {
+                a.add_maker(tasks, how);
             }
             work.extend(self.inner.get(&v).into_iter().flatten().cloned());
         }
@@ -6664,6 +6712,50 @@ fn via_tasks(
     Ok(())
 }
 
+/// How a callee runs the value of `run` at the same time as tasks of a scope
+/// of a maker that run it (`Applied::maker_hows`), with the places of σ
+/// `sigma` of the callee. The second part has the values of the interface of
+/// the body that the values of `TaskHow::with` are.
+///
+/// # Errors
+///
+/// The errors of σ and of `of`.
+fn maker_how(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+    sigma: &super::apply::Sigma,
+) -> Result<MakerHow, AlphaError> {
+    let mut with = Vec::new();
+    for other in runs {
+        if other.result || !run.how.with.contains(&(other.param, other.capture)) {
+            continue;
+        }
+        let Some((fns, _, _)) = of(cx, other)? else {
+            continue;
+        };
+        with.extend(fns.iter().filter_map(|f| match f {
+            FnVal::Param(i) => Some((*i, false)),
+            FnVal::Capture(i) => Some((*i, true)),
+            _ => None,
+        }));
+    }
+    let how = TaskOf {
+        thread: run.how.thread,
+        twice: run.how.twice,
+        many: run.many,
+        own_many: false,
+        seq: run.task_seq,
+        foreign: run.how.foreign,
+        clause: run.how.foreign && !run.how.no_body && !run.via_only,
+        with: run.how.with.clone(),
+        writes: all_iplaces(cx, sigma, &run.how.writes)?,
+        reads: all_iplaces(cx, sigma, &run.how.reads)?,
+    };
+    Ok((how, with))
+}
+
 /// Plan stage R0z R29 (a precise R-AGAIN of [`nested_how`] for two keys):
 /// true if each run in `runs` of a key other than the key of run `index`
 /// (the task run of the values `fns`) is a plain run that happens one time,
@@ -6717,7 +6809,7 @@ fn r29_alone(
             && x.args.is_empty()
             && !x.multi
             && x.how == super::summary::TaskHow::default()
-            && !me.how.with.contains(&x.param);
+            && !me.how.with.contains(&(x.param, x.capture));
         if !plain {
             return Ok(false);
         }
@@ -7578,6 +7670,7 @@ fn nested_how(
             own_many: how.many && !how.foreign,
             seq: how.seq,
             foreign: how.foreign,
+            clause: false,
             with: BTreeSet::new(),
             writes: how.writes.into_iter().map(PlaceId).collect(),
             reads: how.reads.into_iter().map(PlaceId).collect(),
@@ -7883,12 +7976,18 @@ fn apply_runs(
                 own_many,
                 seq: run.task_seq,
                 foreign: run.how.foreign,
+                clause: run.how.foreign && !run.how.no_body && !run.via_only,
                 with: run.how.with.clone(),
                 writes: all_iplaces(cx, sigma, &run.how.writes)?,
                 reads: all_iplaces(cx, sigma, &run.how.reads)?,
             })
         } else {
             None
+        };
+        let maker_how = if maker_tasks.is_empty() {
+            None
+        } else {
+            Some(maker_how(cx, run, runs, of, sigma)?)
         };
         let env: Vec<PlaceId> = sigma
             .cap_helds
@@ -8152,11 +8251,7 @@ fn apply_runs(
                 a.then |= run.then;
                 a.rest_caught |= run.rest_caught;
                 a.via_twice |= twice_via;
-                for &t in &maker_tasks {
-                    if !a.maker_tasks.contains(&t) {
-                        a.maker_tasks.push(t);
-                    }
-                }
+                a.add_maker(&maker_tasks, maker_how.as_ref());
                 for (have, more) in [
                     (&mut a.during_writes, &during_writes),
                     (&mut a.during_reads, &during_reads),
@@ -8261,6 +8356,7 @@ fn apply_runs(
             // the values that it runs get the places after this run too.
             if !fresh {
                 apps.add_rest(g, (&rest_writes, &rest_reads), run.rest_caught);
+                apps.add_maker(g, &maker_tasks, maker_how.as_ref());
             }
             apps.add_over(g, &over);
             // One run takes one closure out of a value that holds several
@@ -9025,6 +9121,7 @@ fn apply_value_at(
                     kept: Vec::new(),
                     nodes: Vec::new(),
                     task_id: None,
+                    maker: false,
                     ret_changed: false,
                     ret_read: false,
                     ret_dropped,
@@ -9062,6 +9159,7 @@ fn apply_value_at(
                     kept: Vec::new(),
                     nodes: Vec::new(),
                     task_id: None,
+                    maker: false,
                     ret_changed: false,
                     ret_read: false,
                     ret_dropped,
@@ -9147,6 +9245,7 @@ fn apply_value_at(
                 over: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
+                maker_hows: Vec::new(),
                 reach: Vec::new(),
                 callee_capture: None,
                 cap_reach: Vec::new(),
@@ -9301,7 +9400,12 @@ fn apply_value_at(
                             own_many: false,
                             seq: true,
                             foreign: true,
-                            with: fn_args.iter().copied().filter(|&j| j != k).collect(),
+                            clause: false,
+                            with: fn_args
+                                .iter()
+                                .filter(|&&j| j != k)
+                                .map(|&j| (j, false))
+                                .collect(),
                             writes: all_places.clone(),
                             reads: all_places.clone(),
                         },
@@ -9444,6 +9548,7 @@ fn apply_value_at(
                 over: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
+                maker_hows: Vec::new(),
                 reach: Vec::new(),
                 callee_capture: None,
                 cap_reach: Vec::new(),
@@ -9799,6 +9904,7 @@ fn apply_value_at(
                 over: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
+                maker_hows: Vec::new(),
                 reach: Vec::new(),
                 callee_capture: None,
                 cap_reach: Vec::new(),

@@ -4929,8 +4929,8 @@ mod r0z9c {
     }
 
     /// `analysis::tasks::add_with`: a row of another value adds it to
-    /// `with`, a row of the value itself sets `twice`, a row of the other
-    /// kind or of another task adds nothing, and the old how stays.
+    /// `with` (also a capture for a parameter), a row of the value itself sets
+    /// `twice`, a row of another task adds nothing, and the old how stays.
     #[test]
     fn add_with_keeps_the_old_how_and_adds_the_rows() {
         use weft_facts::TaskId;
@@ -4940,7 +4940,7 @@ mod r0z9c {
         let mut hows = vec![RawHow {
             param: 0,
             thread: true,
-            with: std::iter::once(3).collect(),
+            with: std::iter::once((3, false)).collect(),
             ..RawHow::default()
         }];
         add_with(
@@ -4950,7 +4950,12 @@ mod r0z9c {
         );
         let h = &hows[0];
         assert!(h.thread && !h.twice);
-        assert_eq!(h.with.iter().copied().collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(
+            h.with.iter().copied().collect::<Vec<_>>(),
+            [(1, false), (2, true), (3, false)]
+        );
+        add_with(&mut hows, &runs, &[(t, 0, true)]);
+        assert!(!hows[0].twice);
         add_with(&mut hows, &runs, &[(t, 0, false)]);
         assert!(hows[0].twice);
     }

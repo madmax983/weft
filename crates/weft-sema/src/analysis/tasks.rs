@@ -914,8 +914,9 @@ pub struct RawHow {
     pub thread: bool,
     /// Two tasks of the value can run at the same time.
     pub twice: bool,
-    /// The values of the interface that the body runs while the task runs.
-    pub with: BTreeSet<u32>,
+    /// The values of the interface that the body runs while the task runs
+    /// (the parameter or capture, true for a capture).
+    pub with: BTreeSet<(u32, bool)>,
     /// The places that the body changes or lends while the task runs.
     pub writes: BTreeSet<weft_facts::PlaceId>,
     /// The places that the body reads while the task runs.
@@ -924,12 +925,125 @@ pub struct RawHow {
     /// value has `Run::self_via` (issue #165). The fact generator sets it
     /// (`templates::Em::unself`); false by default.
     pub self_via: bool,
+    /// The facts of the body do not describe the task ([`clause_tasks`]):
+    /// the run is the worst way (`TaskHow::foreign`).
+    pub foreign: bool,
+    /// The task is a task of a scope of the maker of the closure
+    /// ([`maker_hows`]): the value is no task run of the body itself.
+    pub maker: bool,
+}
+
+/// The hows of the values of the interface that a clause of the body runs as
+/// tasks, from the runs `runs` of the clause.
+///
+/// The nodes of a clause are not in the flow of the body, so the window rule
+/// of [`task_hows`] does not see what runs at the same time as such a task:
+/// the run is the worst way, also if the body runs the value in a task of its
+/// own.
+pub fn clause_tasks<'r>(runs: impl Iterator<Item = &'r transfer::RunOf>) -> Vec<RawHow> {
+    let values: BTreeSet<(u32, bool)> = runs
+        .filter(|r| (r.in_task || r.maker) && !r.result)
+        .map(|r| (r.param, r.capture))
+        .collect();
+    values
+        .into_iter()
+        .map(|(param, capture)| RawHow {
+            param,
+            capture,
+            foreign: true,
+            ..RawHow::default()
+        })
+        .collect()
+}
+
+/// A run of a value of the interface in a task of a scope of the maker of
+/// the closure (`TaskHow::tasks`): the spawn site, the parameter or capture,
+/// true for a capture, and the node of the run.
+pub type MakerRun = (u32, u32, bool, weft_facts::NodeId);
+
+/// How a closure body runs the values of its interface in tasks of a scope
+/// of its maker (`TaskHow::tasks`).
+///
+/// The facts of the closure body have no task for such a run, so the rule
+/// `active` of the spec does not see it: the task runs from the nodes after
+/// the run in `at` to the nodes of `joins` that join its site, and it can run
+/// after the closure returns. The code of the body at these nodes runs at the
+/// same time as the value: a run of the same value is `twice`, a run of
+/// another value is `with`, and the changes and the reads are `writes` and
+/// `reads`. `run_at` has all runs of values that are not in a task of the
+/// body, with the runs of `at`.
+pub fn maker_hows(
+    facts: &weft_facts::FnFacts,
+    at: &[MakerRun],
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+    joins: &[(SpawnId, weft_facts::NodeId)],
+) -> Vec<RawHow> {
+    use std::collections::{BTreeMap, HashMap};
+    use weft_facts::NodeId;
+    if at.is_empty() {
+        return Vec::new();
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    let mut out: BTreeMap<(u32, bool), RawHow> = BTreeMap::new();
+    let mut pairs: BTreeSet<((u32, bool), (u32, bool))> = BTreeSet::new();
+    for &(site, param, capture, n) in at {
+        let ends: BTreeSet<NodeId> = joins
+            .iter()
+            .filter(|(s, _)| s.0 == site)
+            .map(|&(_, m)| m)
+            .collect();
+        let mut active: BTreeSet<NodeId> = BTreeSet::new();
+        let mut work: Vec<NodeId> = succ.get(&n).cloned().unwrap_or_default();
+        while let Some(q) = work.pop() {
+            if ends.contains(&q) || !active.insert(q) {
+                continue;
+            }
+            work.extend(succ.get(&q).into_iter().flatten().copied());
+        }
+        let how = out.entry((param, capture)).or_insert_with(|| RawHow {
+            param,
+            capture,
+            maker: true,
+            ..RawHow::default()
+        });
+        for &(p2, c2, m) in run_at {
+            if !active.contains(&m) {
+                continue;
+            }
+            if (p2, c2) == (param, capture) {
+                how.twice = true;
+            } else {
+                how.with.insert((p2, c2));
+                pairs.insert(((p2, c2), (param, capture)));
+            }
+        }
+        for &(m, q) in facts.mutates_at.iter().chain(&facts.lends_mut) {
+            if active.contains(&m) {
+                how.writes.insert(q);
+            }
+        }
+        for &(m, q) in &facts.reads_at {
+            if active.contains(&m) {
+                how.reads.insert(q);
+            }
+        }
+    }
+    // Two values that run at the same time conflict both ways.
+    for (i, j) in pairs {
+        if let Some(h) = out.get_mut(&i) {
+            h.with.insert(j);
+        }
+    }
+    out.into_values().collect()
 }
 
 /// Sets `RawHow::self_via` of each entry of `hows`: true if no task of the
 /// body runs its value with no `Run::self_via` (`unself`, issue #165).
 pub fn mark_self(hows: &mut [RawHow], unself: &BTreeSet<(u32, bool)>) {
-    for h in hows {
+    for h in hows.iter_mut().filter(|h| !h.maker) {
         h.self_via = !unself.contains(&(h.param, h.capture));
     }
 }
@@ -1008,19 +1122,19 @@ pub fn task_hows(
             if spawns_of(u).iter().any(|n| active.contains(n)) {
                 if (p2, c2) == (param, capture) {
                     how.twice = true;
-                } else if c2 == capture {
-                    how.with.insert(p2);
+                } else {
+                    how.with.insert((p2, c2));
                 }
             }
         }
         for &(p2, c2, n) in run_at {
-            if active.contains(&n) && c2 == capture {
+            if active.contains(&n) {
                 // A run of the value itself while its task runs: two runs
                 // at the same time.
-                if p2 == param {
+                if (p2, c2) == (param, capture) {
                     how.twice = true;
                 } else {
-                    how.with.insert(p2);
+                    how.with.insert((p2, c2));
                 }
             }
         }
@@ -1065,12 +1179,12 @@ pub fn task_hows(
     }
     // Two tasks that run at the same time conflict both ways: the second
     // one runs while the first one runs, and the other way.
-    let pairs: Vec<((u32, bool), u32)> = out
+    let pairs: Vec<((u32, bool), (u32, bool))> = out
         .iter()
         .flat_map(|(k, h)| h.with.iter().map(move |&j| (*k, j)))
         .collect();
-    for ((i, c), j) in pairs {
-        if let Some(h) = out.get_mut(&(j, c)) {
+    for (i, j) in pairs {
+        if let Some(h) = out.get_mut(&j) {
             h.with.insert(i);
         }
     }
@@ -1120,9 +1234,7 @@ impl Drop for NoSlotWith {
 /// a call slot runs with the task (`TaskHow::with` of the callee), or a
 /// value that a clause of a local handler runs while the task runs. The
 /// how of the value of the task gets the value in `with`. A row of the value
-/// itself is a second run at the same time (`twice`). A row of the other
-/// kind (a capture for a parameter) has no place in `with`: it does not
-/// count. A row adds no `with` to the how of the other value: its own task
+/// itself is a second run at the same time (`twice`). A row adds no `with` to the how of the other value: its own task
 /// (if it has one) gets the row of the other direction from the callee, or
 /// it runs as plain code.
 ///
@@ -1134,6 +1246,9 @@ pub fn add_with(
     with: &[(weft_facts::TaskId, u32, bool)],
 ) {
     use weft_verified::tasks::{compose, SlotHow};
+    // The verified union has numbers: an even one for a parameter, an odd
+    // one for a capture. The order of the pairs is the order of the numbers.
+    let code = |i: u32, capture: bool| i.saturating_mul(2).saturating_add(u32::from(capture));
     if with.is_empty() || NO_SLOT_WITH.with(std::cell::Cell::get) {
         return;
     }
@@ -1144,13 +1259,13 @@ pub fn add_with(
                 continue;
             }
             for &(u, p2, c2) in with {
-                if u != t || c2 != capture {
+                if u != t {
                     continue;
                 }
-                if p2 == param {
+                if (p2, c2) == (param, capture) {
                     more.twice = true;
                 } else {
-                    more.with.push(p2);
+                    more.with.push(code(p2, c2));
                 }
             }
         }
@@ -1162,13 +1277,41 @@ pub fn add_with(
         let old = SlotHow {
             thread: how.thread,
             twice: how.twice,
-            with: how.with.iter().copied().collect(),
+            with: how.with.iter().map(|&(p, c)| code(p, c)).collect(),
             ..SlotHow::default()
         };
         let new = compose(&old, &more);
         how.thread = new.thread;
         how.twice = new.twice;
-        how.with = new.with.into_iter().collect();
+        how.with = new.with.into_iter().map(|x| (x / 2, x % 2 == 1)).collect();
+    }
+}
+
+/// Adds the hows `inner` of the values that run in a task inside a task of
+/// the body to the hows `hows` of the body.
+///
+/// A spawn applies the code of its task at the node of the spawn, and the
+/// task runs the value of the interface one time there. If the code of the
+/// task runs the value in tasks of its own (`fork(|| print(1), || { fork(||
+/// p(), || p()) })`), its summary has how it does that (`TaskHow` of the
+/// capture). The window rule of [`task_hows`] does not see these tasks: they
+/// start and end inside the task of the body. A value with no how in `hows`
+/// runs in no task of the body, and it gets nothing here.
+pub fn add_inner(hows: &mut [RawHow], inner: &[RawHow]) {
+    for x in inner {
+        // The clause can be in a callee that the task runs.
+        let Some(how) = hows
+            .iter_mut()
+            .find(|h| (h.param, h.capture, h.maker) == (x.param, x.capture, x.maker))
+        else {
+            continue;
+        };
+        how.thread |= x.thread;
+        how.foreign |= x.foreign;
+        how.twice |= x.twice;
+        how.with.extend(x.with.iter().copied());
+        how.writes.extend(x.writes.iter().copied());
+        how.reads.extend(x.reads.iter().copied());
     }
 }
 
