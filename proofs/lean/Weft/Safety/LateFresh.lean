@@ -295,7 +295,7 @@ def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) : Prop :=
     env.prog.bodies[G.body]? = some bd ∧ G.chain = false ∧ bd.blocks[G.block]? = some blk ∧
     blk.stmts.size ≤ G.stmt ∧ blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧
     pblk.stmts[0]? = some st ∧ st.kind = .UnwindKont kl ∧ G.cells[kl]? = some (some a) ∧
-    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ []
+    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ NoKidsE env
 
 /-- An unwinding after a timeout that holds the clause mark of a fresh continuation `k`
 (U5f.6c): above the mark is nothing, or the frame `G` of the clause at its entry. The
@@ -632,7 +632,8 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hGc : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → s.heap.size ≤ a)
     (hRl : R.lins = s.lins) (hRv : schedView R = schedView s) (hRfl : R.flow = s.flow)
     (hRn : R.nextId = s.nextId) (hown : OwnInv R) (hks : R.kept.size ≤ R.heap.size)
-    (hGU : FrameU env R G) (hGd : DropG env R G) (hOS : OthersStep s R) (hL : LateFire R S') :
+    (hGl : G.lent = []) (hGU : FrameU env R G) (hGd : DropG env R G) (hOS : OthersStep s R)
+    (hL : LateFire R S') :
     UnwTF0 env tys B ann S' ∧ StillD s S' ∧ OthersStep s S' := by
   have hnc : contFrames s = [] := hFU.nc
   have hLn := hL.nextId
@@ -773,9 +774,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
         rcases List.mem_cons.mp hm with rfl | hm
         · exact List.mem_cons_self ..
         · exact List.mem_cons_of_mem _ (List.mem_append_left _ hm)
-    · refine ⟨fun g' e l hl => ?_, hFU.lentIn⟩
+    · refine ⟨⟨fun g' e l hl => ?_, fun _ _ _ _ _ e => by cases e⟩, hFU.lentIn⟩
       cases e
-      rw [hGU.lent_nil] at hl; cases hl
+      rw [hGl] at hl; cases hl
   have hU : UnwInvR env (.fail "timeout" h) rest V0 :=
     unwInvR_one (fs := [.code G] ++ rec.frames ++ (.code g :: (P ++ [.timeout id h]))) (ab := [])
       (pre := false) rfl abVs_nil (.inr rfl) (by rw [hW]; exact hFV)

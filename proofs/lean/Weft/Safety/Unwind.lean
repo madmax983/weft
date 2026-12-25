@@ -237,9 +237,6 @@ structure LightBody (bd : Body) : Prop where
       ∃ b' blk', blk.term.kind = .Goto b' ∧ bd.blocks[b']? = some blk' ∧ blk'.cleanup = true
   pads : ∀ (b : BlockId) (blk : Block) (p : BlockId), bd.blocks[b]? = some blk →
     blk.term.kind.unwindSucc = some p → ∃ blk', bd.blocks[p]? = some blk' ∧ blk'.cleanup = true
-  /-- The body has no upvar local (U5f.4c): a frame of an unwinding holds no lent cell, so
-  the unwinding owns each cell of the frames inside it. -/
-  noUp : ∀ l, upvarL bd l = false
 
 /-- Block `b` of body `bd` is a cleanup block. -/
 def isCleanupB (bd : Body) (b : BlockId) : Bool := (bd.blocks[b]?.map (·.cleanup)).getD false
@@ -258,7 +255,7 @@ def lightBlockB (bd : Body) (blk : Block) : Bool :=
 /-- The Bool check of `LightBody`: the cleanup blocks of the body are of the first cut of
 step D. -/
 def lightBodyB (bd : Body) : Bool :=
-  bd.blocks.all (lightBlockB bd) && (List.range bd.locals.size).all fun l => !upvarL bd l
+  bd.blocks.all (lightBlockB bd)
 
 theorem isCleanupB_sound {bd : Body} {b : BlockId} (h : isCleanupB bd b = true) :
     ∃ blk, bd.blocks[b]? = some blk ∧ blk.cleanup = true := by
@@ -269,20 +266,12 @@ theorem isCleanupB_sound {bd : Body} {b : BlockId} (h : isCleanupB bd b = true) 
 
 theorem lightBodyB_sound {bd : Body} (h : lightBodyB bd = true) : LightBody bd := by
   unfold lightBodyB at h
-  rw [Bool.and_eq_true] at h
-  obtain ⟨h, hup⟩ := h
   have hb : ∀ (b : BlockId) (blk : Block), bd.blocks[b]? = some blk → lightBlockB bd blk = true := by
     intro b blk hblk
     have hlt : b < bd.blocks.size := lt_of_getElem? hblk
     rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
     exact (Array.all_eq_true.mp h) b hlt
-  refine ⟨fun b blk hblk hc j hj => ?_, fun b blk hblk hc => ?_, fun b blk p hblk hp => ?_,
-    fun l => ?_⟩
-  rotate_right
-  · by_cases hl : l < bd.locals.size
-    · have := List.all_eq_true.mp hup l (List.mem_range.mpr hl)
-      simpa using this
-    · unfold upvarL; rw [Array.getElem?_eq_none (Nat.le_of_not_lt hl)]; rfl
+  refine ⟨fun b blk hblk hc j hj => ?_, fun b blk hblk hc => ?_, fun b blk p hblk hp => ?_⟩
   · have h1 := hb b blk hblk
     simp only [lightBlockB, hc, Bool.not_true, Bool.false_or, Bool.and_eq_true] at h1
     exact (Array.all_eq_true.mp h1.1.1) j hj
@@ -516,15 +505,6 @@ structure FrameU (env : Env) (s : State) (f : Frame) : Prop where
     f.cells[l₂]? = some (some a) → l₁ = l₂
   /-- Only upvar locals of the body hold lent cells. -/
   lent : ∀ bd, env.prog.bodies[f.body]? = some bd → ∀ l ∈ f.lent, upvarL bd l = true
-
-/-- A frame of an unwinding has no lent local: its body has no upvar local (U5f.4c). -/
-theorem FrameU.lent_nil {env : Env} {s : State} {f : Frame} (h : FrameU env s f) : f.lent = [] := by
-  obtain ⟨bd, hb, hl, -⟩ := h.body
-  cases e : f.lent with
-  | nil => rfl
-  | cons l ls =>
-    have := h.lent bd hb l (by rw [e]; exact List.mem_cons_self ..)
-    rw [hl.noUp l] at this; cases this
 
 /-- A local of the body that is not foreign holds no lent cell in a frame of an
 unwinding. -/

@@ -7,7 +7,7 @@ for name, old, new in [
      'env.prog.bodies[b]? = some bd → NoScopeTerm bd ∧ NoSpawnTerm bd\n',
      'env.prog.bodies[b]? = some bd → True ∧ NoSpawnTerm bd\n'),
     ('Stack.lean',
-     'fun b bd _ hb => ⟨h.2 b bd hb, h.1 b bd hb⟩',
+     'fun b bd _ hb => ⟨(h.2 b bd hb).1, h.1 b bd hb⟩',
      'fun b bd _ hb => ⟨trivial, h.1 b bd hb⟩'),
     ('ProgCheck.lean',
      'exact ⟨noScopeB_sound this.1, noSpawnB_sound this.2⟩',

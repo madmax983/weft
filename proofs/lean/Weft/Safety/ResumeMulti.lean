@@ -2392,10 +2392,10 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       · simp only [SFrame.cellOf]; rw [hf1c]
       · simp only [SFrame.ownCell]; rw [hf1c, hf1l]
     have hA : OwnedIn (SFrame.code f1 :: ws) := by
-      refine ownedIn_of_lentIn _ ⟨fun g' e => ?_, ?_⟩
+      refine ownedIn_of_lentIn _ ⟨⟨fun g' e => ?_, fun _ _ _ _ _ e => by cases e⟩, ?_⟩
       · cases e; intro l hl; rw [hf1l] at hl; rw [hf1c]; exact lentIn_head hinv hfr l hl
       · rw [hws]
-        exact lentIn_mark (fun _ e => by cases e)
+        exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
           (lentIn_code (waits_lentIn hwg) (chain_lentIn _ fs _ _ (Nat.le_refl _) hcg))
     rw [hws] at hA
     have hp2 := pairwise_swap3 hp1 hA

@@ -61,6 +61,7 @@ import Weft.Safety.Unwind
 import Weft.Safety.UnwindLin
 import Weft.Safety.UnwindInv
 import Weft.Safety.Fail
+import Weft.Safety.Assert
 import Weft.Safety.ClauseRet
 import Weft.Safety.Late
 import Weft.Safety.Root
@@ -91,3 +92,5 @@ import Weft.Safety.Run
 import Weft.Safety.Spawn
 import Weft.Safety.Join
 import Weft.Safety.RunN
+import Weft.Safety.Advance
+import Weft.Safety.RunQ
