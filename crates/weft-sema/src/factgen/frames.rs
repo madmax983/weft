@@ -2528,13 +2528,16 @@ pub fn made_outside(
 /// A handler of the run node whose handled body starts after the closure
 /// was made is not on the chain of the environment of the closure, so it
 /// is no destination (`pr4`, `m4b` of stage O97B).
-pub fn made_site_dests(
+///
+/// `old` is the result of [`run_dests`] for the same call and effect.
+fn made_site_dests(
     p: &Program,
     tys: &TyTable,
     sums: &Summaries,
     at: (BodyId, &TermKind),
     env: CapEnvId,
     effect: &str,
+    old: &[Dest],
 ) -> Option<Vec<Dest>> {
     let (body, t) = at;
     let TermKind::Call { callee, args, .. } = t else {
@@ -2627,7 +2630,7 @@ pub fn made_site_dests(
         .iter()
         .map(|m| ids.iter().position(|x| x == m).unwrap_or(ids.len()))
         .collect();
-    let old: Vec<u64> = run_dests(p, tys, sums, at, env, effect)
+    let old: Vec<u64> = old
         .iter()
         .filter_map(|d| match d {
             Dest::Handler { handler, .. } => Some(u64::from(handler.0)),
@@ -2645,8 +2648,14 @@ pub fn made_site_dests(
 /// The destinations of an effect of a function value that a call runs.
 ///
 /// `effect` is the identity of the effect, `at` the call, and `env` its
-/// capability environment. It is [`made_site_dests`] if the facts know
+/// capability environment. It is `made_site_dests` if the facts know
 /// where each value was made, else [`run_dests`].
+///
+/// `made_site_dests` gives only handlers that [`run_dests`] gives, and past
+/// the function. So if [`run_dests`] gives no handler, the result is only past
+/// the function, and the walk of the places where the values were made does
+/// not run. That walk looks at each closure of the program, and most calls
+/// have no local handler.
 pub fn value_run_dests(
     p: &Program,
     tys: &TyTable,
@@ -2655,8 +2664,11 @@ pub fn value_run_dests(
     env: CapEnvId,
     effect: &str,
 ) -> Vec<Dest> {
-    made_site_dests(p, tys, sums, at, env, effect)
-        .unwrap_or_else(|| run_dests(p, tys, sums, at, env, effect))
+    let old = run_dests(p, tys, sums, at, env, effect);
+    if old == [Dest::Past] {
+        return old;
+    }
+    made_site_dests(p, tys, sums, at, env, effect, &old).unwrap_or(old)
 }
 
 /// True if the function values of operand `op` of body `body` are known for
