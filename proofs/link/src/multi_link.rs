@@ -21,8 +21,8 @@
 //!
 //! The fragment is the fragment of L2-clo: `Borrow`, `BorrowPath`,
 //! `Child`, `Copy`, `Read`, `Write`, `Call` (with a result, also in the
-//! `in` form), `Alloc`, `Free`, `MkClosure`, `CopyClo`, and `Invoke` and
-//! `CallClo` with no result.
+//! `in` form), `Alloc`, `Free`, `MkClosure`, `CopyClo`, `Invoke` (with a
+//! result, also below a captured set) and `CallClo` with no result.
 
 use vstd::prelude::*;
 use crate::dataflow::{spec_in_lfp, lemma_step_sound};
@@ -138,8 +138,9 @@ pub open spec fn clfp_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, c: CVar, 
 // ---------------------------------------------------------------------------
 
 /// The static groups of each binding include each group that the
-/// instruction can give it. An `Invoke` and a `CallClo` have no result,
-/// and an `Invoke` is not one-shot.
+/// instruction can give it. A `CallClo` has no result, an `Invoke` is not
+/// one-shot, and the result of an `Invoke` is below one of its arguments
+/// (the explicit arguments, then the captured sets).
 pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets) -> bool {
     match i {
         Instr::Borrow { dst, x } => g.contains_key(dst) && g[dst].contains(Group { root: x, path: Seq::empty() }),
@@ -180,10 +181,17 @@ pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets
             &&& cg[cdst] == cat_clos(cg, cs)
         },
         Instr::Invoke { clo, args, ret, once } => {
-            &&& ret is None
             &&& !once
             &&& cg.contains_key(clo)
             &&& forall|k: int| 0 <= k < args.len() ==> g.contains_key(#[trigger] args[k].0)
+            &&& ret_ok_m(sarg_sets(g, args) + cg[clo], arg_vars(args), ret)
+            &&& match ret {
+                None => true,
+                Some(r) => r.arg < (sarg_sets(g, args) + cg[clo]).len() && g.contains_key(r.dst) && ext_set(
+                    (sarg_sets(g, args) + cg[clo])[r.arg as int].0,
+                    r.path,
+                ).subset_of(g[r.dst]),
+            }
         },
         Instr::CallClo { args, clos, ret } => {
             &&& ret is None
@@ -520,6 +528,7 @@ pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, ISet<Group>>, cg:
         all_fit_m(call_ssets(i, g, cg)),
         post_m(an, i) == post_call_m(an, call_ssets(i, g, cg), call_vars(i), match i {
             Instr::Call { ret, .. } => ret,
+            Instr::Invoke { ret, .. } => ret,
             _ => None,
         }),
 {
@@ -724,11 +733,17 @@ pub proof fn lemma_edge_vars_m(
                     assert(gs[r.arg as int].0 == g[args[r.arg as int].0]);
                 }
             },
-            Instr::Invoke { .. } => {
+            Instr::Invoke { ret, .. } => {
                 lemma_call_sets(an, i, g, cg);
                 let gs = call_ssets(i, g, cg);
-                if killed_mo(gs, call_vars(i), Some(v), g[v]) {
-                    lemma_killed_inv(i, g, cg, Some(v), g[v]);
+                if !binds(i, v) {
+                    if killed_mo(gs, call_vars(i), Some(v), g[v]) {
+                        lemma_killed_inv(i, g, cg, Some(v), g[v]);
+                    }
+                    assert(!killed_mo(gs, call_vars(i), Some(v), an.vars[v]));
+                } else {
+                    let r = ret->0;
+                    assert(r.dst == v);
                 }
             },
             Instr::CallClo { .. } => {
@@ -927,9 +942,12 @@ pub proof fn lemma_node_ok_m(
         },
         Instr::Invoke { clo, args, .. } => {
             assert(cuses(i, clo));
-            assert forall|k: int| 0 <= k < args.len() implies a[n].vars.contains_key(#[trigger] args[k].0) by {
+            assert forall|k: int| 0 <= k < args.len() implies a[n].vars.contains_key(#[trigger] args[k].0)
+                && a[n].vars[args[k].0] == g[args[k].0] by {
                 assert(uses_c(i, args[k].0));
             }
+            lemma_arg_sets(a[n], g, args);
+            assert(invoke_sets(a[n], clo, args) == sarg_sets(g, args) + cg[clo]);
         },
         Instr::CallClo { args, clos, .. } => {
             assert forall|k: int| 0 <= k < args.len() implies a[n].vars.contains_key(#[trigger] args[k].0) by {

@@ -189,7 +189,9 @@ use weft_sema::Options;
 /// and handlers) bring the count to 6290. A result after a run of a function
 /// value of the arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`)
 /// gives the last count.
-const BORROWING_BODIES: usize = 6350;
+/// A case of program 305 (a list with one of two closures) brings in 3
+/// more: 6353.
+const BORROWING_BODIES: usize = 6353;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -262,7 +264,9 @@ const BORROWING_BODIES: usize = 6350;
 /// Program 363 (runs of a closure that a closure gives back) brings in 25
 /// more: 6459.
 /// Program 312 brings in 32 more (its two bad functions are out): 6491.
-const EFFECTS_BODIES: usize = 6491;
+/// A case of program 305 (a list with one of two closures) brings in 3
+/// more: 6494.
+const EFFECTS_BODIES: usize = 6494;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -397,7 +401,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// and handlers) bring the count to 5878. A result after a run of a function
 /// value of the arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`)
 /// gives the last count.
-const PROVED_BODIES: usize = 5936;
+/// A case of program 305 (a list with one of two closures) brings in 3
+/// more: 5939.
+const PROVED_BODIES: usize = 5939;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -480,7 +486,9 @@ const PROVED_BODIES: usize = 5936;
 /// and handlers) bring the count to 2882. A result after a run of a function
 /// value of the arguments (`call_rets`, `183_no_ir_callee` `keeps_a_change`)
 /// gives the last count.
-const PROVED_FUNCTIONS: usize = 2902;
+/// A case of program 305 (a list with one of two closures) brings in 1
+/// more: 2903.
+const PROVED_FUNCTIONS: usize = 2903;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

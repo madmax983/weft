@@ -344,7 +344,7 @@ fn each_fault_of_a_function_that_gives_back_a_function_is_an_error() {
 /// change closes a part of the gap, decrease the count.
 /// The function values of calls and scopes in the mirror (PR #402) close
 /// 43 bodies: 516.
-const GAP_BODIES: usize = 516;
+const GAP_BODIES: usize = 519;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

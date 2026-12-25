@@ -141,6 +141,26 @@ pub enum EmbedInstr {
         /// The explicit arguments.
         args: Vec<(usize, bool)>,
     },
+    /// B2+: the `Main` node of a run of the closure value `clo` with no
+    /// explicit argument that returns a reference (the join of a task that
+    /// gives a value back). Its arguments are the captured references of
+    /// `clo`, as for an [`EmbedInstr::Invoke`]. The result is below the
+    /// anchor of the captured reference `arg`, as for a
+    /// [`EmbedInstr::CallRet`]. The node binds nothing. A
+    /// [`EmbedInstr::Ret`] node of the run binds the result.
+    InvokeRet {
+        /// The closure value.
+        clo: usize,
+        /// The captured reference (an index of the captured references of
+        /// `clo`) below whose anchor the result is.
+        arg: usize,
+        /// The number of labels from the anchor down to the captured
+        /// reference.
+        up: usize,
+        /// The labels from the group of the captured reference down to the
+        /// group of the result.
+        path: Vec<u32>,
+    },
     /// B2+: the `Main` node of a call that also gets the closure values
     /// `clos`: its arguments are `args`, then the captured references of
     /// each closure value. The node binds nothing (the two-node call).
@@ -329,6 +349,7 @@ pub open spec fn spec_uses(i: EmbedInstr, v: usize) -> bool {
         EmbedInstr::CopyClo { src, .. } => src == v,
         EmbedInstr::JoinClo { srcs, .. } => exists|k: int| 0 <= k < srcs@.len() && #[trigger] srcs@[k] == v,
         EmbedInstr::Invoke { clo, args } => clo == v || exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v,
+        EmbedInstr::InvokeRet { clo, .. } => clo == v,
         EmbedInstr::CallClo { args, clos } => {
             ||| exists|k: int| 0 <= k < args@.len() && #[trigger] args@[k].0 == v
             ||| exists|k: int| 0 <= k < clos@.len() && #[trigger] clos@[k] == v
@@ -372,6 +393,7 @@ pub open spec fn spec_eff_args(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>
         EmbedInstr::Call { args } => args@,
         EmbedInstr::CallRet { args, .. } => args@,
         EmbedInstr::Invoke { clo, args } => args@ + spec_caps(cl, clo),
+        EmbedInstr::InvokeRet { clo, .. } => spec_caps(cl, clo),
         EmbedInstr::CallClo { args, clos } => args@ + spec_cat_caps(cl, clos@),
         _ => Seq::empty(),
     }
@@ -524,6 +546,7 @@ pub open spec fn spec_instr_vars_ok(i: EmbedInstr, nv: nat) -> bool {
         EmbedInstr::CopyClo { dst, src } => dst < nv && src < nv,
         EmbedInstr::JoinClo { dst, srcs } => dst < nv && forall|k: int| 0 <= k < srcs@.len() ==> #[trigger] srcs@[k] < nv,
         EmbedInstr::Invoke { clo, args } => clo < nv && forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv,
+        EmbedInstr::InvokeRet { clo, .. } => clo < nv,
         EmbedInstr::CallClo { args, clos } => {
             &&& forall|k: int| 0 <= k < args@.len() ==> #[trigger] args@[k].0 < nv
             &&& forall|k: int| 0 <= k < clos@.len() ==> #[trigger] clos@[k] < nv
@@ -565,6 +588,32 @@ pub open spec fn spec_anchor_ok(args: Seq<(usize, bool)>, arg: usize, up: usize,
     forall|q: int| 0 <= q < s.len() ==> #[trigger] spec_anchor_one(args, up, gs, s[q], args[arg as int].0)
 }
 
+/// The anchor of the result for the group `ga` of a captured reference
+/// survives a run with the arguments `caps` (the captured references of an
+/// [`EmbedInstr::InvokeRet`]): `up` is at most the length of the path of
+/// `ga`, and no possible group of a mutable captured reference invalidates
+/// the anchor group. The run has no explicit argument, so no argument is
+/// the reference of `ga` itself (rule 4 of W0301 does not apply).
+pub open spec fn spec_anchor_cap_one(caps: Seq<(usize, bool)>, up: usize, gs: Seq<Vec<EmbedGroup>>, ga: EmbedGroup) -> bool {
+    &&& up <= ga.path@.len()
+    &&& forall|k: int|
+        0 <= k < caps.len() && caps[k].1 ==> !#[trigger] spec_set_below_at(
+            gs[caps[k].0 as int]@,
+            ga.root,
+            ga.path@.take(ga.path@.len() - up),
+            ga.wild,
+        )
+}
+
+/// The anchor of the result of an [`EmbedInstr::InvokeRet`] with the
+/// captured references `caps` survives the run, for each possible group of
+/// the captured reference `arg` (`spec_anchor_cap_one`).
+pub open spec fn spec_anchor_caps(caps: Seq<(usize, bool)>, arg: usize, up: usize, gs: Seq<Vec<EmbedGroup>>) -> bool {
+    let s = gs[caps[arg as int].0 as int]@;
+    &&& arg < caps.len()
+    &&& forall|q: int| 0 <= q < s.len() ==> #[trigger] spec_anchor_cap_one(caps, up, gs, s[q])
+}
+
 /// The group `g` of the set covers the group with the path `path` and the
 /// flag `wild`: a wildcard group `g` covers each group at or below it, and
 /// a group that is not a wildcard group covers only itself.
@@ -604,13 +653,16 @@ pub open spec fn spec_result_ok(args: Seq<(usize, bool)>, arg: usize, path: Seq<
     spec_all_in(d, gs[args[arg as int].0 as int]@, path)
 }
 
-/// The anchor of each `CallRet` survives the call (`spec_anchor_ok`). A
-/// `Ret` node fits its call: the call is a `CallRet` whose successors have
-/// the node, no other node goes into the node, and the result fits the
-/// group of the destination (`spec_result_ok`).
+/// The anchor of each `CallRet` survives the call (`spec_anchor_ok`), and
+/// the anchor of each `InvokeRet` survives the run (`spec_anchor_caps`). A
+/// `Ret` node fits its call: the call is a `CallRet` or an `InvokeRet`
+/// whose successors have the node, no other node goes into the node, and
+/// the result fits the group of the destination (`spec_result_ok`, with the
+/// captured references of an `InvokeRet` as its arguments).
 pub open spec fn spec_ret_node_ok(b: EmbedBody, n: int) -> bool {
     match b.nodes@[n].instr {
         EmbedInstr::CallRet { args, arg, up, .. } => spec_anchor_ok(args@, arg, up, b.groups@),
+        EmbedInstr::InvokeRet { clo, arg, up, .. } => spec_anchor_caps(spec_caps(b.clos@, clo), arg, up, b.groups@),
         EmbedInstr::Ret { dst, call } => {
             let nn = b.nodes@.len();
             &&& call < nn
@@ -621,6 +673,13 @@ pub open spec fn spec_ret_node_ok(b: EmbedBody, n: int) -> bool {
             &&& match b.nodes@[call as int].instr {
                 EmbedInstr::CallRet { args, arg, path, .. } => spec_result_ok(
                     args@,
+                    arg,
+                    path@,
+                    b.groups@,
+                    b.groups@[dst as int]@,
+                ),
+                EmbedInstr::InvokeRet { clo, arg, path, .. } => arg < spec_caps(b.clos@, clo).len() && spec_result_ok(
+                    spec_caps(b.clos@, clo),
                     arg,
                     path@,
                     b.groups@,
@@ -657,6 +716,7 @@ pub open spec fn spec_kinds_ok(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>
         EmbedInstr::CopyClo { dst, src } => spec_is_clo(cl, dst) && spec_is_clo(cl, src) && spec_caps(cl, dst)
             == spec_caps(cl, src),
         EmbedInstr::Invoke { clo, args } => spec_is_clo(cl, clo) && spec_refs(cl, args@),
+        EmbedInstr::InvokeRet { clo, .. } => spec_is_clo(cl, clo),
         EmbedInstr::CallClo { args, clos } => spec_refs(cl, args@) && forall|k: int|
             0 <= k < clos@.len() ==> spec_is_clo(cl, #[trigger] clos@[k]),
         EmbedInstr::JoinClo { dst, srcs } => {
@@ -1123,6 +1183,17 @@ fn used(i: &EmbedInstr) -> (r: Vec<usize>)
             }
             r
         },
+        EmbedInstr::InvokeRet { clo, .. } => {
+            let r: Vec<usize> = vec![*clo];
+            proof {
+                assert forall|v: usize| spec_uses(*i, v) <==> r@.contains(v) by {
+                    if v == *clo {
+                        assert(r@[0] == v);
+                    }
+                }
+            }
+            r
+        },
         EmbedInstr::CallClo { args, clos } => {
             let mut r: Vec<usize> = Vec::new();
             push_args(args.as_slice(), &mut r);
@@ -1205,6 +1276,7 @@ fn instr_vars_ok(i: &EmbedInstr, nv: usize) -> (r: bool)
         EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } | EmbedInstr::Ret { dst, .. } => {
             *dst < nv
         },
+        EmbedInstr::InvokeRet { clo, .. } => *clo < nv,
         EmbedInstr::Child { dst, src, .. } | EmbedInstr::Copy { dst, src } | EmbedInstr::CopyClo { dst, src } => {
             *dst < nv && *src < nv
         },
@@ -1531,6 +1603,7 @@ fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: bool)
             }
         },
         EmbedInstr::Invoke { clo, args } => is_clo(cl, *clo) && refs_ok(cl, args.as_slice()),
+        EmbedInstr::InvokeRet { clo, .. } => is_clo(cl, *clo),
         EmbedInstr::CallClo { args, clos } => {
             if !refs_ok(cl, args.as_slice()) {
                 return false;
@@ -1690,6 +1763,19 @@ fn push_caps(cl: &[Option<Vec<(usize, bool)>>], c: usize, r: &mut Vec<(usize, bo
     };
 }
 
+/// The captured references of `c` (`spec_caps`), as a list.
+pub(crate) fn caps_of(cl: &[Option<Vec<(usize, bool)>>], c: usize) -> (r: Vec<(usize, bool)>)
+    ensures
+        r@ == spec_caps(cl@, c),
+{
+    let mut r: Vec<(usize, bool)> = Vec::new();
+    push_caps(cl, c, &mut r);
+    proof {
+        assert(r@ =~= spec_caps(cl@, c));
+    }
+    r
+}
+
 /// A copy of an argument list.
 fn copy_args(args: &[(usize, bool)]) -> (r: Vec<(usize, bool)>)
     ensures
@@ -1725,6 +1811,14 @@ pub(crate) fn eff_args(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r:
         EmbedInstr::Invoke { clo, args } => {
             let mut r = copy_args(args.as_slice());
             push_caps(cl, *clo, &mut r);
+            r
+        },
+        EmbedInstr::InvokeRet { clo, .. } => {
+            let mut r: Vec<(usize, bool)> = Vec::new();
+            push_caps(cl, *clo, &mut r);
+            proof {
+                assert(r@ =~= spec_caps(cl@, *clo));
+            }
             r
         },
         EmbedInstr::CallClo { args, clos } => {
@@ -1805,6 +1899,12 @@ proof fn lemma_eff_below(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>>, nv:
                     assert(e[k] == b[k - args@.len()]);
                     assert(cl[clo as int]->0@[k - args@.len()].0 < nv);
                 }
+            }
+        },
+        EmbedInstr::InvokeRet { clo, .. } => {
+            let b = spec_caps(cl, clo);
+            assert forall|k: int| 0 <= k < e.len() implies #[trigger] e[k].0 < nv by {
+                assert(cl[clo as int]->0@[k].0 < nv);
             }
         },
         EmbedInstr::CallClo { args, clos } => {
@@ -1998,6 +2098,71 @@ fn anchor_ok(args: &[(usize, bool)], arg: usize, up: usize, gs: &[Vec<EmbedGroup
     true
 }
 
+/// The anchor of an `InvokeRet` survives the run for the group `ga` of the
+/// captured reference (`spec_anchor_cap_one`).
+#[verifier::loop_isolation(false)]
+fn anchor_cap_one(caps: &[(usize, bool)], up: usize, gs: &[Vec<EmbedGroup>], ga: &EmbedGroup) -> (r: bool)
+    requires
+        forall|j: int| 0 <= j < caps@.len() ==> #[trigger] caps@[j].0 < gs@.len(),
+    ensures
+        r == spec_anchor_cap_one(caps@, up, gs@, *ga),
+{
+    if up > ga.path.len() {
+        return false;
+    }
+    let len = ga.path.len() - up;
+    let mut k: usize = 0;
+    while k < caps.len()
+        invariant
+            k <= caps@.len(),
+            up <= ga.path@.len(),
+            len == ga.path@.len() - up,
+            forall|i: int|
+                0 <= i < k && caps@[i].1 ==> !#[trigger] spec_set_below_at(
+                    gs@[caps@[i].0 as int]@,
+                    ga.root,
+                    ga.path@.take(len as int),
+                    ga.wild,
+                ),
+        decreases caps.len() - k,
+    {
+        if caps[k].1 && set_below_at(gs[caps[k].0].as_slice(), ga.root, ga.path.as_slice(), len, ga.wild) {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// The anchor of an `InvokeRet` with the captured references `caps`
+/// survives the run (`spec_anchor_caps`).
+#[verifier::loop_isolation(false)]
+fn anchor_caps(caps: &[(usize, bool)], arg: usize, up: usize, gs: &[Vec<EmbedGroup>]) -> (r: bool)
+    ensures
+        r ==> spec_anchor_caps(caps@, arg, up, gs@),
+{
+    if arg >= caps.len() || !args_below(caps, gs.len()) {
+        return false;
+    }
+    let s = gs[caps[arg].0].as_slice();
+    let mut q: usize = 0;
+    while q < s.len()
+        invariant
+            arg < caps@.len(),
+            forall|j: int| 0 <= j < caps@.len() ==> #[trigger] caps@[j].0 < gs@.len(),
+            s@ == gs@[caps@[arg as int].0 as int]@,
+            q <= s@.len(),
+            forall|k: int| 0 <= k < q ==> #[trigger] spec_anchor_cap_one(caps@, up, gs@, s@[k]),
+        decreases s.len() - q,
+    {
+        if !anchor_cap_one(caps, up, gs, &s[q]) {
+            return false;
+        }
+        q += 1;
+    }
+    true
+}
+
 /// Each `Ret` node fits its call (`spec_ret_node_ok`). Returns the first
 /// node that does not.
 #[verifier::loop_isolation(false)]
@@ -2025,6 +2190,12 @@ fn ret_missing(b: &EmbedBody) -> (r: Option<usize>)
                 assert(spec_node_shape(b.nodes@[n as int], nn as nat, b.groups@.len() as nat));
             }
             if !anchor_ok(args.as_slice(), *arg, *up, b.groups.as_slice()) {
+                return Some(n);
+            }
+        }
+        if let EmbedInstr::InvokeRet { clo, arg, up, .. } = &b.nodes[n].instr {
+            let caps = caps_of(b.clos.as_slice(), *clo);
+            if !anchor_caps(caps.as_slice(), *arg, *up, b.groups.as_slice()) {
                 return Some(n);
             }
         }
@@ -2066,6 +2237,19 @@ fn ret_missing(b: &EmbedBody) -> (r: Option<usize>)
                         assert(spec_node_shape(b.nodes@[n as int], nn as nat, b.groups@.len() as nat));
                     }
                     result_ok(args.as_slice(), *arg, path.as_slice(), b.groups.as_slice(), b.groups[*dst].as_slice())
+                },
+                EmbedInstr::InvokeRet { clo, arg, path, .. } => {
+                    proof {
+                        assert(spec_node_shape(b.nodes@[n as int], nn as nat, b.groups@.len() as nat));
+                    }
+                    let caps = caps_of(b.clos.as_slice(), *clo);
+                    *arg < caps.len() && args_below(caps.as_slice(), b.groups.len()) && result_ok(
+                        caps.as_slice(),
+                        *arg,
+                        path.as_slice(),
+                        b.groups.as_slice(),
+                        b.groups[*dst].as_slice(),
+                    )
                 },
                 _ => false,
             };

@@ -18565,6 +18565,54 @@ no binding of the handle of a task at its `spawn` node and of the result at its 
 node, also for a reference (`let x = scope { s => let h = s.spawn(|| r); h.join() }`
 is out).
 
+### Tasks that give a value back (as built)
+
+Track P. A task can give back a reference or a closure value that it captures
+(`let x = scope { s => let h = s.spawn(|| r); h.join() }`). Before, the mirror had no
+binding of the handle `h` at the `spawn` node and no binding of the result `x` at the
+`join` node, so the body was out. Now:
+
+- **The handle.** At the `spawn` node, the facts bind the handle again. The glue adds a
+  node after the `spawn` node: a `CopyClo` of the task closure into the handle
+  (`task_binds`). The handle is a closure value of the family of the task closure
+  (`closure_values_with`), with the same captured references.
+- **A reference result.** The `join` node runs the handle. It becomes a new verified
+  form, `EmbedInstr::InvokeRet { clo, arg, up, path }`: a run of a closure value with
+  no explicit argument that gives a reference below the captured reference `arg`
+  (`task_ret_instr`). The `Ret` node of the join binds the result. The mirror does not
+  use a new borrow at the join: a new borrow trusts the task rules of the checker.
+- **A closure result.** When the result is a closure value (`Props::callable` of the
+  local), the glue adds a `CopyClo` of the handle into the result after the run.
+
+The verified check of `InvokeRet` (`crates/weft-verified/src/ir_embed.rs`):
+`spec_anchor_caps` states that the run does not invalidate the anchor of the result,
+for each possible group of the captured reference. No captured reference is an
+explicit argument, so no own-exemption applies (`spec_anchor_cap_one`). The `Ret` node
+of an `InvokeRet` checks the group of the result against the group of the destination
+(`spec_result_ok` on the captured references). B1rc refuses an `InvokeRet` that
+borrows through an `Rc` handle (`ir_rc::spec_no_cell`).
+
+The link (`proofs/link`): `embed_instr` maps an `InvokeRet` to an `Instr::Invoke` with
+a result in the hidden variable of the node. `instr_groups_ok_m` of L2-multi now
+accepts an `Invoke` with a result (`ret_ok_m` and the group of the destination), and
+`lemma_anchor_caps_not_killed` gives `ret_ok_m` from `spec_anchor_caps`. `rc_link`
+proves `no_cell_mut` for the run. The mutations `tr1` to `tr8` make the link fail.
+
+A body with a handle or a result that the glue binds is in only if `embed_errors` and
+`accepts` hold (`TASK_MIRROR`). A remake of a closure value before a run
+(`remake_before_runs`) does not apply to an `InvokeRet`: a remake reads the current
+captured references, and these are not the references of the task. The test
+`a_task_gives_back_a_reference_or_a_closure_value` in
+`crates/weft-check/tests/embed.rs` has a good body of each form, a mutation of each
+mirror, and two bad bodies (W0301).
+
+The gap of `carrier_values.rs`: 539 to 436 bodies, with no disagreement and no hole.
+No body comes into the gap. "A kill that is not a binding or the end of a version"
+goes from 200 to 101, and "a closure value that is not in the fragment" from 168 to
+150. Some bodies move to another reason: "closure values of one family with other
+captures" goes from 33 to 45, and 8 bodies now have "a run of a closure value with no
+use of what it keeps". No rule of `spec/weft.dl` changes.
+
 ### Payloads of enums (as built)
 
 `enum_values.rs` (6000 programs) has enums that own data, enums with references and
