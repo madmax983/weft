@@ -230,6 +230,13 @@ fn closure_in_a_list_runs_the_only_element() {
     run0(&v)
 }
 
+fn the_only_element_is_one_of_two_closures(b: bool) {
+    let t = begin(1)
+    let w = [if b { || commit(t) } else { || rollback(t) }]
+    let q = w[0]
+    q()
+}
+
 fn main() {
     only_element()
     only_push()
@@ -241,4 +248,6 @@ fn main() {
     both_parts_through_a_closure()
     closure_runs_the_only_element()
     closure_in_a_list_runs_the_only_element()
+    the_only_element_is_one_of_two_closures(true)
+    the_only_element_is_one_of_two_closures(false)
 }

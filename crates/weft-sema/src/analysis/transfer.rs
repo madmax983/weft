@@ -1586,8 +1586,8 @@ pub fn term(
             super::clause::runtime_resume_term(cx, (body, block), st, t)
         }
         TermKind::Call { .. } => {
-            *st = state_in_call(cx, (body, block), st, t)?;
-            call_term(cx, (body, block), st, t)
+            *st = call_fixpoint(cx, (body, block), st, t)?.1;
+            Ok(())
         }
         TermKind::Perform {
             cap: weft_ir::CapOperand::Row(e),
@@ -1716,16 +1716,39 @@ pub fn state_in_call(
     st: &State,
     t: &TermKind,
 ) -> Result<State, AlphaError> {
-    let runs = match t {
+    if runs_values(cx, t) {
+        Ok(call_fixpoint(cx, (body, block), st, t)?.0)
+    } else {
+        Ok(st.clone())
+    }
+}
+
+/// True if the call `t` can run a function value.
+fn runs_values(cx: &Cx<'_>, t: &TermKind) -> bool {
+    match t {
         TermKind::Call {
             callee: weft_ir::Callee::Fn(f, _),
             ..
         } => cx.sums.get(*f).map_or(true, |s| !s.runs.is_empty()),
         TermKind::Call { .. } => true,
         _ => false,
-    };
-    if !runs {
-        return Ok(st.clone());
+    }
+}
+
+/// The state of [`state_in_call`], and the state after the call from it.
+///
+/// The last round of the fixpoint runs the call from the state that it gives,
+/// so the caller does not run the call again.
+fn call_fixpoint(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    st: &State,
+    t: &TermKind,
+) -> Result<(State, State), AlphaError> {
+    if !runs_values(cx, t) {
+        let mut after = st.clone();
+        call_term(cx, (body, block), &mut after, t)?;
+        return Ok((st.clone(), after));
     }
     let clauses = super::clause::runs_clauses(cx, body, t);
     let p = cx.p;
@@ -1740,7 +1763,7 @@ pub fn state_in_call(
         if !rounds.join(to, (), &mut from, &mut |s| {
             s.join_values(&after, &once, clauses)
         }) {
-            return Ok(from);
+            return Ok((from, after));
         }
     }
     Err(AlphaError::Later(
