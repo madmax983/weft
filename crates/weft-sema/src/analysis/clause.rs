@@ -1400,6 +1400,16 @@ pub fn maker_cap_of(
 /// F16), so a node of the handled body that can run a function value runs
 /// the clauses of the handler.
 pub fn captured_handlers(p: &Program, tys: &weft_ir::TyTable) -> Vec<HandlerId> {
+    // Each call node asks this, and most programs have no `Cap` capture. So
+    // the common case is one fast pass over the closures.
+    let cap = |c: &weft_ir::ClosureDecl| {
+        c.captures
+            .iter()
+            .any(|x| x.mode == weft_ir::CaptureMode::Cap)
+    };
+    if p.handlers.is_empty() || !p.closures.iter().any(cap) {
+        return Vec::new();
+    }
     let mut out: Vec<HandlerId> = p
         .closures
         .iter()

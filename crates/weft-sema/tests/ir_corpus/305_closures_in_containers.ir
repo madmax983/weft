@@ -47,9 +47,10 @@ fn f45 both_parts_in_the_other_order() -> (): b57
 fn f46 both_parts_through_a_closure() -> (): b58
 fn f47 closure_runs_the_only_element() -> (): b60
 fn f48 closure_in_a_list_runs_the_only_element() -> (): b64
-fn f49 main() -> (): b66
-fn f50 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
-fn f51 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f49 the_only_element_is_one_of_two_closures(bool) -> (): b66
+fn f50 main() -> (): b69
+fn f51 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f52 Vec.new<T0>() -> Vec<T0> / (): extern
 closure c0: body b5, maker b4, cap_env e0, captures [ByMove _2], once
 closure c1: body b19, maker b18, cap_env e0, captures [ByMove _1], once
 closure c2: body b23, maker b22, cap_env e0, captures [ByMove _1], once
@@ -66,6 +67,8 @@ closure c12: body b61, maker b60, cap_env e0, captures [ByMove _1], once
 closure c13: body b62, maker b60, cap_env e0, captures [ByMove _2], once
 closure c14: body b63, maker b60, cap_env e0, captures [ByRef _7]
 closure c15: body b65, maker b64, cap_env e0, captures [ByRef _1]
+closure c16: body b67, maker b66, cap_env e0, captures [ByMove _2], once
+closure c17: body b68, maker b66, cap_env e0, captures [ByMove _2], once
 scope s0: body b36, site b35
 spawn sp0: scope s0
 cap_env e0
@@ -2334,7 +2337,89 @@ body b65: closure c15; parent b64; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b66: fn main; cap_env e0; unwind_exit bb21
+body b66: fn the_only_element_is_one_of_two_closures; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: bool (Param(0) `b`)
+  _2: Tx (User `t`)
+  _3: Vec<fn() -> ()> (User `w`)
+  _4: fn() -> () (Temp(Operand))
+  _5: fn() -> () (User `q`)
+  _6: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call begin(const 1u64) / e0 -> [bb1, unwind: bb8]
+  bb1:
+    Live(_3)
+    Live(_4)
+    switch copy _1 -> [1: bb2, otherwise: bb3]
+  bb2:
+    _4 = closure c16(move _2)
+    Goto(bb4)
+  bb3:
+    _4 = closure c17(move _2)
+    Goto(bb4)
+  bb4:
+    _3 = vec[move _4]
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = const 0usize
+    Bounds(_3, copy _6)
+    _5 = copy _3[_6]
+    Dead(_6)
+    _0 = call (copy _5)() / e0 -> [bb5, unwind: bb6]
+  bb5:
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    UnwindValue(_5, Drop)
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_2, OnAbort(rollback))
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b67: closure c16; parent b66; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call commit(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b68: closure c17; parent b66; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call rollback(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b69: fn main; cap_env e0; unwind_exit bb25
   _0: () (Return)
   _1: () (Temp(Discarded))
   _2: () (Temp(Discarded))
@@ -2345,75 +2430,91 @@ body b66: fn main; cap_env e0; unwind_exit bb21
   _7: () (Temp(Discarded))
   _8: () (Temp(Discarded))
   _9: () (Temp(Discarded))
+  _10: () (Temp(Discarded))
+  _11: () (Temp(Discarded))
   bb0:
     Live(_1)
-    _1 = call only_element() / e0 -> [bb1, unwind: bb19]
+    _1 = call only_element() / e0 -> [bb1, unwind: bb23]
   bb1:
     Dead(_1)
     Live(_2)
-    _2 = call only_push() / e0 -> [bb2, unwind: bb18]
+    _2 = call only_push() / e0 -> [bb2, unwind: bb22]
   bb2:
     Dead(_2)
     Live(_3)
-    _3 = call only_result() / e0 -> [bb3, unwind: bb17]
+    _3 = call only_result() / e0 -> [bb3, unwind: bb21]
   bb3:
     Dead(_3)
     Live(_4)
-    _4 = call only_linear_part() / e0 -> [bb4, unwind: bb16]
+    _4 = call only_linear_part() / e0 -> [bb4, unwind: bb20]
   bb4:
     Dead(_4)
     Live(_5)
-    _5 = call linear_part_after_a_generic_function() / e0 -> [bb5, unwind: bb15]
+    _5 = call linear_part_after_a_generic_function() / e0 -> [bb5, unwind: bb19]
   bb5:
     Dead(_5)
     Live(_6)
-    _6 = call both_parts() / e0 -> [bb6, unwind: bb14]
+    _6 = call both_parts() / e0 -> [bb6, unwind: bb18]
   bb6:
     Dead(_6)
     Live(_7)
-    _7 = call both_parts_in_the_other_order() / e0 -> [bb7, unwind: bb13]
+    _7 = call both_parts_in_the_other_order() / e0 -> [bb7, unwind: bb17]
   bb7:
     Dead(_7)
     Live(_8)
-    _8 = call both_parts_through_a_closure() / e0 -> [bb8, unwind: bb12]
+    _8 = call both_parts_through_a_closure() / e0 -> [bb8, unwind: bb16]
   bb8:
     Dead(_8)
     Live(_9)
-    _9 = call closure_runs_the_only_element() / e0 -> [bb9, unwind: bb11]
+    _9 = call closure_runs_the_only_element() / e0 -> [bb9, unwind: bb15]
   bb9:
     Dead(_9)
-    _0 = call closure_in_a_list_runs_the_only_element() / e0 -> [bb10, unwind: bb20]
+    Live(_10)
+    _10 = call closure_in_a_list_runs_the_only_element() / e0 -> [bb10, unwind: bb14]
   bb10:
+    Dead(_10)
+    Live(_11)
+    _11 = call the_only_element_is_one_of_two_closures(const true) / e0 -> [bb11, unwind: bb13]
+  bb11:
+    Dead(_11)
+    _0 = call the_only_element_is_one_of_two_closures(const false) / e0 -> [bb12, unwind: bb24]
+  bb12:
     Return
-  bb11 (cleanup):
-    Dead(_9)
-    Goto(bb20)
-  bb12 (cleanup):
-    Dead(_8)
-    Goto(bb20)
   bb13 (cleanup):
-    Dead(_7)
-    Goto(bb20)
+    Dead(_11)
+    Goto(bb24)
   bb14 (cleanup):
-    Dead(_6)
-    Goto(bb20)
+    Dead(_10)
+    Goto(bb24)
   bb15 (cleanup):
-    Dead(_5)
-    Goto(bb20)
+    Dead(_9)
+    Goto(bb24)
   bb16 (cleanup):
-    Dead(_4)
-    Goto(bb20)
+    Dead(_8)
+    Goto(bb24)
   bb17 (cleanup):
-    Dead(_3)
-    Goto(bb20)
+    Dead(_7)
+    Goto(bb24)
   bb18 (cleanup):
-    Dead(_2)
-    Goto(bb20)
+    Dead(_6)
+    Goto(bb24)
   bb19 (cleanup):
-    Dead(_1)
-    Goto(bb20)
+    Dead(_5)
+    Goto(bb24)
   bb20 (cleanup):
-    Dead(_0)
-    Goto(bb21)
+    Dead(_4)
+    Goto(bb24)
   bb21 (cleanup):
+    Dead(_3)
+    Goto(bb24)
+  bb22 (cleanup):
+    Dead(_2)
+    Goto(bb24)
+  bb23 (cleanup):
+    Dead(_1)
+    Goto(bb24)
+  bb24 (cleanup):
+    Dead(_0)
+    Goto(bb25)
+  bb25 (cleanup):
     UnwindExit
