@@ -1188,7 +1188,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨⟨⟨{ f0 with pending := none, chain := false, block := n0, stmt := 0 }, _, bd0, j, r4, f0j,
     Q0, ij, cj, oj, gj, _, vkj, N', ids', n0', hfrJ, rfl, hB0, hb0,
     ⟨hb0, hrg, ⟨bd0.blocks[n0], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
-      Nat.zero_le _, ?_⟩, htys⟩, rfl, ?_, .inl hne0,
+      Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, .inl hne0,
     fun p hp => Nat.lt_of_lt_of_le (hid0 p hp) (Nat.le_trans hnid3 hcm.nextId), hwo0, ?_,
     .inl (by rw [← hpn]; exact hprej), hwj4, hhej, hcgj4, hr4, hst4, .inl (em4.trans (em3.trans hmj)),
     hr4f.trans hrfj, by rw [hc4, hNj, hr4f], ?_,

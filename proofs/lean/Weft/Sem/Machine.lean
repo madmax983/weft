@@ -333,8 +333,8 @@ def dropVal.go (fuel : Nat) (v : Val) : M Unit :=
   | 0 => throw .fuel
   | fuel + 1 => do
       match v with
-      | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list vs => for x in vs do dropVal.go fuel x
-      | .vec a | .boxed a =>
+      | .tuple vs | .strct _ vs _ | .enm _ _ vs | .list _ vs => for x in vs do dropVal.go fuel x
+      | .vec a _ | .boxed a =>
         match (← get).heap[a]? with
         | some (some inner) => dropVal.go fuel inner; free a
         | _ => pure ()
@@ -444,7 +444,7 @@ def evalPlace.go (fuel : Nat) (pl : Place) : M Ptr :=
         | .Index l =>
           let i ← intOf (← load ⟨← cellOf l, []⟩)
           match ← derefVal (← load p) with
-          | .vec a =>
+          | .vec a _ =>
             if i < 0 then fault "a negative index"
             p := ⟨a, [i.toNat]⟩
           | .slice a lo _ =>
@@ -461,8 +461,8 @@ def evalPlace (pl : Place) : M Ptr := evalPlace.go deepFuel pl
 /-- The elements of a `Vec` or a slice place: its buffer and the range. -/
 def elemsOf (v : Val) : M (Addr × Nat × Nat) := do
   match ← derefVal v with
-  | .vec a => match ← load ⟨a, []⟩ with
-    | .list vs => return (a, 0, vs.length)
+  | .vec a _ => match ← load ⟨a, []⟩ with
+    | .list _ vs => return (a, 0, vs.length)
     | _ => ub "a Vec buffer that is not a list"
   | .slice a lo hi => return (a, lo, hi)
   | _ => ub "elements of a value that is not a Vec"
@@ -511,7 +511,7 @@ def valEq.go (fuel : Nat) (a b : Val) : M Bool :=
       | .int x, .int y => return x == y
       | .str x, .str y => return x == y
       | .dur x, .dur y => return x == y
-      | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list xs, .list ys =>
+      | .tuple xs, .tuple ys | .strct _ xs _, .strct _ ys _ | .list _ xs, .list _ ys =>
         if xs.length != ys.length then return false
         for (x, y) in xs.zip ys do
           unless ← valEq.go fuel x y do return false
@@ -521,7 +521,7 @@ def valEq.go (fuel : Nat) (a b : Val) : M Bool :=
         for (x, y) in xs.zip ys do
           unless ← valEq.go fuel x y do return false
         return true
-      | .vec p, .vec q => valEq.go fuel (← load ⟨p, []⟩) (← load ⟨q, []⟩)
+      | .vec p _, .vec q _ => valEq.go fuel (← load ⟨p, []⟩) (← load ⟨q, []⟩)
       | _, _ => unsupported "an equality of these values"
 
 @[inherit_doc valEq.go]
@@ -612,12 +612,12 @@ def showVal.go (fuel : Nat) (env : Env) (v : Val) (topLevel : Bool) (depth : Nat
         if fs.isEmpty then return name
         let parts ← fs.mapM (fun x => showVal.go fuel env x false (depth + 1))
         return name ++ "(" ++ ", ".intercalate parts ++ ")"
-      | .list vs => list vs
-      | .vec a => match (← get).heap[a]? with
-        | some (some (.list vs)) => list vs
+      | .list _ vs => list vs
+      | .vec a _ => match (← get).heap[a]? with
+        | some (some (.list _ vs)) => list vs
         | _ => ub "a read of a freed buffer (a dangling reference)"
       | .slice a lo hi => match (← get).heap[a]? with
-        | some (some (.list vs)) => list ((vs.drop lo).take (hi - lo))
+        | some (some (.list _ vs)) => list ((vs.drop lo).take (hi - lo))
         | _ => ub "a read of a freed buffer (a dangling reference)"
       | .boxed a | .rc a => match (← get).heap[a]? with
         | some (some x) => showVal.go fuel env x topLevel (depth + 1)
@@ -721,7 +721,7 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     let vs ← ops.toList.mapM readOperand
     match k with
     | .Tuple => return .tuple vs
-    | .Array | .Vec => return .vec (← alloc (.list vs))
+    | .Array | .Vec => return .vec (← alloc (.list none vs)) none
     | .Struct t =>
       let a ← adtOf env t
       match env.tys.adts[a]? with
@@ -814,8 +814,8 @@ def extractLinear.go (fuel : Nat) (v : Val) : M (Val × List Val) :=
         return (v, [])
       | .enm a k fs => let (fs', f) ← many fs; return (.enm a k fs', f)
       | .tuple vs => let (vs', f) ← many vs; return (.tuple vs', f)
-      | .list vs => let (vs', f) ← many vs; return (.list vs', f)
-      | .vec c | .boxed c =>
+      | .list t vs => let (vs', f) ← many vs; return (.list t vs', f)
+      | .vec c _ | .boxed c =>
         match (← get).heap[c]? with
         | some (some inner) =>
           let (r, f) ← extractLinear.go fuel inner
@@ -1037,12 +1037,12 @@ def jsonVal.go (fuel : Nat) (env : Env) (v : Val) (depth : Nat) : M String :=
       | .boxed c | .rc c => match ← heapAt ⟨c, []⟩ with
         | some x => jsonVal.go fuel env x (depth + 1)
         | none => return "null"
-      | .list vs => list vs
-      | .vec c => match ← heapAt ⟨c, []⟩ with
-        | some (.list vs) => list vs
+      | .list _ vs => list vs
+      | .vec c _ => match ← heapAt ⟨c, []⟩ with
+        | some (.list _ vs) => list vs
         | _ => return "null"
       | .slice c lo hi => match ← heapAt ⟨c, []⟩ with
-        | some (.list vs) =>
+        | some (.list _ vs) =>
           let lo' := min lo vs.length
           list ((vs.drop lo').take ((max hi lo' |> min vs.length) - lo'))
         | _ => return "null"
@@ -1051,28 +1051,36 @@ def jsonVal.go (fuel : Nat) (env : Env) (v : Val) (depth : Nat) : M String :=
 @[inherit_doc jsonVal.go]
 def jsonVal (env : Env) (v : Val) (depth : Nat) : M String := jsonVal.go deepFuel env v depth
 
-/-- A native function of the standard library (`machine/natives.rs`). -/
-def native (env : Env) (name : String) (args : List Val) : M Val := do
+/-- The ghost tag of a new `Vec` that goes to place `dest` of the top frame (stage E1). -/
+def destTag (env : Env) (dest : Place) : M (Option Weft.Safety.VTy) := do
+  let f ← top
+  return if dest.proj.isEmpty then
+    (env.prog.bodies[f.body]?).bind fun bd => Weft.Safety.tagOf env.tys bd dest.local
+  else none
+
+/-- A native function of the standard library (`machine/natives.rs`). The result goes to
+place `dest`: only the ghost tag of a new `Vec` uses it. -/
+def native (env : Env) (name : String) (args : List Val) (dest : Place) : M Val := do
   let arg (i : Nat) : Val := args.getD i .unit
   match name with
-  | "Vec.new" => return .vec (← alloc (.list []))
+  | "Vec.new" => let t ← destTag env dest; return .vec (← alloc (.list t [])) t
   | "Vec.push" =>
     match ← derefVal (arg 0) with
-    | .vec a => match ← load ⟨a, []⟩ with
-      | .list vs => store ⟨a, []⟩ (.list (vs ++ [arg 1])); return .unit
+    | .vec a _ => match ← load ⟨a, []⟩ with
+      | .list t vs => store ⟨a, []⟩ (.list t (vs ++ [arg 1])); return .unit
       | _ => ub "a Vec buffer that is not a list"
     | _ => fault "cannot push to a slice"
   | "Vec.pop" =>
     let (a, _, _) ← elemsOf (arg 0)
     match ← load ⟨a, []⟩ with
-    | .list vs => match vs.getLast? with
-      | some x => store ⟨a, []⟩ (.list vs.dropLast); mkOption env (some x)
+    | .list t vs => match vs.getLast? with
+      | some x => store ⟨a, []⟩ (.list t vs.dropLast); mkOption env (some x)
       | none => mkOption env none
     | _ => ub "a Vec buffer that is not a list"
   | "Vec.clear" =>
     let (a, _, _) ← elemsOf (arg 0)
     match ← load ⟨a, []⟩ with
-    | .list vs => store ⟨a, []⟩ (.list []); for x in vs do dropVal x
+    | .list t vs => store ⟨a, []⟩ (.list t []); for x in vs do dropVal x
     | _ => ub "a Vec buffer that is not a list"
     return .unit
   | "Vec.len" => let (_, lo, hi) ← elemsOf (arg 0); return .int (hi - lo)
@@ -1125,7 +1133,7 @@ def native (env : Env) (name : String) (args : List Val) : M Val := do
   | "Stdout.write_all" =>
     let (a, lo, hi) ← elemsOf (arg 1)
     match ← load ⟨a, []⟩ with
-    | .list vs =>
+    | .list _ vs =>
       for x in (vs.drop lo).take (hi - lo) do
         let line ← showVal env x true 0
         modify fun s => { s with out := s.out.push line }
@@ -1859,11 +1867,11 @@ def ownedCells.go (fuel : Nat) (v : Val) (acc : List Addr) : M (List Addr) :=
   | 0 => throw .fuel
   | fuel + 1 => do
       match v with
-      | .tuple vs | .list vs | .strct _ vs _ | .enm _ _ vs =>
+      | .tuple vs | .list _ vs | .strct _ vs _ | .enm _ _ vs =>
         let mut acc := acc
         for x in vs do acc ← ownedCells.go fuel x acc
         return acc
-      | .vec c | .boxed c =>
+      | .vec c _ | .boxed c =>
         if acc.contains c then return acc
         match (← get).heap[c]? with
         | some (some inner) => ownedCells.go fuel inner (c :: acc)
@@ -1887,10 +1895,10 @@ def remapVal.go (fuel : Nat) (m : List (Addr × Addr)) (km : List (Nat × Nat)) 
       let a (x : Addr) : Addr := (m.lookup x).getD x
       match v with
       | .tuple vs => return .tuple (← vs.mapM (remapVal.go fuel m km))
-      | .list vs => return .list (← vs.mapM (remapVal.go fuel m km))
+      | .list t vs => return .list t (← vs.mapM (remapVal.go fuel m km))
       | .strct ad fs l => return .strct ad (← fs.mapM (remapVal.go fuel m km)) l
       | .enm ad k fs => return .enm ad k (← fs.mapM (remapVal.go fuel m km))
-      | .vec c => return .vec (a c)
+      | .vec c t => return .vec (a c) t
       | .boxed c => return .boxed (a c)
       | .slice c lo hi => return .slice (a c) lo hi
       | .rc c =>
@@ -2229,7 +2237,7 @@ def callFn (env : Env) (f : FnId) (args : List Val) (dest : Place) (next : Optio
         if ux.blocking then blockingCall (defaultOf env d.ret)
         else deliver env (defaultOf env d.ret)
         return
-      let v ← native env d.name args
+      let v ← native env d.name args dest
       await dest next
       deliver env v
 
@@ -2369,6 +2377,11 @@ def switchKey (v : Val) : M Nat := do
   | .int i => return if i < 0 then 2 ^ 128 - 1 else i.toNat
   | _ => ub "a switch on a value that is not an integer"
 
+/-- A scalar value: a loop over elements copies it. -/
+def Val.isScalar : Val → Bool
+  | .int _ | .bool _ | .unit | .str _ | .dur _ => true
+  | _ => false
+
 def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
   match t with
   | .Goto b => goto env b
@@ -2401,11 +2414,17 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
         goto env next
       else goto env done
     | .iter (.elems buf i hi) =>
-      if i < hi then
-        store p (.iter (.elems buf (i + 1) hi))
-        store (← evalPlace dest) (.ref ⟨buf, [i]⟩)
-        goto env next
-      else goto env done
+      -- The length is read at each step. A scalar element is a copy; another element is a
+      -- reference into the buffer (`docs/ir.md` 5.14).
+      match ← load ⟨buf, []⟩ with
+      | .list _ vs =>
+        match if i < hi then vs[i]? else none with
+        | some x =>
+          store p (.iter (.elems buf (i + 1) hi))
+          store (← evalPlace dest) (if x.isScalar then x else .ref ⟨buf, [i]⟩)
+          goto env next
+        | none => goto env done
+      | _ => ub "a Vec buffer that is not a list"
     | _ => ub "a next of a value that is not an iterator"
   | .Call callee args dest _ next _ =>
     match callee with

@@ -120,8 +120,8 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact inv_move hinvK ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl (by show ws = s.frames.tail; rw [hfr]; rfl)
   have hcm : Calm s S1 := hft.2.2.2.1
   have hnew : NewCells f f1 s := fun l b hl => .inl ⟨l, hl, id⟩
-  have hgv : Moved bd f f1 := ⟨rfl, rfl, rfl, .inl rfl, rfl⟩
-  obtain ⟨hc1, hd1, -⟩ := frame_keepP hfr hfr1 hinv.own hinv1.own hinv1.ksz hc hd hvw hnew hgv hft.p
+  obtain ⟨hc1, hd1, -⟩ := frame_keepP hfr hfr1 hinv.own hinv1.own hinv1.ksz hc hd hvw hnew
+    ⟨rfl, rfl⟩ hft.p
   have hOS : OthersStep s S1 := ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
       (fun _ _ _ => ⟨rfl, rfl⟩) rfl, cellsFrom_top hfr hfr1 hnew hcm.conts.frames,
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft.p,

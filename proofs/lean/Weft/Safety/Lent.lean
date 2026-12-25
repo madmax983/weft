@@ -58,7 +58,7 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hnot : ∀ j : LocalId, f.cells[j]? ≠ some (some a))
     (hbelow : ∃ w ∈ s.frames.tail, ∃ l' : LocalId, w.cellOf l' = some a)
     (hni : ∀ r : LocalId, i.has r = true → (refKindOf tys bd r).isSome = false ∧
-      (vrefOf tys bd r).isSome = false ∧ fnOf tys bd r = false) :
+      (vrefOf tys bd r).isSome = false ∧ fnOf tys bd r = false ∧ (itrOf tys bd r).isSome = false) :
     FrameInv tys bd (withTop s (lendCell f l a)) (lendCell f l a)
       (c.run [.live l]) (i.run [.live l]) := by
   have hl : l < f.cells.size := hinv.fsz ▸ hi
@@ -69,7 +69,7 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hkd := kindOf_depth hk
   refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.lend hl henv, ?_, ?_,
     ?_, ?_, ?_, by rw [hH, hK]; exact hinv.ksz, by simp [lendCell, size_run, hinv.fsz],
-    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro l' a' ha'
     rw [hC] at ha'
     rw [hH, hK]
@@ -99,14 +99,14 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     · exact ⟨a, by simp [he]⟩
     · simp only [he, ↓reduceIte] at hl' ⊢
       exact hinv.cell l' hl'
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
     rw [has_live i l l' hi] at hl'
     rw [hC, hH]
     by_cases he : l = l'
     · subst he
       exact ⟨a, v, k, by simp, hv, hk, hvk⟩
     · simp only [he, ↓reduceIte] at hl' ⊢
-      exact hinv.init l' hl' hn hvn hvr ho hf hkt hsct htkt
+      exact hinv.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
   · intro r hr hrk
     rw [has_live i l r hi] at hr
     by_cases he : l = r
@@ -151,7 +151,7 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     by_cases he : l = l'
     · subst he; rw [fnOf_of_kind hk] at ho; cases ho
     · simp only [he, ↓reduceIte] at hl'
-      rw [(hni l' hl').2.2] at ho; cases ho
+      rw [(hni l' hl').2.2.1] at ho; cases ho
   · refine hinv.konts.keep (fun l' hl' hkl => ?_) (fun l' hl' hkl => ?_)
       (fun l' a' _ _ ha' => keeps_of_eq (by rw [hH])) (by simp [conts_withTop])
     · have he : l ≠ l' := fun e => by subst e; rw [kontOf_of_kind hk] at hkl; cases hkl
@@ -202,6 +202,12 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       exact addrFree_of_flat hf' hvk
     · simp only [he, ↓reduceIte] at ha'
       exact hinv.flatv l' a' v' k' ha' hv' hk' hf'
+  · intro r hr hv0
+    rw [has_live i l r hi] at hr
+    by_cases he : l = r
+    · subst he; rw [itrOf_of_kind hk] at hv0; cases hv0
+    · simp only [he, ↓reduceIte] at hr
+      rw [(hni r hr).2.2.2] at hv0; cases hv0
 
 /-- The frame `f` with the lent cells `ps` (one `lendCell` for each pair, in order). -/
 def lendAll (f : Frame) (ps : List (LocalId × Addr)) : Frame :=
@@ -270,7 +276,7 @@ theorem bindAll_inv {tys : Tys} {bd : Body} (ps : List (LocalId × Addr)) :
       (∀ j : LocalId, f.cells[j]? ≠ some (some p.2)) ∧
       ∃ w ∈ s.frames.tail, ∃ l' : LocalId, w.cellOf l' = some p.2) →
     (∀ r : LocalId, i.has r = true → (refKindOf tys bd r).isSome = false ∧
-      (vrefOf tys bd r).isSome = false ∧ fnOf tys bd r = false) →
+      (vrefOf tys bd r).isSome = false ∧ fnOf tys bd r = false ∧ (itrOf tys bd r).isSome = false) →
     FrameInv tys bd (withTop s (lendAll f ps)) (lendAll f ps)
       (c.run (lendOps ps)) (i.run (lendOps ps)) := by
   induction ps with
@@ -311,7 +317,7 @@ theorem bindAll_inv {tys : Tys} {bd : Body} (ps : List (LocalId × Addr)) :
       by_cases e : p.1 = r
       · subst e
         exact ⟨by rw [refKindOf_of_kind hk]; rfl, by rw [vrefOf_of_kind hk]; rfl,
-          fnOf_of_kind hk⟩
+          fnOf_of_kind hk, by rw [itrOf_of_kind hk]; rfl⟩
       · simp only [e, ↓reduceIte] at hr; exact hni r hr
 
 end Weft.Safety

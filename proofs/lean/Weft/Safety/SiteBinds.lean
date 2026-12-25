@@ -546,7 +546,7 @@ theorem lendOk_of_site {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
     obtain ⟨k, hk, hk'⟩ := hu.kind l x hx
     obtain ⟨a, v, k', ha, hv, hk2, hvk⟩ := hinv.init x (hu.init l x hx) (refKindOf_of_kind hk)
       (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
-      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk)
+      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
     rw [hk] at hk2; cases hk2
     exact ⟨a, v, k, ha, hv, hk, hk', hvk⟩
   refine ⟨fun l x hx => ⟨?_, ?_⟩, hu.src, fun l x a hx ha => ?_, hinv.distinct⟩
@@ -575,7 +575,7 @@ theorem lend_site {tys : Tys} {cb : Body} {s R1 : State} {f G1 : Frame} {C I : C
     (hbelow : ∃ w ∈ R1.frames.tail, ∀ (x : LocalId) (a : Addr), f.cells[x]? = some (some a) →
       w.cellOf x = some a)
     (hni : ∀ r : LocalId, I.has r = true → (refKindOf tys cb r).isSome = false ∧
-      (vrefOf tys cb r).isSome = false ∧ fnOf tys cb r = false) :
+      (vrefOf tys cb r).isSome = false ∧ fnOf tys cb r = false ∧ (itrOf tys cb r).isSome = false) :
     let G := lendAll G1 (sitePairs cb f)
     FrameInv tys cb (withTop R1 G) G (C.run (upOps cb)) (I.run (upOps cb)) ∧
     ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) →

@@ -261,13 +261,15 @@ theorem opsShowV_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       · exact hvs x hx
     · cases ho
 
-/-- A `print` of operands of `showOkV` has no UB; it changes only the output. -/
-theorem printV_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
-    (ops : Array Operand) (h : ops.toList.all (showOkV tys bd i) = true) :
+/-- A `print` of operands whose reads keep the state and give flat values has no UB; it
+changes only the output. -/
+theorem print_vals_safe (env : Env) {tys : Tys} {bd : Body} {s : State} (htys : env.tys = tys)
+    (ops : Array Operand)
+    (h : Safe (ops.toList.mapM readOperand) s fun vs s' => s' = s ∧
+      ∀ v ∈ vs, ∃ k, ValOk k v ∧ k.adtsIn tys = true ∧ k.flat) :
     Safe (execStmt env bd (.Print ops)) s fun _ s' => ∃ o, s' = { s with out := o } := by
   simp only [execStmt]
-  refine safe_bind _ _ s _ _ (opsShowV_safe hinv hvw _ h) ?_
+  refine safe_bind _ _ s _ _ h ?_
   rintro vs s1 ⟨hs1, hvs⟩
   subst hs1
   refine safe_bind _ _ s1 _ _ (safe_mapM_keep _ _ s1 fun v hv => ?_) ?_
@@ -286,6 +288,13 @@ theorem printV_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       unfold Safe
       simp only [run_bind, run_dropVal_flat v _ (flat_of_valOk hk hd), run_pure]
       simp
+
+/-- A `print` of operands of `showOkV` has no UB; it changes only the output. -/
+theorem printV_safe (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
+    (htys : env.tys = tys) (hinv : FrameInv tys bd s f c i) (hvw : ViewVals tys bd s f)
+    (ops : Array Operand) (h : ops.toList.all (showOkV tys bd i) = true) :
+    Safe (execStmt env bd (.Print ops)) s fun _ s' => ∃ o, s' = { s with out := o } :=
+  print_vals_safe env htys ops (opsShowV_safe hinv hvw _ h)
 
 /-- The kind of an rvalue of the fragment in a frame with views: a use, a unary or a
 binary operator on operands of `opKindV`. -/

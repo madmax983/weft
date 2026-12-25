@@ -16,25 +16,25 @@ namespace Weft.Safety
 
 open Weft.Sem Weft.IR
 
-/-- Address `a` holds a `Vec` whose buffers are loose. The address is not a cell of a
+/-- Address `a` holds a `Vec` with elements of shape `e` whose buffers are loose. The address is not a cell of a
 frame, not a capture cell, not a buffer of a cell, and not a buffer of the `Vec`. -/
-def VecLoose (s : State) (a : Addr) : Prop :=
-  ∃ b, s.heap[a]? = some (some (.vec b)) ∧ ¬ IsCell s a ∧ s.capture.getD a false = false ∧
-    (∀ c, IsCell s c → a ∉ bufsAt s.heap c) ∧ Loose s [.vec b] ∧
-    ∀ bx, treeBufsL s.heap treeDepth [.vec b] = some bx → a ∉ bx
+def VecLoose (s : State) (e : VTy) (a : Addr) : Prop :=
+  ∃ b, s.heap[a]? = some (some (.vec b (some e))) ∧ ¬ IsCell s a ∧ s.capture.getD a false = false ∧
+    (∀ c, IsCell s c → a ∉ bufsAt s.heap c) ∧ Loose s [.vec b (some e)] ∧
+    ∀ bx, treeBufsL s.heap treeDepth [.vec b (some e)] = some bx → a ∉ bx
 
 /-- `VecLoose` depends only on the heap, the flags and the frames. -/
-theorem vecLoose_congr {s s' : State} {a : Addr} (h : VecLoose s a) (hh : s'.heap = s.heap)
+theorem vecLoose_congr {s s' : State} {e : VTy} {a : Addr} (h : VecLoose s e a) (hh : s'.heap = s.heap)
     (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture) (hf : s'.frames = s.frames)
     (hct : ContsSame s s' := by conts_same) :
-    VecLoose s' a := by
+    VecLoose s' e a := by
   have hc : ∀ x, IsCell s' x ↔ IsCell s x := fun x => by simp only [IsCell, hf, hct.park]
   obtain ⟨b, hv, hnc, hca, hnb, ⟨bx, hbx, hn, hd, ho, hc2, -, hfl⟩, hnx⟩ := h
   refine ⟨b, by rw [hh]; exact hv, fun h' => hnc ((hc a).mp h'), by rw [hcp]; exact hca,
     fun c hc' => by rw [hh]; exact hnb c ((hc c).mp hc'),
     ⟨bx, by rw [hh]; exact hbx, hn, fun c hc' y hy => by rw [hh]; exact hd c ((hc c).mp hc') y hy,
       fun y hy => ?_, fun y hy => by rw [hcp]; exact hc2 y hy, looseIds_vec,
-      fun y hy xs hxs => hfl y hy xs (by rw [hh] at hxs; exact hxs)⟩,
+      fun y hy _ xs hxs => hfl y hy xs (by rw [hh] at hxs; exact hxs)⟩,
     fun bx' hbx' => hnx bx' (by rw [hh] at hbx'; exact hbx')⟩
   obtain ⟨h1, h2, h3⟩ := ho y hy
   exact ⟨fun h' => h1 ((hc y).mp h'), by rw [hh]; exact h2, by rw [hk]; exact h3⟩
@@ -79,7 +79,7 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
   refine ⟨fun c hc v hv => ?_, fun c hc => ?_, fun c c' hc1 hc2 ne b hb hb' => ?_,
     fun c b hc hb => ?_, fun c hc => h.capC c hc, fun c b hc hb => ?_, ?_,
     fun c n hc hn => ?_, fun c n hc hn => ?_, fun c c' n hc hc' hn hn' => ?_,
-    fun c b hc hb xs hxs => ?_, fun c k hc hv => by
+    fun c b hc hb _ xs hxs => ?_, fun c k hc hv => by
       rw [(keep c hc).1] at hv; exact h.kont c k hc hv⟩
   rotate_left 6
   · rw [cellId_congr (keep c hc).1] at hn; exact h.lid c n hc hn
@@ -114,8 +114,8 @@ theorem own_storeOut {s : State} {a : Addr} {x : Val} (h : OwnInv s) (hca : ¬ I
   · rw [storeCell_size]; exact h.csz
 
 /-- After the move out of a loose `Vec` cell, the `Vec` is loose. -/
-theorem loose_storeOut {s : State} {a b : Addr} (h : OwnInv s) (hL : VecLoose s a)
-    (hv : s.heap[a]? = some (some (.vec b))) : Loose (storeCell s a .moved) [.vec b] := by
+theorem loose_storeOut {s : State} {e : VTy} {a b : Addr} (h : OwnInv s) (hL : VecLoose s e a)
+    (hv : s.heap[a]? = some (some (.vec b (some e)))) : Loose (storeCell s a .moved) [.vec b (some e)] := by
   obtain ⟨b', hv', hnc, -, hnb, ⟨bx, hbx, hn, hd, ho, hcp, -, hfl⟩, hnx⟩ := hL
   rw [hv] at hv'; cases hv'
   have hax := hnx bx hbx
@@ -125,7 +125,7 @@ theorem loose_storeOut {s : State} {a b : Addr} (h : OwnInv s) (hL : VecLoose s 
     simp [this]
   refine ⟨bx, treeBufsL_congr _ _ _ _ _ hbx same, hn, fun c hc y hy => ?_,
     fun y hy => ?_, hcp, looseIds_vec,
-    fun y hy xs hxs => hfl y hy xs (by rw [same y hy] at hxs; exact hxs)⟩
+    fun y hy _ xs hxs => hfl y hy xs (by rw [same y hy] at hxs; exact hxs)⟩
   · rw [(bufsAt_storeOut h hc hnc (hnb c hc)).2]; exact hd c hc y hy
   · obtain ⟨h1, h2, h3⟩ := ho y hy
     exact ⟨h1, by rw [storeCell_size]; exact h2, h3⟩
@@ -150,12 +150,12 @@ theorem run_kill_none (i : Cells) (x : LocalId) (hx : i.has x = false) :
 the `Vec`, the cell holds `.moved` after it, and the `Vec` is loose. The step changes
 only that cell. -/
 theorem envMove_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
-    (hinv : FrameInv tys bd s f c i) (x : LocalId) (caps : Array Addr) (j : Nat)
-    (hv : f.views.lookup x = some caps) (hj : j < caps.size) (hL : VecLoose s caps[j])
+    (hinv : FrameInv tys bd s f c i) (x : LocalId) (caps : Array Addr) (j : Nat) {e : VTy}
+    (hv : f.views.lookup x = some caps) (hj : j < caps.size) (hL : VecLoose s e caps[j])
     (hx : i.has x = false) :
     Safe (readOperand (.Move ⟨x, #[.Field j]⟩)) s fun v s' =>
       (FrameInv tys bd s' f c (i.run (Operand.Move ⟨x, #[.Field j]⟩).initOps) ∧
-        Foot f (· = caps[j]) s s' ∧ s'.capture = s.capture) ∧ ∃ b, v = .vec b ∧ Loose s' [v] := by
+        Foot f (· = caps[j]) s s' ∧ s'.capture = s.capture) ∧ ∃ b, v = .vec b (some e) ∧ Loose s' [v] := by
   obtain ⟨b, hva, hnc, hcp, hnb, -, -⟩ := id hL
   have hasz : caps[j] < s.heap.size := lt_of_getElem? hva
   unfold Safe
@@ -194,7 +194,7 @@ theorem envMove_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
 out of a loose cell of the view, then arguments of the fragment. -/
 theorem entryArgs_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (x : LocalId) (caps : Array Addr) (j : Nat) (e : VTy)
-    (hv : f.views.lookup x = some caps) (hj : j < caps.size) (hL : VecLoose s caps[j])
+    (hv : f.views.lookup x = some caps) (hj : j < caps.size) (hL : VecLoose s e caps[j])
     (hx : i.has x = false) (rest : List Operand) (l0 : LocalId) (ls : List LocalId)
     (hl0 : vecOf tys cb l0 = some e)
     (hty : ArgsTyped tys bd cb [] (i.run (Operand.Move ⟨x, #[.Field j]⟩).initOps) rest ls) :
@@ -207,7 +207,7 @@ theorem entryArgs_read {tys : Tys} {bd cb : Body} {s : State} {f : Frame} {c i :
   rw [List.mapM_cons]
   refine safe_bind _ _ s _ _ (envMove_safe hinv x caps j hv hj hL hx) ?_
   rintro v s1 ⟨⟨hinv1, hft1, hcp1⟩, b, rfl, hL1⟩
-  refine safe_bind _ _ s1 _ _ (mapM_read (O := (· = caps[j])) rest ls [] _ s1 [.vec b] hinv1 hty
+  refine safe_bind _ _ s1 _ _ (mapM_read (O := (· = caps[j])) rest ls [] _ s1 [.vec b (some e)] hinv1 hty
     hL1) ?_
   rintro vs s2 ⟨hinv2, hft2, -, hlen, hall, hL2, hcp2, -⟩
   refine safe_pure _ _ _ ⟨by simpa [Cells.run, List.foldl_append] using hinv2,
@@ -231,7 +231,7 @@ def EntryArgs (tys : Tys) (bd cb : Body) (i : Cells) (args : List Operand)
 the state at the entry of a closure body that owns a `Vec`. -/
 def EntryLoose (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop :=
   ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size) (e : VTy),
-    envFieldB tys bd j = some (.vec e) → VecLoose s caps[j]
+    envFieldB tys bd j = some (.vec e) → VecLoose s e caps[j]
 
 /-- A body with no `Vec` field. -/
 theorem entryLoose_noVec {tys : Tys} {bd : Body} {s : State} {f : Frame}
