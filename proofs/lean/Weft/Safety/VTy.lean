@@ -3,8 +3,8 @@ The value types of the fragment (Track M, stage M5).
 
 `VTy` is the shape of a value that the fragment holds in a cell: an integer, a bool,
 the unit, a tuple, a struct, a linear struct (M8) or an enum, with the shapes of
-their parts. `vtyOf` gives the shape of a type of the table (with the types of its
-parameters), and `ValOk k v` says that value `v` has shape `k`. A value with a
+their parts. `Weft/Sem/Shape.lean` has `VTy`, and `vtyOf`, the shape of a type of the table (with the
+types of its parameters). `ValOk k v` says that value `v` has shape `k`. A value with a
 shape is data (`Data`): `dropVal` frees nothing and keeps the state.
 -/
 import Weft.Safety.Term
@@ -13,44 +13,6 @@ import Weft.IR.Typed
 namespace Weft.Safety
 
 open Weft.Sem Weft.IR
-
-/-- The shape of a value of the fragment. -/
-inductive VTy where
-  | int
-  | bool
-  | unit
-  /-- A `String`. -/
-  | str
-  /-- A `Duration`. -/
-  | dur
-  | tuple (ks : List VTy)
-  | strct (a : AdtId) (ks : List VTy)
-  | enm (a : AdtId) (vs : List (List VTy))
-  /-- A `Vec` with elements of shape `k` (M6 part 4). The value is the address of a
-  heap buffer; `ValOk` does not read the heap (see `bufs`). -/
-  | vec (k : VTy)
-  /-- A struct of a linear type with fields of shapes `ks` (M8). The value has a linear
-  id, or no id: the argument of an `on abort` function is the struct with no id (U5f).
-  A copy of it is not in the fragment (the shape is not flat). -/
-  | lin (a : AdtId) (ks : List VTy)
-  /-- A capability of effect `e` (M9): the value `.cap e id` names a handler instance.
-  It is data. -/
-  | cap (e : EffectId)
-  /-- A continuation (M9): the value `.kont k` names continuation record `k`. It is
-  not data (`noVec` is false): only the `Kont` local of a clause holds it, and no
-  statement reads or writes it. -/
-  | kont
-  /-- A scope (M10 part 2, part 3): the value `.scope sid` names scope record `sid`. It
-  is data: a drop of it does nothing. -/
-  | scp
-  /-- A task handle with a result of shape `k` (M10 part 2, part 3): the value `.task t`
-  names task `t`. It is not data (`noVec` is false): a drop of it adds `t` to
-  `droppedTasks`, and only `spawn` writes it and `join` moves it. -/
-  | tsk (k : VTy)
-  /-- The iterator of a range `a..b` of integers (stage O6): the value `.iter (.range a b)`.
-  It is data. An iterator over the elements of a `Vec` does not have this shape. -/
-  | rng
-  deriving Repr, Inhabited
 
 /-- The linear id of a value: the id of a struct with a linear record (M8). -/
 def linIdOf : Val → Option Nat
@@ -67,7 +29,7 @@ def ValOk : VTy → Val → Prop
   | .tuple ks, .tuple vs => ValOks ks vs
   | .strct a ks, .strct a' vs l => l = none ∧ a' = a ∧ ValOks ks vs
   | .enm a kss, .enm a' j vs => a' = a ∧ VariantOk kss j vs
-  | .vec _, .vec _ => True
+  | .vec k, .vec _ t => t = some k
   | .lin a ks, .strct a' vs _ => a' = a ∧ ValOks ks vs
   | .cap e, .cap e' _ => e' = e
   | .kont, .kont _ => True
@@ -111,61 +73,6 @@ def depthss : List (List VTy) → Nat
 end
 
 
-mutual
-def VTy.eqb : VTy → VTy → Bool
-  | .int, .int | .bool, .bool | .unit, .unit | .str, .str | .dur, .dur => true
-  | .tuple ks, .tuple ks' => eqbs ks ks'
-  | .strct a ks, .strct a' ks' => a == a' && eqbs ks ks'
-  | .enm a kss, .enm a' kss' => a == a' && eqbss kss kss'
-  | .vec k, .vec k' => k.eqb k'
-  | .lin a ks, .lin a' ks' => a == a' && eqbs ks ks'
-  | .cap e, .cap e' => e == e'
-  | .kont, .kont => true
-  | .scp, .scp => true
-  | .tsk k, .tsk k' => k.eqb k'
-  | .rng, .rng => true
-  | _, _ => false
-def eqbs : List VTy → List VTy → Bool
-  | [], [] => true
-  | k :: ks, k' :: ks' => k.eqb k' && eqbs ks ks'
-  | _, _ => false
-def eqbss : List (List VTy) → List (List VTy) → Bool
-  | [], [] => true
-  | ks :: kss, ks' :: kss' => eqbs ks ks' && eqbss kss kss'
-  | _, _ => false
-end
-
-theorem VTy.eqb_eq : ∀ a b : VTy, a.eqb b = true → a = b := by
-  intro a b h
-  induction a, b using VTy.eqb.induct (motive_3 := fun ks ks' => eqbs ks ks' = true → ks = ks')
-    (motive_2 := fun ks ks' => eqbss ks ks' = true → ks = ks') <;>
-    simp_all [VTy.eqb, eqbs, eqbss]
-
-mutual
-theorem VTy.eqb_refl : ∀ a : VTy, a.eqb a = true
-  | .int | .bool | .unit | .str | .dur => rfl
-  | .tuple ks => by simp only [VTy.eqb]; exact eqbs_refl ks
-  | .strct a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
-  | .enm a kss => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbss_refl kss
-  | .vec k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
-  | .lin a ks => by simp only [VTy.eqb, beq_self_eq_true, Bool.true_and]; exact eqbs_refl ks
-  | .cap e => by simp [VTy.eqb]
-  | .kont => rfl
-  | .scp => rfl
-  | .rng => rfl
-  | .tsk k => by simp only [VTy.eqb]; exact VTy.eqb_refl k
-theorem eqbs_refl : ∀ ks : List VTy, eqbs ks ks = true
-  | [] => rfl
-  | k :: ks => by simp only [eqbs, VTy.eqb_refl k, eqbs_refl ks, Bool.and_self]
-theorem eqbss_refl : ∀ kss : List (List VTy), eqbss kss kss = true
-  | [] => rfl
-  | ks :: kss => by simp only [eqbss, eqbs_refl ks, eqbss_refl kss, Bool.and_self]
-end
-
-instance : DecidableEq VTy := fun a b =>
-  if h : a.eqb b then isTrue (VTy.eqb_eq a b h) else isFalse (by
-    intro e; subst e; exact h (VTy.eqb_refl a))
-
 /-- Data: a scalar, a reference, no value, a function value that owns no cell (M7), a
 continuation (M9: its frames are in the table of continuations, not in the heap), or a
 tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
@@ -173,13 +80,13 @@ tuple, a struct (with a linear id or not, M8) or an enum of data, to depth `n`.
 def Data : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .iter (.range _ _) => True
+  | _, .iter _ => True
   | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs => ∀ x ∈ vs, Data n x
   | _, _ => False
 
 @[simp] theorem data_iter (n : Nat) (x : IterSt) :
-    Data n (.iter x) ↔ ∃ a b, x = .range a b := by
-  cases n <;> cases x <;> simp [Data]
+    Data n (.iter x) := by
+  cases n <;> simp [Data]
 
 /-- A closure value is data when it owns no cell (its kept cells stay, M7 part 2). -/
 @[simp] theorem data_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
@@ -294,60 +201,6 @@ theorem data_of_variantOk : ∀ (kss : List (List VTy)) (j : Nat) (vs : List Val
       (by simp only [depthss]; exact Nat.le_max_right _ _)
 end
 
-section
-variable (tys : Tys)
-
-/-- The shape of the values of type `s` (`fuel` bounds the depth). A struct with a
-linear record or a place field, a generic parameter and the other types have no
-shape. -/
-def vtyOf : Nat → STy → Option VTy
-  | 0, _ => none
-  | n + 1, s =>
-    match STy.unfold tys 64 s with
-    | some (.Int _, _) => some .int
-    | some (.Bool, _) => some .bool
-    | some (.Cap e, _) => some (.cap e)
-    | some (.Cont _ _, _) => some .kont
-    | some (.Scope, _) => some .scp
-    | some (.Unit, _) => some .unit
-    -- The iterator of a range of integers (stage O6).
-    | some (.Iter t, env) =>
-      match vtyOf n (.mk t env) with
-      | some .int => some .rng
-      | _ => none
-    | some (.Tuple ts, env) => (ts.toList.mapM fun t => vtyOf n (.mk t env)).map .tuple
-    | some (.Adt a args, env) =>
-      match tys.adts[a]? with
-      | some d =>
-        let argEnv := args.toList.map fun x => STy.mk x env
-        match d.kind with
-        | .Struct fs =>
-          if fs.any (·.place) then none
-          else (fs.toList.mapM fun fd => vtyOf n (.mk fd.ty argEnv)).map
-            (if d.linear then .lin a else .strct a)
-        | .Enum vs =>
-          if d.linear then none else
-          (vs.toList.mapM fun (vd : VariantDecl) => vd.fields.toList.mapM fun t => vtyOf n (.mk t argEnv)).map
-            (.enm a)
-        | .Extern .. =>
-          -- A task handle is linear (it must be joined or detached), but its shape is
-          -- `tsk` (M10 part 3, step 3d.4).
-          if d.lang == some .Task then
-            match argEnv with
-            | [e] => (vtyOf n e).map .tsk
-            | _ => none
-          else if d.linear then none else
-          if d.lang == some .String then some .str
-          else if d.lang == some .Duration then some .dur
-          else if d.lang == some .Vec then
-            match argEnv with
-            | [e] => (vtyOf n e).map .vec
-            | _ => none
-          else none
-      | none => none
-    | _ => none
-end
-
 /-- The depth of the values in the cells of a frame of the fragment. -/
 def flatDepth : Nat := 32
 
@@ -357,12 +210,21 @@ def VTy.flat (k : VTy) : Prop := k.depth ≤ flatDepth ∧ k.noVec = true
 
 instance (k : VTy) : Decidable k.flat := inferInstanceAs (Decidable (_ ∧ _))
 
-/-- The shape of local `l`, if its type has a flat one (`VTy.flat`). -/
+/-- Local `l` gets an iterator over the elements of a `Vec` in some assignment of the body
+(stage E2). The type of an iterator does not show its source: an iterator over the elements
+of a `Vec<int>` and the iterator of a range have the same type. -/
+def iterElems (bd : Body) (l : LocalId) : Bool :=
+  bd.blocks.any fun blk => blk.stmts.any fun st => match st.kind with
+    | .Assign p (.Iter (.Elems _)) => p.local == l
+    | _ => false
+
+/-- The shape of local `l`, if its type has a flat one (`VTy.flat`). An iterator over the
+elements of a `Vec` has no shape: its value holds the address of a buffer (`itrOf`). -/
 def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match vtyOf tys 16 (.mk d.ty []) with
-    | some k => if k.flat then some k else none
+    | some k => if k.flat ∧ iterElems bd l = false then some k else none
     | none => none
   | none => none
 
@@ -372,7 +234,7 @@ theorem kindOf_depth {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   split at h
   · split at h
     · split at h
-      · cases h; assumption
+      · rename_i hc; cases h; exact hc.1
       · cases h
     · cases h
   · cases h
@@ -394,6 +256,22 @@ theorem vecOf_flat {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   · split at h
     · split at h
       · cases h; assumption
+      · cases h
+    · cases h
+  · cases h
+
+/-- The ghost tag of a new `Vec` for a `Vec` local is the shape of its elements (stage E1). -/
+theorem tagOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : tagOf tys bd l = some k := by
+  unfold vecOf at h
+  unfold tagOf
+  split at h
+  · rename_i d hd
+    simp only [hd]
+    split at h
+    · rename_i k' hv
+      split at h
+      · cases h; simp only [hv]
       · cases h
     · cases h
   · cases h
@@ -608,13 +486,13 @@ linear id. `extractLinear` takes nothing out of it. -/
 def NoLinD : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved | _, .ref _
   | _, .fnItem _ | _, .closure _ _ [] _ | _, .cap _ _ | _, .kont _ | _, .scope _
-  | _, .iter (.range _ _) => True
+  | _, .iter _ => True
   | n + 1, .tuple vs | n + 1, .enm _ _ vs => ∀ x ∈ vs, NoLinD n x
   | n + 1, .strct _ vs l => l = none ∧ ∀ x ∈ vs, NoLinD n x
   | _, _ => False
 
 @[simp] theorem noLinD_iter (n : Nat) (x : IterSt) :
-    NoLinD n (.iter x) ↔ ∃ a b, x = .range a b := by
+    NoLinD n (.iter x) := by
   cases n <;> cases x <;> simp [NoLinD]
 
 @[simp] theorem noLinD_closure (n : Nat) (c : ClosureId) (cs os : List Addr) (h : HEnv) :
@@ -734,6 +612,10 @@ theorem run_extractLinear_flat {k : VTy} {v : Val} (s : State) (hk : k.flat) (hv
 local that does not own a linear value (`CellVal`). -/
 def NoLin (v : Val) : Prop := NoLinD flatDepth v
 
+/-- An element `v` of a buffer with the ghost tag `t` (stage E1): it has no linear id, and it
+has the shape of the tag, if the buffer has one. -/
+def ElemOk (t : Option VTy) (v : Val) : Prop := NoLin v ∧ ∀ k, t = some k → ValOk k v
+
 /-- A flat value is not a task handle. -/
 theorem Flat.notTask {v : Val} (h : Flat v) : ∀ t, v ≠ .task t := by
   intro t e; subst e; simp [Flat, Data] at h
@@ -803,7 +685,7 @@ the value is the same value. -/
 def AddrFree : Nat → Val → Prop
   | _, .int _ | _, .bool _ | _, .unit | _, .str _ | _, .dur _ | _, .moved
   | _, .fnItem _ | _, .cap _ _ | _, .iter (.range _ _) => True
-  | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs | n + 1, .list vs =>
+  | n + 1, .tuple vs | n + 1, .strct _ vs _ | n + 1, .enm _ _ vs | n + 1, .list _ vs =>
     ∀ x ∈ vs, AddrFree n x
   | _, _ => False
 

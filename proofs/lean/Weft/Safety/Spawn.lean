@@ -878,6 +878,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     hidv hfov ((others_pushT rfl).mpr hO) hfrag.entry (pushT (gotoSt env Q f n) (vRec sid))
     (fun _ _ hgb hm => topKont_moved htk.1 hb hgb hm
       (notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm])))
+    (fun h => absurd (h blk hblk) (by omega))
     ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hftQ.1), hgb, hgc, hgm⟩, hftP⟩
   have hPf : (gotoSt env Q f n).frames = .code { f with block := n, stmt := 0 } :: ws := by
     unfold gotoSt; split <;> simp [withTop, Q, allocState, hQ1fr, hfr]

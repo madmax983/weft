@@ -97,9 +97,10 @@ theorem perform_tail {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca
   have h4 := inv_sub h3 hsub hsub' (hfrag.closed n t' ht') htc
   refine ⟨⟨{ g1 with pending := none, chain := false, block := n, stmt := 0 },
     ⟨hb, hr, ⟨bd.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl, Nat.zero_le _,
-      by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys⟩,
+      by simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]; exact h4⟩, htys,
+      noGuard_start rfl⟩,
     rfl, rfl, by simp [hch],
-    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]⟩, rfl⟩,
+    ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs], rfl⟩, rfl⟩,
     rfl⟩,
     ?_, fun hl => (hfw hl).trans (calm_withTop s g1).2.1⟩
   -- The footprint: only the cell of `l` changes.

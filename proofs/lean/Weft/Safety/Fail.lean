@@ -34,13 +34,13 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   · exact .inl (cellVal_unw hcv hu)
   rotate_left
   · -- A task handle local (stage X3).
-    rcases hcv with ⟨h, -⟩ | ⟨-, b, rfl⟩ | ⟨k, hk', -⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨-, t, rfl⟩
+    rcases hcv with ⟨h, -⟩ | ⟨-, b, _, rfl⟩ | ⟨k, hk', -⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨-, t, rfl⟩
     · exact .inl (noLinT_of_noLinD _ _ h)
     · exact .inl (by simp [NoLinT])
     · rw [tskOf_of_own hk'] at htk; cases htk
     · exact .inl (by simp [NoLinT])
     · exact .inr (.inr (.inr ⟨t, rfl, hinv.tsks.res l a t htk ha hv⟩))
-  rcases hcv with ⟨h, -⟩ | ⟨-, b, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
+  rcases hcv with ⟨h, -⟩ | ⟨-, b, _, rfl⟩ | ⟨k, hk', hv'⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨ht, -⟩
   · exact .inl (noLinT_of_noLinD _ _ h)
   · exact .inl (by simp [NoLinT])
   · rw [hk] at hk'; cases hk'
