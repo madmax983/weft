@@ -553,6 +553,29 @@ theorem clearB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
       List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
   · cases ha
 
+/-- The check of a call of `sim.clock.advance` with one constant `Duration` (stage V). -/
+def advanceB (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "advance" &&
+    kindOf tys bd dest.local == some .unit &&
+    match args.toList with
+    | [.Const (.Duration _)] => true
+    | _ => false
+
+theorem advanceB_sound {env : Env} {tys : Tys} {bd : Body} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : advanceB env tys bd fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) :
+    AdvanceCall env fn args dest n ∧ kindOf tys bd dest.local = some .unit := by
+  simp only [advanceB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hi⟩, hx⟩, hnm⟩, hkl⟩, ha⟩ := h
+  split at ha
+  · rename_i ms hargs
+    exact ⟨⟨d, nn, ms, hn, hp, hd, hdb, hi, hx, hnm, by rw [← Array.toList_inj]; simpa using hargs⟩, hkl⟩
+  · cases ha
+
 /-- The check of `SleepEnv`. -/
 def sleepEnvB (env : Env) : Bool :=
   match (List.range env.tys.effects.size).find? (fun e =>
@@ -2504,7 +2527,8 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
           lenB env tys bd i fn d args dest n || sleepB env tys bd i d args dest n ||
           clearB env tys bd i fn d args dest n ||
-          timeoutB env tys bs bd i d args dest n || simB env tys bs bd i d args dest n
+          timeoutB env tys bs bd i d args dest n || simB env tys bs bd i d args dest n ||
+          advanceB env tys bd fn d args dest n
     | none => false
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
     n.isSome && px.isEmpty && decide (dest.proj = #[]) && fnOf tys bd x && i.has x &&
@@ -2532,7 +2556,8 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
         (ent = true ∧ EntryArgs tys bd cb i args.toList (parsOf cb))) ∧
       RetOk tys cb bd dest.local ∧ envSizeB tys cb = 0) ∨
     NativeCall env tys bd i fn args dest n ∨ TimeoutCall env tys (· ∈ bs) bd i fn args dest n ∨
-      SimCall env tys (· ∈ bs) bd i fn args dest n := by
+      SimCall env tys (· ∈ bs) bd i fn args dest n ∨
+      (AdvanceCall env fn args dest n ∧ kindOf tys bd dest.local = some .unit) := by
   simp only [callB] at h
   split at h
   · rename_i d hd
@@ -2552,14 +2577,15 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
-      rcases h with (((((h | h) | h) | h) | h) | h) | h
+      rcases h with ((((((h | h) | h) | h) | h) | h) | h) | h
       · exact Or.inr (.inl (.inl (newB_sound h hd hdb)))
       · exact Or.inr (.inl (.inr (.inl (pushB_sound h hd hdb))))
       · exact Or.inr (.inl (.inr (.inr (.inl (lenB_sound h hd hdb)))))
       · exact Or.inr (.inl (.inr (.inr (.inr (.inl (sleepB_sound h hd hdb))))))
       · exact Or.inr (.inl (.inr (.inr (.inr (.inr (clearB_sound h hd hdb))))))
       · exact Or.inr (.inr (.inl (timeoutB_sound h hd hdb)))
-      · exact Or.inr (.inr (.inr (simB_sound h hd hdb)))
+      · exact Or.inr (.inr (.inr (.inl (simB_sound h hd hdb))))
+      · exact Or.inr (.inr (.inr (.inr (advanceB_sound h hd hdb))))
   · simp at h
 
 /-- A `ByMove` capture mode. -/

@@ -731,3 +731,10 @@ Weft.Safety.MarkU.cellOf_none
 Weft.Safety.unwind_lentIn
 Weft.Safety.code_unw_lentIn
 Weft.Safety.NoKidsE.noUp
+Weft.Safety.fireTimers_all
+Weft.Safety.advanceClock_safe
+Weft.Safety.run_callFn_advance
+Weft.Safety.advance_step
+Weft.Safety.advanceB_sound
+Weft.Safety.wake_coreU
+Weft.Safety.wake_coreN

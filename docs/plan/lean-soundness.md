@@ -2509,6 +2509,22 @@ upvar local (`NoKidsE`, `FrameU.lent_nil`), because the pad step reorders the fr
 theorems. Yield on the corpus of `ir-corpus`: 1011 scalar / 749 program (279 with a call),
 from 1011 / 740 (271).
 
+**As built (stage V, 2026-12-25).** A call of `sim.clock.advance` with one constant
+`Duration` and a destination of kind unit (`AdvanceCall` in `ProgFrag`, `advanceB`). The
+call moves the clock of the simulation and fires the due timers, so it changes other tasks:
+it is a step of the scheduler, as `spawn` and `join` are (`AtAdvance` is a case of
+`AtTask`; the branch in `quantumRoundN`). `RunN.lean` is now three files: `RunN.lean`,
+`Advance.lean` and `RunQ.lean` (the quantum loop and the run of `main`). The proof of
+`advanceClock` (`advanceClock_safe`) keeps `RunBase`: the split of the timers reads no
+state (`safe_split_loop`), the skew of the simulation changes no invariant (`skew_core`),
+and the firing of the due timers keeps `AdvJ`, an invariant of the other tasks while the
+task runs (`fireTimers_all`). A wake timer wakes a blocked task that is not the running
+task (`wake_coreU`, `wake_coreN`); a timeout timer adds its id to the expired ids, and the
+running task sees it only at its next interrupt point. After the move, the unit goes to
+the destination as after a call of a native function (`native_tail`, `stack_framePost`,
+`advance_step`). Mutations mad1-mad3. 737 theorems. Yield on the corpus of `ir-corpus`:
+1011 scalar / 765 program (292 with a call), from 1011 / 749 (279).
+
 Trials for the next steps (checks only, 2026-12-25): `assert` as a terminator gives at most
 11 scalar / 4 program bodies (a false condition aborts the task, as a `fail` to the root,
 so it needs `AllAbort`); `Vec` literals of flat elements give 4 scalar / 1 program (the

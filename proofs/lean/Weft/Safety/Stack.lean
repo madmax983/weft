@@ -640,6 +640,16 @@ def SimCall (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) (i : Cells
       env.prog.closures[c]? = some cd ∧ B cd.body ∧ EntryOk env cd.body cb ∧ parsOf cb = [] ∧
       RetOk tys cb bd l ∧ cb.kind = .Closure c)
 
+/-- A call of the native function `sim.clock.advance` (stage V): one constant argument of
+kind `Duration`, and a whole local as the destination. The call moves the clock of the
+simulation, so it can wake other tasks: the scheduler runs this step (`Advance.lean`),
+not `stack_step`. -/
+def AdvanceCall (env : Env) (fn : FnId) (args : Array Operand) (dest : Place)
+    (n : Option BlockId) : Prop :=
+  ∃ d nn ms, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
+    d.name = "advance" ∧ args = #[.Const (.Duration ms)]
+
 /-- The value that a root handler gives back for an operation of `Log` or of `Clock.now`
 (M9): a unit or a `Duration`. -/
 def RootKind (d : EffectDecl) (op : OpIdx) (k : VTy) : Prop :=
@@ -686,7 +696,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       RetOk tys cb bd dest.local ∧ envSizeB tys cb = 0) ∨
     NativeCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n ∨
     TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n ∨
-    SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n
+    SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n ∨
+    (AdvanceCall env fn args dest n ∧ kindOf tys bd dest.local = some .unit)
   /-- The entry block of a body with a `Vec` field has no statement and calls an item
   with a body (M7 part 5): the call moves the `Vec` out of the environment. -/
   vecEntry : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (j : Nat) (e : VTy),
@@ -5541,7 +5552,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnt : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
       ¬ TimeoutCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n)
     (hnsm : ∀ i0, (ann f.body).2[f.block]? = some (some i0) →
-      ¬ SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n) :
+      ¬ SimCall env tys B bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest n)
+    (hnav : ¬ AdvanceCall env fn args dest n) :
     Safe (step env) s fun _ s' => ((StackInv0 env tys B ann s' ∧ CalmP s s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
   have htys := hat.tyEq
@@ -5566,7 +5578,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       hsl | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩) | htc :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
   rotate_right
-  · exact htc.elim (fun h => absurd h (hnt i0 hi0)) fun h => absurd h (hnsm i0 hi0)
+  · exact htc.elim (fun h => absurd h (hnt i0 hi0)) fun h =>
+      h.elim (fun h => absurd h (hnsm i0 hi0)) fun h => absurd h.1 hnav
   rotate_left
   · -- A call of `Vec.new`: one step of the frame.
     obtain ⟨l, pj⟩ := dest
@@ -9070,9 +9083,18 @@ def AtJoin (env : Env) (s : State) : Prop :=
     env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
     f.stmt = blk.stmts.size ∧ blk.term.kind = .Join task dest n u
 
-/-- The top frame is at a terminator that changes the task records: a `spawn` or a
-`join`. The scheduler runs these steps (`RunN.lean`), not `stack_step`. -/
-def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s
+/-- The top frame is at the end of a block whose terminator is a call of
+`sim.clock.advance` (stage V). -/
+def AtAdvance (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk fn ty args dest caps n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps n u ∧
+    AdvanceCall env fn args dest n
+
+/-- The top frame is at a terminator that changes the task records or the timers of other
+tasks: a `spawn`, a `join` or a call of `sim.clock.advance`. The scheduler runs these
+steps (`RunQ.lean`), not `stack_step`. -/
+def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s ∨ AtAdvance env s
 
 /-- No body of `B` has a `spawn`, a `join` or a call of `with_timeout` (the scheduler with
 one task, `Run.lean`: it has no timeout timers). -/
@@ -9081,19 +9103,25 @@ def NoSpawn (env : Env) (B : BodyId → Prop) : Prop :=
     bd.blocks[k]? = some blk → (∀ site sc task dest n, blk.term.kind ≠ .Spawn site sc task dest n) ∧
       (∀ task dest n u, blk.term.kind ≠ .Join task dest n u) ∧
       ∀ fn ty args dest caps n u d, blk.term.kind = .Call (.Fn fn ty) args dest caps n u →
-        env.prog.fns[fn]? = some d → d.intrinsic ≠ some .WithTimeout ∧ d.intrinsic ≠ some .SimRun
+        env.prog.fns[fn]? = some d → d.intrinsic ≠ some .WithTimeout ∧ d.intrinsic ≠ some .SimRun ∧
+          d.name ≠ "advance"
 
 theorem NoSpawn.not_at {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
     (h0 : StackInv0 env tys B ann s) : ¬ AtTask env s := by
   rintro (⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, -, hk⟩ |
-    ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, -, hk⟩)
+    ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, -, hk⟩ |
+    ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, hfr, hb, hblk, -, hk, d, -, -, -, -, hd, -, -, -,
+      hnm, -⟩)
   · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
     rw [hfr] at hfr'; cases hfr'
     exact (h f.body bd hB hb f.block blk hblk).1 site sc task dest n hk
   · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
     rw [hfr] at hfr'; cases hfr'
     exact (h f.body bd hB hb f.block blk hblk).2.1 task dest n u hk
+  · obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
+    rw [hfr] at hfr'; cases hfr'
+    exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd |>.2.2 hnm
 
 theorem NoSpawn.not_timeout {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : NoSpawn env B)
@@ -9111,7 +9139,7 @@ theorem NoSpawn.not_sim {env : Env} {tys : Tys} {B : BodyId → Prop}
     ⟨d, _, _, _, _, _, -, -, -, hd, -, hi, -⟩⟩
   obtain ⟨f', ws', bd', hfr', hB, hb', -⟩ := h0
   rw [hfr] at hfr'; cases hfr'
-  exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd |>.2 hi
+  exact (h f.body bd hB hb f.block blk hblk).2.2 fn ty args dest caps n u d hk hd |>.2.1 hi
 
 /-- The top frame is out of its resume region, or a step keeps `TopKont` (MM-d1). -/
 theorem region_or {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
@@ -9253,8 +9281,10 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
             hns ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsc⟩)
           (fun i0' hi0' htc =>
             hnt ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', htc⟩)
-          fun i0' hi0' hsm =>
-            hnsm ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsm⟩
+          (fun i0' hi0' hsm =>
+            hnsm ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, i0', hfr, hb, hblk, hst, hkd, hi0', hsm⟩)
+          fun hav => hnsp (.inr (.inr ⟨f, ws, bd, blk, fn, ty, args, dest, caps, n, u, hfr, hb, hblk, hst,
+            hkd, hav⟩))
       | Value o =>
         match o, hkd with
         | .Copy ⟨x, px⟩, hkd =>
@@ -9289,7 +9319,7 @@ theorem stack_step0 (env : Env) (tys : Tys) (B : BodyId → Prop)
     | Spawn site sc task dest n =>
       exact absurd (.inl ⟨f, ws, bd, blk, site, sc, task, dest, n, hfr, hb, hblk, hst, hkd⟩) hnsp
     | Join task dest n u =>
-      exact absurd (.inr ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, hst, hkd⟩) hnsp
+      exact absurd (.inr (.inl ⟨f, ws, bd, blk, task, dest, n, u, hfr, hb, hblk, hst, hkd⟩)) hnsp
     | Assert o n u =>
       exact absurd ⟨f, ws, bd, blk, o, n, u, hfr, hb, hblk, hst, hkd⟩ hnas
     | _ =>
