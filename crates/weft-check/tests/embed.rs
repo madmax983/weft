@@ -6563,3 +6563,165 @@ fn main() {}
         "{codes:?}"
     );
 }
+
+/// Track P, the last bodies of the carried value gap (`carrier_values`):
+/// each body below is a seed of that gap. Each retry of the glue
+/// (`retry_stages`) that it needs is named here.
+///
+/// - `refs`: a closure value captures a closure value and a reference
+///   (`Retry::clo_refs`): the mirror makes the closure value of the
+///   reference again and joins it with the held value.
+/// - `rets`: a task gives back an `Option<fn()>` (`Retry::clo_rets`).
+/// - `tasks`: a task runs a function value that a closure gives back
+///   (`Retry::fn_tasks`).
+/// - `moved`: a binding copies a value that moved into a tuple
+///   (`Retry::moved_parts`).
+/// - `unmade`: a closure value with no maker in the body
+///   (`Retry::unmade`).
+/// - `values`: a value of a group with more than one family
+///   (`Retry::values`).
+///
+/// The mirror of each body must pass the embedding check and `accepts`.
+#[test]
+fn the_last_carried_values_are_in_the_fragment() {
+    let src = r#"effect E4 { fn op5() }
+struct G<T> { x: T }
+struct Cell2 { items: Vec<u64>, n: u64 }
+struct Own { a: Vec<u64>, b: Vec<u64> }
+linear struct Tx { id: u64 }
+    on abort = rollback
+fn rollback(t: Tx) { let Tx(i) = t }
+fn begin(n: u64) -> Tx { Tx { id: n } }
+fn show(x: &u64) { print(x) }
+fn give(v: Vec<u64>) { }
+fn apply(f: fn()) { f() }
+fn twice(f: fn()) { f(); f() }
+fn id<T>(x: T) -> T { x }
+fn mk_g<T>(x: T) -> G<T> { G { x: x } }
+fn un_g<T>(g: G<T>) -> T { g.x }
+fn mk_o<T>(x: T) -> Option<T> { Some(x) }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn mk_t<T>(x: T) -> (T, u64) { (x, 1) }
+fn un_t<T>(p: (T, u64)) -> T { p.0 }
+fn mk_v<T>(x: T) -> Vec<T> { [x] }
+fn put<T>(v: &Vec<T>, x: T) / mut(v) { v.push(x) }
+fn set<T>(g: &G<T>, x: T) / mut(g) { g.x = x }
+fn call0<T>(f: fn() -> T) -> T { f() }
+fn ap1<T>(f: fn(T) -> T, x: T) -> T { f(x) }
+fn first<T, U>(a: T, b: U) -> T { a }
+fn swap2<T>(p: (T, T)) -> (T, T) { let (a, b) = p; (b, a) }
+fn rec<T>(x: T, n: u64) -> T { if n > 0 { rec(x, n - 1) } else { x } }
+effect N { fn n() }
+fn n2() / N { n() }
+fn refs(c: bool, d: bool) {
+    let k = 4
+    let v = Rc.new(Cell2 { items: [1, 2], n: 1 })
+    let x1: fn() = || print(0)
+    if d { x1 = || print(v.items[0]) } else { print(1) }
+    apply(|| { v.items.push(9) })
+    let x2: Vec<fn()> = [|| print(0)]
+    if d { x2 = [x1] } else { print(1) }
+    let x3: Vec<fn()> = [|| print(0)]
+    scope { s => s.spawn(|| { x3 = scope { s => let h = s.spawn(|| x2); h.join() } }); () }
+    let x4: fn() = || print(0)
+    handle N { fn n() { print(2) } } in { x4 = or(x3.pop(), || print(0)); n() }
+    twice(x4)
+}
+fn rets(c: bool, d: bool) {
+    let k = 4
+    let v = Own { a: [1, 2], b: [3] }
+    let x1: fn() = || print(0)
+    for i in 0..2 { x1 = || print(v.a[0]) }
+    let x2 = Some(x1)
+    let f3 = || x2
+    let x4 = scope { s => let h = s.spawn(f3); h.join() }
+    handle Fail { fn fail(m) { print(m) } } in { v.a.push(9); fail("x") }
+    let x5: Option<fn()> = Some(|| print(0))
+    if c { x5 = handle N { fn n() { resume(()) } } in { n(); x4 } }
+    let x6: fn() = || print(0)
+    scope { s => s.spawn(|| { x6 = or(x5, || print(0)) }); () }
+    { x6() }
+}
+fn tasks(v: &Vec<u64>, c: bool, d: bool) {
+    let k = 4
+    print(0)
+    let x1: fn() = || print(0)
+    handle Fail { fn fail(m) { print(m) } } in { x1 = || print(v[0]); fail("x") }
+    let f2 = || x1
+    let x3: fn() = || print(0)
+    handle N { fn n() { resume(()); x3 = scope { s => let h = s.spawn(f2); h.join() } } } in { n2() }
+    let f4 = || x3
+    let x5 = scope { s => let h = s.spawn(f4); h.join() }
+    let x6 = match c { true => x5, false => || print(0) }
+    let x7 = x6
+    handle Fail { fn fail(m) { print(m) } } in { v.push(9); fail("x") }
+    let x8: fn() = || print(0)
+    if c { x8 = x7 }
+    let x9: fn() = || print(0)
+    x9 = x8
+    fork(|| { apply(x9) }, || print(0))
+}
+fn moved(c: bool, d: bool) {
+    let k = 4
+    let v = [1, 2]
+    let x1 = || print(v[0])
+    let x2: fn() = || print(0)
+    if d { x2 = handle N { fn n() { resume(()) } } in { print(1); x1 } } else { print(1) }
+    let x3 = rec(x2, 1)
+    handle N { fn n() { resume(()) } } in { n(); v = [5, 6] }
+    let x4 = mk_v(x3)
+    let x5: (Vec<fn()>, u64) = ([|| print(0)], 2)
+    handle N { fn n() { resume(()) } } in { n(); x5 = mk_t(x4) }
+    let (a6, x7) = swap2((x5, ([|| print(0)], 2)))
+    let x8 = handle N { fn n() { resume(()) } } in { n2(); x7 }
+    let x9: Vec<fn()> = [|| print(0)]
+    { x9 = un_t(x8) }
+    let x10 = or(x9.pop(), || print(0))
+    x10()
+}
+fn unmade(v: &Vec<u64>, c: bool, d: bool) {
+    let k = 4
+    print(0)
+    let x1 = || print(v[0])
+    let (a2, x3) = swap2((x1, || print(0)))
+    with_timeout(5.s) { v.push(9) }
+    let x6 = handle E4 { fn op5() { x3 } } in { op5(); || print(0) }
+    let x7 = scope { s => let h = s.spawn(|| x6); h.join() }
+    apply(x6)
+}
+fn values(c: bool, d: bool) {
+    let k = 4
+    let v = [1, 2]
+    let x1: fn() = || print(0)
+    apply(|| { x1 = || print(v[0]) })
+    for i in 0..2 { v.push(9) }
+    let x2 = scope { s => let h = s.spawn(|| x1); h.join() }
+    let x3 = handle N { fn n() { resume(()) } } in { print(1); x2 }
+    let x4 = match c { true => x3, false => || print(0) }
+    let x5 = handle N { fn n() { resume(()) } } in { print(1); x4 }
+    scope { s => let h = s.spawn(|| { x5() }); h.join() }
+}
+fn main() {}
+"#;
+    let (all, codes) = mirrors_of(src);
+    assert!(codes.is_empty(), "{codes:?}");
+    for name in ["refs", "rets", "tasks", "moved", "unmade", "values"] {
+        let comp = &all
+            .iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1;
+        assert!(!comp.is_empty(), "{name}: no body");
+        for (k, (_, m)) in comp.iter().enumerate() {
+            let m = m
+                .as_ref()
+                .unwrap_or_else(|e| panic!("{name} {k} is out: {e}"));
+            assert!(
+                embed_errors(m).is_empty(),
+                "{name} {k}: {:?}",
+                embed_errors(m)
+            );
+            assert!(accepts(m), "{name} {k}: {m:?}");
+        }
+    }
+}
