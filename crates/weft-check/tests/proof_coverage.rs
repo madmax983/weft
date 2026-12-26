@@ -199,7 +199,10 @@ use weft_sema::Options;
 /// more) brings in 4 more bodies of these programs: 6412.
 /// The retries of the enum payloads bring in 2 more: 6414.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
-const BORROWING_BODIES: usize = 6497;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 95.
+/// The program 349 (places that are gone at a later run) adds 29.
+const BORROWING_BODIES: usize = 6621;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -277,7 +280,10 @@ const BORROWING_BODIES: usize = 6497;
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
-const EFFECTS_BODIES: usize = 6630;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 104.
+/// The program 349 (places that are gone at a later run) adds 33.
+const EFFECTS_BODIES: usize = 6767;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -423,7 +429,10 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The mirror glue of the last carried values brings in 4 more: 5998.
 /// The retries of the enum payloads bring in 2 more: 6000.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
-const PROVED_BODIES: usize = 6083;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 95.
+/// The program 349 (places that are gone at a later run) adds 29.
+const PROVED_BODIES: usize = 6207;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -515,7 +524,10 @@ const PROVED_BODIES: usize = 6083;
 /// The mirror glue of the last carried values brings in 1 more: 2923.
 /// The retries of the enum payloads bring in 2 more: 2925.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 35.
-const PROVED_FUNCTIONS: usize = 2960;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 42.
+/// The program 349 (places that are gone at a later run) adds 13.
+const PROVED_FUNCTIONS: usize = 3015;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

@@ -4136,12 +4136,36 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         }
     }
     let mut parts: HashMap<BodyId, FnFacts> = clause_rows(facts, &clause_of);
+    // The nodes whose callee runs code of a caller before an operation, and
+    // what this code changes ([`late_uses`]).
+    let first = &hx.op_places.first;
+    let op_first: HashSet<(NodeId, &str)> = first
+        .iter()
+        .flat_map(|f| f.op_first.iter().map(|e| (f.node, e.as_str())))
+        .collect();
+    let run_first: BTreeSet<NodeId> = first
+        .iter()
+        .filter(|f| f.run_first)
+        .map(|f| f.node)
+        .collect();
+    let mut run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
+    if !run_first.is_empty() {
+        let calls = call_nodes(t.table, &run_first);
+        for &(n, q) in &hx.op_places.run_changes {
+            if let Some(&call) = calls.get(&n) {
+                run_changes.entry(call).or_default().push((n, q));
+            }
+        }
+    }
     // The moves of the run nodes before the clauses come: the arguments that
     // a call or a perform moves at its `Main` node (follow-up F20.3, B-1).
     let mut late = LateUses {
+        run_changes,
         moves: facts.moved_at.iter().copied().collect(),
         parts: facts.moved_part.iter().copied().collect(),
         uses: Vec::new(),
+        handlers: Vec::new(),
+        op_changes: HashMap::new(),
         own_post: HashMap::new(),
     };
     // The `Main` nodes of the `Resume`s (their aborts are of the handled
@@ -4621,6 +4645,20 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 .or_insert_with(|| preds_in(&all_preds, nodes));
             late.uses
                 .extend(clause_uses((part, nodes, preds), &new.uses));
+            late.handlers.resize(late.uses.len(), r.handler);
+        }
+        let effect = p
+            .handlers
+            .get(r.handler.index())
+            .and_then(|d| t.tys.effects().get(d.effect.index()));
+        if !r.post && effect.is_some_and(|e| op_first.contains(&(r.node, e.identity.as_str()))) {
+            late.op_changes.entry(r.node).or_default().extend(
+                new.mutates_at
+                    .iter()
+                    .chain(&new.lends_mut)
+                    .chain(&new.releases_at)
+                    .map(|&(_, q)| (r.handler, q)),
+            );
         }
         // A timeout of `with_timeout` unwinds the frames of the handled
         // body first, then the clause runs: its reads and changes happen at
@@ -6237,11 +6275,30 @@ pub struct LateUses {
     /// value of `v` from the site, with the places that the clause reads,
     /// changes or lends.
     uses: Vec<(VarId, NodeId, Vec<PlaceId>)>,
+    /// The handler of each row of `uses`.
+    handlers: Vec<HandlerId>,
+    /// For each node of `OpNodes::first` where a run of a value comes first:
+    /// the places that the runs of the call change, each with its node of the
+    /// call ([`call_nodes`]).
+    run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>>,
+    /// The places that the clauses of each handler change at a node of
+    /// `OpNodes::first` where an operation of its effect comes first.
+    op_changes: HashMap<NodeId, Vec<(HandlerId, PlaceId)>>,
     /// The rows that only a part of a clause with a resume point in a scope
     /// body gives to a node that runs it (the `pre` part at a run node, the
     /// `post` part at `Post`), by the node and the clause (plan stage R0z
     /// Z5, [`OwnRows`]).
     own_post: HashMap<(NodeId, BodyId), OwnRows>,
+}
+
+impl LateUses {
+    /// The places of `op_changes`, each with its node.
+    pub fn clause_changes(&self) -> Vec<(NodeId, PlaceId)> {
+        self.op_changes
+            .iter()
+            .flat_map(|(&n, all)| all.iter().map(move |&(_, q)| (n, q)))
+            .collect()
+    }
 }
 
 /// The rows of a node that [`continuations`] reads for a region (plan stage
@@ -6336,6 +6393,24 @@ fn preds_in(all: &Preds, nodes: &HashSet<NodeId>) -> Preds {
     preds
 }
 
+/// Each node of the calls (or other instructions) with a node in `nodes`, and
+/// that node.
+pub fn call_nodes(table: &NodeTable, nodes: &BTreeSet<NodeId>) -> BTreeMap<NodeId, NodeId> {
+    let mut calls: HashMap<(BodyId, BlockId, u32), NodeId> = HashMap::new();
+    if nodes.is_empty() {
+        return BTreeMap::new();
+    }
+    for (k, n) in table.iter() {
+        if nodes.contains(n) {
+            calls.insert((k.body, k.block, k.at), *n);
+        }
+    }
+    table
+        .iter()
+        .filter_map(|(k, &n)| Some((n, *calls.get(&(k.body, k.block, k.at))?)))
+        .collect()
+}
+
 /// The uses of the clauses that the run nodes see after the moves of their
 /// arguments.
 ///
@@ -6352,11 +6427,13 @@ fn preds_in(all: &Preds, nodes: &HashSet<NodeId>) -> Preds {
 /// - the run node moves `v`: all of `v`, or a part of `v` that the clause
 ///   reads, changes or lends (W0302); or
 /// - `v` points into a place that a move of the run node frees: the root of
-///   a variable that moves, or a part that moves (W0301).
+///   a variable that moves, or a part that moves (W0301); or
+/// - `v` points into a place that the callee of the run node changes before
+///   the clause runs (`OpNodes::first`, W0301).
 ///
 /// A clause that gives `v` a new value on each path to the use does not use
 /// the value of the site (`exposed`, I-10 of the third review).
-pub fn late_uses(facts: &mut FnFacts, late: &LateUses) {
+pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
     let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     for &(a, b) in &facts.cfg_edge {
         succ.entry(a).or_default().push(b);
@@ -6381,8 +6458,18 @@ pub fn late_uses(facts: &mut FnFacts, late: &LateUses) {
     }
     let none: Vec<PlaceId> = Vec::new();
     let roots_of = |w: VarId| roots.get(&w).unwrap_or(&none);
+    let mut firsts: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
+    for f in &hx.op_places.first {
+        let to = firsts.entry(f.node).or_default();
+        to.extend(f.before.iter().map(|&q| (f.node, q)));
+        if f.run_first {
+            to.extend(late.run_changes.get(&f.node).into_iter().flatten());
+        }
+    }
+    let rebound: HashSet<VarAt> = facts.rebound_at.iter().copied().collect();
     let mut out = Vec::new();
-    for (v, n, places) in &late.uses {
+    let mut kept = Vec::new();
+    for ((v, n, places), h) in late.uses.iter().zip(&late.handlers) {
         let (v, n) = (*v, *n);
         let parts_at: &[PlaceId] = parts_by.get(&n).map_or(&[], Vec::as_slice);
         // The places that the moves of the run node free.
@@ -6413,11 +6500,47 @@ pub fn late_uses(facts: &mut FnFacts, late: &LateUses) {
             .into_iter()
             .flatten()
             .any(|&q| freed.iter().any(|&f| at_or_below(facts, q, f)));
+        // The place of a reference that the callee changes before the clause
+        // runs (`OpNodes::first`).
+        let others = late
+            .op_changes
+            .get(&n)
+            .into_iter()
+            .flatten()
+            .filter(|(o, _)| o != h)
+            .map(|&(_, q)| (n, q));
+        let changed: Vec<(NodeId, PlaceId)> = firsts
+            .get(&n)
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(others)
+            .collect();
+        let mut gone: Vec<(NodeId, PlaceId)> = Vec::new();
+        for &q in points.get(&v).into_iter().flatten() {
+            let ends =
+                |&&(_, m): &&(NodeId, PlaceId)| crate::analysis::apply::may_invalidate(facts, m, q);
+            gone.extend(changed.iter().filter(ends).map(|&(x, _)| (x, q)));
+        }
+        // A clause that gives the variable a new value at the node can run
+        // after this one: the use after the node does not see the old value.
+        if rebound.contains(&(v, n)) {
+            kept.extend(gone.iter().map(|&(_, q)| (n, q)));
+        }
+        // The use comes after each node that has the change.
+        let mut at: BTreeSet<NodeId> = gone.iter().map(|&(x, _)| x).collect();
         if moved || into {
+            at.insert(n);
+        }
+        for n in at {
             out.extend(succ.get(&n).into_iter().flatten().map(|&x| (v, x)));
         }
     }
     facts.uses.extend(out);
+    for (n, q) in kept {
+        facts.call_arg.push((n, q, crate::roots::KEPT));
+        facts.call_mut.push((n, q, crate::roots::KEPT_CHANGE));
+    }
 }
 
 /// True if a use of variable `v` in the clause with the rows `part`, the
@@ -7324,6 +7447,33 @@ impl Region<'_> {
         let starts = self.starts(c, &body)?;
         let mut seen: HashSet<NodeId> = HashSet::new();
         self.walk(&starts, &body, &mut seen);
+        // A call that performs more than once runs the clause of a later
+        // operation at its `Ret` node. The code of the callee after that
+        // operation has its changes at `Main` of the call.
+        let late: HashSet<(BodyId, weft_ir::BlockId)> = self
+            .ix
+            .by_body
+            .values()
+            .flatten()
+            .filter(|(k, n)| k.phase == Phase::Ret && starts.contains(&(*n, true)))
+            .map(|(k, _)| (k.body, k.block))
+            .collect();
+        if !late.is_empty() {
+            seen.extend(
+                self.ix
+                    .by_body
+                    .values()
+                    .flatten()
+                    .filter(|(k, n)| {
+                        k.phase == Phase::Main
+                            && k.at == super::nodes::TERM
+                            && k.dest == NORMAL
+                            && late.contains(&(k.body, k.block))
+                            && body.contains(n)
+                    })
+                    .map(|(_, n)| *n),
+            );
+        }
         let ends = self.ends(h);
         seen.extend(ends.iter().copied());
         // The outer `multi` handlers whose clauses a node of the region runs.

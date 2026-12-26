@@ -204,7 +204,8 @@ fn arg_params(
         } else {
             let r = roots.local(p, tys, facts, body, l)?;
             let fnv = matches!(tys.try_get(d.ty), Some(Ty::Fn(_)));
-            if !fnv && ir_props(tys, d.ty).holds_refs {
+            let pr = ir_props(tys, d.ty);
+            if !fnv && (pr.holds_refs || pr.generic) {
                 let q = roots.param(facts, body, i32, &name);
                 (vec![r, q], vec![q])
             } else {
@@ -280,7 +281,14 @@ fn held_refs(
                 let h = roots.capture_deep_of(p, facts, b, k);
                 out.push(facts.wildcard(h));
             }
-            Some(Role::Group | Role::Frame(_) | Role::Caller | Role::Cell(_) | Role::Gret(..))
+            Some(
+                Role::Group
+                | Role::Frame(_)
+                | Role::State(_)
+                | Role::Caller
+                | Role::Cell(_)
+                | Role::Gret(..),
+            )
             | None => {}
         }
     }

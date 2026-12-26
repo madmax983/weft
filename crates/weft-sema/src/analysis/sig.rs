@@ -284,7 +284,9 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         ret_read: false,
                         ret_dropped: false,
                         ret_local: false,
+                        from: std::collections::BTreeSet::new(),
                         held_by_arg: None,
+                        lost: Vec::new(),
                         by_arg: None,
                     },
                 );
@@ -509,7 +511,9 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 ret_read: false,
                 ret_dropped: false,
                 ret_local: false,
+                from: std::collections::BTreeSet::new(),
                 held_by_arg: None,
+                lost: Vec::new(),
                 by_arg: None,
             });
         }
@@ -734,6 +738,8 @@ pub struct Inferred {
     pub unknown_runs: bool,
     /// The part `Summary::dups`.
     pub dups: BTreeSet<u32>,
+    /// The part `Summary::op_places`.
+    pub op_places: super::summary::OpPlaces,
     /// The body can start a pinned task (`Summary::pins`, plan stage F18).
     pub pins: bool,
     /// The task handle parameters that the body joins on each path
@@ -984,6 +990,7 @@ impl Inferred {
         for &i in &o.dups {
             grew |= self.dups.insert(i);
         }
+        grew |= self.op_places.join(&o.op_places);
         if o.unknown_runs && !self.unknown_runs {
             self.unknown_runs = true;
             grew = true;
@@ -1144,9 +1151,15 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (x.via_only, x.via.clone(), x.self_via),
         x.handled.clone(),
         (
-            x.kept.len(),
+            (x.kept.len(), x.lost.len()),
             x.by_arg.clone(),
-            (x.ret_changed, x.ret_read, x.ret_dropped, x.ret_local),
+            (
+                x.ret_changed,
+                x.ret_read,
+                x.ret_dropped,
+                x.ret_local,
+                x.from.len(),
+            ),
             x.held_by_arg.clone(),
         ),
     );
@@ -1214,10 +1227,17 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         }
     }
     x.kept.sort();
+    for a in &r.lost {
+        if !x.lost.contains(a) {
+            x.lost.push(a.clone());
+        }
+    }
+    x.lost.sort();
     x.ret_changed |= r.ret_changed;
     x.ret_read |= r.ret_read;
     x.ret_dropped &= r.ret_dropped;
     x.ret_local &= r.ret_local;
+    x.from.extend(r.from.iter().copied());
     x.held_by_arg = join_positions(x.held_by_arg.take(), r.held_by_arg.as_ref());
     x.by_arg = match (x.by_arg.take(), &r.by_arg) {
         (Some(mut a), Some(b)) if a.len() == b.len() => {
@@ -1252,9 +1272,15 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (x.via_only, x.via.clone(), x.self_via),
             x.handled.clone(),
             (
-                x.kept.len(),
+                (x.kept.len(), x.lost.len()),
                 x.by_arg.clone(),
-                (x.ret_changed, x.ret_read, x.ret_dropped, x.ret_local),
+                (
+                    x.ret_changed,
+                    x.ret_read,
+                    x.ret_dropped,
+                    x.ret_local,
+                    x.from.len(),
+                ),
                 x.held_by_arg.clone(),
             ),
         )
@@ -1512,6 +1538,7 @@ pub fn build(
     s.caller_muts = inf.caller_muts;
     s.unknown_runs = inf.unknown_runs;
     s.dups = inf.dups.iter().copied().collect();
+    s.op_places.clone_from(&inf.op_places);
     s.pins = inf.pins;
     s.joins.clone_from(&inf.joins);
     s.abort_joins.clone_from(&inf.abort_joins);

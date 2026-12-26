@@ -3555,7 +3555,7 @@ Terminators:
 | `Return` | Main | cfg_edge, uses (of `_0`), ref_at, ref_in |
 | `Call` | Main | the operands; the summary parts (points_into, mutates_at, reads_at, performs_at, uses, moved_at, moved_part, rest_linear, releases_at, may_abort, multi_at, spared_at, resumes_at, escapes_at, spawned_at, task_reads, task_writes, captures, mut_through, kept, spawns_in, opaque, call_mut, call_arg, lends_mut); handler, sim_root, sim_run_at (`sim.run`); arg_at, param_in, uniq_param, arg_aliased, fn_arg_effect, param_effect |
 | `Call` | Ret | cfg_edge, points_into, rebound_at, moved_at (held arguments), empty_at; a second apply of a `Many` callback; joined_at (a task whose handle the callee joins only on the normal path, follow-up F19.3) |
-| `Call` | FrameEnd | cfg_edge, scope_end (the callee frame `F(n)`); lends_mut (the writes of a task that ends at `Ret`, follow-up F19.3) |
+| `Call` | FrameEnd | cfg_edge, scope_end (the callee frame `F(n)`); lends_mut (the writes of a task that ends at `Ret`, follow-up F19.3); uses (a clause that reads a reference into a place that a function value changes at `Ret`, before the clause runs) |
 | any | (a node with an edge into `Main` of a call) | spawned_at of a task that the call starts while code of a local handler can run at `Main` (follow-up F19.4); from follow-up F19.5 only for a `multi` resume, or a call with no wait nodes |
 | `Call` | Task (wait nodes, follow-up F19.5) | for each local handler whose clause runs while a task of the call can run, four nodes after the other task nodes: spawned_at and joined_at of the two tasks of `WaitTask`, task_writes (the changes of the tasks of the call; the changes of the clause), reads_at (what the clause accesses; what the tasks read) |
 | `Call` | FrameEnd (of an abort to a local handler) | spawned_at of a task of a late run that can run while the callee aborts after the run (follow-up F19.5) |
@@ -4902,7 +4902,8 @@ the default set):
   the environment root `env`, and the references in the value of a capture point into
   `CaptureHeld(k)` (one level) and `CaptureDeep(k)` (each deeper level, a wildcard), as
   `Param(i)` and `Held(i)` do for a parameter. The parameters after the environment have
-  `Param` roots. Then the function body, with the closure summaries at its calls. Then
+  `Param` roots. A capture or a by-value parameter of the type of a type parameter has these
+  roots too, because the type can be a reference; it is no function value of the closure. Then the function body, with the closure summaries at its calls. Then
   each closure body, *instantiated*, into the tables of the function: a `Kept` capture is
   the place of the variable of the maker (α of the source of the capture, through the
   makers), a `ByRef` capture points into the value root of its variable, and the analysis
@@ -5774,7 +5775,7 @@ and the post-passes.
 
 | Key | Abstract value |
 | --- | --- |
-| each move path (`S`, `H` variables) | `AbsVal { refs, fns, inner, many, caps, tasks, linear, empty, uniq }`: the places that the value can point into; the closures (with the abstract value of their environment), items with type arguments, function parameters and unknown values that it can be; which of them only a closure of the value owns (`inner`); whether it can hold more than one function value at the same time (`many`); the capabilities and continuations that it holds; the task sites that it can be a handle of; whether it can hold a linear value; whether it holds nothing linear (`None`); whether it is `@ uniq` |
+| each move path (`S`, `H` variables) | `AbsVal { refs, cells, fns, inner, many, caps, tasks, linear, empty, uniq }`: the places that the value can point into; the places of these that only a `ByRef` capture of a closure gives (`cells`); the closures (with the abstract value of their environment), items with type arguments, function parameters and unknown values that it can be; which of them only a closure of the value owns (`inner`); whether it can hold more than one function value at the same time (`many`); the capabilities and continuations that it holds; the task sites that it can be a handle of; whether it can hold a linear value; whether it holds nothing linear (`None`); whether it is `@ uniq` |
 | each heap slot | the same, for values stored behind a reference, in a `Box`, in a `Vec` or in an `rc` object; the slot is the fact place of the storage, cut at a fixed depth |
 | each move path (may and must) | can hold a value, must hold a value (for an overwrite at `Assign`, for `drops`, `holds`, and W0304 notes) |
 | each task | the move paths that can hold its handle (may) and the paths that must (must, for `joined_at`) |
@@ -6317,7 +6318,7 @@ As built (plan stage F11, `analysis::transfer::value_out`, `apply::closure_sigma
   at the run node, `CaptureHeld(k)` to what the value of the source points into now, and
   `CaptureDeep(k)` to what the references there point into (RR7, V103); `Capture(k)` of a
   `ByMove` capture maps to the place of the closure value, and `CaptureHeld(k)` to its
-  references. So a closure that writes a `Kept` counter changes the root of the counter at
+  references, without those that only a `ByRef` capture gives. So a closure that writes a `Kept` counter changes the root of the counter at
   each call (`mutates_at`; a task does so as `task_writes`, W0405, with stage F18).
 - The parts of a closure summary (`summarize::closure`): `muts`, `reads` and `lends` are
   the places of `mutates_at`, `reads_at` and `lends_mut` with an interface root (callee
@@ -6362,8 +6363,8 @@ As built (plan stage F12, `analysis::transfer::value_out`, `apply_runs`, `unknow
 `summarize::runs_of`, `summarize::ret_fns_of`; group C was a preview until stage F13 put it
 in the default set):
 
-- Function sets (`domain::FnVal`): an item, a closure of the component, `Made(c)` (a closure that a
-  callee made and gave back: the value holds its environment, so σ maps each capture to the place
+- Function sets (`domain::FnVal`): an item, a closure of the component, `Made(c, n)` (a closure that a
+  callee made and gave back at run node `n`: the value holds its environment, so σ maps each capture to the place
   and the references of the value, `apply::made_sigma`), `Param(i)` (a value of parameter `i`, or a
   value inside it or behind it), `Capture(k)` (a value of a capture in the summary of a closure),
   and `Unknown`. A function parameter starts with `Param(i)`; a read through a pointer or of an
@@ -6461,6 +6462,17 @@ in the default set):
   or `Kept` capture to each place that the value points into as well as to the value
   itself (`apply::made_sigma`): a closure that a closure gives back keeps the cell of
   its `ByRef` capture.
+- Copies of a `Made` closure share its variables. A `Kept` capture whose variable a closure
+  changes also maps to the root of the variable at run node `n` (`Role::State`,
+  `apply::var_state`), or to the variable of the clause that made the closure. The heap slot of
+  that root has the references that the runs put into the variable, and `CaptureHeld(k)` gets
+  them too.
+- A run of a parameter also gets values that `Run::args` cannot name: the arguments with the
+  type of a type parameter that the value takes (`apply::generic_given`), and the results of the
+  runs in `Run::from` (`f(h())`, `transfer::RunOrder`).
+- The code of a caller can keep a reference that a run or an operation gives it, or have one of
+  its own. So a summary says which of these places can be gone at a later run (`Run::lost`) or
+  operation (`Summary::op_places`), and which places change before one.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

@@ -168,7 +168,9 @@ pub fn joined_ops<'t>(
             let mut early = true;
             for fv in &fns {
                 let joined = match fv {
-                    super::FnVal::Closure(c) | super::FnVal::Made(c) => closure_joins_all(cx, *c),
+                    super::FnVal::Closure(c) | super::FnVal::Made(c, _) => {
+                        closure_joins_all(cx, *c)
+                    }
                     _ => None,
                 };
                 match joined {

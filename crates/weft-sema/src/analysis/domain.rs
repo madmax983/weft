@@ -39,7 +39,11 @@ pub enum FnVal {
     /// A closure that a callee made and gave back (its result, `Ret::fns`).
     /// Its maker frame is gone: the value itself holds its environment, so
     /// the references of the value are the references of the captures.
-    Made(ClosureId),
+    ///
+    /// The number is the run node that gave it back, if a closure changes a
+    /// variable that the closure captures: copies of the closure share the
+    /// variable (`super::apply::made_site`).
+    Made(ClosureId, Option<u32>),
     /// A function value that parameter `i` of the body holds, or that is
     /// inside the value of the parameter (a field, an element, behind a
     /// reference): a value of a caller. A call of it is code of a caller,
@@ -124,6 +128,12 @@ fn drop_items(fns: &mut BTreeSet<FnVal>) -> bool {
 pub struct AbsVal {
     /// The places that the value can point into (may).
     pub refs: BTreeSet<PlaceId>,
+    /// The places of `refs` that only a `ByRef` capture of a closure gives
+    /// (must): no `ByMove` capture of the closure points there. A place that
+    /// is not in the set is always right. Code that adds a place to `refs` of
+    /// a value that can have such places takes it out of the set
+    /// ([`Self::add_refs`]).
+    pub cells: BTreeSet<PlaceId>,
     /// The function values that the value can be (may).
     pub fns: BTreeSet<FnVal>,
     /// The values of `fns` that the value is not, but that a closure of `fns`
@@ -158,6 +168,7 @@ impl AbsVal {
     pub const fn none() -> Self {
         Self {
             refs: BTreeSet::new(),
+            cells: BTreeSet::new(),
             fns: BTreeSet::new(),
             inner: BTreeSet::new(),
             many: false,
@@ -174,6 +185,7 @@ impl AbsVal {
     pub const fn plain() -> Self {
         Self {
             refs: BTreeSet::new(),
+            cells: BTreeSet::new(),
             fns: BTreeSet::new(),
             inner: BTreeSet::new(),
             many: false,
@@ -202,11 +214,21 @@ impl AbsVal {
         }
     }
 
+    /// Adds `refs` to the places that the value can point into, from another
+    /// source than a `ByRef` capture ([`Self::cells`]).
+    pub fn add_refs(&mut self, refs: impl IntoIterator<Item = PlaceId>) {
+        for q in refs {
+            self.refs.insert(q);
+            self.cells.remove(&q);
+        }
+    }
+
     /// A value whose linear part comes from its type: `linear` is true if
     /// the type can hold a linear value.
     pub const fn of_type(linear: bool) -> Self {
         Self {
             refs: BTreeSet::new(),
+            cells: BTreeSet::new(),
             fns: BTreeSet::new(),
             inner: BTreeSet::new(),
             many: false,
@@ -223,6 +245,15 @@ impl AbsVal {
     pub fn join(&mut self, o: &Self) -> bool {
         // The function set has its own test of a change: the widening can make it
         // smaller (`join_fns`). The other sets only grow, so their sizes show a change.
+        let cells: BTreeSet<PlaceId> = self
+            .cells
+            .iter()
+            .filter(|q| o.cells.contains(q) || !o.refs.contains(q))
+            .chain(o.cells.iter().filter(|q| !self.refs.contains(q)))
+            .copied()
+            .collect();
+        let cells_changed = cells != self.cells;
+        self.cells = cells;
         let before = (
             self.refs.len(),
             self.caps.len(),
@@ -251,6 +282,7 @@ impl AbsVal {
         self.uniq &= o.uniq;
         fns_changed
             || inner_changed
+            || cells_changed
             || before
                 != (
                     self.refs.len(),

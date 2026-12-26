@@ -128,6 +128,10 @@ pub struct Em<'a> {
     /// that a callee made, a callee or a closure that lends. The summary of
     /// the body gets their interface places (part `lends`, follow-up F13.2).
     pub own_lends: Vec<(NodeId, PlaceId)>,
+    /// The rows of `lends_mut` of the values of the interface that the body
+    /// runs: the caller applies these values again with the values that it
+    /// knows. `own_lends` has the other rows of the function values.
+    pub run_lends: Vec<(NodeId, PlaceId)>,
     /// The `lends_mut` of the environment of a function value of the
     /// interface at a run node of it (an entry of `runs`): the caller
     /// applies the value that it gives there, so the summary has no row
@@ -144,6 +148,9 @@ pub struct Em<'a> {
     /// runs at `Ret` or at the task nodes of another slot of the call
     /// (`analysis::tasks::add_with`).
     pub task_with: Vec<(weft_facts::TaskId, u32, bool)>,
+    /// The pairs of `Summary::cap_kept` of the closures that the body makes,
+    /// in the places of the body (`made_kept`).
+    pub made_kept: Vec<(PlaceId, PlaceId)>,
     /// How the code of a task of the body runs the values of the interface
     /// in tasks of its own (`analysis::tasks::add_inner`).
     pub inner_hows: Vec<crate::analysis::tasks::RawHow>,
@@ -1298,6 +1305,59 @@ pub fn dead(em: &mut Em<'_>, n: NodeId, l: LocalId) -> R {
     Ok(())
 }
 
+/// The pairs of `Summary::cap_kept` of closure `c` at the node `n` that makes
+/// it: `Em::made_kept` gets them in the places of the body.
+///
+/// In a closure body, the pairs with a parameter go to the caller of the body
+/// (`Summary::self_kept`). In a clause, a parameter points into the places of
+/// the arguments of the perform too. So the node knows both places: a change
+/// that makes the reference invalid is W0312 there.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn made_kept(em: &mut Em<'_>, n: NodeId, st: &State, c: weft_ir::ClosureId) -> R {
+    use crate::analysis::apply;
+    let Ok(sum) = em.sums.closure(c) else {
+        return Ok(());
+    };
+    if sum.cap_kept.is_empty() {
+        return Ok(());
+    }
+    let pairs = sum.cap_kept.clone();
+    let body = em.body;
+    let sigma = apply::capture_sigma(&mut em.cx(), body, st, c)?;
+    let clause =
+        em.p.body(body)
+            .is_some_and(|b| matches!(b.kind, weft_ir::BodyKind::Clause(..)));
+    for (m, k) in &pairs {
+        let ms = apply::iplaces(&mut em.cx(), &sigma, m)?;
+        let ks = apply::iplaces(&mut em.cx(), &sigma, k)?;
+        // A place with no parameter of the clause is a place of the site: the
+        // run of the closure checks it (W0301).
+        let given = clause
+            && ms.iter().chain(&ks).any(|&q| {
+                let root = em.facts.places.get(q.index()).map(|i| i.root);
+                root.is_some_and(|r| {
+                    matches!(
+                        em.roots.role(r),
+                        Some(super::alpha::Role::Param(b, _) | super::alpha::Role::Held(b, _)) if b == body
+                    )
+                })
+            });
+        for &x in &ks {
+            for &q in &ms {
+                em.made_kept.push((q, x));
+                if given && apply::may_invalidate(em.facts, q, x) {
+                    em.facts.call_arg.push((n, x, crate::roots::KEPT));
+                    em.facts.call_mut.push((n, q, crate::roots::KEPT_CHANGE));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `Assign(p, rv)`: the operands of `rv` (a borrow uses its place and reads
 /// its pointers; `Len` and `Discriminant` read their place), then the
 /// destination:
@@ -1400,6 +1460,7 @@ pub fn assign(
     dup_moves(em, st, &moving, at)?;
     if let Rvalue::Aggregate(weft_ir::AggKind::Closure(c), ops) = rv {
         linear_fn_captures(em, st, *c, ops)?;
+        made_kept(em, n, st, *c)?;
     }
     match rv {
         // An iterator over the elements borrows them (`docs/ir.md` 5.14).
@@ -4390,7 +4451,7 @@ fn captures_given_out(
     let held = transfer::operand(&mut em.cx(), body, st, callee)?
         .flat()
         .fns;
-    let made = held.contains(&crate::analysis::FnVal::Made(c));
+    let made = transfer::has_made(&held, c);
     let own_comp = crate::factgen::handlers::splice_root(em.p, decl.maker)
         == crate::factgen::handlers::splice_root(em.p, body);
     for k in ks {
@@ -4433,7 +4494,7 @@ fn captures_given_out(
             weft_ir::CaptureMode::Cap | weft_ir::CaptureMode::Kont => continue,
         };
         once |= fns.iter().any(|f| {
-            !matches!(f, crate::analysis::FnVal::Closure(x) | crate::analysis::FnVal::Made(x) if *x == c)
+            !matches!(f, crate::analysis::FnVal::Closure(x) | crate::analysis::FnVal::Made(x, _) if *x == c)
                 && transfer::once_value(em.p, f)
         });
     }
@@ -6174,7 +6235,7 @@ fn gives_linear(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> bool {
                 continue;
             }
             let sum = match &f {
-                FnVal::Closure(c) | FnVal::Made(c) => em.sums.closure(*c).ok(),
+                FnVal::Closure(c) | FnVal::Made(c, _) => em.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => em.sums.get(*g).ok(),
                 FnVal::Param(_)
                 | FnVal::ParamResult(_)
@@ -6191,7 +6252,7 @@ fn gives_linear(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> bool {
             for rf in &sum.ret.fns {
                 match rf {
                     RetFn::Item(g, t) => next.push(FnVal::Item(*g, t.clone())),
-                    RetFn::Made(c) => next.push(FnVal::Made(*c)),
+                    RetFn::Made(c) => next.push(FnVal::Made(*c, None)),
                     RetFn::Param(_) | RetFn::Capture(_) | RetFn::Unknown => {}
                 }
             }
@@ -6475,9 +6536,11 @@ fn emit_apps(
             // The caller of the body does not apply this value again (no
             // entry of `runs`): its lends go into the summary of the body
             // (follow-up F13.2: `let f = mk_call(push1, w); f()`).
+            let lends = em.facts.lends_mut.get(lent..).unwrap_or_default().to_vec();
             if app.run.is_none() {
-                let lends = em.facts.lends_mut.get(lent..).unwrap_or_default().to_vec();
                 em.own_lends.extend(lends);
+            } else {
+                em.run_lends.extend(lends);
             }
             // A `once` closure that a callee runs more than once (part
             // `runs`): the run moves the value that holds it, and the run
@@ -7044,7 +7107,7 @@ fn fn_stores(
         if v.fns.iter().any(|f| {
             matches!(
                 f,
-                crate::analysis::FnVal::Closure(_) | crate::analysis::FnVal::Made(_)
+                crate::analysis::FnVal::Closure(_) | crate::analysis::FnVal::Made(_, _)
             )
         }) {
             refs.extend(v.refs);
@@ -7327,6 +7390,20 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
         em.facts.call_arg.extend(ps.iter().map(|&p| (n, p, root)));
     }
     let lent: Vec<PlaceId> = out.args.iter().flatten().copied().collect();
+    let mut given: Vec<PlaceId> = lent
+        .iter()
+        .chain(out.values.iter().flatten())
+        .copied()
+        .collect();
+    given.extend(crate::analysis::apply::held_closure(
+        &mut em.cx(),
+        st,
+        &given,
+    ));
+    em.hx.op_places.at.push((n, given));
+    if let Some(d) = em.tys.effects().get(e.index()) {
+        em.hx.op_places.acts.push((n, d.identity.clone()));
+    }
     gets_linear(em, n, st, &lent);
     em.facts.reads_at.push((n, out.caller));
     em.facts.lends_mut.push((n, out.caller));
@@ -7401,7 +7478,7 @@ pub(crate) fn fns_generic(em: &mut Em<'_>, v: &crate::analysis::AbsVal) -> Vec<u
     }
     let mut out = std::collections::BTreeSet::new();
     for fv in &v.fns {
-        let (crate::analysis::FnVal::Closure(c) | crate::analysis::FnVal::Made(c)) = fv else {
+        let (crate::analysis::FnVal::Closure(c) | crate::analysis::FnVal::Made(c, _)) = fv else {
             continue;
         };
         let Some(decl) = em.p.closures.get(c.index()) else {
@@ -7470,7 +7547,7 @@ fn all_params(tys: &TyTable, t: TyId) -> Vec<u32> {
 fn closure_on_abort(em: &mut Em<'_>, v: &crate::analysis::AbsVal) -> bool {
     let mut any = false;
     for fv in &v.fns {
-        let (crate::analysis::FnVal::Closure(c) | crate::analysis::FnVal::Made(c)) = fv else {
+        let (crate::analysis::FnVal::Closure(c) | crate::analysis::FnVal::Made(c, _)) = fv else {
             continue;
         };
         let Some(decl) = em.p.closures.get(c.index()) else {
@@ -7654,7 +7731,7 @@ fn put_linear(
             mark_fn_once(em, k, &v);
         }
         let linear = fns.iter().any(|f| match f {
-            crate::analysis::FnVal::Made(c) | crate::analysis::FnVal::Closure(c) => {
+            crate::analysis::FnVal::Made(c, _) | crate::analysis::FnVal::Closure(c) => {
                 linear_captures(em, *c)
             }
             _ => false,
@@ -8008,7 +8085,7 @@ fn runs_rebound_cell(
     sums: &crate::analysis::Summaries,
     at: (BodyId, weft_ir::BlockId),
 ) -> bool {
-    let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+    let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
         return false;
     };
     let (Some(decl), Ok(sum)) = (p.closures.get(c.index()), sums.closure(*c)) else {
@@ -8707,7 +8784,7 @@ fn task_holds_kont(em: &Em<'_>, st: &State, fns: &std::collections::BTreeSet<FnV
     let mut work: Vec<weft_ir::ClosureId> = fns
         .iter()
         .filter_map(|f| match f {
-            FnVal::Closure(c) | FnVal::Made(c) => Some(*c),
+            FnVal::Closure(c) | FnVal::Made(c, _) => Some(*c),
             _ => None,
         })
         .collect();
@@ -8727,7 +8804,7 @@ fn task_holds_kont(em: &Em<'_>, st: &State, fns: &std::collections::BTreeSet<FnV
                 continue;
             };
             for f in st.value(k, &path).flat().fns {
-                if let FnVal::Closure(x) | FnVal::Made(x) = f {
+                if let FnVal::Closure(x) | FnVal::Made(x, _) = f {
                     work.push(x);
                 }
             }
@@ -8740,7 +8817,7 @@ fn task_holds_kont(em: &Em<'_>, st: &State, fns: &std::collections::BTreeSet<FnV
 /// `Handlers::w0314_bodies` (stage R0c).
 fn w0314_bodies(em: &mut Em<'_>, fns: &std::collections::BTreeSet<FnVal>) {
     for f in fns {
-        if let FnVal::Closure(c) | FnVal::Made(c) = f {
+        if let FnVal::Closure(c) | FnVal::Made(c, _) = f {
             if let Some(d) = em.p.closures.get(c.index()) {
                 em.hx.w0314_bodies.insert(d.body);
             }
@@ -8862,7 +8939,7 @@ fn task_start(
         matches!(
             f,
             FnVal::Closure(_)
-                | FnVal::Made(_)
+                | FnVal::Made(_, _)
                 | FnVal::Item(..)
                 | FnVal::Param(_)
                 | FnVal::ParamResult(_)
@@ -9137,7 +9214,7 @@ fn two_runs(
 fn inner_tasks(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> Vec<weft_facts::TaskId> {
     let mut out = Vec::new();
     for f in fns {
-        let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+        let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
             continue;
         };
         let Some(cb) = em.p.closures.get(c.index()).map(|d| d.body) else {
@@ -9187,7 +9264,7 @@ fn task_captures(
     let mut work: Vec<weft_ir::ClosureId> = fns
         .iter()
         .filter_map(|f| match f {
-            FnVal::Closure(c) | FnVal::Made(c) => Some(*c),
+            FnVal::Closure(c) | FnVal::Made(c, _) => Some(*c),
             _ => None,
         })
         .collect();
@@ -9245,7 +9322,7 @@ fn task_captures(
                     keeps |= kept_value(em, (block, n), (t, v), f);
                     // A closure behind a reference: its captures go to the
                     // task too.
-                    if let FnVal::Closure(c2) | FnVal::Made(c2) = f {
+                    if let FnVal::Closure(c2) | FnVal::Made(c2, _) = f {
                         work.push(*c2);
                     }
                 }
@@ -9262,7 +9339,7 @@ fn task_captures(
             // holds it nonportable for the task (W0401, `npret`, plan stage
             // F19).
             for f in &val.fns {
-                if let FnVal::Closure(c2) | FnVal::Made(c2) = f {
+                if let FnVal::Closure(c2) | FnVal::Made(c2, _) = f {
                     work.push(*c2);
                     if made_nonportable(em, *c2) {
                         if let Some(info) = em.facts.vars.get_mut(v.index()) {
@@ -9353,7 +9430,7 @@ fn kept_value(
         FnVal::Capture(k) => (*k, true, false),
         FnVal::CaptureResult(k) => (*k, true, true),
         FnVal::Unknown => (0, false, false),
-        FnVal::Closure(_) | FnVal::Made(_) | FnVal::Item(..) => return false,
+        FnVal::Closure(_) | FnVal::Made(_, _) | FnVal::Item(..) => return false,
     };
     let known = !matches!(f, FnVal::Unknown);
     let runs = em.runs.iter().any(|(r, _)| {

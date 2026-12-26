@@ -1,0 +1,139 @@
+// A callback can keep a reference that a function gives it: an argument, also
+// with the type of a type parameter, or the result of another callback. The
+// call shows that the variable of the callback can point into that place.
+
+struct P { n: u64 }
+
+fn p(n: u64) -> P { P { n: n } }
+
+fn call<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }
+
+fn call_again<A, B>(f: fn(A) -> B, a: A) -> B { call(f, a) }
+
+fn some<A>(f: fn(Option<A>), a: A) { f(Some(a)) }
+
+fn give(f: fn(&P), h: fn() -> &P) { f(h()) }
+
+fn give_result<A>(f: fn(A), h: fn(A) -> A, a: A) { f(h(a)) }
+
+// The closure can give back the reference that an earlier run stored.
+fn stored(q: &P) -> fn(&P) -> &P {
+    let r = q
+    |x: &P| {
+        if x.n > 1 {
+            r = x
+            x
+        } else {
+            r
+        }
+    }
+}
+
+fn argument() {
+    let v = [p(1)]
+    let w = [p(2)]
+    let z = &v[0]
+    call(|x: &P| { z = x }, &w[0])
+    w.push(p(3))
+    print(z.n)   //~ W0301
+}
+
+fn argument_of_a_callee() {
+    let v = [p(1)]
+    let w = [p(2)]
+    let z = &v[0]
+    call_again(|x: &P| { z = x }, &w[0])
+    w.push(p(3))
+    print(z.n)   //~ W0301
+}
+
+fn part_of_an_argument() {
+    let v = [p(1)]
+    let w = [p(2)]
+    let z = &v[0]
+    some(|x: Option<&P>| match x {
+        Some(y) => { z = y },
+        None => {},
+    }, &w[0])
+    w.push(p(3))
+    print(z.n)   //~ W0301
+}
+
+fn result_of_a_callback() {
+    let v = [p(1)]
+    let w = [p(2)]
+    let z = &v[0]
+    give(|x: &P| { z = x }, || &w[0])
+    w.push(p(3))
+    print(z.n)   //~ W0301
+}
+
+fn result_of_a_generic_callback() {
+    let v = [p(1)]
+    let w = [p(2)]
+    let z = &v[0]
+    give_result(|x: &P| { z = x }, |x: &P| &w[0], &v[0])
+    w.push(p(3))
+    print(z.n)   //~ W0301
+}
+
+// The callback changes the list that its argument points into.
+fn change_of_a_result() {
+    let w = [p(2)]
+    give(|x: &P| {   //~ W0312
+        w.push(p(3))
+        print(x.n)
+    }, || &w[0])
+}
+
+fn result_of_a_later_run() {
+    let v = [p(5)]
+    let w = [p(1)]
+    let f = stored(&w[0])
+    f(&v[0])
+    let y = f(&w[0])
+    v.push(p(3))
+    print(y.n)   //~ W0301
+}
+
+fn later_run_in_a_task() {
+    let v = [p(5)]
+    let w = [p(1)]
+    let f = stored(&w[0])
+    f(&v[0])
+    scope { s =>
+        let t = s.spawn(|| print(f(&w[0]).n))
+        v[0].n = 5   //~ W0405
+        t.join()
+    }
+}
+
+// The callback keeps no reference.
+fn clean() {
+    let w = [p(2)]
+    call(|x: &P| print(x.n), &w[0])
+    give(|x: &P| print(x.n), || &w[0])
+    give_result(|x: &P| print(x.n), |x: &P| x, &w[0])
+    w.push(p(3))
+}
+
+// The callback keeps a reference, and another list changes after it.
+fn clean_change_of_another_list() {
+    let v = [p(1)]
+    let w = [p(2)]
+    let u = [p(3)]
+    let z = &v[0]
+    call(|x: &P| { z = x }, &w[0])
+    give(|x: &P| { z = x }, || &w[0])
+    u.push(p(4))
+    print(z.n)
+    let f = stored(&w[0])
+    let y = f(&w[0])
+    u.push(p(5))
+    print(y.n)
+}
+
+fn main() {
+    clean()
+    clean_change_of_another_list()
+}
