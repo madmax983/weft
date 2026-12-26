@@ -18100,6 +18100,57 @@ of the handled body. To close them, the model needs handlers whose
 clauses resume first, with no cancellation at a `perform` to such a
 handler. That is a change of the semantics of the model, not glue.
 
+### A captured reference that a closure reads and rebinds to its parameter, as built (track P)
+
+Two more glue gaps of `ref_values.rs`-like shapes, and a checker hole
+next to them. The glue fix is in `factgen/embed.rs`. No model change, no
+new theorem, no Verus change.
+
+- A closure body reads a captured reference, gives it the value of its
+  parameter and gives back the old value (`|x| { let o = r; r = x; o }`).
+  The facts have one variable for `r`, so its places also have the `Arg`
+  root of `x`. The read at the entry reads the value from before the
+  run, which cannot point into what the caller of this run gives. A
+  caller states that value with the places of its arguments
+  (`call_arg`), and the facts give `o` no place of the `Arg` root. So no
+  version fitted the binding. Now, with `Retry::rebinds`, a version that
+  a node reads before each binding is a parameter, with the groups of
+  the variable but no group of an `Arg` root of a parameter of this body
+  (`entry_version`). The mirror must still pass `embed_errors`,
+  `accepts` and `refines`.
+- The function reads `r` after the run. The `Ret` node of the call binds
+  the result, so it was not a run of another body for
+  `foreign_ref_binds`, and the end of `r` there was "a kill that is not a
+  binding or the end of a version". Now a `Ret` node with a result is
+  such a run too: a new node right after it borrows each group of `r`.
+
+The proof gaps: `result_values.rs` 450 to 258, `stored_values.rs` 1356
+to 1351, `handler_values.rs` 84 to 81. The other generated gaps do not
+change.
+
+The hole (W0301): a closure that a callee made and gave back
+(`FnVal::Made`) holds its environment, and each copy of the value shares
+it. A run that puts a new value into a capture (`|x| { print(s); s = x }`)
+gave the new places only to the copy of the run (the callee temporary).
+So the checker accepted `f(&b[0]); b.clear(); f(&a[0])`, whose second
+run reads a reference into the cleared `b`, and the same with `b` out of
+scope. Now the capture of a made closure is also each local of the body
+that can hold the closure (`apply::holders_of`). Program 366 has the
+clean cases and the two bad cases.
+
+Open: a function parameter that the caller gives a closure that keeps
+its argument (`fn t(f: fn(&u64)) { f(&b[0]); b.clear(); f(&c[0]) }`)
+has the same hole. The callee does not know that the value keeps its
+argument, and the summary of the caller does not see the change between
+the two runs. That needs a decision on the language (Mark): a closure
+that keeps its parameter as a `fn(&T)` argument, or a callee that takes
+each run of a function parameter as a run that can keep its arguments.
+Also open: a closure body that gives a captured reference a new value
+and then reads it (`|x| { s = x; s.len() }`) is out of the fragment
+("no version fits the binding" or "a kill that is not a binding or the
+end of a version"): the mirror ends the variable at the store into the
+environment.
+
 ### The late timeout at a local resume, as built, and the next step (track P)
 
 The hole. On main, `resume` timed out the outermost expired `with_timeout`

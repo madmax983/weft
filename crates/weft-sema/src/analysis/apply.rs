@@ -1056,11 +1056,22 @@ pub fn made_sigma(
             // place of the callee: only its references are the environment.
             let holds =
                 transfer::reach_fns(cx, callee_body, st, callee)?.contains(&super::FnVal::Made(c));
-            let a = if holds {
+            let mut a = if holds {
                 transfer::alpha(cx, callee_body, st, q)?
             } else {
                 crate::factgen::alpha::Alpha::default()
             };
+            // The copies of the value share its environment (`let g = f`,
+            // and the callee temporary of the call): a new value that the
+            // run puts into a capture is in each local of the body that can
+            // hold the closure. Else a later run through another copy reads
+            // a reference that the facts do not give to that copy (a read
+            // of a freed place).
+            if holds {
+                a.places.extend(holders_of(cx, callee_body, st, c)?);
+                a.places.sort();
+                a.places.dedup();
+            }
             // The places of the environment: the references of the value,
             // or of a value behind a reference argument (a run of `fs[i]` in
             // a callee that gets `&fs`). The places that the reference
@@ -1168,6 +1179,38 @@ pub fn made_sigma(
         s.cap_deeps.push(deep.clone());
     }
     Ok(s)
+}
+
+/// The places of the locals of body `body` whose value in state `st` can
+/// hold the closure `c` that a callee made (`FnVal::Made`), at any depth.
+///
+/// # Errors
+///
+/// The errors of α.
+fn holders_of(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    c: weft_ir::ClosureId,
+) -> Result<Vec<PlaceId>, AlphaError> {
+    let n = cx.p.bodies.get(body.index()).map_or(0, |b| b.locals.len());
+    let mut out = Vec::new();
+    for i in 0..n {
+        let l = weft_ir::LocalId(u32::try_from(i).unwrap_or(u32::MAX));
+        let Ok(k) = transfer::key(cx.p, body, l) else {
+            continue;
+        };
+        if k.0 != body {
+            continue;
+        }
+        let holds = st
+            .tree(k)
+            .is_some_and(|t| t.flat().fns.contains(&super::FnVal::Made(c)));
+        if holds {
+            out.extend(transfer::alpha(cx, body, st, &weft_ir::Place::local(l))?.places);
+        }
+    }
+    Ok(out)
 }
 
 /// The capability roots of the local handler whose capability capture `k`

@@ -197,7 +197,9 @@ use weft_sema::Options;
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
 /// The mirror glue of the last carried values (`clo_refs`, `fn_tasks` and
 /// more) brings in 4 more bodies of these programs: 6412.
-const BORROWING_BODIES: usize = 6412;
+/// Program 366 (new values of captured references in a closure body and
+/// in a closure from a callee) adds 17: 6429.
+const BORROWING_BODIES: usize = 6429;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -274,7 +276,8 @@ const BORROWING_BODIES: usize = 6412;
 /// more: 6494.
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
-const EFFECTS_BODIES: usize = 6547;
+/// Program 366 adds 19: 6566.
+const EFFECTS_BODIES: usize = 6566;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -416,7 +419,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// 6 more: 5945.
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
 /// The mirror glue of the last carried values brings in 4 more: 5998.
-const PROVED_BODIES: usize = 5998;
+/// Program 366 (new values of captured references) adds 17: 6015.
+const PROVED_BODIES: usize = 6015;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -506,7 +510,8 @@ const PROVED_BODIES: usize = 5998;
 /// 1 more: 2904.
 /// Programs 364 and 365 (function parameters that run in tasks) add 18.
 /// The mirror glue of the last carried values brings in 1 more: 2923.
-const PROVED_FUNCTIONS: usize = 2923;
+/// Program 366 (new values of captured references) adds 11: 2934.
+const PROVED_FUNCTIONS: usize = 2934;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

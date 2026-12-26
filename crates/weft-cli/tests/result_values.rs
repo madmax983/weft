@@ -283,7 +283,9 @@ fn each_fault_of_a_result_that_a_callee_gives_back_is_an_error() {
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
 /// refinement check in each retry) closes 136 more: 450.
-const GAP_BODIES: usize = 450;
+/// A new value of a captured reference at the `Ret` node of a call with a
+/// result (`foreign_ref_binds`) closes 192 more: 258.
+const GAP_BODIES: usize = 258;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

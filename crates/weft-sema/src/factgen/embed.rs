@@ -6535,7 +6535,25 @@ fn one_body_with(
             .collect();
         // The end nodes of the versions, for each edge (`split_rebinds`).
         let mut made = BTreeMap::new();
+        // The roots of the parameters of this closure body or clause body
+        // (`Arg` roots): what the caller of one run gives.
+        let own_args: BTreeSet<usize> =
+            f.roots
+                .iter()
+                .enumerate()
+                .filter(|(r, x)| {
+                    x.kind == weft_facts::RootKind::Arg && u32::try_from(*r).is_ok_and(|r| {
+                        matches!(
+                            e.roots.role(weft_facts::RootId(r)),
+                            Some(super::alpha::Role::Param(b, _) | super::alpha::Role::Held(b, _))
+                                if b == body_id
+                        )
+                    })
+                })
+                .map(|(r, _)| r)
+                .collect();
         for &i in &split {
+            let w = groups.len();
             split_rebinds(
                 &mut out,
                 (&mut groups, &mut clos),
@@ -6543,6 +6561,9 @@ fn one_body_with(
                 (&runs, &rc_borrows),
                 &mut made,
             );
+            if !top && params.contains(&i) && read_before_bound(&out, w) {
+                entry_version(&mut groups, &mut params, (i, w), &own_args);
+            }
         }
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
@@ -8856,7 +8877,11 @@ fn runs_other_body(
         d.instr,
         EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. }
     );
-    runs || (ret && matches!(d.instr, EmbedInstr::Nop | EmbedInstr::Call { .. }))
+    runs || (ret
+        && matches!(
+            d.instr,
+            EmbedInstr::Nop | EmbedInstr::Call { .. } | EmbedInstr::Ret { .. }
+        ))
 }
 
 /// A reference variable that a run of another body (a closure body or a
@@ -9248,6 +9273,50 @@ fn reads_var(instr: &EmbedInstr, v: usize) -> bool {
 
 /// A node and the edges out of it that get a new node.
 type Edges = (usize, Vec<usize>);
+
+/// The version `w` of the captured reference `i` in a closure body or a
+/// clause body, when a node reads `w` before each binding of it
+/// ([`split_rebinds`]): that node reads the value from before the run. So
+/// `w` is a parameter. The facts have one variable for `i` in all the
+/// bodies, so its places also come from the bindings in this body
+/// (`r = x`, with `x` a parameter of the body). A value from before the
+/// run cannot point into what the caller of this run gives: the `Arg` roots
+/// `own_args` of the parameters of this body. A caller of the body states
+/// that value with the places of its arguments (`call_arg`). So the groups
+/// of `w` and of `i` are the groups of `i` with no root of `own_args`. If
+/// no group stays, nothing changes. The caller checks the mirror
+/// (`embed_errors`, `accepts` and `refines`).
+fn entry_version(
+    groups: &mut [Vec<EmbedGroup>],
+    params: &mut Vec<usize>,
+    (i, w): (usize, usize),
+    own_args: &BTreeSet<usize>,
+) {
+    let Some(old) = groups.get(w) else {
+        return;
+    };
+    let kept: Vec<EmbedGroup> = old
+        .iter()
+        .filter(|g| !own_args.contains(&g.root))
+        .map(|g| EmbedGroup {
+            root: g.root,
+            path: g.path.clone(),
+            wild: g.wild,
+        })
+        .collect();
+    if kept.is_empty() {
+        return;
+    }
+    if let Some(g) = groups.get_mut(i) {
+        *g = copy_groups(&kept);
+    }
+    if let Some(g) = groups.get_mut(w) {
+        *g = kept;
+    }
+    if !params.contains(&w) {
+        params.push(w);
+    }
+}
 
 /// A version of the reference variable `i`, which a node of another island
 /// binds (`Retry::rebinds`: a captured `r` that a closure body or a clause
