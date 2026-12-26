@@ -282,10 +282,12 @@ fn each_fault_of_a_result_that_a_callee_gives_back_is_an_error() {
 /// 99 bodies: 586.
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
-/// refinement check in each retry) closes 136 more: 450.
-/// A new value of a captured reference at the `Ret` node of a call with a
-/// result (`foreign_ref_binds`) closes 192 more: 258.
-const GAP_BODIES: usize = 258;
+/// refinement check in each retry) closes 136 more: 450. The tokens of the
+/// values that a callee gives a new value (`renews_at`) close 4 more: 446.
+/// The retries of the enum payloads (unread versions, operands with no
+/// place, closure values with references, wider copies, values with no
+/// reference, and the check of B1rc in each retry) close 204 more: 242.
+const GAP_BODIES: usize = 242;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

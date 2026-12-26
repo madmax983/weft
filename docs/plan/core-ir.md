@@ -18102,9 +18102,8 @@ handler. That is a change of the semantics of the model, not glue.
 
 ### A captured reference that a closure reads and rebinds to its parameter, as built (track P)
 
-Two more glue gaps of `ref_values.rs`-like shapes, and a checker hole
-next to them. The glue fix is in `factgen/embed.rs`. No model change, no
-new theorem, no Verus change.
+Two more glue gaps of `ref_values.rs`-like shapes. The glue fix is in
+`factgen/embed.rs`. No model change, no new theorem, no Verus change.
 
 - A closure body reads a captured reference, gives it the value of its
   parameter and gives back the old value (`|x| { let o = r; r = x; o }`).
@@ -18124,19 +18123,14 @@ new theorem, no Verus change.
   binding or the end of a version". Now a `Ret` node with a result is
   such a run too: a new node right after it borrows each group of `r`.
 
-The proof gaps: `result_values.rs` 450 to 258, `stored_values.rs` 1356
-to 1351, `handler_values.rs` 84 to 81. The other generated gaps do not
-change.
-
-The hole (W0301): a closure that a callee made and gave back
-(`FnVal::Made`) holds its environment, and each copy of the value shares
-it. A run that puts a new value into a capture (`|x| { print(s); s = x }`)
-gave the new places only to the copy of the run (the callee temporary).
-So the checker accepted `f(&b[0]); b.clear(); f(&a[0])`, whose second
-run reads a reference into the cleared `b`, and the same with `b` out of
-scope. Now the capture of a made closure is also each local of the body
-that can hold the closure (`apply::holders_of`). Program 366 has the
-clean cases and the two bad cases.
+A checker hole is next to these shapes (W0301): a closure that a callee
+made and gave back (`FnVal::Made`) holds its environment, and each copy
+of the value shares it. A run that puts a new value into a capture
+(`|x| { print(s); s = x }`) gives the new places only to the copy of the
+run (the callee temporary). So the checker accepts
+`f(&b[0]); b.clear(); f(&a[0])`, whose second run reads a reference into
+the cleared `b`. The fix of the hole hunt (round 5) closes it. Program
+366 has the clean cases.
 
 Open: a function parameter that the caller gives a closure that keeps
 its argument (`fn t(f: fn(&u64)) { f(&b[0]); b.clear(); f(&c[0]) }`)

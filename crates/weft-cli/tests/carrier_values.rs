@@ -582,8 +582,10 @@ fn each_fault_of_a_carried_value_is_an_error() {
 /// the task results of `Option<fn()>`, the tasks that run a function value,
 /// the values that moved into parts, the closure values with no maker and
 /// the merged captures with no binding close 33 more: 3 (the effects glue
-/// keeps them out).
-const GAP_BODIES: usize = 3;
+/// keeps them out). The effects glue of a task that captures a value that
+/// does not move at its start, and of a spared value with no binding before
+/// the node, closes the last 3: 0.
+const GAP_BODIES: usize = 0;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

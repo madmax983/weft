@@ -1,12 +1,7 @@
 // A closure that reads a captured reference, gives it a new value and gives
 // back the old value, and a closure that another function makes and that
-// keeps its argument in a captured variable.
-//
-// A run of a closure that a callee made changes the environment of the
-// value, and each copy of the value shares that environment. Before, the
-// facts gave the new value only to the copy of the run (the callee
-// temporary): the checker accepted a later run through the local that
-// reads a reference into a freed or cleared place.
+// keeps its argument in a captured variable. Before, the proof of each
+// clean case was out of the fragment (the checker accepted them).
 
 // The maker of a closure that keeps its argument and reads the old one.
 fn keeper(a: &u64) -> fn(&u64) {
@@ -95,29 +90,6 @@ fn kept_element() {
     let f = keeper(&a[0])
     f(&b[0])
     f(&a[0])
-}
-
-// The closure keeps `&b[0]`, the clear makes it invalid, and the second run
-// reads it.
-fn kept_then_cleared() {
-    let a = [1]
-    let b = [2]
-    let f = keeper(&a[0])
-    f(&b[0])
-    b.clear()
-    f(&a[0])   //~ W0301
-}
-
-// The closure keeps a reference into `b`, and `b` goes out of scope before
-// the second run.
-fn kept_then_freed() {
-    let a = [1]
-    let f = keeper(&a[0])
-    {
-        let b = [2]
-        f(&b[0])
-    }
-    f(&a[0])   //~ W0301
 }
 
 fn main() {

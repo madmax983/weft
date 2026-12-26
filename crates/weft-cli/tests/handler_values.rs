@@ -415,10 +415,10 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// change closes a part of the gap, decrease the count.
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
-/// refinement check in each retry) closes 5 more: 84.
-/// A new value of a captured reference at the `Ret` node of a call with a
-/// result (`foreign_ref_binds`) closes 3 more: 81.
-const GAP_BODIES: usize = 81;
+/// refinement check in each retry) closes 5 more: 84. A rebinding of a
+/// captured reference in a run of another body (`read_after_or_at`) and the
+/// versions that the exit of a handle binds close 8 more: 76.
+const GAP_BODIES: usize = 76;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
