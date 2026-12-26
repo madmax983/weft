@@ -84,7 +84,7 @@ fn field_spawned_twice() / async {
     mid_job(|jj| {   //~ W0405 old:
         let h = jj.f
         scope { s => s.spawn(h); s.spawn(h); () }   //~ old: W0314 W0314
-    }, &j)
+    }, &j)   //~ W0403
     print(n)
 }
 // The code of the caller runs the value one time, as plain code.

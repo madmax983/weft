@@ -1,0 +1,47 @@
+// A task of a function reads an `rc` object while the function runs a function
+// parameter. The parameter can change the object through another handle, and no
+// argument of the call has that place (W0312).
+// Before, the checker accepted the functions with `_bad` in their names (a data
+// race).
+struct N { v: Vec<u64>, n: u64 }
+fn new(n: u64) -> Rc<N> { Rc.new(N { v: [n], n: n }) }
+fn both(f: fn(), g: fn()) / async { scope { s => s.spawn(f); g(); () } }
+
+fn read_and_run(q: fn(), r: Rc<N>) / async {
+    scope { s => s.spawn(|| print(r.n)); q(); () }
+}
+fn read_and_run_ref(q: fn(), r: &Rc<N>) / async {
+    scope { s => s.spawn(|| print(r.v[0])); q(); () }
+}
+fn read_and_run_later(q: fn(), r: Rc<N>) / async {
+    scope { s => let t = s.spawn(|| print(r.n)); t.join(); q() }
+}
+// The two values go to another function.
+fn read_in_helper(q: fn(), r: Rc<N>) / async {
+    both(|| print(r.n), || q())
+}
+
+fn value_bad() / mut(N), async {
+    let a = new(1)
+    read_and_run(|| { a.n += 1 }, a.clone())   //~ W0312
+}
+fn reference_bad() / mut(N), async {
+    let a = new(1)
+    let b = a.clone()
+    read_and_run_ref(|| { a.v.push(1) }, &b)   //~ W0312
+}
+fn helper_bad() / mut(N), async {
+    let a = new(1)
+    read_in_helper(|| { a.n += 1 }, a.clone())   //~ W0312
+}
+
+fn clean() / mut(N), async {
+    let a = new(1)
+    let n = 0
+    read_and_run(|| print(a.n), a.clone())
+    read_and_run(|| { n += 1 }, a.clone())
+    read_and_run_later(|| { a.n += 1 }, a.clone())
+    read_in_helper(|| print(a.n), a.clone())
+    print(n)
+}
+fn main() / mut(N), async { clean() }
