@@ -665,6 +665,16 @@ pub struct FactOracle {
     pub report: FactReport,
 }
 
+/// A run as a task of a summary: the parameter or capture, true for a
+/// capture, `with`, `twice` and `foreign`.
+type IfaceHow = (
+    u32,
+    bool,
+    std::collections::BTreeSet<(u32, bool)>,
+    bool,
+    bool,
+);
+
 /// A frame of a function or closure body whose summary runs a value of its
 /// interface as a task (the `with` check, plan stage R0z Z9c-A, C7).
 #[derive(Clone, Debug)]
@@ -673,9 +683,8 @@ struct IfaceFrame {
     /// that no other closure gets its address), the parameter or capture,
     /// and true for a capture.
     vals: Vec<(std::rc::Weak<ClosureVal>, u32, bool)>,
-    /// The runs as a task of the summary: the parameter or capture, true for
-    /// a capture, `with`, `twice` and `foreign`.
-    hows: Vec<(u32, bool, std::collections::BTreeSet<u32>, bool, bool)>,
+    /// The runs as a task of the summary.
+    hows: Vec<IfaceHow>,
     /// The tasks of the run that run a value of the interface: the task, the
     /// parameter or capture, and true for a capture.
     tasks: Vec<(usize, u32, bool)>,
@@ -683,13 +692,13 @@ struct IfaceFrame {
 
 impl IfaceFrame {
     /// True if the summary lets the value `j` (a capture with `jc`) run as
-    /// a task while the value `k` runs: `k` is in `with` (or `twice` for
+    /// a task while the value `k` (a capture with `kc`) runs: `k` is in `with` (or `twice` for
     /// `k == j`), or the run of `j` is the worst way. `None` if the summary
     /// has no run of `j` as a task: the check does not apply.
-    fn lets(&self, (j, jc): (u32, bool), k: u32) -> Option<bool> {
+    fn lets(&self, j: (u32, bool), k: (u32, bool)) -> Option<bool> {
         let mut found = None;
         for (p, c, with, twice, foreign) in &self.hows {
-            if (*p, *c) != (j, jc) {
+            if (*p, *c) != j {
                 continue;
             }
             let ok = *foreign || if k == j { *twice } else { with.contains(&k) };
@@ -2342,23 +2351,21 @@ impl FactOracle {
                 if self.done.contains(&u) || Some(u) == child || self.started_by(task, u) {
                     continue;
                 }
-                if jc != kc {
-                    continue;
-                }
                 let ok = match child {
                     // Two tasks: the summary must let one run with the other.
-                    Some(_) => match (fi.lets((j, jc), k), fi.lets((k, kc), j)) {
+                    Some(_) => match (fi.lets((j, jc), (k, kc)), fi.lets((k, kc), (j, jc))) {
                         (None, None) => None,
                         (a, b) => Some(a.unwrap_or(false) || b.unwrap_or(false)),
                     },
-                    None => fi.lets((j, jc), k),
+                    None => fi.lets((j, jc), (k, kc)),
                 };
                 let Some(ok) = ok else {
                     continue;
                 };
                 self.report.with += 1;
                 if !ok {
-                    let kind = if jc { "capture" } else { "parameter" };
+                    let kind = |c: bool| if c { "capture" } else { "parameter" };
+                    let (kj, kk) = (kind(jc), kind(kc));
                     let how = if child.is_some() {
                         "as a task"
                     } else {
@@ -2368,13 +2375,13 @@ impl FactOracle {
                         .comps
                         .get(fr.comp)
                         .map_or_else(String::new, |c| c.facts.name.clone());
-                    let part = if j == k {
+                    let part = if (j, jc) == (k, kc) {
                         "is not `twice`".to_string()
                     } else {
-                        format!("does not have {kind} {k} in `with`")
+                        format!("does not have {kk} {k} in `with`")
                     };
                     return Err(format!(
-                        "fact oracle (with): in `{name}`, a task runs {kind} {j}, and {kind} {k} runs {how} at the same time, but the run of {kind} {j} in the summary of `{name}` {part}"
+                        "fact oracle (with): in `{name}`, a task runs {kj} {j}, and {kk} {k} runs {how} at the same time, but the run of {kj} {j} in the summary of `{name}` {part}"
                     ));
                 }
             }

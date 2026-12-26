@@ -21,7 +21,10 @@
 //! manifest entry) and the hash of the interpreter sources
 //! ([`interp_hash`]). The cache is a TSV file ([`Cache`], [`CACHE_NAME`]):
 //! for tier 1 `tests/gate/oracle-ir.tsv` (committed), for tier 2 the same
-//! name in `$WEFT_GATE_CACHE` (default `target/gate/`).
+//! name in `$WEFT_GATE_CACHE` (default `target/gate/`). The hash of the
+//! interpreter is on one line above its rows ([`interp_line`]), not in each
+//! row. Thus a change of the interpreter does not change each line, and two
+//! branches do not conflict in the full file.
 //!
 //! Each program runs in child processes (`weft-gate oracle-run`,
 //! [`run_isolated`]), because a run that does not end, or that uses too much
@@ -84,7 +87,14 @@ pub const MAX_MEMORY_MB: u64 = 2048;
 pub const INTERP_SRC: &str = "crates/weft-interp/src";
 
 /// The first line of a cache file.
-pub const HEADER: &str = "hash\tinterp\tverdict\tdetail\tpath";
+pub const HEADER: &str = "hash\tverdict\tdetail\tpath";
+
+/// The first column of a line that gives the interpreter hash of the rows
+/// below it ([`interp_line`]).
+pub const INTERP_KEY: &str = "interp";
+
+/// The first line of a cache file before the interpreter hash had its own line.
+const OLD_HEADER: &str = "hash\tinterp\tverdict\tdetail\tpath";
 
 /// The name of the cache file.
 pub const CACHE_NAME: &str = "oracle-ir.tsv";
@@ -1055,18 +1065,24 @@ pub struct Row {
 }
 
 impl Row {
-    /// The row as one line of the cache, with no line feed. A tab or a line
-    /// feed in the detail or the path becomes a space.
+    /// The row as one line of the cache, with no line feed and with no
+    /// interpreter hash: [`interp_line`] gives the hash above the rows. A tab
+    /// or a line feed in the detail or the path becomes a space.
     pub fn to_line(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}",
             self.hash,
-            self.interp,
             self.verdict.name(),
             one_line(&self.detail),
             self.path.replace(['\t', '\n', '\r'], " ")
         )
     }
+}
+
+/// The line that gives the interpreter hash of the rows below it, with no line
+/// feed.
+pub fn interp_line(interp: &str) -> String {
+    format!("{INTERP_KEY}\t{interp}")
 }
 
 /// The key of a row.
@@ -1079,17 +1095,24 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// Reads a cache file. Empty lines and the header are skipped. Of two rows
-    /// with the same key, the later row wins.
+    /// Reads a cache file. Empty lines and the header are skipped. A line of
+    /// [`interp_line`] gives the interpreter hash of the rows below it, up to
+    /// the next such line. Of two rows with the same key, the later row wins.
+    ///
+    /// A row of an old file has five columns, with the interpreter hash in the
+    /// second column. Such a row is correct too, because a tier-2 cache takes
+    /// hours to compute.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Cache`] for a line that does not have five columns,
-    /// or whose verdict is not known.
+    /// Returns [`Error::Cache`] for a line with a wrong number of columns, for
+    /// a row with no interpreter hash above it, or for a verdict that is not
+    /// known.
     pub fn from_tsv(text: &str) -> Result<Self, Error> {
         let mut cache = Self::default();
+        let mut current: Option<&str> = None;
         for (i, line) in text.lines().enumerate() {
-            if line.is_empty() || line == HEADER {
+            if line.is_empty() || line == HEADER || line == OLD_HEADER {
                 continue;
             }
             let bad = |message: String| Error::Cache {
@@ -1097,14 +1120,24 @@ impl Cache {
                 message,
             };
             let cols: Vec<&str> = line.split('\t').collect();
-            let [hash, interp, verdict, detail, path] = cols.as_slice() else {
-                return Err(bad(format!("{} columns, not 5", cols.len())));
+            let (hash, interp, verdict, detail, path) = match cols.as_slice() {
+                [INTERP_KEY, interp] => {
+                    current = Some(interp);
+                    continue;
+                }
+                [hash, verdict, detail, path] => {
+                    let interp = current
+                        .ok_or_else(|| bad("a row with no interpreter hash above it".into()))?;
+                    (hash, interp, verdict, detail, path)
+                }
+                [hash, interp, verdict, detail, path] => (hash, *interp, verdict, detail, path),
+                _ => return Err(bad(format!("{} columns, not 4", cols.len()))),
             };
             let verdict =
                 Verdict::parse(verdict).ok_or_else(|| bad(format!("verdict `{verdict}`")))?;
             cache.insert(Row {
                 hash: (*hash).to_string(),
-                interp: (*interp).to_string(),
+                interp: interp.to_string(),
                 verdict,
                 detail: (*detail).to_string(),
                 path: (*path).to_string(),
@@ -1113,14 +1146,21 @@ impl Cache {
         Ok(cache)
     }
 
-    /// The cache as a file: the header, then one line for each row, in the
-    /// order of the paths.
+    /// The cache as a file: the header, then for each interpreter hash its line
+    /// ([`interp_line`]) and one line for each of its rows, in the order of the
+    /// paths.
     pub fn to_tsv(&self) -> String {
         let mut rows: Vec<&Row> = self.rows.values().collect();
-        rows.sort_by(|a, b| (&a.path, &a.hash, &a.interp).cmp(&(&b.path, &b.hash, &b.interp)));
+        rows.sort_by(|a, b| (&a.interp, &a.path, &a.hash).cmp(&(&b.interp, &b.path, &b.hash)));
         let mut text = String::from(HEADER);
         text.push('\n');
+        let mut current: Option<&str> = None;
         for r in rows {
+            if current != Some(r.interp.as_str()) {
+                text.push_str(&interp_line(&r.interp));
+                text.push('\n');
+                current = Some(&r.interp);
+            }
             text.push_str(&r.to_line());
             text.push('\n');
         }

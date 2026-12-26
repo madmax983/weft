@@ -387,8 +387,10 @@ fn each_fault_of_a_value_that_a_callee_runs_is_an_error() {
 /// The most bodies of the cases that have no proof while the checker accepts
 /// their function (the soundness gap of track P), at the last count. When a
 /// change closes a part of the gap, decrease the count. The function values
-/// of calls and scopes in the mirror (PR #402) close 84 bodies: 382.
-const GAP_BODIES: usize = 382;
+/// of calls and scopes in the mirror (PR #402) close 84 bodies: 382. A
+/// refusal of one function for a task of code of a caller keeps the proofs
+/// of the other functions (`transfer::note_task_run`): 1.
+const GAP_BODIES: usize = 1;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

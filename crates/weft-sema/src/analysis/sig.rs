@@ -227,7 +227,11 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
             let how = super::summary::TaskHow {
                 thread: false,
                 twice: true,
-                with: fns.iter().copied().filter(|&j| j != u(i)).collect(),
+                with: fns
+                    .iter()
+                    .filter(|&&j| j != u(i))
+                    .map(|&j| (j, false))
+                    .collect(),
                 writes: access.clone(),
                 reads: access.clone(),
                 foreign: true,

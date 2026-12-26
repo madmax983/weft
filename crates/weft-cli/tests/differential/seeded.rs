@@ -6,7 +6,7 @@
 //! `NAME_FROM` and `NAME_COUNT` select other seeds, `NAME_FP=1` prints each
 //! false positive, and `NAME_GAP=1` prints each body of the proof gap.
 
-use super::{check, check_text, dir, gap_of, in_parallel, run_error, run_with};
+use super::{check, check_text, dir, gap_of, in_parallel, run_error, run_seed, run_with};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -69,14 +69,18 @@ fn stops(e: &str) -> bool {
     e.contains("out of bounds") || e.contains("this value is another variant")
 }
 
-/// Checks a case, runs it and gets its proof coverage, with one check.
-fn outcome(c: &Case, d: &Path) -> Outcome {
+/// Checks a case, runs it and gets its proof coverage, with one check. An
+/// accepted program runs with the scheduler seeds 1 to `seeds`.
+fn outcome(c: &Case, d: &Path, seeds: u64) -> Outcome {
     let p = d.join(format!("g{}.wf", c.seed));
     std::fs::write(&p, &c.src).unwrap();
     let (pkg, checked) = check(&p);
+    let last = if checked.ok() { seeds } else { 1 };
     let fault = run_error(&pkg, &checked)
+        .into_iter()
+        .chain((2..=last).filter_map(|s| run_seed(&pkg, &checked, false, s)))
         .map(|e| e.to_string())
-        .filter(|e| !stops(e));
+        .find(|e| !stops(e));
     let facts = (fault.is_none() && checked.ok())
         .then(|| run_with(&pkg, &checked, true))
         .flatten()
@@ -103,6 +107,19 @@ pub fn outcomes(
     count: u64,
     program: impl Fn(u64) -> (String, String),
 ) -> Vec<(Case, Outcome)> {
+    outcomes_with(name, count, 1, program)
+}
+
+/// The outcomes of [`outcomes`], where each accepted program runs with the
+/// scheduler seeds 1 to `seeds` (`NAME_SEEDS` selects another number): a race
+/// does not show in each order of the tasks.
+pub fn outcomes_with(
+    name: &str,
+    count: u64,
+    seeds: u64,
+    program: impl Fn(u64) -> (String, String),
+) -> Vec<(Case, Outcome)> {
+    let seeds = env_or(&format!("{name}_SEEDS"), seeds);
     let from = env_or(&format!("{name}_FROM"), 0);
     let all: Vec<Case> = (from..from + env_or(&format!("{name}_COUNT"), count))
         .map(|seed| {
@@ -111,7 +128,7 @@ pub fn outcomes(
         })
         .collect();
     let d = dir(&name.to_lowercase());
-    let done = in_parallel(&all, |c| outcome(c, &d));
+    let done = in_parallel(&all, |c| outcome(c, &d, seeds));
     all.into_iter().zip(done).collect()
 }
 
