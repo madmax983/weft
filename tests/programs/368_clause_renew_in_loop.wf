@@ -1,0 +1,51 @@
+// A handler clause in a `for` loop moves an affine value of the function and
+// then gives it a new value (`renews_at`, ADR 0026). The checker accepts it,
+// and the interpreter finds no fault. Before, the token flow of the effects
+// mirror kept the move after the node of `renews_at`: the effects
+// certificate failed on a body that the checker accepts (a disagreement of
+// the glue, not a hole of the checker).
+effect E { fn op() }
+struct P { n: u64 }
+fn p(n: u64) -> P { P { n: n } }
+fn drop_it<T>(x: T) { }
+
+// The clause moves `x` and gives the same value back, on each run.
+fn renew_in_loop<T>(g: fn() -> T) -> T {
+    let x = g()
+    for i in 0..2 {
+        handle E { fn op() { x = x
+            resume(()) } } in { op(); () }
+        ()
+    }
+    x
+}
+
+// The clause moves `x` into a call and gives it a new value from `g`.
+fn renew_from_call<T>(g: fn() -> T) -> T {
+    let x = g()
+    for i in 0..2 {
+        handle E { fn op() { drop_it(x); x = g()
+            resume(()) } } in { op(); () }
+        ()
+    }
+    x
+}
+
+// The clause moves `x` and gives it no new value: the second run of the
+// loop uses a moved value (at the `perform` of the second run).
+fn move_in_loop<T>(g: fn() -> T) {
+    let x = g()
+    for i in 0..2 {
+        handle E { fn op() { drop_it(x)
+            resume(()) } } in { op(); () }   //~ W0302
+        ()
+    }
+}
+
+fn main() {
+    let a = renew_in_loop(|| p(1))
+    print(a.n)
+    let b = renew_from_call(|| p(2))
+    print(b.n)
+    move_in_loop(|| p(3))
+}
