@@ -264,7 +264,7 @@ use weft_verified::ir_embed::{
     accepts, embed_errors, EmbedBody, EmbedError, EmbedGroup, EmbedInstr, EmbedNode, VarKind,
 };
 use weft_verified::ir_held::held_ok;
-use weft_verified::ir_rc::EmbedRc;
+use weft_verified::ir_rc::{rc_ok, EmbedRc};
 use weft_verified::ir_refine::{refines, FactGraph, Refinement};
 use weft_verified::ir_stores::stores_ok;
 
@@ -1109,7 +1109,6 @@ impl Retry {
                 r.unread = true;
                 r.bare = true;
                 r.clo_aggs = true;
-                r.empties = true;
             } else if r.fn_items && r.moves {
                 r.moved_parts = true;
             } else {
@@ -1135,12 +1134,20 @@ impl Retry {
         } else if why == COARSE_MORE_PLACES {
             r.narrow = true;
         } else if why == NOT_AT_ENTRY {
+            if r.late {
+                r.empties = true;
+            }
             r.late = true;
         } else if why == LOCALS_JOIN {
             r.rows = true;
         } else if why == COARSE_CAPTURE {
             r.remake = true;
         } else if why == CLO_AGG_OUT {
+            // A function item into a closure value (`g = noop`, then
+            // `g = || f()`) has the same reason: the retry of `fn_items`.
+            if r.clo_aggs {
+                r.fn_items = true;
+            }
             r.clo_aggs = true;
         } else if why == NO_MAKER {
             r.unmade = true;
@@ -1275,6 +1282,56 @@ fn closure_temp_at(p: &weft_ir::Program, b: BodyId, o: &Operand, depth: usize) -
                     _ => false,
                 };
                 if !lhs.proj.is_empty() || !fits {
+                    return false;
+                }
+                made = true;
+            }
+        }
+    }
+    made
+}
+
+/// True if the local `l` of body `b` is a temporary (not a parameter) that
+/// only aggregates of constants bind (`_8 = Refs::End()`), with no other
+/// binding: its value holds no reference.
+fn empty_temp(p: &weft_ir::Program, b: BodyId, l: LocalId) -> bool {
+    let Some(body) = p.bodies.get(b.index()) else {
+        return false;
+    };
+    if body.params.contains(&l) {
+        return false;
+    }
+    let into_l = |dest: &Place| dest.local == l;
+    if body.blocks.iter().any(|blk| match &blk.term.kind {
+        TermKind::Call { dest, .. }
+        | TermKind::Perform { dest, .. }
+        | TermKind::Resume { dest, .. }
+        | TermKind::Handle { dest, .. }
+        | TermKind::Scope { dest, .. }
+        | TermKind::Join { dest, .. }
+        | TermKind::Fork { dest, .. }
+        | TermKind::IterNext { dest, .. } => into_l(dest),
+        TermKind::Spawn { dest, .. } => dest.as_ref().is_some_and(into_l),
+        _ => false,
+    }) {
+        return false;
+    }
+    let mut made = false;
+    for st in body.blocks.iter().flat_map(|blk| &blk.stmts) {
+        if let StmtKind::Assign(lhs, rv) = &st.kind {
+            if lhs.local == l {
+                let fits = lhs.proj.is_empty()
+                    && match rv {
+                        Rvalue::Aggregate(
+                            AggKind::Struct(_)
+                            | AggKind::Tuple
+                            | AggKind::Variant(..)
+                            | AggKind::Vec,
+                            ops,
+                        ) => ops.iter().all(|o| const_temp(p, b, o)),
+                        _ => false,
+                    };
+                if !fits {
                     return false;
                 }
                 made = true;
@@ -1721,6 +1778,15 @@ fn binding_into(
         Rvalue::Use(Operand::Copy(s) | Operand::Move(s)) if s.proj.is_empty() => {
             let o = own(p, body, s.local);
             from_source(f, &(view.used)(o), &[], dsts, view)
+                .or_else(|| {
+                    // With `Retry::empties`, a copy of a temporary whose
+                    // values are aggregates of constants holds no
+                    // reference (`More::Empty`).
+                    (view.empties && empty_temp(p, body, s.local))
+                        .then(|| fresh_binding(dsts, view))
+                        .flatten()
+                        .map(|(dst, instr, _)| (dst, instr, More::Empty))
+                })
                 .or_else(|| {
                     // A copy of a local that the mirror does not follow: a new
                     // parameter stands for its value (`More::Untracked`).
@@ -3333,8 +3399,13 @@ pub fn mirrors(
                     gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
                 fact_graph(&f.rows(), &gv)
             });
+            // The certificate also checks the conditions of B1rc
+            // (`ir_rc::rc_ok`): a retry whose mirror fails them is not
+            // used, so the next try runs.
             let holds = match (&*graph, &one.mirror) {
-                (Some(g), Ok(m)) => refinement(g, &one).is_some_and(|r| refines(g, m, &r)),
+                (Some(g), Ok(m)) => {
+                    rc_ok(m, &one.rc) && refinement(g, &one).is_some_and(|r| refines(g, m, &r))
+                }
                 _ => false,
             };
             holds.then_some(one)
@@ -3439,12 +3510,31 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         })
         .collect()
     };
+    // The retries of the enum payloads (`unread`, `bare`, `mixed`,
+    // `widen`, `empties`) together.
+    let all_glue = Retry {
+        joins: true,
+        unread: true,
+        bare: true,
+        clo_aggs: true,
+        mixed: true,
+        widen: true,
+        empties: true,
+        ..r
+    };
     let wide = Retry {
         handles: true,
         owners: true,
         moves: true,
         fn_items: true,
         ..r
+    };
+    let all_wide = Retry {
+        handles: true,
+        owners: true,
+        moves: true,
+        fn_items: true,
+        ..all_glue
     };
     vec![
         // Makers of one closure family that capture other references: each
@@ -3526,7 +3616,6 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                         unread: true,
                         bare: true,
                         clo_aggs: true,
-                        empties: true,
                         ..r
                     },
                     true,
@@ -3537,11 +3626,13 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                     Retry {
                         joins: true,
                         mixed: true,
-                        empties: true,
                         ..r
                     },
                     true,
                 ),
+                // Else all of them.
+                (all_glue, true),
+                (all_wide, true),
             ],
         ),
         // A load through a `Box` or an `Rc` handle: a copy of the variable
@@ -3700,7 +3791,6 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                         unread: true,
                         bare: true,
                         clo_aggs: true,
-                        empties: true,
                         ..r
                     },
                     true,
@@ -3711,11 +3801,14 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                         bare: true,
                         clo_aggs: true,
                         widen: true,
-                        empties: true,
                         ..r
                     },
                     true,
                 ),
+                // Else all of them, with a closure value and references in
+                // one aggregate (`mixed`).
+                (all_glue, true),
+                (all_wide, true),
             ],
         ),
     ]
@@ -4648,10 +4741,7 @@ fn bare_closures(
 fn widen_copies(
     p: &weft_ir::Program,
     f: &FnFacts,
-    (keys, locals): (
-        &BTreeMap<usize, NodeKey>,
-        &BTreeMap<VarId, (BodyId, LocalId)>,
-    ),
+    (keys, locals): (&BTreeMap<usize, NodeKey>, &LocalsOf),
     (joined, clo_vars): (&BTreeMap<VarId, VarId>, &BTreeSet<VarId>),
     gs: &mut BTreeMap<VarId, Groups>,
 ) {
@@ -4827,6 +4917,12 @@ fn join_clo_result(
 /// The variables of a relation of the facts at each node (global index).
 type NodeVars = BTreeMap<usize, Vec<VarId>>;
 
+/// The local of each variable ([`locals_of`]).
+type LocalsOf = BTreeMap<VarId, (BodyId, LocalId)>;
+
+/// The places of each variable (`points_into`).
+type VarPlaces = BTreeMap<VarId, BTreeSet<PlaceId>>;
+
 /// The fixpoint of [`closure_values`] with no variable of `banned`.
 fn closure_values_with(
     p: &weft_ir::Program,
@@ -4834,12 +4930,7 @@ fn closure_values_with(
     keys: &BTreeMap<usize, NodeKey>,
     (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
     nodes: &[usize],
-    (fn_items, places, placed, mixed): (
-        bool,
-        Option<&BTreeMap<VarId, BTreeSet<PlaceId>>>,
-        Option<&BTreeSet<VarId>>,
-        bool,
-    ),
+    (fn_items, places, placed, mixed): (bool, Option<&VarPlaces>, Option<&BTreeSet<VarId>>, bool),
     banned: &BTreeSet<VarId>,
 ) -> BTreeSet<VarId> {
     // The variable holds a part or all of the value of place `q` of body

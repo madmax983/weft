@@ -7205,3 +7205,31 @@ fn main() { item(); empty() }
     assert_proved(src, "item");
     assert_proved(src, "empty");
 }
+
+/// Borrowing glue: a local that holds a function item and then a closure
+/// value (`g = noop`, then `g = || w.push(1)`). The reason of the first
+/// mirror is the one of an aggregate into a closure value, so the retry of
+/// that reason adds the retry of `fn_items` (`Retry::with_reason`). And a
+/// copy of a temporary that only an aggregate of constants binds
+/// (`rs = End`) is a value with no reference (`Retry::empties`,
+/// `empty_temp`). Before, both bodies were out.
+#[test]
+fn a_function_item_before_a_closure_and_a_copy_of_an_empty_value_are_in() {
+    let src = "enum Refs { More(&u64, Refs), End }
+fn noop() { }
+fn item(c: bool) {
+    let w: Vec<u64> = [3]
+    let g = noop
+    if c { g = || w.push(1) }
+    g()
+}
+fn ended() {
+    let v: Vec<u64> = [1, 2]
+    let rs = More(&v[0], End)
+    rs = End
+}
+fn main() { item(true); ended() }
+";
+    assert_proved(src, "item");
+    assert_proved(src, "ended");
+}
