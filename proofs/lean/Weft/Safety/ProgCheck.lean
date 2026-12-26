@@ -2267,8 +2267,9 @@ theorem retAllB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
   obtain ⟨h1, h2⟩ := (Bool.and_eq_true _ _).mp h
   exact ⟨fun k hk => by simpa using List.all_eq_true.mp h1 k (mem_shapesB hk), Option.isSome_iff_exists.mp h2⟩
 
-/-- The check of a source of the function local of a `spawn` (M10 part 3): a closure with
-no capture whose body is in `bs` and has no parameter. -/
+/-- The check of a source of the function local of a `spawn` (M10 part 3): a closure whose
+body is in `bs` and has no parameter, and whose captures are only copies of capabilities
+(stage SK). -/
 def spawnSrcB (env : Env) (tys : Tys) (bs : List BodyId) : FnSrc → Bool
   | .clo c => match env.prog.closures[c]? with
     | some d => match env.prog.bodies[d.body]? with
@@ -2276,7 +2277,7 @@ def spawnSrcB (env : Env) (tys : Tys) (bs : List BodyId) : FnSrc → Bool
         bs.contains d.body && entryOkB env d.body cb && (parsOf cb).isEmpty &&
           (match cb.kind with
            | .Closure c' => c' == c
-           | _ => false) && envSize tys c == 0 && !vecEnv tys c && retAllB env tys bs cb
+           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb
       | none => false
     | none => false
   | .item _ => false
@@ -2284,7 +2285,7 @@ def spawnSrcB (env : Env) (tys : Tys) (bs : List BodyId) : FnSrc → Bool
 theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {src : FnSrc}
     (h : spawnSrcB env tys bs src = true) :
     ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ cb_id ∈ bs ∧
-      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
+      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
       vecEnv tys c = false ∧ RetAll env tys (· ∈ bs) cb := by
   cases src with
   | item _ => simp [spawnSrcB] at h
@@ -2294,7 +2295,7 @@ theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {src : FnSrc}
     · rename_i d hd
       split at h
       · rename_i cb hcb
-        simp only [Bool.and_eq_true, List.contains_iff_mem, List.isEmpty_iff, beq_iff_eq,
+        simp only [Bool.and_eq_true, List.contains_iff_mem, List.isEmpty_iff,
           Bool.not_eq_true'] at h
         obtain ⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩ := h
         refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,

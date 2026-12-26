@@ -894,7 +894,8 @@ def VecArg (tys : Tys) (cb : Body) (l : LocalId) (v : Val) : Prop :=
 of `s` or a capture cell, with a value of the shape of the field; a reference field
 points to a cell of a frame of `s`. -/
 def ArgCap (tys : Tys) (s : State) (c : ClosureId) (j : Nat) (a : Addr) : Prop :=
-  ((∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some a) ∨ s.capture.getD a false = true) ∧
+  (((∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some a) ∧ fieldCap (envField tys c j) = false) ∨
+    s.capture.getD a false = true) ∧
   ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       ∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some b
@@ -906,7 +907,8 @@ def Held (f : Frame) (P : List LocalId) (a : Addr) : Prop :=
 /-- `ArgCap`, and the cells of frame `f` that it reads are cells of locals in `P`. -/
 def ArgCapH (tys : Tys) (f : Frame) (P : List LocalId) (s : State) (c : ClosureId) (j : Nat)
     (a : Addr) : Prop :=
-  ((∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some a) ∨ s.capture.getD a false = true) ∧
+  (((∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some a) ∧ fieldCap (envField tys c j) = false) ∨
+    s.capture.getD a false = true) ∧
   Held f P a ∧ ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       (∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some b) ∧ Held f P b
@@ -1352,8 +1354,8 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
         have hal : cs[j] < s.heap.size := lt_of_getElem? hw0
         refine ⟨hnG _ hal, ?_, ef, hef, hnv, hfvl.keepBy (keeps_of_eq (hSold _ hal).1)
           (fun b ps hi hb => ?_), fun b ps hi hb => ?_⟩
-        · rcases hwc with hw | hcf
-          · exact .inl (hbelowG _ hw)
+        · rcases hwc with ⟨hw, hnc⟩ | hcf
+          · exact .inl ⟨hbelowG _ hw, hnc⟩
           · exact .inr (by rw [(hSold _ hal).2]; exact hcf)
         · obtain ⟨b', ps', w', hv', hw'⟩ := hfvl.refVal hi
           rw [hb] at hv'; cases hv'
@@ -1415,9 +1417,10 @@ theorem ArgK.notKont {tys : Tys} {cb : Body} {l : LocalId} {v : Val} (h : ArgK t
 /-- The state after the push of a new frame of body `b` with the arguments `vs` on the
 frames of `s`, with no caller frame (the frame of `main`, of a new task, or of an
 `on abort` function). -/
-def pushState (b : BodyId) (cb : Body) (henv : HEnv) (vs : List Val) (s : State) : State :=
+def pushState (b : BodyId) (cb : Body) (henv : HEnv) (vs : List Val) (s : State)
+    (caps : Array Addr := #[]) : State :=
   { allocState (argCells cb vs s).2 .moved with
-    frames := .code (entryFrame b cb henv (argCells cb vs s)) ::
+    frames := .code (entryFrame b cb henv (argCells cb vs s) caps) ::
       (allocState (argCells cb vs s).2 .moved).frames }
 
 theorem flat_strct_id {a : AdtId} {fs : List Val} {l l' : Option Nat}
@@ -1433,18 +1436,18 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size)
     (hlen : (parsOf cb).length = vs.length)
     (hty : ∀ x ∈ (parsOf cb).zip vs, Flat x.2 ∧ linIdOf x.2 = none ∧ ArgK tys cb x.1 x.2)
-    (hown : OwnInv s) :
-    FrameInv tys cb (pushState b cb henv vs s) (entryFrame b cb henv (argCells cb vs s))
+    (hown : OwnInv s) (caps : Array Addr := #[]) :
+    FrameInv tys cb (pushState b cb henv vs s caps) (entryFrame b cb henv (argCells cb vs s) caps)
       (entryC cb) (entryI cb) ∧
-    s.heap.size ≤ (pushState b cb henv vs s).heap.size ∧
-    (∀ a : Addr, a < s.heap.size → (pushState b cb henv vs s).heap[a]? = s.heap[a]? ∧
-      (pushState b cb henv vs s).kept.getD a false = s.kept.getD a false ∧
-      (pushState b cb henv vs s).capture.getD a false = s.capture.getD a false) ∧
-    (∀ (l : LocalId) (a : Addr), (entryFrame b cb henv (argCells cb vs s)).cells[l]? = some (some a) →
+    s.heap.size ≤ (pushState b cb henv vs s caps).heap.size ∧
+    (∀ a : Addr, a < s.heap.size → (pushState b cb henv vs s caps).heap[a]? = s.heap[a]? ∧
+      (pushState b cb henv vs s caps).kept.getD a false = s.kept.getD a false ∧
+      (pushState b cb henv vs s caps).capture.getD a false = s.capture.getD a false) ∧
+    (∀ (l : LocalId) (a : Addr), (entryFrame b cb henv (argCells cb vs s) caps).cells[l]? = some (some a) →
       s.heap.size ≤ a) ∧
-    (pushState b cb henv vs s).lins = s.lins := by
-  let G := entryFrame b cb henv (argCells cb vs s)
-  let S := pushState b cb henv vs s
+    (pushState b cb henv vs s caps).lins = s.lins := by
+  let G := entryFrame b cb henv (argCells cb vs s) caps
+  let S := pushState b cb henv vs s caps
   let F : Val → Prop := fun v => Flat v ∧ linIdOf v = none ∧ ∀ n, v ≠ .kont n
   let Q : LocalId → Val → Prop := fun l v => (l = cb.ret ∧ v = .moved) ∨ ArgK tys cb l v
   have hP := slotInv_args (F := F) (s0 := s) (n := cb.locals.size) (Q := Q)
@@ -1485,7 +1488,7 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     by rw [hSk]; exact (hP2.old a ha).2, hP2.oldc a ha⟩, fun l a h => (hcell l a h).1,
     by show (allocState (argCells cb vs s).2 .moved).lins = s.lins
        simp only [allocState, argCells, foldl_argStep_lins]⟩
-  refine ⟨⟨_, rfl⟩, envOk_entry _ _ #[] he.base (argCells_param cb vs s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ h => nomatch h),
+  refine ⟨⟨_, rfl⟩, envOk_entry _ _ caps he.base (argCells_param cb vs s) (by rw [hsz]; exact he.ret), ?_, ?_, hhas, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, (fun _ h => nomatch h),
     fun l a v k ha hv hk hf => by
       obtain ⟨-, v', hv', -, hq⟩ := hcell l a ha
       rw [hv] at hv'; cases hv'
@@ -1962,13 +1965,13 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hnoh : ∀ b, (∀ y : LocalId, f.cells[y]? ≠ some (some b)) →
       Held f (prot ++ fnProt tys bd i x) b := fun b hnf y hy => absurd hy (hnf y)
   refine ⟨hl, fun j hjl => ?_⟩
-  rcases hj j hjl with ⟨y, ef, hcy, hya, hyi, hyf, hef⟩ | hK | ⟨hcf, k, r, v0, hfk, hrk, hsub, -, hv0, hra⟩ |
-    ⟨ev, hev⟩
+  rcases hj j hjl with ⟨y, ef, hcy, hya, hyi, hyf, hef, hnc⟩ | hK |
+    ⟨hcf, k, r, v0, hfk, hrk, hsub, -, hv0, hra⟩ | ⟨ev, hev⟩
   rotate_right
   · rw [vecEnv_of hev (hl ▸ hjl)] at hnvc; cases hnvc
   · have hky := keptL_of_capL hcy
     have hyl := lt_of_has hyi
-    refine ⟨.inl ⟨_, hfm, y, (cellOf_code f y _).mpr hya⟩,
+    refine ⟨.inl ⟨⟨_, hfm, y, (cellOf_code f y _).mpr hya⟩, hnc⟩,
       hheld y _ hya (List.mem_append_right _ (mem_fnProt_kept hky hyl)), ef, hef,
       by cases ef <;> first | rfl | exact hyf.elim, ?_⟩
     cases ef with
@@ -2009,7 +2012,8 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         exact ⟨⟨g, htl g hg, y', hgy⟩, hnoh _ hnf⟩
     | vec k => exact hyf.elim
   · obtain ⟨hnf, hwc, e, he, hnv, hfvl, hrf⟩ := hK
-    refine ⟨hwc.imp (fun ⟨g, hg, y, hy⟩ => ⟨g, htl g hg, y, hy⟩) id, hnoh _ hnf, e, he, hnv, hfvl,
+    refine ⟨hwc.imp (fun ⟨⟨g, hg, y, hy⟩, hnc⟩ => ⟨⟨g, htl g hg, y, hy⟩, hnc⟩) id, hnoh _ hnf, e, he,
+      hnv, hfvl,
       fun b ps hi hb => ?_⟩
     obtain ⟨hnb, g, hg, y, hy⟩ := hrf b ps hi hb
     exact ⟨⟨g, htl g hg, y, hy⟩, hnoh _ hnb⟩
