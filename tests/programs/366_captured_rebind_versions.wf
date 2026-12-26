@@ -1,0 +1,103 @@
+// A closure that reads a captured reference, gives it a new value and gives
+// back the old value, and a closure that another function makes and that
+// keeps its argument in a captured variable. Before, the proof of each
+// clean case was out of the fragment (the checker accepted them).
+
+// The maker of a closure that keeps its argument and reads the old one.
+fn keeper(a: &u64) -> fn(&u64) {
+    let s = a
+    |x: &u64| { print(s)
+        s = x }
+}
+
+// The maker of a closure that keeps its argument.
+fn store(a: &u64) -> fn(&u64) {
+    let s = a
+    |x: &u64| s = x
+}
+
+// The maker of a closure that keeps its argument and gives back the old one.
+fn swapper(a: &u64) -> fn(&u64) -> &u64 {
+    let s = a
+    |x: &u64| { let o = s; s = x; o }
+}
+
+// Clean: the closure reads `r`, gives it the argument, and gives back the
+// old value.
+fn swap_once() {
+    let a = 1
+    let b = 2
+    let r = &a
+    let c = |x: &u64| { let o = r; r = x; o }
+    let p = c(&b)
+    print(p + r)
+}
+
+// Clean: the same, with two runs.
+fn swap_twice() {
+    let a = 1
+    let b = 2
+    let r = &a
+    let c = |x: &u64| { let o = r; r = x; o }
+    let p = c(&b)
+    let q = c(&a)
+    print(p + q + r)
+}
+
+// Clean: the new value is an element of a local of the maker.
+fn swap_element() {
+    let u = [1, 2]
+    let z = [3, 4]
+    let s = &u[0]
+    let c = |x: &u64| { let q = s; s = x; q }
+    let r = c(&z[0])
+    print(r + s)
+}
+
+// Clean: a closure from a callee keeps its argument, two runs.
+fn kept_twice() {
+    let a = 1
+    let b = 2
+    let f = store(&a)
+    f(&b)
+    f(&a)
+    print(a + b)
+}
+
+// Clean: the same through a copy of the value.
+fn kept_copy() {
+    let a = 1
+    let f = store(&a)
+    let g = f
+    g(&a)
+    g(&a)
+}
+
+// Clean: a closure from a callee gives back the old value, two runs.
+fn swapped_twice() {
+    let a = 1
+    let b = 2
+    let f = swapper(&a)
+    let p = f(&b)
+    let q = f(&a)
+    print(p + q)
+}
+
+// Clean: the closure keeps an element of a vector that does not change.
+fn kept_element() {
+    let a = [1]
+    let b = [2]
+    let f = keeper(&a[0])
+    f(&b[0])
+    f(&a[0])
+}
+
+fn main() {
+    swap_once()
+    swap_twice()
+    swap_element()
+    kept_twice()
+    kept_copy()
+    swapped_twice()
+    kept_element()
+}

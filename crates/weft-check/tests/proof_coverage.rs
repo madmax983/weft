@@ -203,7 +203,12 @@ use weft_sema::Options;
 /// Program 370 (results with a wildcard group of the object of an `Rc`
 /// handle, a borrow through the handle at each depth) brings in 7 more:
 /// 6438.
-const BORROWING_BODIES: usize = 6438;
+/// Program 366 (new values of captured references in a closure body and
+/// in a closure from a callee) adds 17: 6431.
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 16, 8 of them with the write of a `Kept` capture as a
+/// binding: 6447.
+const BORROWING_BODIES: usize = 6447;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -282,7 +287,9 @@ const BORROWING_BODIES: usize = 6438;
 /// values brings in 4 more: 6547.
 /// Program 367 (wide closure values) brings in 19 more: 6566.
 /// Program 370 (results through an `Rc` handle) brings in 9 more: 6575.
-const EFFECTS_BODIES: usize = 6575;
+/// Program 366 adds 17: 6564.
+/// Program 369 adds 17: 6581.
+const EFFECTS_BODIES: usize = 6581;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -429,7 +436,11 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The retries of the enum payloads bring in 2 more: 6000.
 /// Program 367 (wide closure values) brings in 17 more: 6017.
 /// Program 370 (results through an `Rc` handle) brings in 7 more: 6024.
-const PROVED_BODIES: usize = 6024;
+/// Program 366 (new values of captured references) adds 17: 6017.
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 16, 8 of them with the write of a `Kept` capture as a
+/// binding: 6033.
+const PROVED_BODIES: usize = 6033;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -522,7 +533,11 @@ const PROVED_BODIES: usize = 6024;
 /// The retries of the enum payloads bring in 2 more: 2925.
 /// Program 367 (wide closure values) brings in 6 more: 2931.
 /// Program 370 (results through an `Rc` handle) brings in 7 more: 2938.
-const PROVED_FUNCTIONS: usize = 2938;
+/// Program 366 (new values of captured references) adds 11: 2936.
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 9, 6 of them with the write of a `Kept` capture as a
+/// binding: 2945.
+const PROVED_FUNCTIONS: usize = 2945;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

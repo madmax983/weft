@@ -18139,6 +18139,104 @@ of the handled body. To close them, the model needs handlers whose
 clauses resume first, with no cancellation at a `perform` to such a
 handler. That is a change of the semantics of the model, not glue.
 
+### A captured reference that a closure reads and rebinds to its parameter, as built (track P)
+
+Two more glue gaps of `ref_values.rs`-like shapes. The glue fix is in
+`factgen/embed.rs`. No model change, no new theorem, no Verus change.
+
+- A closure body reads a captured reference, gives it the value of its
+  parameter and gives back the old value (`|x| { let o = r; r = x; o }`).
+  The facts have one variable for `r`, so its places also have the `Arg`
+  root of `x`. The read at the entry reads the value from before the
+  run, which cannot point into what the caller of this run gives. A
+  caller states that value with the places of its arguments
+  (`call_arg`), and the facts give `o` no place of the `Arg` root. So no
+  version fitted the binding. Now, with `Retry::rebinds`, a version that
+  a node reads before each binding is a parameter, with the groups of
+  the variable but no group of an `Arg` root of a parameter of this body
+  (`entry_version`). The mirror must still pass `embed_errors`,
+  `accepts` and `refines`.
+- The function reads `r` after the run. The `Ret` node of the call binds
+  the result, so it was not a run of another body for
+  `foreign_ref_binds`, and the end of `r` there was "a kill that is not a
+  binding or the end of a version". Now a `Ret` node with a result is
+  such a run too: a new node right after it borrows each group of `r`.
+
+A checker hole is next to these shapes (W0301): a closure that a callee
+made and gave back (`FnVal::Made`) holds its environment, and each copy
+of the value shares it. A run that puts a new value into a capture
+(`|x| { print(s); s = x }`) gives the new places only to the copy of the
+run (the callee temporary). So the checker accepts
+`f(&b[0]); b.clear(); f(&a[0])`, whose second run reads a reference into
+the cleared `b`. The fix of the hole hunt (round 5) closes it. Program
+366 has the clean cases.
+
+Open: a function parameter that the caller gives a closure that keeps
+its argument (`fn t(f: fn(&u64)) { f(&b[0]); b.clear(); f(&c[0]) }`)
+has the same hole. The callee does not know that the value keeps its
+argument, and the summary of the caller does not see the change between
+the two runs. That needs a decision on the language (Mark): a closure
+that keeps its parameter as a `fn(&T)` argument, or a callee that takes
+each run of a function parameter as a run that can keep its arguments.
+A closure body that gives a captured reference a new value and then
+reads it (`|x| { s = x; s.len() }`) was out of the fragment too. The next
+section closes it.
+
+### A captured reference that a closure rebinds and then reads as built (track P)
+
+The gap. A closure body gives a captured reference the value of its
+parameter and then reads it: `|x: &u64| { s = x; print(s) }`,
+`|x| { s = x; s + 0 }` and `|x| { s = x; s.len() }`, run directly or
+given to a function that runs it once. The checker accepted these, and
+the interpreter runs them with no fault. The proofs were out of the
+fragment. The glue fix is in `factgen/embed.rs`. No model change, no new
+theorem, no Verus change. The checker verdicts do not change.
+
+- The capture of `s` is `Kept`: the cell of the variable `s` of the
+  maker. The IR of `s = x` is a write of the whole cell, `env.0 = t`. The
+  facts kill the variable of `s` there, but the mirror found no variable
+  for the place `env.0`, so the node bound nothing. The kill was an end
+  of the variable, and the read after it was "a kill that is not a
+  binding or the end of a version". Now, in the retry
+  `Retry::kept_stores`, the write binds the killed variables of the local
+  `s` of the maker, as an assignment to the whole local does
+  (`kept_store`): a `Copy` from `t`. The retry is in the stage of a kill
+  that is not a binding, and with `Retry::rebinds` in the stage of a
+  binding that no version fits.
+- The maker reads `s` after the run through a borrow of its referent
+  (`&(*s)` of `s.len()`), which the mirror states as a copy of `s`. The
+  facts give the destination only the places of the new value, and the
+  version of `s` after the run (`foreign_ref_binds`) has each group of
+  `s`, so no version fitted the copy. Now `widen_copies` also widens such
+  a borrow, and a retry has `rebinds` and `widen` together. More groups
+  make the destination valid at fewer nodes, so the mirror is only
+  stricter.
+
+A closure that reads the old value first (`let o = s; s = x; o`, program
+366) keeps the mirror of before (`entry_version`): the retries of
+`kept_stores` come after the retries that held for it. Each mirror must
+still pass `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 369
+has the clean cases and a bad twin (W0301: the run gives `s` a reference
+into `v`, and `v.clear()` comes before the read). Test:
+`a_captured_reference_that_a_closure_rebinds_and_then_reads_is_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no binding at the
+write, the read is `Unbound`; with no group of the parameter in `s`, the
+copy breaks the group check.
+
+The shapes of program 369 have no checker hole: the bad twins (a read
+of `s` after a change of the new referent, also through a second closure
+that captures `s`, and after a callee that gives the closure its own
+local) are W0301. A hole is next to them, in the facts, not in the glue:
+a closure that a callee made (`FnVal::Made`) and that gives back the old
+value of a capture (`swapper` of program 366). After `f(&v[0])`, the
+second run `let q = f(&a)` gives back a reference into `v`, but the facts
+give `q` only the places of `a`. So the checker accepts
+`v.clear(); print(q)`, and the interpreter reads a dangling reference.
+The fact oracle finds the same miss on the clean case `swapped_twice` of
+program 366 (C1: `q` holds a reference to `b`). The fix of the hole hunt
+(round 5) must close it. The function-parameter hole above (a callee
+that runs a closure that keeps its argument) stays open.
+
 ### The late timeout at a local resume, as built, and the next step (track P)
 
 The hole. On main, `resume` timed out the outermost expired `with_timeout`

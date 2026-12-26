@@ -6832,6 +6832,220 @@ fn main() {}
     }
 }
 
+/// A closure body that reads a captured reference, gives it the value of a
+/// parameter and gives back the old value (`let o = r; r = x; o`). The
+/// facts have one variable for `r`, so its places are also the `Arg` root
+/// of `x`. The read at the entry reads the value from before the run: a
+/// parameter with no group of that root (`entry_version`). The function
+/// reads `r` after the run: a new borrow after the `Ret` node of the call
+/// binds it (`foreign_ref_binds` at a `Ret` node with a result).
+/// Mutations: with the group of the `Arg` root, the copy breaks the group
+/// check; with no parameter for the version, the read is `Unbound`; with no
+/// borrow after the `Ret` node, the mirror fails.
+#[test]
+fn a_captured_reference_that_a_closure_reads_and_rebinds_to_its_parameter_is_in_the_fragment() {
+    let src = "fn main() {
+    let a = 1
+    let b = 2
+    let r = &a
+    let c = |x: &u64| { let o = r; r = x; o }
+    let p = c(&b)
+    print(p + r)
+}
+";
+    // The mirrors of the function and of the closure body.
+    let both = || -> (EmbedBody, EmbedBody) {
+        let (comps, codes) = mirrors_of(src);
+        assert!(codes.is_empty(), "{codes:?}");
+        let (_, bodies) = comps
+            .into_iter()
+            .find(|c| c.0 == "main")
+            .expect("the component `main`");
+        let mut ms = bodies.into_iter().map(|b| b.1.expect("a mirror"));
+        let top = ms.next().expect("the mirror of `main`");
+        let clo = ms.next().expect("the mirror of the closure body");
+        (top, clo)
+    };
+    let (top, clo) = both();
+    for m in [&top, &clo] {
+        assert!(embed_errors(m).is_empty(), "{:?}", embed_errors(m));
+        assert!(accepts(m));
+    }
+    // The closure body: the copy `o = r` reads a parameter with no group
+    // that `o` does not have.
+    let (dst, src_v) = clo
+        .nodes
+        .iter()
+        .find_map(|d| match d.instr {
+            EmbedInstr::Copy { dst, src } if clo.params.contains(&src) => Some((dst, src)),
+            _ => None,
+        })
+        .expect("a copy of a parameter");
+    let extra = clo
+        .groups
+        .iter()
+        .flatten()
+        .find(|g| !clo.groups[dst].iter().any(|h| h.root == g.root))
+        .map(|g| EmbedGroup {
+            root: g.root,
+            path: g.path.clone(),
+            wild: g.wild,
+        })
+        .expect("a group that `o` does not have");
+    let mut bad = clo;
+    bad.groups[src_v].push(extra);
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Group { .. })),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    let (_, mut bad) = both();
+    bad.params.retain(|&w| w != src_v);
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == src_v)),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    // The function: new borrows right after the run of the closure bind
+    // `r` again, one for each group of `r`.
+    let r = top
+        .nodes
+        .iter()
+        .find_map(|d| match &d.instr {
+            EmbedInstr::MkClosure { caps, .. } => caps.first().map(|c| c.0),
+            _ => None,
+        })
+        .expect("the make of the closure");
+    let again: Vec<usize> = (0..top.nodes.len())
+        .filter(|&n| matches!(top.nodes[n].instr, EmbedInstr::Borrow { dst, .. } if dst == r))
+        .skip(1)
+        .collect();
+    assert!(!again.is_empty(), "no new borrow of `r`");
+    let mut bad = top;
+    for n in again {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+    }
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "no borrow after the run"
+    );
+}
+
+/// A closure body that gives a captured reference the value of its
+/// parameter and then reads it (`|x| { s = x; print(s) }`). The write of
+/// the `Kept` capture (`env.0 = t`) binds the variable of `s`: a copy of
+/// `t` (`kept_store`). Before, the mirror ended `s` there, and the read
+/// after it was "a kill that is not a binding or the end of a version". A
+/// borrow of the referent after the run (`s.len()`) has the places of `s`
+/// (`widen` of `&(*s)`). Mutations: with no binding at the write, the read
+/// is `Unbound`; with no group of the parameter in `s`, the copy breaks the
+/// group check.
+#[test]
+fn a_captured_reference_that_a_closure_rebinds_and_then_reads_is_in_the_fragment() {
+    let src = "fn main() {
+    let a = 1
+    let b = 2
+    let s = &a
+    let c = |x: &u64| { s = x; print(s) }
+    c(&b)
+    print(s)
+}
+";
+    let clo = || -> EmbedBody {
+        let (comps, codes) = mirrors_of(src);
+        assert!(codes.is_empty(), "{codes:?}");
+        let (_, bodies) = comps
+            .into_iter()
+            .find(|c| c.0 == "main")
+            .expect("the component `main`");
+        let mut ms = bodies.into_iter().map(|b| b.1.expect("a mirror"));
+        let top = ms.next().expect("the mirror of `main`");
+        assert!(embed_errors(&top).is_empty(), "{:?}", embed_errors(&top));
+        assert!(accepts(&top));
+        ms.next().expect("the mirror of the closure body")
+    };
+    let m = clo();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The write of the capture: a copy into the captured variable, which
+    // the later call `print(s)` reads.
+    let read = |v: usize| {
+        m.nodes
+            .iter()
+            .any(|d| matches!(&d.instr, EmbedInstr::Call { args } if args.iter().any(|a| a.0 == v)))
+    };
+    let (n, s, t) = m
+        .nodes
+        .iter()
+        .enumerate()
+        .find_map(|(n, d)| match d.instr {
+            EmbedInstr::Copy { dst, src } if read(dst) => Some((n, dst, src)),
+            _ => None,
+        })
+        .expect("a copy into the captured reference");
+    assert!(
+        !m.params.contains(&s),
+        "the captured reference is a parameter"
+    );
+    let mut bad = clo();
+    bad.nodes[n].instr = EmbedInstr::Call {
+        args: vec![(t, false)],
+    };
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == s)),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    let mut bad = clo();
+    let theirs: Vec<usize> = bad.groups[t].iter().map(|g| g.root).collect();
+    bad.groups[s].retain(|g| !theirs.contains(&g.root));
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Group { .. })),
+        "{:?}",
+        embed_errors(&bad)
+    );
+    // The other shapes of the gap: a scalar from the new value, a method
+    // call through it, and the closure given to a function that runs it.
+    let more = "fn run_once(f: fn(&u64)) {
+    let b = 7
+    f(&b)
+}
+fn add_after() -> u64 {
+    let a = 1
+    let b = 2
+    let s = &a
+    let c = |x: &u64| { s = x; s + 0 }
+    let v = c(&b)
+    v + s
+}
+fn len_after() -> usize {
+    let a = [1]
+    let b = [2, 3]
+    let s = &a
+    let c = |x: &Vec<i64>| { s = x; s.len() }
+    let v = c(&b)
+    v + s.len()
+}
+fn given_once() {
+    let a = 1
+    let s = &a
+    run_once(|x: &u64| { s = x; print(s) })
+}
+fn main() {}
+";
+    for name in ["add_after", "len_after", "given_once"] {
+        assert_proved(more, name);
+    }
+}
+
 /// The proof of each body of function `name` of `src`: the checker accepts
 /// the program, and each certificate holds for each body of `name`.
 fn assert_proved(src: &str, name: &str) {

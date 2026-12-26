@@ -91,6 +91,11 @@
 //!   rebinds `s` in the facts. No code runs at the `Ret` node, so its
 //!   instruction does not read `s`. If a later node reads `s`, the `Ret`
 //!   node binds it with a borrow of one of its groups (`frame_binds`).
+//! - A write of a whole `Kept` capture of a reference in a closure body
+//!   (`env.k = t`, from `s = x` with a captured `s`) binds the variable of
+//!   `s` in the maker, as an assignment to `s` does (`kept_store`, in a
+//!   retry only; `docs/plan/core-ir.md` 6, "A captured reference that a
+//!   closure rebinds and then reads as built").
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -950,6 +955,8 @@ struct VarView<'a> {
     mixed: bool,
     /// [`Retry::empties`].
     empties: bool,
+    /// [`Retry::kept_stores`].
+    kept_stores: bool,
 }
 
 /// The retries of [`mirrors`] for one body. The caller keeps the mirror of
@@ -1101,6 +1108,11 @@ struct Retry {
     /// family is wide, and each maker keeps its own captured references
     /// ([`closure_kinds`], [`OTHER_CAPTURES`], `EmbedBody::wide`).
     covers: bool,
+    /// A write of a whole `Kept` capture of a reference in a closure body
+    /// (`env.k = t`, from `s = x` with a captured `s`) binds the variable
+    /// of the captured local of the maker ([`kept_store`],
+    /// [`KILL_NOT_BOUND`]).
+    kept_stores: bool,
 }
 
 impl Retry {
@@ -1548,9 +1560,47 @@ fn statement_binding(
         }
         whole
     } else {
+        if let Some((mq, kept)) = kept_store(p, body, lhs, cands, view) {
+            return binding_into(p, c, body, (&mq, rv), &kept, view, true);
+        }
         (view.part_dsts)(body, lhs)
     };
     binding_into(p, c, body, (lhs, rv), &dsts, view, true)
+}
+
+/// [`Retry::kept_stores`]: the write `lhs = ..` of a whole `Kept` capture
+/// `env.k` in the closure body `body` (the assignment `s = x` to a
+/// captured `s`). A `Kept` capture is the cell of the variable `s` of the
+/// maker, so the write gives `s` a new value: later reads of `env.k` in the
+/// body, and of `s` in the maker after the run, read it. The facts kill the
+/// variable of `s` at the node. So the write binds the killed variables of
+/// the local `s` that are not closure values (`cands`), as an assignment
+/// to the whole local `s` does. Gives the place of the maker and these
+/// variables, or `None` if `lhs` is not such a write or no variable fits.
+fn kept_store(
+    p: &weft_ir::Program,
+    body: BodyId,
+    lhs: &Place,
+    cands: &[usize],
+    view: &VarView<'_>,
+) -> Option<(Place, Vec<usize>)> {
+    if !view.kept_stores || lhs.proj.len() != 1 {
+        return None;
+    }
+    let (_, _, CaptureMode::Kept) = super::alpha::env_capture(p, body, lhs)? else {
+        return None;
+    };
+    let (mb, mq) = value_through_captures(p, body, lhs);
+    if mb == body || !mq.proj.is_empty() {
+        return None;
+    }
+    let l = own(p, mb, mq.local);
+    let kept: Vec<usize> = cands
+        .iter()
+        .copied()
+        .filter(|&d| (view.local)(d) == Some(l) && !(view.clo)(d))
+        .collect();
+    (!kept.is_empty()).then_some((mq, kept))
 }
 
 /// The binding of the assignment `lhs = rv` to one of the variables
@@ -3755,6 +3805,26 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                     },
                     true,
                 ),
+                // Else a write of a whole `Kept` capture of a reference
+                // binds the variable of the maker (`kept_stores`), with a
+                // version of a variable that another body binds
+                // (`rebinds`), with the retries of the reasons of its
+                // mirror.
+                (
+                    Retry {
+                        kept_stores: true,
+                        ..r
+                    },
+                    true,
+                ),
+                (
+                    Retry {
+                        kept_stores: true,
+                        rebinds: true,
+                        ..r
+                    },
+                    true,
+                ),
             ],
         ),
         // The `join` of a task into a local that is not a function value:
@@ -3772,7 +3842,10 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         ),
         // A reference variable that a node of another island binds: the
         // body reads a version of it with the groups of its bindings in the
-        // body (`rebinds`).
+        // body (`rebinds`). Else with the places of the source of each copy
+        // (`widen`): a copy of the variable after a run that gives it a new
+        // value has fewer places. Else a write of a whole `Kept` capture of
+        // a reference binds the variable of the maker (`kept_stores`).
         (
             vec![NO_VERSION, COARSE_CAPTURE],
             vec![
@@ -3781,6 +3854,22 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                     Retry {
                         rebinds: true,
                         remake: true,
+                        ..r
+                    },
+                    false,
+                ),
+                (
+                    Retry {
+                        rebinds: true,
+                        widen: true,
+                        ..r
+                    },
+                    false,
+                ),
+                (
+                    Retry {
+                        rebinds: true,
+                        kept_stores: true,
                         ..r
                     },
                     false,
@@ -4738,7 +4827,9 @@ fn bare_closures(
 
 /// [`Retry::widen`]: gives the destination of each copy of the island the
 /// places of its source that it does not have. A copy of a whole local
-/// (`x = copy y`) or an aggregate (`x = V(y, ..)`) at a node `g` binds each
+/// (`x = copy y`), a borrow of the whole referent of a reference
+/// (`x = &(*y)`, a copy of `y` in the mirror) or an aggregate
+/// (`x = V(y, ..)`) at a node `g` binds each
 /// variable of `x` that the facts rebind at `g` from each variable of the
 /// operands that the facts use at `g`. When the source is a join of
 /// versions (B1m, [`joined_versions`]), it has the places of each version,
@@ -4762,8 +4853,16 @@ fn widen_copies(
         if !lhs.proj.is_empty() {
             continue;
         }
+        let reborrow;
         let ops: Vec<&Operand> = match rv {
             Rvalue::Use(o) => vec![o],
+            Rvalue::Ref(q) if q.proj.as_slice() == [Proj::Deref(DerefKind::Ref)] => {
+                reborrow = Operand::Copy(Place {
+                    local: q.local,
+                    proj: Vec::new(),
+                });
+                vec![&reborrow]
+            }
             Rvalue::Aggregate(
                 AggKind::Struct(_) | AggKind::Tuple | AggKind::Variant(..) | AggKind::Vec,
                 ops,
@@ -5859,6 +5958,7 @@ fn one_body_with(
                 kept: retry.kept,
                 handles: retry.handles,
                 split: &|i| split.contains(&i),
+                kept_stores: retry.kept_stores,
             };
             let cands: Vec<usize> = k
                 .iter()
@@ -7195,7 +7295,25 @@ fn one_body_with(
             .collect();
         // The end nodes of the versions, for each edge (`split_rebinds`).
         let mut made = BTreeMap::new();
+        // The roots of the parameters of this closure body or clause body
+        // (`Arg` roots): what the caller of one run gives.
+        let own_args: BTreeSet<usize> =
+            f.roots
+                .iter()
+                .enumerate()
+                .filter(|(r, x)| {
+                    x.kind == weft_facts::RootKind::Arg && u32::try_from(*r).is_ok_and(|r| {
+                        matches!(
+                            e.roots.role(weft_facts::RootId(r)),
+                            Some(super::alpha::Role::Param(b, _) | super::alpha::Role::Held(b, _))
+                                if b == body_id
+                        )
+                    })
+                })
+                .map(|(r, _)| r)
+                .collect();
         for &i in &split {
+            let w = groups.len();
             split_rebinds(
                 &mut out,
                 (&mut groups, &mut clos),
@@ -7203,6 +7321,9 @@ fn one_body_with(
                 (&runs, &rc_borrows),
                 &mut made,
             );
+            if !top && params.contains(&i) && read_before_bound(&out, w) {
+                entry_version(&mut groups, &mut params, (i, w), &own_args);
+            }
         }
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
@@ -9658,7 +9779,11 @@ fn runs_other_body(
         d.instr,
         EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. }
     );
-    runs || (ret && matches!(d.instr, EmbedInstr::Nop | EmbedInstr::Call { .. }))
+    runs || (ret
+        && matches!(
+            d.instr,
+            EmbedInstr::Nop | EmbedInstr::Call { .. } | EmbedInstr::Ret { .. }
+        ))
 }
 
 /// A reference variable that a run of another body (a closure body or a
@@ -10050,6 +10175,50 @@ fn reads_var(instr: &EmbedInstr, v: usize) -> bool {
 
 /// A node and the edges out of it that get a new node.
 type Edges = (usize, Vec<usize>);
+
+/// The version `w` of the captured reference `i` in a closure body or a
+/// clause body, when a node reads `w` before each binding of it
+/// ([`split_rebinds`]): that node reads the value from before the run. So
+/// `w` is a parameter. The facts have one variable for `i` in all the
+/// bodies, so its places also come from the bindings in this body
+/// (`r = x`, with `x` a parameter of the body). A value from before the
+/// run cannot point into what the caller of this run gives: the `Arg` roots
+/// `own_args` of the parameters of this body. A caller of the body states
+/// that value with the places of its arguments (`call_arg`). So the groups
+/// of `w` and of `i` are the groups of `i` with no root of `own_args`. If
+/// no group stays, nothing changes. The caller checks the mirror
+/// (`embed_errors`, `accepts` and `refines`).
+fn entry_version(
+    groups: &mut [Vec<EmbedGroup>],
+    params: &mut Vec<usize>,
+    (i, w): (usize, usize),
+    own_args: &BTreeSet<usize>,
+) {
+    let Some(old) = groups.get(w) else {
+        return;
+    };
+    let kept: Vec<EmbedGroup> = old
+        .iter()
+        .filter(|g| !own_args.contains(&g.root))
+        .map(|g| EmbedGroup {
+            root: g.root,
+            path: g.path.clone(),
+            wild: g.wild,
+        })
+        .collect();
+    if kept.is_empty() {
+        return;
+    }
+    if let Some(g) = groups.get_mut(i) {
+        *g = copy_groups(&kept);
+    }
+    if let Some(g) = groups.get_mut(w) {
+        *g = kept;
+    }
+    if !params.contains(&w) {
+        params.push(w);
+    }
+}
 
 /// A version of the reference variable `i`, which a node of another island
 /// binds (`Retry::rebinds`: a captured `r` that a closure body or a clause
