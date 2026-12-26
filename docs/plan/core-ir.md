@@ -18184,9 +18184,19 @@ into `v`, and `v.clear()` comes before the read). Test:
 write, the read is `Unbound`; with no group of the parameter in `s`, the
 copy breaks the group check.
 
-No checker hole was found next to these shapes. The function-parameter
-hole above (a callee that runs a closure that keeps its argument) stays
-open.
+The shapes of program 369 have no checker hole: the bad twins (a read
+of `s` after a change of the new referent, also through a second closure
+that captures `s`, and after a callee that gives the closure its own
+local) are W0301. A hole is next to them, in the facts, not in the glue:
+a closure that a callee made (`FnVal::Made`) and that gives back the old
+value of a capture (`swapper` of program 366). After `f(&v[0])`, the
+second run `let q = f(&a)` gives back a reference into `v`, but the facts
+give `q` only the places of `a`. So the checker accepts
+`v.clear(); print(q)`, and the interpreter reads a dangling reference.
+The fact oracle finds the same miss on the clean case `swapped_twice` of
+program 366 (C1: `q` holds a reference to `b`). The fix of the hole hunt
+(round 5) must close it. The function-parameter hole above (a callee
+that runs a closure that keeps its argument) stays open.
 
 ### The late timeout at a local resume, as built, and the next step (track P)
 
