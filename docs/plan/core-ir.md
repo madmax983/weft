@@ -18139,11 +18139,54 @@ argument, and the summary of the caller does not see the change between
 the two runs. That needs a decision on the language (Mark): a closure
 that keeps its parameter as a `fn(&T)` argument, or a callee that takes
 each run of a function parameter as a run that can keep its arguments.
-Also open: a closure body that gives a captured reference a new value
-and then reads it (`|x| { s = x; s.len() }`) is out of the fragment
-("no version fits the binding" or "a kill that is not a binding or the
-end of a version"): the mirror ends the variable at the store into the
-environment.
+A closure body that gives a captured reference a new value and then
+reads it (`|x| { s = x; s.len() }`) was out of the fragment too. The next
+section closes it.
+
+### A captured reference that a closure rebinds and then reads as built (track P)
+
+The gap. A closure body gives a captured reference the value of its
+parameter and then reads it: `|x: &u64| { s = x; print(s) }`,
+`|x| { s = x; s + 0 }` and `|x| { s = x; s.len() }`, run directly or
+given to a function that runs it once. The checker accepted these, and
+the interpreter runs them with no fault. The proofs were out of the
+fragment. The glue fix is in `factgen/embed.rs`. No model change, no new
+theorem, no Verus change. The checker verdicts do not change.
+
+- The capture of `s` is `Kept`: the cell of the variable `s` of the
+  maker. The IR of `s = x` is a write of the whole cell, `env.0 = t`. The
+  facts kill the variable of `s` there, but the mirror found no variable
+  for the place `env.0`, so the node bound nothing. The kill was an end
+  of the variable, and the read after it was "a kill that is not a
+  binding or the end of a version". Now, in the retry
+  `Retry::kept_stores`, the write binds the killed variables of the local
+  `s` of the maker, as an assignment to the whole local does
+  (`kept_store`): a `Copy` from `t`. The retry is in the stage of a kill
+  that is not a binding, and with `Retry::rebinds` in the stage of a
+  binding that no version fits.
+- The maker reads `s` after the run through a borrow of its referent
+  (`&(*s)` of `s.len()`), which the mirror states as a copy of `s`. The
+  facts give the destination only the places of the new value, and the
+  version of `s` after the run (`foreign_ref_binds`) has each group of
+  `s`, so no version fitted the copy. Now `widen_copies` also widens such
+  a borrow, and a retry has `rebinds` and `widen` together. More groups
+  make the destination valid at fewer nodes, so the mirror is only
+  stricter.
+
+A closure that reads the old value first (`let o = s; s = x; o`, program
+366) keeps the mirror of before (`entry_version`): the retries of
+`kept_stores` come after the retries that held for it. Each mirror must
+still pass `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 369
+has the clean cases and a bad twin (W0301: the run gives `s` a reference
+into `v`, and `v.clear()` comes before the read). Test:
+`a_captured_reference_that_a_closure_rebinds_and_then_reads_is_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no binding at the
+write, the read is `Unbound`; with no group of the parameter in `s`, the
+copy breaks the group check.
+
+No checker hole was found next to these shapes. The function-parameter
+hole above (a callee that runs a closure that keeps its argument) stays
+open.
 
 ### The late timeout at a local resume, as built, and the next step (track P)
 

@@ -200,7 +200,10 @@ use weft_sema::Options;
 /// The retries of the enum payloads bring in 2 more: 6414.
 /// Program 366 (new values of captured references in a closure body and
 /// in a closure from a callee) adds 17: 6431.
-const BORROWING_BODIES: usize = 6431;
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 16, 8 of them with the write of a `Kept` capture as a
+/// binding: 6447.
+const BORROWING_BODIES: usize = 6447;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -278,7 +281,8 @@ const BORROWING_BODIES: usize = 6431;
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
 /// Program 366 adds 17: 6564.
-const EFFECTS_BODIES: usize = 6564;
+/// Program 369 adds 17: 6581.
+const EFFECTS_BODIES: usize = 6581;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -424,7 +428,10 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The mirror glue of the last carried values brings in 4 more: 5998.
 /// The retries of the enum payloads bring in 2 more: 6000.
 /// Program 366 (new values of captured references) adds 17: 6017.
-const PROVED_BODIES: usize = 6017;
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 16, 8 of them with the write of a `Kept` capture as a
+/// binding: 6033.
+const PROVED_BODIES: usize = 6033;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -516,7 +523,10 @@ const PROVED_BODIES: usize = 6017;
 /// The mirror glue of the last carried values brings in 1 more: 2923.
 /// The retries of the enum payloads bring in 2 more: 2925.
 /// Program 366 (new values of captured references) adds 11: 2936.
-const PROVED_FUNCTIONS: usize = 2936;
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 9, 6 of them with the write of a `Kept` capture as a
+/// binding: 2945.
+const PROVED_FUNCTIONS: usize = 2945;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
