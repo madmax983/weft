@@ -208,7 +208,10 @@ use weft_sema::Options;
 /// Program 369 (a captured reference that a closure body rebinds and then
 /// reads) adds 16, 8 of them with the write of a `Kept` capture as a
 /// binding: 6447.
-const BORROWING_BODIES: usize = 6447;
+/// The merge of programs 366 to 370 (track P): program 368 (a clause in
+/// a loop that renews a value) brings in 12, 367 and 370 bring in 24, and
+/// 366 and 369 bring in 33: 6483.
+const BORROWING_BODIES: usize = 6483;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -289,7 +292,9 @@ const BORROWING_BODIES: usize = 6447;
 /// Program 370 (results through an `Rc` handle) brings in 9 more: 6575.
 /// Program 366 adds 17: 6564.
 /// Program 369 adds 17: 6581.
-const EFFECTS_BODIES: usize = 6581;
+/// The merge of programs 366 to 370: 368 brings in 11, 367 and 370
+/// bring in 28, and 366 and 369 bring in 34: 6620.
+const EFFECTS_BODIES: usize = 6620;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -309,7 +314,8 @@ const EFFECTS_BODIES: usize = 6581;
 /// program 310 add two: 237. The bad cases of program 312 add two: 239.
 /// The exact count with the programs of main up to the carried values
 /// glue (`carrier_values`) is 296.
-const EFFECTS_BY_MODEL: usize = 296;
+/// Program 368 adds one: 297.
+const EFFECTS_BY_MODEL: usize = 297;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -440,7 +446,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// Program 369 (a captured reference that a closure body rebinds and then
 /// reads) adds 16, 8 of them with the write of a `Kept` capture as a
 /// binding: 6033.
-const PROVED_BODIES: usize = 6033;
+/// The merge of programs 366 to 370: 368 brings in 11, 367 and 370
+/// bring in 24, and 366 and 369 bring in 33: 6068.
+const PROVED_BODIES: usize = 6068;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -537,7 +545,9 @@ const PROVED_BODIES: usize = 6033;
 /// Program 369 (a captured reference that a closure body rebinds and then
 /// reads) adds 9, 6 of them with the write of a `Kept` capture as a
 /// binding: 2945.
-const PROVED_FUNCTIONS: usize = 2945;
+/// The merge of programs 366 to 370: 368 brings in 5, 367 and 370 bring
+/// in 13, and 366 and 369 bring in 20: 2963.
+const PROVED_FUNCTIONS: usize = 2963;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
