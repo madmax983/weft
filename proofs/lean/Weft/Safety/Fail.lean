@@ -26,12 +26,13 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
   refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
     fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
-  have hnl : l ∉ f.lent := fun hl => by
+  have hnl : upvarL bd l = false → l ∉ f.lent := fun hnu hl => by
     have := (hinv.lent l hl).1
-    rw [hab.1.noUp l] at this; cases this
-  refine ⟨v, hv, ?_, fun hl => absurd hl hnl⟩
-  rcases hab.2 l with hu | ⟨x, ks, hk, htk, hfl, hg⟩ | htk
-  · exact .inl (cellVal_unw hcv hu)
+    rw [hnu] at this; cases this
+  rcases hab.2 l with hu | ⟨hnu, hlin⟩
+  · exact ⟨v, hv, .inl (cellVal_unw hcv hu), fun _ => cellVal_unw hcv hu⟩
+  refine ⟨v, hv, ?_, fun hl => absurd hl (hnl hnu)⟩
+  rcases hlin with ⟨x, ks, hk, htk, hfl, hg⟩ | htk
   rotate_left
   · -- A task handle local (stage X3).
     rcases hcv with ⟨h, -⟩ | ⟨-, b, _, rfl⟩ | ⟨k, hk', -⟩ | ⟨-, c, cs, os, e, rfl⟩ | ⟨-, t, rfl⟩

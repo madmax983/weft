@@ -352,19 +352,15 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hQ]; exact List.mem_append_right _ hw)))) hbf1 hk0
 
 /-- The frames `W` of an unwinding, with the frames `rest` below it, have no cell in common
-as a list with the unwinding frame in place of `W`: the code frames inside it have no
-lent cell (U5f.4c). -/
+as a list with the unwinding frame in place of `W`: the unwinding owns only the own cells
+of the code frames inside it (stage UL). -/
 theorem pairwise_unwind {env : Env} {s : State} {W rest : List SFrame}
     (hU : FramesU env s (W ++ rest)) (ab : List Val) (af : After) (p : Bool) (k : List Nat) :
     List.Pairwise Disj (.unwind W ab af p k :: rest) := by
   obtain ⟨-, hpr, hWr⟩ := List.pairwise_append.mp hU.disj
   refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_, hpr⟩
-  obtain ⟨w, hw, l', hl'⟩ := cellOf_unwind_mem
-    (show (SFrame.unwind W ab af p k).cellOf l₁ = some a from h₁)
-  rcases hU.each w (List.mem_append_left _ hw) with ⟨g, rfl, hg⟩ | hm
-  · have hnl : l' ∉ g.lent := by rw [hg.lent_nil]; simp
-    exact hWr _ hw y hy l' l₂ a (ownCell_code hnl ((cellOf_code g l' a).mp hl')) h₂
-  · rw [hm.no_cell] at hl'; cases hl'
+  obtain ⟨w, hw, l', hl'⟩ := ownCell_unwind_mem h₁
+  exact hWr _ hw y hy l' l₂ a hl' h₂
 
 /-! ## The frame of an `on abort` function (U5f.4c) -/
 
@@ -540,30 +536,23 @@ theorem UnwCtx.unwList {env : Env} {after af : After} {rest Y R : List SFrame}
   | @inner g fs Y R af _ _ ih =>
     rw [unwList_cons_code, unwList_cons_unwind, ih]
 
-/-- The frames of `UnwCtx` have no cell in common when the frames `R` have none and each
-cell of a frame of `R` is a cell that it owns (U5g.6a). -/
+/-- The frames of `UnwCtx` have no cell in common when the frames `R` have none (U5g.6a). -/
 theorem UnwCtx.disj {env : Env} {after af : After} {rest Y R : List SFrame}
-    (h : UnwCtx env after rest Y R af) (hR : List.Pairwise Disj R)
-    (hl : ∀ w ∈ R, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → ∃ l', w.ownCell l' = some a) :
+    (h : UnwCtx env after rest Y R af) (hR : List.Pairwise Disj R) :
     List.Pairwise Disj Y := by
   induction h with
   | base => exact hR
   | @inner g fs Y R af _ hY ih =>
     obtain ⟨hg, hfR⟩ := List.pairwise_cons.mp hR
     obtain ⟨-, hR2, hfsR⟩ := List.pairwise_append.mp hfR
-    have hl2 : ∀ w ∈ R, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-        ∃ l', w.ownCell l' = some a := fun w hw =>
-      hl w (List.mem_cons_of_mem _ (List.mem_append_right _ hw))
     refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_,
-      List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_, ih hR2 hl2⟩⟩
+      List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_, ih hR2⟩⟩
     · rcases List.mem_cons.mp hy with rfl | hy
       · obtain ⟨w, hw, l', hl'⟩ := cellOf_unwind_mem h₂
         exact hg w (List.mem_append_left _ hw) l₁ l' a h₁ hl'
       · obtain ⟨w, hw, l', hl'⟩ := hY.cells y hy l₂ a h₂
         exact hg w (List.mem_append_right _ hw) l₁ l' a h₁ hl'
-    · obtain ⟨w, hw, l', hl'⟩ :=
-        cellOf_unwind_mem (show (SFrame.unwind fs [] af true []).cellOf l₁ = some a from h₁)
-      obtain ⟨l'', ho⟩ := hl w (List.mem_cons_of_mem _ (List.mem_append_left _ hw)) l' a hl'
+    · obtain ⟨w, hw, l'', ho⟩ := ownCell_unwind_mem h₁
       obtain ⟨w', hw', l3, hl3⟩ := hY.cells y hy l₂ a h₂
       exact hfsR w hw w' hw' l'' l3 a ho hl3
 
@@ -593,9 +582,14 @@ theorem chain_of_ctx {env : Env} {tys : Tys} {B : BodyId → Prop}
         ⟨g', e, hg⟩ | hm
       · cases e; exact hg
       · exact hm.not_code.elim
+    have hYR := hY.unwList hnu
     have hLI' : LentIn (.code g :: .unwind fs [] af true [] :: Y) :=
-      ⟨fun g' e => (by cases e; rw [hgU.lent_nil]; simp),
-        fun g' (e : SFrame.unwind fs [] af true [] = SFrame.code g') => (by cases e), hLI⟩
+      ⟨⟨fun g' e => by
+          cases e
+          exact code_unw_lentIn (by rw [hYR]; exact FramesUS.suffix W hU) [] af true [],
+        fun _ _ _ _ _ e => by cases e⟩,
+        ⟨fun g' (e : SFrame.unwind fs [] af true [] = SFrame.code g') => (by cases e),
+          fun _ _ _ _ _ e => by cases e; exact unwind_lentIn (by rw [hYR]; exact hU2)⟩, hLI⟩
     have hBF' : BotFits (.code g :: .unwind fs [] af true [] :: Y) := fun b => by
       have := @lastBody_unw fs [] af true [] g.body g Y hBF
       simpa [botBody] using this
@@ -632,21 +626,10 @@ theorem unw_onab (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hnu : NoU rest := fun w hw =>
       hFU.noU w (List.mem_append_right _ (by rw [hQ]; exact List.mem_append_right _ hw))
     have hUS : FramesUS env s (fs ++ R) := ⟨hFU.disj, hFU.each, hFU.lentIn⟩
-    -- Each cell of a frame of the unwinding is a cell that the frame owns.
-    have hl : ∀ w ∈ fs ++ R, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
-        ∃ l', w.ownCell l' = some a := by
-      intro w hw l a ha
-      rcases hFU.each w hw with ⟨g, rfl, hg⟩ | hm
-      · exact ⟨l, ownCell_of_cellOf ha (fun f e => by cases e; rw [hg.lent_nil]; simp)
-          ⟨g, rfl⟩⟩
-      · rw [hm.no_cell] at ha; cases ha
     obtain ⟨-, hR2, hfsR⟩ := List.pairwise_append.mp hFU.disj
     have hd : List.Pairwise Disj (.unwind fs more af1 true [] :: Y) := by
-      refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_,
-        hY.disj hR2 fun w hw => hl w (List.mem_append_right _ hw)⟩
-      obtain ⟨w, hw, l', hl'⟩ :=
-        cellOf_unwind_mem (show (SFrame.unwind fs more af1 true []).cellOf l₁ = some a from h₁)
-      obtain ⟨l'', ho⟩ := hl w (List.mem_append_left _ hw) l' a hl'
+      refine List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h₁ h₂ => ?_, hY.disj hR2⟩
+      obtain ⟨w, hw, l'', ho⟩ := ownCell_unwind_mem h₁
       obtain ⟨w', hw', l3, hl3⟩ := hY.cells y hy l₂ a h₂
       exact hfsR w hw w' hw' l'' l3 a ho hl3
     exact stack_onab_push env tys B ann hP s fs v more af1 Y hfr

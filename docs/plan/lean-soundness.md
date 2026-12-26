@@ -2469,6 +2469,82 @@ scalar shape (integer, string, bool, unit, duration).
 Mutations me2a-me2j; m10osa-m10osd and m10v have a new text. 702 theorems. Yield on the corpus
 of `ir-corpus`: 952 scalar / 704 program (254 with a call).
 
+**As built (E3, 2026-12-25).** A call `Vec.clear(move r)` on a receiver whose result goes
+to a whole local of kind `unit` (`ClearOk`, `ClearCall` in `NativeCall`, `clearB`). The machine
+stores an empty list with the same tag in the buffer, then drops the old elements. The tag of
+the buffer is the shape of the elements (E1), and the shape of a receiver to a `Vec` is flat
+(`vrefOf_depth`), so each element is flat and its drop does nothing (`run_drop_flats`,
+`run_native_clear`). The store of a new list to a buffer keeps the invariant when each
+element of the list is of the tag (`own_bufSet`, `inv_bufSet`; `own_bufStore` and
+`inv_bufStore` for `push` now use them). The buffer stays at its address, so an iterator over
+it stays good: the machine reads the length at each step (E2). Mutations me3a-me3c. 713
+theorems. Yield on the corpus of `ir-corpus`: 1000 scalar / 737 program (269 with a call),
+from 1000 / 732 (264).
+
+**As built (stage A, 2026-12-25).** An `assert` terminator whose condition is a bool
+(`callFrag`, `assert_kind`). It is a leaf terminator: it pushes no frame. When the condition
+is `true`, the step goes to the next block, as for a `goto` (`assert_true_step`, a step of
+the frame through `stack_frame`). When it is `false`, the task aborts: the machine makes the
+frames an unwinding that ends the task with a failure. This is the same state as a `fail`
+that goes to the root, so `abort_ok` gives `UnwF` (`Assert.lean`: `stack_assert`). So a body
+of `B` with an `assert` asks that each body of `B` can abort (`ProgFrag.assert`, the
+`Assert` case of `callB` with `allAbortB`). Mutations ma1a-ma1c. 717 theorems. Yield on the
+corpus of `ir-corpus`: 1011 scalar / 740 program (271 with a call), from 1000 / 737 (269).
+The other bodies with an `assert` are in a program whose bodies can not all abort.
+
+**As built (stage UL, 2026-12-25).** A body that can abort can have upvar locals (U5f.4c
+had `LightBody.noUp`). The lent cells of a frame of an unwinding are cells of its site, and
+the site can be below the unwinding: an unwinding to a `handle` mark holds the handled body,
+whose upvar locals have cells of the frame of the `handle`. So an unwinding owns only the
+own cells of the code frames inside it (`SFrame.ownCell`: `innerOwn`; `SFrame.cellOf` has
+the own cells first, then the lent cells, `innerLent`). `LentIn` gets a clause for an
+unwinding: a cell of it that it does not own is a cell of a frame below (`lentIn_cell`,
+`lentIn_unwind`, `unwind_lentIn`, `code_unw_lentIn`). The machine does not end a lent cell
+(`ownCells` skips foreign locals), and `Abortable` asks that an upvar local holds no linear
+value (`unwL`), so the unwinder takes nothing out of a lent cell (`frameInv_U`). Two cases
+keep "no lent cell" as a rule of the program: a clause frame at a late timeout is a new
+frame (`late_fresh` takes `G.lent = []`), and a program where a clause calls `sleep` has no
+upvar local (`NoKidsE`, `FrameU.lent_nil`), because the pad step reorders the frames
+(`framesU_perm`). Mutations mul1-mul3; muu, m10i, mvp, mvs and mxi are retargeted. 730
+theorems. Yield on the corpus of `ir-corpus`: 1011 scalar / 749 program (279 with a call),
+from 1011 / 740 (271).
+
+**As built (stage V, 2026-12-25).** A call of `sim.clock.advance` with one constant
+`Duration` and a destination of kind unit (`AdvanceCall` in `ProgFrag`, `advanceB`). The
+call moves the clock of the simulation and fires the due timers, so it changes other tasks:
+it is a step of the scheduler, as `spawn` and `join` are (`AtAdvance` is a case of
+`AtTask`; the branch in `quantumRoundN`). `RunN.lean` is now three files: `RunN.lean`,
+`Advance.lean` and `RunQ.lean` (the quantum loop and the run of `main`). The proof of
+`advanceClock` (`advanceClock_safe`) keeps `RunBase`: the split of the timers reads no
+state (`safe_split_loop`), the skew of the simulation changes no invariant (`skew_core`),
+and the firing of the due timers keeps `AdvJ`, an invariant of the other tasks while the
+task runs (`fireTimers_all`). A wake timer wakes a blocked task that is not the running
+task (`wake_coreU`, `wake_coreN`); a timeout timer adds its id to the expired ids, and the
+running task sees it only at its next interrupt point. After the move, the unit goes to
+the destination as after a call of a native function (`native_tail`, `stack_framePost`,
+`advance_step`). Mutations mad1-mad3. 737 theorems. Yield on the corpus of `ir-corpus`:
+1011 scalar / 765 program (292 with a call), from 1011 / 749 (279).
+
+**As built (stage Q, 2026-12-25).** `==` and `!=` of two values of one flat shape: a tuple,
+a struct or an enum of scalars, capabilities and range iterators (`binKind`). The machine
+compares them with `valEq`, which reads no heap cell for such values (`EqD`: no reference,
+no `Vec`, no box; `run_derefVal_eqD`). Values of two variants or of two lengths compare as
+`false`, and other pairs stop the run as unsupported, which is not UB. So the comparison
+has no UB and keeps the state (`valEq_go_safe`, by induction on the fuel; `safe_eqLoop`
+for the loop over the parts). Mutations mq1-mq3. 741 theorems. Yield on the corpus of
+`ir-corpus`: 1020 scalar / 765 program (292 with a call), from 1011 / 765.
+
+Trials (checks only, 2026-12-25): a `spawn` of a closure whose captures are all `Cap`
+captures gives +6 program bodies. It needs the capture mode in `KeptOk`: a field of a kept
+capture is a cell of a frame of the parent, and a `Cap` field is a capture cell, but
+`KeptOk` does not say which, and a child task can view only capture cells. A result shape
+for each spawned body (not one shape for all handles, `RetAll`) gives +4 more.
+
+Trials for the next steps (checks only, 2026-12-25): `assert` as a terminator gives at most
+11 scalar / 4 program bodies (a false condition aborts the task, as a `fail` to the root,
+so it needs `AllAbort`); `Vec` literals of flat elements give 4 scalar / 1 program (the
+machine gives a literal no tag yet).
+
 ### 4.4r Plan: the general unwinder (stage U)
 
 Trials on the 176 accepted programs (2026-12-19, checks changed, proofs not made) show

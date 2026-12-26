@@ -4,11 +4,11 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
 for name, old, new in [
     ('Stack.lean',
-     '  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoScopeTerm bd\n',
-     '  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → NoScopeTerm bd ∨ True\n'),
+     '    NoScopeTerm bd ∧ ∀ l, upvarL bd l = false\n',
+     '    (NoScopeTerm bd ∨ True) ∧ ∀ l, upvarL bd l = false\n'),
     ('ProgCheck.lean',
-     '  exact noScopeB_sound ((Array.all_eq_true.mp h.2) b hlt)\n',
-     '  exact .inl (noScopeB_sound ((Array.all_eq_true.mp h.2) b hlt))\n'),
+     '  refine ⟨noScopeB_sound h2.1, fun l => ?_⟩\n',
+     '  refine ⟨.inl (noScopeB_sound h2.1), fun l => ?_⟩\n'),
 ]:
     p = root / name
     s = p.read_text()
