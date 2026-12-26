@@ -350,7 +350,10 @@ fn each_fault_of_a_function_that_gives_back_a_function_is_an_error() {
 /// gives, merged captures, joins of kept values and task results, and a
 /// refinement check in each retry) closes more: 231. The retries of the
 /// last carried values (`carrier_values`) close 2 more: 229.
-const GAP_BODIES: usize = 229;
+/// The retries of the enum payloads (unread versions, operands with no
+/// place, closure values with references, wider copies, values with no
+/// reference, and the check of B1rc in each retry) close 135 more: 94.
+const GAP_BODIES: usize = 94;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
