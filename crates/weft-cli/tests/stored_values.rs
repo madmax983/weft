@@ -326,7 +326,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The retries of the enum payloads (unread versions, operands with no
 /// place, closure values with references, wider copies, values with no
 /// reference, and the check of B1rc in each retry) close 591 more: 730.
-const GAP_BODIES: usize = 730;
+/// The merge of the track P branches (wide closure values, results
+/// through an `Rc` handle at each depth, new values of captured references)
+/// closes 5 more: 725.
+const GAP_BODIES: usize = 725;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
