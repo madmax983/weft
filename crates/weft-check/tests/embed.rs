@@ -7060,3 +7060,88 @@ fn main() { spared() }
 ";
     assert_proved(src, "spared");
 }
+
+/// Borrowing glue: a new value of `r` whose version no node reads (the
+/// version has a wildcard group, so the mirror leaves it out). No version
+/// of the mirror fits the value, so the node binds nothing and its kill is
+/// the end of the old version (`Retry::unread`). Before, the body was out
+/// ("no version fits the binding").
+#[test]
+fn a_binding_into_a_version_with_no_use_is_in() {
+    let src = "fn id(d: &u64) -> &u64 in d.. { d }
+fn unread() {
+    let w: Vec<u64> = [3]
+    let r = &w[0]
+    r = id(r)
+}
+fn main() { unread() }
+";
+    assert_proved(src, "unread");
+}
+
+/// Borrowing glue: a variant with a closure value and a value with no
+/// place (`Next(|| v.clear(), Stop)`). The operand with no place holds no
+/// reference, so the variant is a copy of the closure value
+/// (`Retry::bare`). A list whose bindings read one another
+/// (`fs = Next(.., fs)`) stays out: `JoinClo` gives a family the captured
+/// references of its sources one list after the other, so a family that
+/// holds itself has no kind. Before, both bodies were out.
+#[test]
+fn a_variant_with_a_closure_value_and_no_other_reference_is_in() {
+    let src = "enum Fns { Next(fn(), Fns), Stop }
+fn run_all(l: Fns) { match l { Next(f, r) => { f(); run_all(r) }, Stop => () } }
+fn bare() {
+    let v: Vec<u64> = [1, 2]
+    let fs = Next(|| v.clear(), Stop)
+    run_all(fs)
+}
+fn main() { bare() }
+";
+    assert_proved(src, "bare");
+}
+
+/// Borrowing glue: a variant with a reference and a closure value
+/// (`Both(&w[0], || v.clear())`). The value is a closure value: it holds
+/// the closure value and a new closure value that captures the reference
+/// (`Retry::mixed`, `JoinClo` with `More::CloRefs`). A change of `w`
+/// before a use of the value is an error. Before, the body was out ("a
+/// binding that is not in the fragment").
+#[test]
+fn a_variant_with_a_reference_and_a_closure_value_is_in() {
+    let head = "enum E { Ref(&u64), Run(fn()), Both(&u64, fn()), Non }
+fn show(x: &u64) { print(x) }
+fn look(e: E) {
+    match e {
+        Ref(x) => show(x)
+        Run(f) => f()
+        Both(x, f) => { show(x); f() }
+        Non => ()
+    }
+}
+";
+    let good = format!(
+        "{head}fn mixed(c: bool) {{
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Non
+    if c {{ e = Both(&w[0], || v.clear()) }}
+    look(e)
+}}
+fn main() {{ mixed(true) }}
+"
+    );
+    assert_proved(&good, "mixed");
+    let bad = format!(
+        "{head}fn mixed() {{
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Both(&w[0], || v.clear())
+    w.clear()
+    look(e)
+}}
+fn main() {{ mixed() }}
+"
+    );
+    let c = check_source("t.wf", &bad, Options::from_markers(&bad));
+    assert!(!c.ok(), "the change of `w` is an error");
+}
