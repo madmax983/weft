@@ -329,7 +329,9 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The merge of the track P branches (wide closure values, results
 /// through an `Rc` handle at each depth, new values of captured references)
 /// closes 5 more: 725.
-const GAP_BODIES: usize = 725;
+/// The versions of enum values with other places (program 371) close
+/// 12 more: 713.
+const GAP_BODIES: usize = 713;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

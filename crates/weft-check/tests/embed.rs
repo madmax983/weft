@@ -7544,3 +7544,54 @@ fn main() { item(true); ended() }
     assert_proved(src, "item");
     assert_proved(src, "ended");
 }
+
+/// Borrowing glue: versions of enum values with other places (program
+/// 371). A copy of a payload (`copy (e as Ref).0`) has fewer places than
+/// `e`, so it gets the places of `e` (`Retry::widen`). A list of closures
+/// that holds itself, with a maker of another family, is wide
+/// (`Retry::covers`). The tail `q` of a list holds no reference
+/// (`Retry::empties`). A borrow of an element through a reference into the
+/// object of an `Rc` handle is a copy of the reference. Before, each body
+/// was out ("no version fits the binding").
+#[test]
+fn versions_of_enum_values_with_other_places_are_in() {
+    let src = "struct C { n: N, k: u64 }
+enum N { One(u64), Many(Vec<u64>), Nop }
+enum E { Ref(&u64), All(&Vec<u64>), Non }
+enum Refs { More(&u64, Refs), End }
+enum Fns { Next(fn(), Fns), Stop }
+fn show(x: &u64) { print(x) }
+fn run_all(l: Fns) { match l { Next(f, r) => { f(); run_all(r) }, Stop => () } }
+fn payload(c: bool) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Ref(&v[0])
+    if c { e = All(&w) }
+    match e { Ref(x) => show(x), _ => () }
+}
+fn wide_list() {
+    let v: Vec<u64> = [1, 2]
+    let m = Many([4, 5])
+    let g = || v.clear()
+    let fs = Next(|| v.clear(), Stop)
+    fs = Next(|| { m = One(1) }, fs)
+    match fs { Next(f, q) => { g = f; run_all(q) }, Stop => () }
+    g()
+}
+fn tail() {
+    let v: Vec<u64> = [1, 2]
+    let rs = More(&v[0], End)
+    match rs { More(x, q) => { show(x); rs = q }, End => () }
+    v.clear()
+}
+fn through_handle() {
+    let h = Rc.new(C { n: Many([6, 7]), k: 0 })
+    let z = &h.n
+    match z { Many(x) => show(&x[0]), _ => () }
+}
+fn main() { payload(true); wide_list(); tail(); through_handle() }
+";
+    for f in ["payload", "wide_list", "tail", "through_handle"] {
+        assert_proved(src, f);
+    }
+}

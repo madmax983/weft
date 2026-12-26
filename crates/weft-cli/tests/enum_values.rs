@@ -529,7 +529,12 @@ fn each_fault_of_an_enum_payload_is_an_error() {
 /// of one family with other joins or other captures) close 117 more: 791.
 /// Results with a wildcard group of the object of an `Rc` handle (a borrow
 /// through the handle at each depth) close 77 more: 714.
-const GAP_BODIES: usize = 714;
+/// Versions of enum values with other places (program 371: copies of a
+/// payload and borrows through a reference with more groups with the
+/// places of the source, wide closure families with makers, values with no
+/// reference, the retries of `NO_REF` after other reasons) close 344 more:
+/// 370.
+const GAP_BODIES: usize = 370;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
