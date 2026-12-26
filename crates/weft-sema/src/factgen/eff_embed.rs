@@ -809,11 +809,16 @@ impl Index {
             .into_iter()
             .filter(|&v| f.vars.get(v).is_some_and(|i| i.flags.linear))
             .map(|v| {
-                let moved = weft_verified::dataflow::propagate(
-                    &succ,
-                    &mask(&f.moved_at, v),
-                    &mask(&f.rebound_at, v),
-                );
+                // A node of `renews_at` gives `v` a new value after the move
+                // (ADR 0026): `v` is not moved after it.
+                let renews = mask(&f.renews_at, v);
+                let gen: Vec<bool> = mask(&f.moved_at, v)
+                    .into_iter()
+                    .zip(&renews)
+                    .map(|(m, &r)| m && !r)
+                    .collect();
+                let moved =
+                    weft_verified::dataflow::propagate(&succ, &gen, &mask(&f.rebound_at, v));
                 (v, moved)
             })
             .collect();
@@ -1766,6 +1771,7 @@ fn one_body(
     let near_of = near_caps(p, f, cfg, &fs);
     let mut ups: BTreeMap<usize, BTreeSet<Tok>> = BTreeMap::new();
     let mut spared_here = false;
+    let mut bound = Bound::default();
     let mut cancels: BTreeSet<usize> = BTreeSet::new();
     for &n in nodes {
         let fi = fs.at(n).ok_or("a node out of the body")?;
@@ -1956,6 +1962,12 @@ fn one_body(
         let outer = toks.contains(&Tok::Once) || toks.contains(&Tok::Multi);
         let suspends = !toks.is_empty() || flag(&ix.resumes, n);
         for &v in at(&ix.spared, n) {
+            // A value with no binding on a path to the node has no value
+            // there: an abort at the node cannot reach it, in the facts and
+            // in the mirror (its slot is empty).
+            if !bound.reaches(f, ix, v, n) {
+                continue;
+            }
             let here = slot_of.contains_key(&v) || (fi == 0 && Some(v) == kvar);
             let above = home.get(&v).is_some_and(|&h| h != fi) || (fi != 0 && Some(v) == kvar);
             // With frames for these handlers, the model checks the values
@@ -3293,7 +3305,15 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
     let mut toks = Tokens::default();
     for &v in &cand {
         let kill = mask(&ix.rebound, v);
-        let moved = weft_verified::dataflow::propagate(&succ, &mask(&ix.moved, v), &kill);
+        // A node of `renews_at` moves `v` and then gives it a new value: `v`
+        // is not moved after it (ADR 0026, `moved` of the spec).
+        let renews = mask(&ix.renews, v);
+        let gen: Vec<bool> = mask(&ix.moved, v)
+            .into_iter()
+            .zip(&renews)
+            .map(|(m, &r)| m && !r)
+            .collect();
+        let moved = weft_verified::dataflow::propagate(&succ, &gen, &kill);
         let lout = weft_verified::dataflow::propagate(&pred, &mask(&ix.uses, v), &kill);
         let once = f
             .vars
@@ -3326,6 +3346,45 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
     toks
 }
 
+/// For each variable that a node asks about: the nodes of the component
+/// that come after a binding of the variable (`rebound_at`, `overwrites`)
+/// on a path of `cfg_edge` ([`Bound::reaches`]).
+#[derive(Default)]
+struct Bound {
+    /// The edges of the component, made at the first question.
+    succ: Option<Vec<Vec<usize>>>,
+    /// The nodes after a binding, for each variable.
+    after: BTreeMap<usize, Vec<bool>>,
+}
+
+impl Bound {
+    /// True if a path from a binding of `v` comes to node `n`, or if the
+    /// facts have no binding of `v` (a value that the body gets from
+    /// outside of the component).
+    fn reaches(&mut self, f: &FnFacts, ix: &Index, v: usize, n: usize) -> bool {
+        let len = f.nodes.len();
+        let succ = self.succ.get_or_insert_with(|| {
+            let mut succ: Vec<Vec<usize>> = vec![Vec::new(); len];
+            for &(a, b) in &f.cfg_edge {
+                if let (Some(x), true) = (succ.get_mut(a.index()), b.index() < len) {
+                    x.push(b.index());
+                }
+            }
+            succ
+        });
+        let after = self.after.entry(v).or_insert_with(|| {
+            let gen: Vec<bool> = (0..len)
+                .map(|p| at(&ix.rebound, p).contains(&v) || at(&ix.overwrites, p).contains(&v))
+                .collect();
+            if !gen.contains(&true) {
+                return vec![true; len];
+            }
+            weft_verified::dataflow::propagate(succ, &gen, &vec![false; len])
+        });
+        after.get(n).copied().unwrap_or(true)
+    }
+}
+
 /// The values that move into a task at node `p` (`spawned_at`).
 ///
 /// A scope can cancel a task before it runs (a sibling fails, or the owner
@@ -3338,8 +3397,15 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
 ///
 /// - `Ok(false)`: `p` starts no task, or each linear value that moves at
 ///   `p` has `on abort` (a closure has `on abort` only when each linear
-///   value that it captures by move has it), and each linear value that a
-///   task of `p` captures has it. The stub consumes the values;
+///   value that it captures by move has it). The stub consumes the values.
+///   A task of `p` can capture a linear value with no `on abort` that does
+///   not move at `p` (`captures`: for example the value that a captured
+///   function value points into). The task does not hold that value: a
+///   value that a closure captures by move moves at the make of the
+///   closure, and then the closure value is a linear value with no
+///   `on abort` that moves at `p`. So a cancel of the task loses no value of
+///   the owner, the value stays in the frame of the owner, and the task
+///   rule of W0602 does not hold at `p` (it needs a move at `p`);
 /// - `Ok(true)`: a linear value with no `on abort` moves at `p`, and a task
 ///   of `p` captures a linear value with no `on abort`: the premise of the
 ///   task rule of W0602. The stub aborts while it holds the values;
@@ -3350,8 +3416,6 @@ fn tokens(f: &FnFacts, ix: &Index, fs: &Frames, body: &Body, kvar: Option<usize>
 ///   (`flows_linear::spec_abort_task`). The caller makes the stub consume
 ///   the values, as at a node that starts no task, if the check passes
 ///   on the mirror;
-/// - else the body is out: a task of `p` captures a linear value with no
-///   `on abort` that does not move at `p`.
 fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
     if !flag(&ix.spawns, p) {
         return Ok(false);
@@ -3362,10 +3426,9 @@ fn task_moves(f: &FnFacts, ix: &Index, p: usize) -> Result<bool, Out> {
             .is_some_and(|i| i.flags.linear && !i.flags.has_on_abort)
     });
     match (lost, flag(&ix.drops, p)) {
-        (false, false) => Ok(false),
+        (false, _) => Ok(false),
         (true, true) => Ok(true),
         (true, false) => Err(INTO_BLOCK),
-        (false, true) => Err("a task that captures a linear value with no on abort"),
     }
 }
 
