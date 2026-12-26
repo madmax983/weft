@@ -522,7 +522,10 @@ fn each_fault_of_an_enum_payload_is_an_error() {
 /// change closes a part of the gap, decrease the count.
 /// The function values of calls and scopes in the mirror (PR #402) close
 /// 4 bodies: 1997.
-const GAP_BODIES: usize = 1997;
+/// The retries of the enum payloads (unread versions, operands with no
+/// place, closure values with references, wider copies, values with no
+/// reference, and the check of B1rc in each retry) close 1089 more: 908.
+const GAP_BODIES: usize = 908;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
