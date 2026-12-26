@@ -8280,9 +8280,9 @@ e304187f533d80481a0fa4395fb3617d49a8098e1a274259b37995a6ed8504e1	not-runnable	no
 7e7de845a759286d5a729424e8337d64975895b0eb139a5d026c65f51a3f4ee4	clean		tests/programs/363_made_closure_reads.wf
 f9b2e510dfcbe3a1406de3da3409c1c6b199c735ad91128a8821d0241d65e6b8	clean		tests/programs/364_tasks_of_parameters.wf
 394a19ab4c1fc0f6b962f4a871449dcf25e14a487c389d37f1e774c7ee536163	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a buffer at [0], and task 2 wrote it at [0] with no join between at tests/programs/365_tasks_in_clauses.wf:20:22	tests/programs/365_tasks_in_clauses.wf
-6462fb9f48839dcb81582b02ab62a65705faed1c4e56b27e12176e8b925ed9c2	fault	seed 1, workers 1: runtime error: a value is used after it was moved at tests/programs/368_clause_renew_in_loop.wf:39:30	tests/programs/368_clause_renew_in_loop.wf
-31d1fe913b0c3c4dbd4205a42e1d56e3a542b6fc5bef7a4547061b4c1c8fc9f5	clean		tests/programs/367_closure_lists.wf
 eb827f2ce915c7d766dd3c572145c4e109b6e317f1d6e1b45cd346339e916923	clean		tests/programs/366_captured_rebind_versions.wf
+31d1fe913b0c3c4dbd4205a42e1d56e3a542b6fc5bef7a4547061b4c1c8fc9f5	clean		tests/programs/367_closure_lists.wf
+6462fb9f48839dcb81582b02ab62a65705faed1c4e56b27e12176e8b925ed9c2	fault	seed 1, workers 1: runtime error: a value is used after it was moved at tests/programs/368_clause_renew_in_loop.wf:39:30	tests/programs/368_clause_renew_in_loop.wf
 776815e42ced3a12ca094a82c6ec5ca53d4adb940c02446a9dabdc3d46dcf85c	clean		tests/programs/369_captured_rebind_read.wf
 1be9d2950d31ddd2a511bf6bb4a16d702e82341a8def771a7aad3423208978d4	not-runnable	no `main` and no test block	tests/programs/36_captures.wf
 8cd92505eb61b2652483ae2762a1a701518bfd1297cabbcfe77c8d5cf27e9d7b	clean		tests/programs/370_rc_wildcard.wf
