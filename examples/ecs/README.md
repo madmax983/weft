@@ -39,10 +39,7 @@ entities=64 ticks=10 checksum=12768
 
 The Rust integration test also runs all Weft test blocks on the IR engine with four
 `(seed, workers)` schedules, and the demo with six, up to 8 workers. Oracle checks
-are on. A fallback to the AST compiler fails the test. The AST compiler is not a
-target of the example: plan stage R4 removes it, and it copies a reference argument
-of a native function wrong (see `crates/weft-interp/tests/ref_to_copy_args.rs`).
-Static checks use the default fact pipeline.
+are on.
 
 ## Storage
 

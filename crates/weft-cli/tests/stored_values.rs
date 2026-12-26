@@ -319,8 +319,14 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
 /// refinement check in each retry) closes 49 more: 1412. The retries of
-/// the last carried values (`carrier_values`) close 56 more: 1356.
-const GAP_BODIES: usize = 1356;
+/// the last carried values (`carrier_values`) close 56 more: 1356. The
+/// versions that the exit of a handle binds, the abort values on a path that
+/// no clause takes, and the retries for a base mirror that fails close 35
+/// more: 1321.
+/// The retries of the enum payloads (unread versions, operands with no
+/// place, closure values with references, wider copies, values with no
+/// reference, and the check of B1rc in each retry) close 591 more: 730.
+const GAP_BODIES: usize = 730;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
