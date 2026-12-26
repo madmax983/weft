@@ -5594,6 +5594,96 @@ fn main() { payload(true); result(); whole() }
     }
 }
 
+/// A call result with a wildcard group of the object of an `Rc` handle
+/// (`docs/plan/core-ir.md` 6, "Results through an `Rc` handle at each
+/// depth"). The result has the handle place `h.*` and a wildcard group of
+/// the object, so `descend` gives it a borrow at each depth below the
+/// group. The borrow of the base is a `BorrowPath` through the handle
+/// (B1rc), and the handle place is a wildcard group in each variable, so
+/// each child group of the loop keeps it. `370_rc_wildcard` `result_below`,
+/// `other_part` and `joined` are in.
+///
+/// - Mutation: with no entry in the `rc` table, the base borrows from a
+///   group root, and `rc_ok` fails.
+/// - Mutation: the handle place is not a wildcard group. The child group
+///   of the loop then does not cover the handle place, and the check of
+///   the embedding fails.
+/// - The bad cases `new_handle` and `same_part` are W0301, and no mirror
+///   of them holds.
+#[test]
+fn a_result_with_a_wildcard_group_of_an_rc_object_is_a_borrow_through_the_handle() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/370_rc_wildcard.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    for name in ["result_below", "other_part", "joined"] {
+        let (m, rc, graph, r) =
+            one_mirror(&src, name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(
+            refines(&graph, &m, &r),
+            "{name}: the mirror refines the facts"
+        );
+        assert!(rc_ok(&m, &rc), "{name}: B1rc holds");
+        // A borrow through the handle whose successor is the head of a
+        // loop that goes one child group down.
+        let base = (0..m.nodes.len())
+            .find(|&n| {
+                rc.through[n].is_some()
+                    && matches!(m.nodes[n].instr, EmbedInstr::BorrowPath { .. })
+                    && m.nodes[n].succs.first().is_some_and(|&h| {
+                        m.nodes[h].succs[1..]
+                            .iter()
+                            .any(|&s| matches!(m.nodes[s].instr, EmbedInstr::Child { .. }))
+                    })
+            })
+            .unwrap_or_else(|| panic!("{name}: no descent through the handle"));
+        let EmbedInstr::BorrowPath { dst, .. } = m.nodes[base].instr else {
+            unreachable!()
+        };
+        let h = rc.through[base].expect("a handle");
+        assert!(
+            m.groups[dst].iter().any(|g| g.root == h && g.wild),
+            "{name}: the descent keeps the handle place"
+        );
+        // Mutation: no borrow through a handle.
+        let mut cut = one_mirror(&src, name).expect("in").1;
+        for t in &mut cut.through {
+            *t = None;
+        }
+        assert!(!rc_ok(&m, &cut), "{name}: a borrow from a group root");
+        // Mutation: the handle place is not a wildcard group.
+        let mut narrow = one_mirror(&src, name).expect("in").0;
+        for g in narrow.groups.iter_mut().flatten() {
+            if g.root == h && !g.path.is_empty() {
+                g.wild = false;
+            }
+        }
+        assert!(
+            !embed_errors(&narrow).is_empty() || !accepts(&narrow),
+            "{name}: the loop with a handle place that is not a wildcard group"
+        );
+    }
+    let (_, codes) = mirrors_of(&src);
+    assert_eq!(
+        codes.iter().filter(|c| *c == "W0301").count(),
+        2,
+        "{codes:?}"
+    );
+    for name in ["new_handle", "same_part"] {
+        if let Ok((m, rc, _, _)) = one_mirror(&src, name) {
+            assert!(
+                !embed_errors(&m).is_empty() || !accepts(&m) || !rc_ok(&m, &rc),
+                "{name}: the bad mirror holds"
+            );
+        }
+    }
+}
+
 /// A captured reference that a closure body or a clause body gives a new
 /// value (`docs/plan/core-ir.md` 6, "New values of a captured reference in
 /// another body as built").

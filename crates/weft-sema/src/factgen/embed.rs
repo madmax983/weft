@@ -189,7 +189,10 @@
 //!   of borrows (`branch_borrows`).
 //! - a call result with a wildcard group and a root that the body starts
 //!   is a choice of a borrow of each group, at each depth below a
-//!   wildcard group (`descend`).
+//!   wildcard group (`descend`). A group of the object of an `Rc` handle
+//!   whose handle place is a group of the result too is a borrow through
+//!   the handle (B1rc); below a wildcard group, the handle place is a
+//!   wildcard group in each variable.
 //!
 //! Loads (`docs/plan/core-ir.md` 6, "Loads as built"): a copy through a
 //! reference (`copy (*r).V.0`, `copy (*r)[i]`, `copy (*x.f).g`) is a
@@ -7013,6 +7016,24 @@ fn one_body_with(
             })
         })
     };
+    // A group of the `rc` group root of a handle `h` whose handle place
+    // `h.*` is a group of the result: the handle and the group of its
+    // handle place (`descend` borrows through the handle).
+    let rc_place = |gd: &[EmbedGroup], og: &EmbedGroup| -> Option<(usize, EmbedGroup)> {
+        rc_handles.get(&og.root)?.iter().find_map(|(h, place)| {
+            let pg = place.as_ref()?;
+            gd.iter()
+                .any(|g| !g.wild && g.root == pg.root && g.path == pg.path)
+                .then(|| {
+                    let hg = EmbedGroup {
+                        root: pg.root,
+                        path: pg.path.clone(),
+                        wild: false,
+                    };
+                    (*h, hg)
+                })
+        })
+    };
     let mut rc_rets: Vec<(usize, usize)> = Vec::new();
     let (probe, descended) = fresh_results(
         &mut out,
@@ -7024,6 +7045,7 @@ fn one_body_with(
         (
             retry.late.then_some(&own_root as &LateOwn<'_>),
             Some(&rc_result as &RcResult<'_>),
+            &rc_place as &RcPlace<'_>,
             &mut rc_rets,
         ),
     )?;
@@ -7449,6 +7471,12 @@ fn borrow_of(dst: usize, x: usize, path: Vec<u32>) -> EmbedInstr {
 /// group of the `rc` group root of `h`.
 type RcResult<'a> = dyn Fn(&[EmbedGroup]) -> Option<(usize, usize, Vec<u32>)> + 'a;
 
+/// The handle `h` and the group of its handle place `h.*`, for a group of
+/// the `rc` group root of `h` in the groups of a result, when the handle
+/// place is a group of the result too (`descend`). `None` if no handle of
+/// the root has its handle place in the groups.
+type RcPlace<'a> = dyn Fn(&[EmbedGroup], &EmbedGroup) -> Option<(usize, EmbedGroup)> + 'a;
+
 /// The root of the local of a variable, for the late bindings of
 /// `fresh_results` (`Retry::late`).
 type LateOwn<'a> = dyn Fn(usize) -> Option<usize> + 'a;
@@ -7489,7 +7517,12 @@ type LateOwn<'a> = dyn Fn(usize) -> Option<usize> + 'a;
 /// - A wildcard group, or more groups, with a root that a node of the body
 ///   starts (so no new parameter can have it), of a call result (not a
 ///   copy or a load of a value of the caller): a choice of a borrow of
-///   each group, at each depth below a wildcard group (`descend`).
+///   each group, at each depth below a wildcard group (`descend`). A group
+///   of the `rc` group root of a handle `h`, with the handle place `h.*`
+///   in the groups too (`rc_place`), is a borrow through the handle. Below
+///   a wildcard group of the object, the handle place is a wildcard group
+///   in each variable: so each child group of the descent keeps it, and
+///   the mirror is only stricter.
 ///
 /// Gives, for each new parameter, the `Ret` node, the result, and the root
 /// and path of its first group: a borrow there is the probe of `one_body`.
@@ -7506,11 +7539,17 @@ fn fresh_results(
     params: &mut Vec<usize>,
     (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
     (empties, empty_descents): (&[usize], bool),
-    (late, rc_result, through): (Option<&LateOwn<'_>>, Option<&RcResult<'_>>, &mut RcBorrows),
+    (late, rc_result, rc_place, through): (
+        Option<&LateOwn<'_>>,
+        Option<&RcResult<'_>>,
+        &RcPlace<'_>,
+        &mut RcBorrows,
+    ),
 ) -> Result<(Vec<Probe>, bool), Out> {
     let mut probe = Vec::new();
     let mut alts = Vec::new();
     let mut descents = Vec::new();
+    let mut wide_handles: Vec<Vec<EmbedGroup>> = Vec::new();
     // The locals that a node starts do not exist at the entry.
     let started: BTreeSet<usize> = out
         .iter()
@@ -7569,10 +7608,25 @@ fn fresh_results(
                 && !loads.iter().any(|&(m, _)| m == call)
                 && gd.iter().any(|g| started.contains(&g.root)) =>
             {
+                // A group of the `rc` group root of a handle whose handle
+                // place is a group of the result: the descent borrows it
+                // through the handle (B1rc). Below a wildcard group of the
+                // object, the handle place becomes a wildcard group in each
+                // variable (`wide_handles`), so each child group of the
+                // descent keeps it.
+                let handles: Vec<Option<(usize, EmbedGroup)>> =
+                    gd.iter().map(|g| rc_place(gd, g)).collect();
+                for (g, hp) in gd.iter().zip(&handles) {
+                    if let Some((_, hg)) = hp.as_ref().filter(|_| g.wild) {
+                        wide_handles.push(copy_groups(std::slice::from_ref(hg)));
+                    }
+                }
+                let rc: Vec<Option<usize>> =
+                    handles.iter().map(|hp| hp.as_ref().map(|x| x.0)).collect();
                 let t = groups.len();
                 groups.push(copy_groups(gd));
                 clos.push(None);
-                descents.push((r, t));
+                descents.push((r, t, rc));
                 if let Some(d) = out.get_mut(r) {
                     d.uses.push(t);
                 }
@@ -7628,8 +7682,17 @@ fn fresh_results(
         branch_borrows(out, r, instr);
     }
     let descended = !descents.is_empty();
-    for (r, t) in descents {
-        descend(out, groups, clos, r, t);
+    // A handle place that a descent keeps is a wildcard group: it stands
+    // for each group at or below it, so the mirror is only stricter.
+    for hg in wide_handles.iter().flatten() {
+        for g in groups.iter_mut().flatten() {
+            if !g.wild && g.root == hg.root && g.path == hg.path {
+                g.wild = true;
+            }
+        }
+    }
+    for (r, t, rc) in descents {
+        descend(out, (groups, clos), r, (t, &rc), through);
     }
     Ok((probe, descended))
 }
@@ -7742,15 +7805,24 @@ fn all_labels(out: &[EmbedNode], groups: &[Vec<EmbedGroup>]) -> Vec<u32> {
 /// result, so a borrow at the `Ret` node stands for it (as for a result
 /// with one group). The first successor of each new node is on a path to
 /// `r` with no loop: `ir_refine` follows the first successors.
+///
+/// `rc` gives, for each group of the result, the handle `h` if the group is
+/// a group of the `rc` group root of `h` and the handle place `h.*` is a
+/// group of the result too. Then the borrow of the group is a `BorrowPath`
+/// through the handle (B1rc), and the node goes to `through`: the handle
+/// must be live there (`handle_nodes`). For a wildcard group, the handle
+/// place of `t` is a wildcard group (`fresh_results`), and `u` and `u2`
+/// have it too: the borrow is a reference of the handle, and each child
+/// group keeps it.
 fn descend(
     out: &mut Vec<EmbedNode>,
-    groups: &mut Vec<Vec<EmbedGroup>>,
-    clos: &mut Vec<VarKind>,
+    (groups, clos): (&mut Vec<Vec<EmbedGroup>>, &mut Vec<VarKind>),
     r: usize,
-    t: usize,
+    (t, rc): (usize, &[Option<usize>]),
+    through: &mut RcBorrows,
 ) {
     let labels = all_labels(out, groups);
-    let gd = groups.get(t).map(|g| copy_groups(g)).unwrap_or_default();
+    let all = groups.get(t).map(|g| copy_groups(g)).unwrap_or_default();
     // Each edge into `r` goes to the first new node.
     let first = out.len();
     for d in out.iter_mut() {
@@ -7768,22 +7840,41 @@ fn descend(
             uses,
             gen: Vec::new(),
         };
+    // The borrow of the group at `path` of root `x` into `dst`: through
+    // the handle `h`, a `BorrowPath` (`ir_rc::rc_ok`).
+    let borrow = |dst: usize, x: usize, path: Vec<u32>, h: Option<usize>| match h {
+        Some(_) => EmbedInstr::BorrowPath { dst, x, path },
+        None => borrow_of(dst, x, path),
+    };
     // The choice: a `Nop` with an edge to the start of each path.
     let fork = out.len();
     out.push(node(EmbedInstr::Nop, Vec::new(), Vec::new(), Vec::new()));
     let mut starts = Vec::new();
-    for g in &gd {
+    for (i, g) in all.iter().enumerate().take(rc.len()) {
+        let h = rc.get(i).copied().flatten();
+        if let Some(h) = h {
+            through.push((out.len(), h));
+        }
         if !g.wild {
             starts.push(out.len());
             out.push(node(
-                borrow_of(t, g.root, g.path.clone()),
+                borrow(t, g.root, g.path.clone(), h),
                 vec![r],
                 vec![t],
                 Vec::new(),
             ));
             continue;
         }
-        let one = || vec![copy_groups(std::slice::from_ref(g))];
+        // Through a handle: the wildcard group of the handle place too.
+        let hw = h.and_then(|h| all.iter().find(|w| w.wild && w.root == h));
+        let one = || {
+            let mut gs = copy_groups(std::slice::from_ref(g));
+            gs.extend(
+                hw.map(|w| copy_groups(std::slice::from_ref(w)))
+                    .unwrap_or_default(),
+            );
+            vec![gs]
+        };
         let u = groups.len();
         groups.extend(one());
         clos.push(None);
@@ -7795,7 +7886,7 @@ fn descend(
         let exit = b + 2;
         starts.push(b);
         out.push(node(
-            borrow_of(u, g.root, g.path.clone()),
+            borrow(u, g.root, g.path.clone(), h),
             vec![head],
             vec![u],
             Vec::new(),

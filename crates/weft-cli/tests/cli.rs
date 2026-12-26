@@ -1392,16 +1392,22 @@ fn main() {
 }
 ";
 
-/// A program with a body outside the fragment of the proof: a borrow
-/// through an `Rc` handle whose result has a wildcard group (`v..`), which
-/// B1rc does not cover. (The makers of one closure family with other
-/// captures, the example before, are now wide closure values: in the proof.)
-const OUTSIDE: &str = "struct C { v: Vec<u64> }
-fn first(v: &Vec<u64>) -> &u64 in v.. { &v[0] }
-fn pick(c: bool) {
-    let h = Rc.new(C { v: [4, 5] })
-    let r = first(&h.v)
-    print(r)
+/// A program with a body outside the fragment of the proof: a change of a
+/// part of the object of an `Rc` handle, then a result through the handle
+/// with a wildcard group (`n..`). The mirror has no reference for the
+/// change. (A borrow through an `Rc` handle whose result has a wildcard
+/// group, the example before, is now a borrow through the handle at each
+/// depth: in the proof.)
+const OUTSIDE: &str = "enum N { One(u64), Many(Vec<u64>), Nop }
+struct C { n: N, k: u64 }
+fn part(n: &N) -> Option<&u64 in n..> { match n { Many(x) => Some(&x[0]), _ => None } }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn pick(c: bool) / mut(C.n) {
+    let v: Vec<u64> = [1, 2]
+    let h = Rc.new(C { n: Nop, k: 0 })
+    let r = &v[0]
+    h.n = Many([4, 5])
+    r = or(part(&h.n), r)
 }
 fn main() { pick(true) }
 ";
@@ -1550,14 +1556,14 @@ fn proof_coverage_shows_a_body_outside_the_fragment() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `pick`: unproved: 0 of 1 bodies (borrowing 0, effects 1); body 0: borrowing: a borrow through an `Rc` handle that B1rc does not cover"
+            "proof: `pick`: unproved: 0 of 1 bodies (borrowing 0, effects 1); body 0: borrowing: a change of a place with no reference to it"
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("proof coverage: 2 of 3 bodies proved (2 of 3 functions), 0 disagreement(s); borrowing 2 of 3, effects 3 of 3 bodies"),
+            .contains("proof coverage: 3 of 4 bodies proved (3 of 4 functions), 0 disagreement(s); borrowing 3 of 4, effects 4 of 4 bodies"),
         "{}",
         out.text
     );
@@ -1571,7 +1577,7 @@ fn proof_coverage_shows_a_body_outside_the_fragment() {
     );
     assert!(
         out.text
-            .contains("{\"proof_coverage\":{\"proved_bodies\":2,\"bodies\":3,\"borrowing_bodies\":2,\"effects_bodies\":3,"),
+            .contains("{\"proof_coverage\":{\"proved_bodies\":3,\"bodies\":4,\"borrowing_bodies\":3,\"effects_bodies\":4,"),
         "{}",
         out.text
     );
@@ -1585,14 +1591,14 @@ fn require_proof_refuses_a_body_with_no_proof_with_w0709() {
     assert_eq!(out.code, 1, "{}", out.text);
     assert!(
         out.text.starts_with(
-            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (a borrow through an `Rc` handle that B1rc does not cover)"
+            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (a change of a place with no reference to it)"
         ),
         "{}",
         out.text
     );
     assert_eq!(out.text.matches("W0709").count(), 1, "{}", out.text);
     assert!(
-        out.text.contains("1 error(s), 3 function(s) checked"),
+        out.text.contains("1 error(s), 4 function(s) checked"),
         "{}",
         out.text
     );

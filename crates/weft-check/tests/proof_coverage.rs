@@ -200,7 +200,10 @@ use weft_sema::Options;
 /// The retries of the enum payloads bring in 2 more: 6414.
 /// Program 367 (wide closure values: closure lists that hold themselves,
 /// and makes of one closure with other captures) brings in 17 more: 6431.
-const BORROWING_BODIES: usize = 6431;
+/// Program 370 (results with a wildcard group of the object of an `Rc`
+/// handle, a borrow through the handle at each depth) brings in 7 more:
+/// 6438.
+const BORROWING_BODIES: usize = 6438;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -278,7 +281,8 @@ const BORROWING_BODIES: usize = 6431;
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
 /// Program 367 (wide closure values) brings in 19 more: 6566.
-const EFFECTS_BODIES: usize = 6566;
+/// Program 370 (results through an `Rc` handle) brings in 9 more: 6575.
+const EFFECTS_BODIES: usize = 6575;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -424,7 +428,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The mirror glue of the last carried values brings in 4 more: 5998.
 /// The retries of the enum payloads bring in 2 more: 6000.
 /// Program 367 (wide closure values) brings in 17 more: 6017.
-const PROVED_BODIES: usize = 6017;
+/// Program 370 (results through an `Rc` handle) brings in 7 more: 6024.
+const PROVED_BODIES: usize = 6024;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -516,7 +521,8 @@ const PROVED_BODIES: usize = 6017;
 /// The mirror glue of the last carried values brings in 1 more: 2923.
 /// The retries of the enum payloads bring in 2 more: 2925.
 /// Program 367 (wide closure values) brings in 6 more: 2931.
-const PROVED_FUNCTIONS: usize = 2931;
+/// Program 370 (results through an `Rc` handle) brings in 7 more: 2938.
+const PROVED_FUNCTIONS: usize = 2938;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
