@@ -7145,3 +7145,63 @@ fn main() {{ mixed() }}
     let c = check_source("t.wf", &bad, Options::from_markers(&bad));
     assert!(!c.ok(), "the change of `w` is an error");
 }
+
+/// Borrowing glue: a copy of a join of versions (`r` has the place of
+/// `&v[0]` and the places of the result of `or`, B1m) into a value whose
+/// variable has only the place of `&v[0]` (`More(r, End)` before the new
+/// value of `r`). The destination gets the places of the source
+/// (`Retry::widen`): it is only stricter. Before, the body was out ("no
+/// version fits the binding").
+#[test]
+fn a_copy_of_a_join_of_versions_with_more_places_is_in() {
+    let src = "enum N { One(u64), Many(Vec<u64>), Nop }
+enum Refs { More(&u64, Refs), End }
+fn show(x: &u64) { print(x) }
+fn pick(n: &N) -> Option<&u64 in n..> { match n { Many(x) => Some(&x[0]), _ => None } }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn widen() {
+    let v: Vec<u64> = [1, 2]
+    let n = Many([4, 5])
+    let r = &v[0]
+    let g = || show(r)
+    let rs = More(r, End)
+    r = or(pick(&n), r)
+}
+fn main() { widen() }
+";
+    assert_proved(src, "widen");
+}
+
+/// Borrowing glue: values with no reference in a local whose other value
+/// is a reference into a local that the body starts. `Run(noop)` holds a
+/// function item in a temporary that only a constant binds, and `End`
+/// holds no operand. With `Retry::late`, both are values with no
+/// reference (`More::Empty`): a borrow of the groups of the destination
+/// (`fresh_results`, `descend` for a wildcard group). Before, both bodies
+/// were out ("a result with no argument above it, with groups that the
+/// entry does not give").
+#[test]
+fn a_value_with_no_reference_in_a_local_of_a_started_root_is_in() {
+    let src = "enum N { One(u64), Many(Vec<u64>), Nop }
+enum E { Ref(&u64), Run(fn()), Node(&N), Non }
+enum Refs { More(&u64, Refs), End }
+fn noop() { }
+fn pick(n: &N) -> Option<&u64 in n..> { match n { Many(x) => Some(&x[0]), _ => None } }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn item() {
+    let n = Nop
+    let e = Run(noop)
+    e = Node(&n)
+}
+fn empty() {
+    let w: Vec<u64> = [3]
+    let n = Many([4, 5])
+    let r = or(pick(&n), &w[0])
+    let rs = End
+    rs = More(r, rs)
+}
+fn main() { item(); empty() }
+";
+    assert_proved(src, "item");
+    assert_proved(src, "empty");
+}
