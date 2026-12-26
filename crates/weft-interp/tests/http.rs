@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use weft_interp::{run_main, RunOptions};
@@ -28,14 +29,27 @@ fn main(env: Env) / io {
 }
 "#;
 
-#[test]
-fn http_serve_answers_one_request() {
+/// The turn of the test that has a free port.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// An address with a free port, and the turn of the test.
+///
+/// The port is free again before the server listens on it, so another test of
+/// this file could get the same port. A test keeps its turn until its server
+/// ends.
+fn free_addr() -> (String, MutexGuard<'static, ()>) {
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    let addr = format!("127.0.0.1:{port}");
+    (format!("127.0.0.1:{port}"), turn)
+}
+
+#[test]
+fn http_serve_answers_one_request() {
+    let (addr, _turn) = free_addr();
     let src = SRC.replace("ADDR", &addr);
     let server = std::thread::spawn(move || {
         let c = weft_check::check_source("http.wf", &src, Options::default());
@@ -89,12 +103,7 @@ fn request_tasks_stealable(handler: &str) -> Vec<bool> {
 /// As `request_tasks_stealable`, with the items `items` before `main`. The
 /// result has each task that the run spawns, in order.
 fn request_tasks_stealable_with(items: &str, handler: &str) -> Vec<bool> {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let addr = format!("127.0.0.1:{port}");
+    let (addr, _turn) = free_addr();
     let src = format!(
         "{items}\nfn main(env: Env) / io {{\n    let hits = Rc.new(0)\n    let n = 1\n    http.serve(env.net.listen(\"{addr}\"), {handler})\n}}\n"
     );
