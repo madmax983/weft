@@ -96,6 +96,14 @@
 //!   `s` in the maker, as an assignment to `s` does (`kept_store`, in a
 //!   retry only; `docs/plan/core-ir.md` 6, "A captured reference that a
 //!   closure rebinds and then reads as built").
+//! - A kill of a reference variable at a node that runs no code and gives
+//!   no new value to its local (a part of a captured local that a clause
+//!   can write: the facts kill it at each node) is not its end, when a
+//!   later node reads it: the variable keeps its value (`idle_kills`, in
+//!   a retry only).
+//! - A function item constant into a reference variable is a value with
+//!   no reference (`More::Empty`), as an aggregate of constants (in a
+//!   retry only).
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -1122,6 +1130,11 @@ struct Retry {
     /// of the captured local of the maker ([`kept_store`],
     /// [`KILL_NOT_BOUND`]).
     kept_stores: bool,
+    /// A kill at a node that runs no code and gives no new value to the
+    /// local of a reference variable that a later node reads is not the
+    /// end of the variable: the variable keeps its value ([`idle_kills`],
+    /// [`KILL_NOT_BOUND`]).
+    idle: bool,
 }
 
 impl Retry {
@@ -1197,6 +1210,9 @@ impl Retry {
         } else if why == TASK_RET {
             r.clo_rets = true;
         } else if why == KILL_NOT_BOUND {
+            // A kill at a node that runs no code keeps the value (`idle`)
+            // in each step: it changes only a mirror that is out.
+            r.idle = true;
             if !r.values {
                 r.values = true;
             } else if !r.fn_tasks {
@@ -1989,7 +2005,18 @@ fn binding_into(
         }
         // A constant (a function item) holds no reference of the body: a
         // new parameter stands for it, as for an aggregate of constants.
-        Rvalue::Use(Operand::Const(_)) if fresh => fresh_binding(dsts, view),
+        // With `Retry::empties`, it is a value with no reference
+        // (`More::Empty`): `fresh_results` can borrow the groups of the
+        // destination at the node.
+        Rvalue::Use(Operand::Const(_)) if fresh => {
+            fresh_binding(dsts, view).map(|(dst, instr, more)| {
+                if view.empties {
+                    (dst, instr, More::Empty)
+                } else {
+                    (dst, instr, more)
+                }
+            })
+        }
         Rvalue::Aggregate(AggKind::Closure(_), _)
             if view.fn_refs && fresh && lhs.proj.is_empty() =>
         {
@@ -3828,15 +3855,24 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         ),
         // A value node that ends a reference variable with more groups that a
         // later node reads: a new result (`values`), with the retries of the
-        // reasons of its mirror.
+        // reasons of its mirror. In each try, a kill at a node that runs no
+        // code keeps the value (`idle`).
         (
             vec![KILL_NOT_BOUND],
             vec![
-                (Retry { values: true, ..r }, true),
+                (
+                    Retry {
+                        values: true,
+                        idle: true,
+                        ..r
+                    },
+                    true,
+                ),
                 (
                     Retry {
                         values: true,
                         fn_tasks: true,
+                        idle: true,
                         ..r
                     },
                     true,
@@ -3846,6 +3882,7 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                         values: true,
                         fn_tasks: true,
                         foreign_rets: true,
+                        idle: true,
                         ..r
                     },
                     true,
@@ -3858,6 +3895,7 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                 (
                     Retry {
                         kept_stores: true,
+                        idle: true,
                         ..r
                     },
                     true,
@@ -3866,6 +3904,7 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                     Retry {
                         kept_stores: true,
                         rebinds: true,
+                        idle: true,
                         ..r
                     },
                     true,
@@ -6947,6 +6986,28 @@ fn one_body_with(
             .filter(|&(_, &j)| j == i)
             .all(|(v, _)| !gen.iter().any(|&(w, _)| w == *v))
     });
+    // The local of a variable, of a part too.
+    let home = |i: usize| {
+        let v = vars.get(i)?;
+        locals
+            .get(v)
+            .copied()
+            .or_else(|| part_of.get(v).map(|(pk, _)| own(p, pk.0, pk.1)))
+            .or_else(|| match key_of.get(v) {
+                Some(VarKey::S(b, x) | VarKey::C(b, x)) => Some(own(p, *b, *x)),
+                Some(VarKey::H(b, pl) | VarKey::U(b, pl)) => Some(own(p, *b, pl.local)),
+                _ => None,
+            })
+    };
+    let idle = retry.idle
+        && !ends_unread_but(&out, &ends, &read_by_join)
+        && idle_kills(
+            p,
+            &mut out,
+            &mut ends,
+            (&keys, nodes),
+            (&|i| is_clo(i), &home),
+        );
     if !ends_unread_but(&out, &ends, &read_by_join) {
         return Err(KILL_NOT_BOUND);
     }
@@ -7444,6 +7505,11 @@ fn one_body_with(
     // with the new borrows at the `Ret` node.
     // A closure value that a run of another body gives a new value: the
     // mirror must hold with the new make (`foreign_clo_binds`).
+    // A kill that is not an end (`idle_kills`): the mirror must hold with
+    // the old value.
+    if idle && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+        return Err(KILL_NOT_BOUND);
+    }
     if clo_frame_bound && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(KILL_NOT_BOUND);
     }
@@ -9834,6 +9900,127 @@ fn abort_binds(
             branch_borrows(out, k, instr);
         }
     }
+}
+
+/// True if the fact node with the key `key` runs no code and gives no
+/// new value to the local `home`: a statement that runs no function (a
+/// start or an end of a local, a bounds check, a mention or a `print`, and
+/// an assignment, an uninit or a consume of another local), a `Goto`, a
+/// `Switch`, a `Return`, an `UnwindExit`, an `Unreachable` or a `handle`,
+/// the `Exit` node of a `handle` into another local, or a `FrameEnd` or
+/// `Landing` node. The `Main` node of a `handle` puts the handler in
+/// place: the handled body runs at nodes of its own. The exit of a
+/// `handle` only gives the value of the handled body to its destination:
+/// the clauses run at the `Post` node. A `FrameEnd` node ends frames that
+/// returned, and a `Landing` node ends the frames of the clauses. The end
+/// of a frame runs only the unwind actions of its values (an `on abort`
+/// function or a drop), and these do not write a local of the component.
+/// With no `home`, only a node that writes no place counts.
+fn runs_no_code(p: &weft_ir::Program, key: NodeKey, home: Option<(BodyId, LocalId)>) -> bool {
+    let Some(blk) = p
+        .bodies
+        .get(key.body.index())
+        .and_then(|b| b.blocks.get(key.block.index()))
+    else {
+        return false;
+    };
+    let other = |q: &Place| home.is_some_and(|h| own(p, key.body, q.local) != h);
+    match key.phase {
+        Phase::Main if key.at != TERM => blk.stmts.get(key.at as usize).is_some_and(|st| match &st
+            .kind
+        {
+            StmtKind::Live(_)
+            | StmtKind::Dead(_)
+            | StmtKind::Bounds(..)
+            | StmtKind::Mention(_)
+            | StmtKind::Print(_) => true,
+            StmtKind::Assign(q, _) | StmtKind::Uninit(q) | StmtKind::Consume(q) => other(q),
+            _ => false,
+        }),
+        Phase::Main => matches!(
+            blk.term.kind,
+            TermKind::Goto(_)
+                | TermKind::Switch { .. }
+                | TermKind::Return
+                | TermKind::UnwindExit
+                | TermKind::Unreachable
+                | TermKind::Handle { .. }
+        ),
+        Phase::Exit => matches!(&blk.term.kind, TermKind::Handle { dest, .. } if other(dest)),
+        Phase::FrameEnd | Phase::Landing => true,
+        _ => false,
+    }
+}
+
+/// True if a body of the program starts a task (`spawn`, `fork`, `scope`
+/// or `detach`): a task can run at each node of another task.
+fn has_tasks(p: &weft_ir::Program) -> bool {
+    p.bodies.iter().flat_map(|b| &b.blocks).any(|blk| {
+        matches!(
+            blk.term.kind,
+            TermKind::Spawn { .. }
+                | TermKind::Fork { .. }
+                | TermKind::Scope { .. }
+                | TermKind::ScopeWait { .. }
+                | TermKind::Detach { .. }
+        )
+    })
+}
+
+/// The local of a mirror variable, of a part too ([`idle_kills`]).
+type VarHome<'a> = dyn Fn(usize) -> Option<(BodyId, LocalId)> + 'a;
+
+/// The kills of the ends `ends` at a node that runs no code and gives no
+/// new value to the local of the variable (`Retry::idle`,
+/// [`runs_no_code`], `home` gives the local of a variable), and that does
+/// not invalidate the variable. The facts can kill a reference variable at
+/// such a node (a part of a captured local that another body can write),
+/// but the value of the variable does not change there. If a later node
+/// reads the variable, the kill is not its end: the mirror variable keeps
+/// the value of its last binding. A new value that another body gives
+/// comes at a node that runs that body, and the mirror binds it there
+/// (`foreign_ref_binds`). A closure value keeps each kill, and so does each
+/// variable of a program with tasks ([`has_tasks`]).
+///
+/// Removes these ends from `ends` and from the kills of their nodes.
+/// Returns true if an end is removed. The caller uses the mirror only if
+/// `embed_errors` and `accepts` hold for it.
+fn idle_kills(
+    p: &weft_ir::Program,
+    out: &mut [EmbedNode],
+    ends: &mut Vec<(usize, usize)>,
+    (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
+    (is_clo, home): (&dyn Fn(usize) -> bool, &VarHome<'_>),
+) -> bool {
+    if has_tasks(p) {
+        return false;
+    }
+    let idle: Vec<(usize, usize)> = ends
+        .iter()
+        .copied()
+        .filter(|&(n, v)| {
+            n != 0
+                && !is_clo(v)
+                && out.get(n).is_some_and(|d| {
+                    !matches!(
+                        d.instr,
+                        EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. }
+                    ) && !d.gen.contains(&v)
+                })
+                && nodes
+                    .get(n)
+                    .and_then(|g| keys.get(g))
+                    .is_some_and(|&k| runs_no_code(p, k, home(v)))
+                && read_after_or_at(out, n, v)
+        })
+        .collect();
+    for &(n, v) in &idle {
+        if let Some(d) = out.get_mut(n) {
+            d.kill.retain(|&x| x != v);
+        }
+    }
+    ends.retain(|e| !idle.contains(e));
+    !idle.is_empty()
 }
 
 /// True if a node after node `n` of the mirror `out` reads `v` before a

@@ -331,7 +331,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// closes 5 more: 725.
 /// The versions of enum values with other places (program 371) close
 /// 12 more: 713.
-const GAP_BODIES: usize = 713;
+/// The values that a clause or a closure stores (program 372: a function
+/// item is a value with no reference, and a kill at a node that runs no
+/// code is not an end) close 412 more: 301.
+const GAP_BODIES: usize = 301;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
