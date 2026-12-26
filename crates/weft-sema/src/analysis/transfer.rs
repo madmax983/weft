@@ -306,7 +306,7 @@ pub fn held_at(
 /// puts behind a reference parameter, and reads back later (a loop reads in
 /// the next iteration what the iteration before stored). A place below a
 /// wildcard place counts as its base.
-fn stored_at(facts: &FnFacts, st: &State, at: PlaceId) -> Vec<PlaceId> {
+pub(super) fn stored_at(facts: &FnFacts, st: &State, at: PlaceId) -> Vec<PlaceId> {
     if st.behind().is_empty() {
         return Vec::new();
     }
@@ -7791,7 +7791,11 @@ fn apply_runs(
     // The values that each run reaches, by the index of the run.
     let mut per_run: Vec<(usize, Part, (BodyId, Operand))> = Vec::new();
     via_seeds(cx, runs, of)?;
-    for (index, run) in runs.iter().enumerate() {
+    let mut order = RunOrder::default();
+    while let Some(index) = order.next(cx, runs) {
+        let Some(run) = runs.get(index) else {
+            break;
+        };
         let first = apps.reached.len();
         let key = (run.param, run.capture, run.result);
         let Some((fns, src, src_body)) = of(cx, run)? else {
@@ -7945,6 +7949,28 @@ fn apply_runs(
         for a in &run.args {
             places.extend(super::apply::iplaces(cx, sigma, a)?);
         }
+        // Code of a caller that gets a value of a type parameter (an argument,
+        // or the result of a run) can run it if it is a function (`via_only`).
+        // That code gives it places of its own, not places of the callee.
+        let takes = !run.via_only
+            || (!run.result
+                && (run.capture
+                    || sigma
+                        .declared
+                        .get(run.param as usize)
+                        .is_none_or(|&t| crate::props::ir_has_fns(cx.tys, t))));
+        if takes && !run.capture {
+            places.extend(super::apply::generic_given(cx.tys, sigma, run.param));
+        }
+        // What the values of other runs give back, if the body gives it to
+        // this run (`f(h())`).
+        places.sort();
+        let results: Vec<PlaceId> = order
+            .given(index)
+            .filter(|_| takes)
+            .filter(|q| places.binary_search(q).is_err())
+            .collect();
+        places.extend(results.iter().copied());
         // A value that the callee gives to the closure of a nested slot
         // (plan stage R0z Z9d, part 3): code of the callee, with the places
         // of the run of the closure.
@@ -8153,6 +8179,11 @@ fn apply_runs(
             };
             if let Some(a) = own.and_then(|(k, _)| apps.out.get_mut(k)) {
                 let first = own.is_some_and(|(_, f)| f);
+                if first {
+                    a.sigma.results.clone_from(&results);
+                } else {
+                    a.sigma.results.retain(|q| results.contains(q));
+                }
                 let slot = match a.run.as_mut() {
                     Some(x) => &mut x.by_arg,
                     None => &mut a.sigma.by_arg,
@@ -8222,6 +8253,7 @@ fn apply_runs(
                 let mut at = super::apply::ret_places(cx, &sum, &sg)?;
                 at.extend(sg.result);
                 let behind = super::apply::held_closure(cx, r.st, &at);
+                order.gives(run, at.iter().chain(&behind).copied());
                 for (at, held) in [(at, false), (behind, true)] {
                     back.gives.extend(at.into_iter().map(|place| Give {
                         place,
@@ -8808,6 +8840,80 @@ fn put_gives(
         }
     }
     Ok(out)
+}
+
+/// The order in which [`apply_runs`] applies the runs of a body.
+///
+/// The body can give a run the result of another run (`Run::from`), so the run
+/// that gives the result comes first. If two runs give their results to each
+/// other, or a run gets its own result (`f(f(a))`), a run applies again when
+/// the places that it gets grow. The node has a finite number of places, so
+/// this ends.
+#[derive(Default)]
+struct RunOrder {
+    /// The places that the last application of each run got from other runs,
+    /// by the index of the run.
+    done: BTreeMap<usize, BTreeSet<PlaceId>>,
+    /// The places that the runs of each parameter (or capture) give back.
+    gives: BTreeMap<(u32, bool), BTreeSet<PlaceId>>,
+}
+
+impl RunOrder {
+    /// The index of the next run of `runs`, `None` if each run is done.
+    fn next(&mut self, cx: &mut Cx<'_>, runs: &[super::summary::Run]) -> Option<usize> {
+        let ready = |done: &BTreeMap<usize, _>, run: &super::summary::Run| {
+            runs.iter().enumerate().all(|(k, x)| {
+                let key = (x.param, x.capture);
+                done.contains_key(&k) || key == (run.param, run.capture) || !run.from.contains(&key)
+            })
+        };
+        let left = |done: &BTreeMap<usize, _>, k: usize| !done.contains_key(&k);
+        let mut all = runs.iter().enumerate();
+        let first = all
+            .clone()
+            .find(|&(k, x)| left(&self.done, k) && ready(&self.done, x))
+            .or_else(|| all.find(|&(k, _)| left(&self.done, k)));
+        if let Some((k, run)) = first {
+            let got = self.from(cx, run);
+            self.done.insert(k, got);
+            return Some(k);
+        }
+        for (k, run) in runs.iter().enumerate() {
+            let got = self.from(cx, run);
+            if self.done.get(&k).is_some_and(|had| !got.is_subset(had)) {
+                self.done.insert(k, got);
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    /// The places that run `run` gets from the runs that are done.
+    ///
+    /// The body can give a part of a result (`f(&h().x)`), so they are the
+    /// wildcard places.
+    fn from(&self, cx: &mut Cx<'_>, run: &super::summary::Run) -> BTreeSet<PlaceId> {
+        run.from
+            .iter()
+            .filter_map(|key| self.gives.get(key))
+            .flatten()
+            .map(|&q| cx.facts.wildcard(q))
+            .collect()
+    }
+
+    /// The places of [`RunOrder::from`] for the run at `index`, which
+    /// [`RunOrder::next`] gave.
+    fn given(&self, index: usize) -> impl Iterator<Item = PlaceId> + '_ {
+        self.done.get(&index).into_iter().flatten().copied()
+    }
+
+    /// Notes that `run` gives back the places `at`.
+    fn gives(&mut self, run: &super::summary::Run, at: impl Iterator<Item = PlaceId>) {
+        self.gives
+            .entry((run.param, run.capture))
+            .or_default()
+            .extend(at);
+    }
 }
 
 /// The result of [`apply_runs`] (issue #156): the places that the values of

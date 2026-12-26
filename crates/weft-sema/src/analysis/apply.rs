@@ -75,6 +75,9 @@ pub enum RunKind {
 pub struct Sigma {
     /// The type of each parameter with the type arguments of the call.
     pub tys: Vec<TyId>,
+    /// The type of each parameter as the callee declares it, for a call of
+    /// an item ([`generic_given`]).
+    pub declared: Vec<TyId>,
     /// σ(`Param(i)`) for the parts `muts`, `reads`, `lends` and the stated
     /// places: the places of a reference argument, or the places that the
     /// references of a by-value argument point into if its parameter can hold
@@ -111,6 +114,12 @@ pub struct Sigma {
     /// callee can keep them across the run, so the value must not change
     /// them through its environment (W0312).
     pub others: Vec<PlaceId>,
+    /// For a run that a callee does ([`RunKind::Run`]): the places in `args`
+    /// that only the result of another run gives (`Run::from`, `f(h())`). The
+    /// callee does not have such a reference before that run, so a change by
+    /// another value of the node is no W0312: the part `held_results` checks
+    /// it. A change by the value itself is one.
+    pub results: Vec<PlaceId>,
     /// For a run that a callee does ([`RunKind::Run`]): the places that a
     /// reference of the callee (or of a callee around it) keeps across the
     /// run (`Run::kept`, stage ALIASRUN). A change of the value that makes
@@ -909,6 +918,9 @@ fn sigma_of(
             helds.dedup();
         }
         s.tys.push(ty);
+        if !closure {
+            s.declared.push(declared);
+        }
         s.args.push(if placed { named.clone() } else { Vec::new() });
         s.values.push(named);
         s.deps.push(deps);
@@ -916,6 +928,73 @@ fn sigma_of(
         s.uniq.push(v.uniq);
     }
     Ok(s)
+}
+
+/// The places that an item with σ `s` can give to a run of its parameter
+/// `run` through a type parameter.
+///
+/// `fn call<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }` gives the value of `a`
+/// to `f`. The summary of `call` names no place for it, because `A` has no
+/// reference there. At the call, `A` can be a reference, and `f` can keep it.
+/// So each other argument whose declared type names a type parameter that a
+/// function in the type of `f` takes gives its references. An argument that
+/// is a reference also gives the references behind it (`f(v.pop())`).
+pub fn generic_given(tys: &TyTable, s: &Sigma, run: u32) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    let Some(&fn_ty) = s.declared.get(run as usize) else {
+        return out;
+    };
+    let mut takes = BTreeSet::new();
+    type_params(tys, fn_ty, false, &mut takes);
+    if takes.is_empty() {
+        return out;
+    }
+    for (i, &d) in s.declared.iter().enumerate() {
+        let mut names = BTreeSet::new();
+        type_params(tys, d, true, &mut names);
+        if i == run as usize || names.is_disjoint(&takes) {
+            continue;
+        }
+        let parts = [&s.values, &s.helds];
+        let parts = parts.into_iter().take(if is_ref(tys, d) { 2 } else { 1 });
+        out.extend(parts.filter_map(|p| p.get(i)).flatten().copied());
+    }
+    out
+}
+
+/// Adds the type parameters that type `t` names to `out`. If `all` is false,
+/// only those in the parameters of the function types of `t`.
+fn type_params(tys: &TyTable, t: TyId, all: bool, out: &mut BTreeSet<u32>) {
+    let Some(ty) = tys.try_get(t) else {
+        return;
+    };
+    match ty {
+        Ty::Param(i) => {
+            if all {
+                out.insert(*i);
+            }
+        }
+        Ty::Tuple(ts) | Ty::Adt(_, ts) => {
+            for &x in ts {
+                // The type does not say how a type uses its arguments.
+                type_params(tys, x, all || matches!(ty, Ty::Adt(..)), out);
+            }
+        }
+        Ty::Array(x, _) | Ty::Slice(x) | Ty::Ref(x) | Ty::Iter(x) => {
+            type_params(tys, *x, all, out);
+        }
+        Ty::Cont(a, b) => {
+            type_params(tys, *a, all, out);
+            type_params(tys, *b, all, out);
+        }
+        Ty::Fn(f) => {
+            for &x in &f.params {
+                type_params(tys, x, true, out);
+            }
+            type_params(tys, f.ret, all, out);
+        }
+        Ty::Unit | Ty::Bool | Ty::Never | Ty::Int(_) | Ty::Scope | Ty::Cap(_) => {}
+    }
 }
 
 /// True if the type of operand `op` of body `body` holds a reference, or
@@ -1258,12 +1337,29 @@ pub fn made_sigma(
             at.extend(refs.iter().copied());
             at.extend(cells.iter().copied());
         }
-        at.extend(var_state(cx, (body, st), (c, k), state)?);
+        // The variable can have a reference that an earlier run of the closure
+        // put there (`c(&v[0]); let y = c(&w[0])`, where `c` gives back the
+        // value that it had): the value of the closure does not have it.
+        let vars = var_state(cx, (body, st), (c, k), state)?;
+        let mut now = helds.clone();
+        let mut behind = deep.clone();
+        for &q in &vars {
+            for x in transfer::stored_at(cx.facts, st, q) {
+                if !now.contains(&x) {
+                    now.push(x);
+                    behind.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, x, None)?);
+                }
+            }
+        }
+        now.sort();
+        behind.sort();
+        behind.dedup();
+        at.extend(vars);
         at.sort();
         at.dedup();
         s.captures.push(at);
-        s.cap_helds.push(helds.clone());
-        s.cap_deeps.push(deep.clone());
+        s.cap_helds.push(now);
+        s.cap_deeps.push(behind);
     }
     Ok(s)
 }
@@ -2320,6 +2416,9 @@ pub fn main(
         places.sort();
         places.dedup();
         for p in places {
+            if s.results.contains(&p) && !s.others.contains(&p) {
+                continue;
+            }
             let root = if in_env(cx.facts, p) {
                 crate::roots::STORED
             } else if s.nested {
@@ -2332,6 +2431,7 @@ pub fn main(
             cx.facts.call_arg.push((n, p, root));
         }
     }
+    let muts_len = cx.facts.call_mut.len();
     let changed = muts(cx, sum, s)?;
     // A callee that runs a function value that it does not know: the body
     // runs it too (part `unknown_runs`, plan stage R0i fix). Code of a
@@ -2412,6 +2512,29 @@ pub fn main(
                 cx.facts.call_mut.push((n, p, root));
             }
         }
+    }
+    if run && !s.results.is_empty() && !s.nested {
+        // The value gets a result of another run (`Sigma::results`), and
+        // changes its place through its environment.
+        let g = given.unwrap_or_else(|| crate::roots::param(0));
+        let facts = &*cx.facts;
+        let own: Vec<PlaceId> = facts
+            .call_mut
+            .iter()
+            .skip(muts_len)
+            .filter(|r| r.2 != g)
+            .map(|r| r.1)
+            .collect();
+        let bad: Vec<PlaceId> = s
+            .results
+            .iter()
+            .copied()
+            .filter(|&p| {
+                own.iter()
+                    .any(|&m| at_or_below(facts, p, m) || at_or_below(facts, m, p))
+            })
+            .collect();
+        cx.facts.call_arg.extend(bad.into_iter().map(|p| (n, p, g)));
     }
     kernel::put(cx.facts, n, kernel::call_main(&eff));
     // Stage ALIASRUN: a callee keeps a reference into each place of

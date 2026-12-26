@@ -335,6 +335,11 @@ pub struct Run {
     /// (`fn f(g: fn() -> &u64, h: fn() -> &u64) -> &u64 { print(g()); h() }`).
     /// `false` if the analysis does not know it.
     pub ret_local: bool,
+    /// The parameters (or captures, with `true`) whose runs give back what
+    /// the body gives to this run (`fn g(f: fn(&P), h: fn() -> &P) { f(h()) }`:
+    /// the runs of `f` get what `h` gives back). The summary cannot name such
+    /// a place: only the run node knows the value of `h`.
+    pub from: std::collections::BTreeSet<(u32, bool)>,
     /// The interface places behind each position of the run (issue #157):
     /// what the references in the argument point into, at each level. It is
     /// `Held(i)` of the value for position `i`. A body can give a local that

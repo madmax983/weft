@@ -6464,7 +6464,12 @@ in the default set):
   its `ByRef` capture.
 - Copies of a `Made` closure share its variables. A `Kept` capture whose variable a closure
   changes also maps to the root of the variable at run node `n` (`Role::State`,
-  `apply::var_state`), or to the variable of the clause that made the closure.
+  `apply::var_state`), or to the variable of the clause that made the closure. The heap slot of
+  that root has the references that the runs put into the variable, and `CaptureHeld(k)` gets
+  them too.
+- A run of a parameter also gets values that `Run::args` cannot name: the arguments with the
+  type of a type parameter that the value takes (`apply::generic_given`), and the results of the
+  runs in `Run::from` (`f(h())`, `transfer::RunOrder`).
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

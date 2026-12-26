@@ -8281,6 +8281,7 @@ f974af036441d68af49da1a6a83c2822a7f06f16ba95e4782a418e957b998cc0	clean		tests/pr
 5286cac81418981436ad00a4017f2582a7c83279944f1a0d0cea2f89b06fe321	fault	seed 1, workers 1: runtime error: oracle: data race: task 2 reads a buffer at [0], and task 1 wrote it at [0] with no join between at tests/programs/344_inner_tasks_refused.wf:16:16	tests/programs/344_inner_tasks_refused.wf
 8a1cf94662086b53b178d7765eddc8ebe54c826dd013b58f1f4ec124e520e763	clean		tests/programs/345_pinned_callbacks.wf
 b3e31db64e35f806e6913df2519cb823729f5384dfa92f787f3df570bf565d3f	clean		tests/programs/346_returned_closure_refs.wf
+d8cd4554d521b48eb0a8224f2eeff392902424318fb12c6de07405480d4efdd9	clean		tests/programs/347_shared_closure_state.wf
 26312287af6c7905e75539293350d86508ae3f3be56a50007593a60e56469f79	not-runnable	no `main` and no test block	tests/programs/34_task_frees.wf
 3911578d1cdf1295f5e535eae8aff519c60bac5849f76e05ccb402bd30175dbe	not-runnable	no `main` and no test block	tests/programs/35_wild_places.wf
 7e7de845a759286d5a729424e8337d64975895b0eb139a5d026c65f51a3f4ee4	clean		tests/programs/363_made_closure_reads.wf

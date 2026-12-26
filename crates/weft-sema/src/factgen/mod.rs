@@ -1169,6 +1169,7 @@ pub fn emit_parts(
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
+    let fn_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_inherited: Vec<crate::analysis::tasks::Inherited>;
     let task_effects: std::collections::BTreeSet<String>;
     let fn_waits: crate::analysis::tasks::WaitRaw;
@@ -1250,6 +1251,7 @@ pub fn emit_parts(
         fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
+        fn_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         fn_inherited = std::mem::take(&mut em.run_during);
         fn_then = then_runs(em.facts, &fn_run_at, &em.then_runs);
         code_opaque = std::mem::take(&mut em.code_opaque);
@@ -1635,7 +1637,10 @@ pub fn emit_parts(
         generic::Found::default()
     };
     // The runs whose results the body changes (issue #156).
-    mark_ret_changed(gret::changed_keys(facts, &roots), &mut runs);
+    mark_ret_changed(
+        gret::changed_keys(facts, &roots, (&fn_run_at, &fn_run_lends)),
+        &mut runs,
+    );
     // The part `held_results` (plan stage R0z GENERIC).
     let held_results = gret::finish(
         facts,
@@ -3004,7 +3009,10 @@ fn closure_summary(
     }
     runs_after(&mut runs, &cycles);
     kept_runs(&facts, &hx.runs, &mut runs);
-    mark_ret_changed(gret::changed_keys(&facts, &roots), &mut runs);
+    mark_ret_changed(
+        gret::changed_keys(&facts, &roots, (&closure_run_at, &closure_run_lends)),
+        &mut runs,
+    );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
     self_kept.extend(env_kept(
         (&facts, &roots, cb),

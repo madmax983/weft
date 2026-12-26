@@ -18848,8 +18848,36 @@ clause gives back had no place at all for a variable with no reference.
 The test `shared_closure_state.rs` (4000 programs) makes such closures and runs two of them.
 The program 347 has the cases.
 
+A callback can keep what a function gives it. The checker did not know all of these values:
+
+- An argument with the type of a type parameter (`fn call<A, B>(f: fn(A) -> B, a: A) -> B {
+  f(a) }`). The summary has no place for `a`, because `A` has no reference there. The run node
+  now uses the declared types: each other argument whose type names a type parameter that `f`
+  takes gives its references to `f` (`apply::generic_given`).
+- The result of another callback (`fn give(f: fn(&P), h: fn() -> &P) { f(h()) }`). The part
+  `Run::from` now names the callbacks whose results a run gets. The run node applies these
+  first (`transfer::RunOrder`) and gives the places to the run. If results go in a cycle
+  (`f(f(a))`), a run applies again until its places do not grow.
+- `f` changes the list that the result of `h` points into, and then reads the result. This is
+  a W0312 now (`Sigma::results`). A change of the list by a third callback stays with the part
+  `held_results`.
+- A closure that a callee made gives back a reference that an earlier run put into its variable
+  (`let f = swap(&w[0]); f(&v[0]); let y = f(&w[0])`). `made_sigma` now also uses the values that
+  the heap slot of the variable has.
+
+A callback, and not the body, changes and reads the result that it gets. So
+`Run::ret_changed` and `Run::ret_read` do not have these accesses (`gret::changed_keys`): the
+caller applies the callback with the places.
+
+The test `callback_args.rs` (6000 programs) makes random functions with callbacks. The test
+`shared_ref_state.rs` (4000 programs) makes closures that keep a reference, and uses them in
+tasks. The program 348 has the cases.
+
 Known limits:
 
+- A generic callee gives the result of a callback to a second generic callee, which gives it to a
+  callback (`ap(f, h())`, and `f` keeps it). The result can be a function there, so the second
+  callee can run it. If the place already has a reference, this can be a false W0301 or W0405.
 - A clause or a generic callee that makes a closure of the second form gives the error where
   the closure is made, also if no code runs the closure.
 - The parts of a result share their function values: `p.b` can be the closure of `p.a`. If one

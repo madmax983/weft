@@ -284,6 +284,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         ret_read: false,
                         ret_dropped: false,
                         ret_local: false,
+                        from: std::collections::BTreeSet::new(),
                         held_by_arg: None,
                         by_arg: None,
                     },
@@ -509,6 +510,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 ret_read: false,
                 ret_dropped: false,
                 ret_local: false,
+                from: std::collections::BTreeSet::new(),
                 held_by_arg: None,
                 by_arg: None,
             });
@@ -1146,7 +1148,13 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (
             x.kept.len(),
             x.by_arg.clone(),
-            (x.ret_changed, x.ret_read, x.ret_dropped, x.ret_local),
+            (
+                x.ret_changed,
+                x.ret_read,
+                x.ret_dropped,
+                x.ret_local,
+                x.from.len(),
+            ),
             x.held_by_arg.clone(),
         ),
     );
@@ -1218,6 +1226,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.ret_read |= r.ret_read;
     x.ret_dropped &= r.ret_dropped;
     x.ret_local &= r.ret_local;
+    x.from.extend(r.from.iter().copied());
     x.held_by_arg = join_positions(x.held_by_arg.take(), r.held_by_arg.as_ref());
     x.by_arg = match (x.by_arg.take(), &r.by_arg) {
         (Some(mut a), Some(b)) if a.len() == b.len() => {
@@ -1254,7 +1263,13 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (
                 x.kept.len(),
                 x.by_arg.clone(),
-                (x.ret_changed, x.ret_read, x.ret_dropped, x.ret_local),
+                (
+                    x.ret_changed,
+                    x.ret_read,
+                    x.ret_dropped,
+                    x.ret_local,
+                    x.from.len(),
+                ),
                 x.held_by_arg.clone(),
             ),
         )

@@ -180,7 +180,14 @@ pub fn summarize(
             }
         })
     };
-    let mut runs = runs_of(ir, fv.runs, false, &run_place, ir.body(entry));
+    let mut runs = runs_of(
+        ir,
+        &|r| from_runs(facts, roots, fv.runs, r),
+        fv.runs,
+        false,
+        &run_place,
+        ir.body(entry),
+    );
     // A run that gets a place of the frame reaches what the references
     // there point into (issue #171): the part `frame_held`.
     for (r, _) in fv.runs {
@@ -720,6 +727,37 @@ pub struct FnParts<'a> {
     pub waits: &'a super::tasks::WaitRaw,
 }
 
+/// The parameters (or captures, with `true`) whose runs give back what run
+/// `r` of a body with the runs `runs` gets (`Run::from`).
+///
+/// A result has the root [`Role::Gret`] of its value. A result with no such
+/// root (`gret_key`: a result that holds a function value, or a result of a
+/// result) points into a place of a caller. Then each run can give it.
+fn from_runs(
+    facts: &FnFacts,
+    roots: &Roots,
+    runs: &[(crate::analysis::transfer::RunOf, bool)],
+    r: &crate::analysis::transfer::RunOf,
+) -> std::collections::BTreeSet<(u32, bool)> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut caller = false;
+    for q in r.places.iter().chain(&r.deep) {
+        match facts.places.get(q.index()).and_then(|i| roots.role(i.root)) {
+            Some(Role::Gret(i, capture)) => {
+                out.insert((i, capture));
+            }
+            Some(Role::Caller) => caller = true,
+            _ => {}
+        }
+    }
+    // Code of a caller that gets the value (`via_only`) has places of its own:
+    // the run node applies that code.
+    if caller && out.is_empty() && !r.via_only {
+        out.extend(runs.iter().map(|(x, _)| (x.param, x.capture)));
+    }
+    out
+}
+
 /// The part `runs` of a body from the runs at its run nodes (`runs`): one
 /// entry for each parameter (`capture` false) or capture (`capture` true),
 /// `many` if a run node runs it more than once or two run nodes run it,
@@ -727,6 +765,7 @@ pub struct FnParts<'a> {
 /// `closure`, the body is a closure body (its captures count).
 fn runs_of(
     ir: &weft_ir::Program,
+    from: &dyn Fn(&crate::analysis::transfer::RunOf) -> std::collections::BTreeSet<(u32, bool)>,
     runs: &[(crate::analysis::transfer::RunOf, bool)],
     closure: bool,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
@@ -860,6 +899,7 @@ fn runs_of(
             ret_read: r.ret_read && !r.result,
             ret_dropped: r.ret_dropped,
             ret_local: false,
+            from: from(r),
             held_by_arg,
         };
         // A second run node of the value runs it again.
@@ -2627,6 +2667,7 @@ pub fn closure(
     // and its parameters (stage F12).
     out.runs = runs_of(
         ir,
+        &|r| from_runs(facts, roots, runs, r),
         runs,
         true,
         &|q| closure_place(ir, facts, roots, body, q, true).map(|x| x.0),
