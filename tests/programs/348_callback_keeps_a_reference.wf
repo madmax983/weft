@@ -16,13 +16,16 @@ fn give(f: fn(&P), h: fn() -> &P) { f(h()) }
 
 fn give_result<A>(f: fn(A), h: fn(A) -> A, a: A) { f(h(a)) }
 
-// The closure gives back the reference that it had before.
-fn swap(q: &P) -> fn(&P) -> &P {
+// The closure can give back the reference that an earlier run stored.
+fn stored(q: &P) -> fn(&P) -> &P {
     let r = q
     |x: &P| {
-        let o = r
-        r = x
-        o
+        if x.n > 1 {
+            r = x
+            x
+        } else {
+            r
+        }
     }
 }
 
@@ -84,9 +87,9 @@ fn change_of_a_result() {
 }
 
 fn result_of_a_later_run() {
-    let v = [p(1)]
-    let w = [p(2)]
-    let f = swap(&w[0])
+    let v = [p(5)]
+    let w = [p(1)]
+    let f = stored(&w[0])
     f(&v[0])
     let y = f(&w[0])
     v.push(p(3))
@@ -94,9 +97,9 @@ fn result_of_a_later_run() {
 }
 
 fn later_run_in_a_task() {
-    let v = [p(1)]
-    let w = [p(2)]
-    let f = swap(&w[0])
+    let v = [p(5)]
+    let w = [p(1)]
+    let f = stored(&w[0])
     f(&v[0])
     scope { s =>
         let t = s.spawn(|| print(f(&w[0]).n))
@@ -124,8 +127,7 @@ fn clean_change_of_another_list() {
     give(|x: &P| { z = x }, || &w[0])
     u.push(p(4))
     print(z.n)
-    let f = swap(&w[0])
-    f(&v[0])
+    let f = stored(&w[0])
     let y = f(&w[0])
     u.push(p(5))
     print(y.n)

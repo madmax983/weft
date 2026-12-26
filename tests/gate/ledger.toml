@@ -11562,6 +11562,7 @@ stage = "Soundness hunt, round 3"
 [[entry]]
 class = "changed"
 files = [
+    "tests/gate/probes/fixes/r0z9cc/n02_generic_bad.wf",
     "tests/gate/probes/fixes/r0z9cc/n03_getter_bad.wf",
     "tests/gate/probes/fixes/r0z9cc/n06_two_tasks_bad.wf",
     "tests/gate/probes/fixes/r0z9cc/n11_two_params_bad.wf",
@@ -11574,7 +11575,6 @@ stage = "Soundness hunt, round 3"
 class = "changed"
 files = [
     "tests/gate/probes/fixes/r0z9cc/n01_ref_param_bad.wf",
-    "tests/gate/probes/fixes/r0z9cc/n02_generic_bad.wf",
     "tests/gate/probes/fixes/r0z9cc/n05_with_plain_bad.wf",
     "tests/gate/probes/fixes/r0z9d/n11_iface_value_bad.wf",
 ]

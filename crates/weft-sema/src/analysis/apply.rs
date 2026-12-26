@@ -2525,7 +2525,7 @@ pub fn main(
             .filter(|r| r.2 != g)
             .map(|r| r.1)
             .collect();
-        let bad: Vec<PlaceId> = s
+        let bad: Vec<_> = s
             .results
             .iter()
             .copied()
@@ -2533,8 +2533,9 @@ pub fn main(
                 own.iter()
                     .any(|&m| at_or_below(facts, p, m) || at_or_below(facts, m, p))
             })
+            .map(|p| (n, p, g))
             .collect();
-        cx.facts.call_arg.extend(bad.into_iter().map(|p| (n, p, g)));
+        cx.facts.call_arg.extend(bad);
     }
     kernel::put(cx.facts, n, kernel::call_main(&eff));
     // Stage ALIASRUN: a callee keeps a reference into each place of

@@ -196,7 +196,9 @@ fn program(seed: u64) -> (String, String) {
         lines.push("w.push(p(3))".to_string());
     }
     lines.push(format!("print({}.n)", rng.pick(&results)));
-    src.push_str(&format!("fn main() {{\n{}\n}}\n", lines.join("\n")));
+    src.push_str("fn main() {\n");
+    src.push_str(&lines.join("\n"));
+    src.push_str("\n}\n");
     (src, format!("{count} functions"))
 }
 

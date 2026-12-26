@@ -198,7 +198,9 @@ use weft_sema::Options;
 /// The mirror glue of the last carried values (`clo_refs`, `fn_tasks` and
 /// more) brings in 4 more bodies of these programs: 6412.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
-const BORROWING_BODIES: usize = 6495;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 95.
+const BORROWING_BODIES: usize = 6590;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -276,7 +278,9 @@ const BORROWING_BODIES: usize = 6495;
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
-const EFFECTS_BODIES: usize = 6630;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 104.
+const EFFECTS_BODIES: usize = 6734;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -419,7 +423,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
 /// The mirror glue of the last carried values brings in 4 more: 5998.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
-const PROVED_BODIES: usize = 6081;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 95.
+const PROVED_BODIES: usize = 6176;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -510,7 +516,9 @@ const PROVED_BODIES: usize = 6081;
 /// Programs 364 and 365 (function parameters that run in tasks) add 18.
 /// The mirror glue of the last carried values brings in 1 more: 2923.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 35.
-const PROVED_FUNCTIONS: usize = 2958;
+/// The programs 346 to 348 (returned closures and callbacks that keep a
+/// reference) add 42.
+const PROVED_FUNCTIONS: usize = 3000;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

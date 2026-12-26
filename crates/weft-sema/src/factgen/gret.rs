@@ -378,6 +378,9 @@ pub fn held_over(
 /// Keys of values of the interface: the parameter, or the capture with `true`.
 type Keys = BTreeSet<(u32, bool)>;
 
+/// The nodes that run the values of the interface, and their lends.
+type RunLends<'a> = (&'a [(u32, bool, NodeId)], &'a BTreeSet<(NodeId, PlaceId)>);
+
 /// The root of fact place `p`.
 fn root_of(facts: &FnFacts, p: PlaceId) -> Option<RootId> {
     facts.places.get(p.index()).map(|i| i.root)
@@ -467,11 +470,7 @@ fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize> {
 /// (`f(h())`), not the body: the caller applies the value with the places that
 /// `h` gives back (`Run::from`). So the lends of such values (`run_lends`), and
 /// the reads of the nodes that run them (`run_at`), are not in the result.
-pub fn changed_keys(
-    facts: &FnFacts,
-    roots: &Roots,
-    (run_at, run_lends): (&[(u32, bool, NodeId)], &BTreeSet<(NodeId, PlaceId)>),
-) -> RetKeys {
+pub fn changed_keys(facts: &FnFacts, roots: &Roots, (run_at, run_lends): RunLends<'_>) -> RetKeys {
     let runs: BTreeSet<NodeId> = run_at.iter().map(|r| r.2).collect();
     let by_root: BTreeMap<RootId, (u32, bool)> = roots
         .grets()
