@@ -3038,6 +3038,51 @@ pub struct RunOf {
     pub during: (Vec<PlaceId>, Vec<PlaceId>),
 }
 
+impl RunOf {
+    /// The entry of a value of the interface that task `t` (a `fork` branch)
+    /// captures and does not run: a run on some paths only, with no places
+    /// and no result. `key` is the parameter or the capture, true for a
+    /// capture, and true for a result of the value.
+    pub fn kept_by_task(
+        key: super::summary::RunKey,
+        (body, block, node): (BodyId, weft_ir::BlockId, weft_facts::NodeId),
+        t: weft_facts::TaskId,
+    ) -> Self {
+        Self {
+            param: key.0,
+            capture: key.1,
+            result: key.2,
+            places: Vec::new(),
+            deep: Vec::new(),
+            multi: false,
+            task: true,
+            block,
+            seq: false,
+            seq_loop: false,
+            in_task: true,
+            maybe: true,
+            body,
+            after: BTreeSet::new(),
+            via_only: false,
+            via: Vec::new(),
+            self_via: false,
+            handled: BTreeSet::new(),
+            kept: Vec::new(),
+            nodes: vec![node],
+            by_arg: None,
+            task_id: Some(t),
+            maker: false,
+            ret_changed: false,
+            ret_read: false,
+            ret_dropped: true,
+            ret_rooted: false,
+            held_by_arg: None,
+            held_seen: false,
+            during: (Vec::new(), Vec::new()),
+        }
+    }
+}
+
 /// How a callee runs a value as a task (`Applied::task_how`, stage R0f):
 /// `TaskHow` and `Run::many` of the entry of the part `runs`, with the places
 /// of σ of the callee.

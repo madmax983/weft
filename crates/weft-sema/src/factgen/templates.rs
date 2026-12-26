@@ -102,6 +102,9 @@ pub struct Em<'a> {
     /// of a closure) at the run nodes of the body, each with `many` (part
     /// `runs`, stage F12).
     pub runs: Vec<(crate::analysis::transfer::RunOf, bool)>,
+    /// The function values of the interface that a `fork` branch captures and
+    /// may not run (`kept_value`). [`kept_runs`] gives them to `runs`.
+    pub kept: Vec<crate::analysis::transfer::RunOf>,
     /// A run node of the body runs code of a caller that can resume more
     /// than once (the part `multi` of the summary, as the old inference).
     pub code_multi: bool,
@@ -4557,7 +4560,8 @@ fn maker_task_runs(
 /// - A value that the body knows: if a task changes a place, each place
 ///   that the value accesses is an argument of the call (`call_arg`); if a
 ///   task reads a place, each place that the value changes is a change of
-///   the call (`call_mut`). The root of these places is the root of the
+///   the call (`call_mut`), and a place of an `rc` group that the task reads
+///   is an argument of the call. The root of these places is the root of the
 ///   function value argument (`roots::fn_arg`), so a change of the callee
 ///   (`call_mut` of a parameter, also the change of the task) that overlaps
 ///   a place of the value is W0312, as for a value that points into an
@@ -4616,6 +4620,18 @@ fn during_check(
             .extend(all.into_iter().map(|q| (main, q, root)));
     }
     if !app.during_reads.is_empty() {
+        // The arguments of the call have the places that a task reads, but
+        // not a place of an `rc` group: the callee reaches it through a
+        // handle. The place is an argument with the root of the group.
+        let groups: Vec<(NodeId, PlaceId, u32)> = app
+            .during_reads
+            .iter()
+            .filter_map(|&q| {
+                let adt = em.roots.group_adt(em.facts.places.get(q.index())?.root)?;
+                Some((main, q, crate::roots::group(crate::AdtId(adt.index()))))
+            })
+            .collect();
+        em.facts.call_arg.extend(groups);
         em.facts
             .call_mut
             .extend(writes.iter().map(|&q| (main, q, root)));
@@ -5629,18 +5645,18 @@ fn call_tasks(
                 .map(FnVal::Closure)
                 .into_iter()
                 .collect(),
-            (None, Some(op @ (Operand::Copy(_) | Operand::Move(_)))) => {
-                transfer::operand(&mut em.cx(), body, st, op)?.flat().fns
-            }
+            // The values behind a reference argument too: the callee can run
+            // `fs[0]` of a parameter `fs: &Vec<fn()>` as a task.
+            (None, Some(op @ (Operand::Copy(_) | Operand::Move(_)))) => held_fns(em, body, st, op)?,
             _ => std::collections::BTreeSet::new(),
         };
         // A clause that the task runs runs on another task (stage R0c).
         if bad {
             w0314_bodies(em, &fns);
         }
-        task_captures(em, st, t, &fns, &writes)?;
+        let keeps = task_captures(em, (st, block, s), t, &fns, &writes)?;
         let code = mine.iter().any(|a| a.code);
-        let pins = mine.iter().any(|a| a.summary.pins);
+        let pins = keeps || mine.iter().any(|a| a.summary.pins);
         if code || pins {
             em.facts.opaque.push(t);
         }
@@ -5664,6 +5680,20 @@ fn call_tasks(
         for &j in &with {
             for &(q, c) in ifaces.get(&j).into_iter().flatten() {
                 em.task_with.push((t, q, c));
+                // A value that the callee runs as plain code runs while the
+                // task accesses its places (`Run::during`).
+                for (ps, write) in [(&writes, true), (&reads, false)] {
+                    em.run_during
+                        .extend(ps.iter().map(|&p| crate::analysis::tasks::Inherited {
+                            param: q,
+                            capture: c,
+                            place: Some(p),
+                            write,
+                            rest: false,
+                            caught: false,
+                            over: false,
+                        }));
+                }
             }
         }
         if twice {
@@ -8959,7 +8989,7 @@ fn task_start(
         reads.dedup();
         em.facts.task_writes.extend(writes.iter().map(|&q| (t, q)));
         em.facts.task_reads.extend(reads.iter().map(|&q| (t, q)));
-        task_captures(em, st, t, &fns, &writes)?;
+        let keeps = task_captures(em, (st, block, n), t, &fns, &writes)?;
         // A task that starts in the code of this task: a spawn or a `fork`
         // in a body of a closure that the task runs (a scope inside the
         // closure body, stage R0e). A pinned child pins the task
@@ -8972,7 +9002,7 @@ fn task_start(
         // A callee that can start a pinned task: work stealing cannot check
         // the task (`pinned`). Code of a caller: the body does not know it
         // (the caller checks the value that it gives, part `runs`).
-        let pins = out.apps.iter().any(|a| a.summary.pins);
+        let pins = keeps || out.apps.iter().any(|a| a.summary.pins);
         if pins || caller_code {
             em.facts.opaque.push(t);
         }
@@ -9138,16 +9168,21 @@ fn inner_tasks(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> Vec<weft
 /// places `writes`), `kept`, and the `ByRef` and `Kept` captures that can
 /// hold a reference (`Handlers::task_cells`).
 ///
+/// The result is true if a capture holds a function value of a caller that the
+/// task does not run ([`kept_value`]). Then the task is pinned, also for a
+/// caller.
+///
 /// # Errors
 ///
 /// The errors of α.
 fn task_captures(
     em: &mut Em<'_>,
-    st: &State,
+    (st, block, n): (&State, weft_ir::BlockId, NodeId),
     t: weft_facts::TaskId,
     fns: &std::collections::BTreeSet<FnVal>,
     writes: &[PlaceId],
-) -> R {
+) -> Result<bool, AlphaError> {
+    let mut keeps = false;
     let mut seen = std::collections::BTreeSet::new();
     let mut work: Vec<weft_ir::ClosureId> = fns
         .iter()
@@ -9199,7 +9234,23 @@ fn task_captures(
             }
             let (sb, src) = super::alpha::capture_source(em.p, maker, &cap.source);
             let src = &src;
-            let Some(v) = em.base_var(sb, src)? else {
+            let v = em.base_var(sb, src)?;
+            // The function values that the capture holds, also behind a
+            // reference. A variable of a maker outside the facts is a capture
+            // of the closure of the facts, so it counts too.
+            let ty = super::alpha::place_ty(em.p, em.tys, sb, src);
+            if ty.is_some_and(|t| crate::props::ir_has_fns(em.tys, t)) {
+                let op = Operand::Copy(cap.source.clone());
+                for f in &held_fns(em, maker, st, &op)? {
+                    keeps |= kept_value(em, (block, n), (t, v), f);
+                    // A closure behind a reference: its captures go to the
+                    // task too.
+                    if let FnVal::Closure(c2) | FnVal::Made(c2) = f {
+                        work.push(*c2);
+                    }
+                }
+            }
+            let Some(v) = v else {
                 continue;
             };
             em.facts.captures.push((t, v));
@@ -9220,7 +9271,6 @@ fn task_captures(
                     }
                 }
             }
-            let ty = super::alpha::place_ty(em.p, em.tys, sb, src);
             let is_ref =
                 ty.is_some_and(|t| matches!(em.tys.try_get(t), Some(weft_ir::Ty::Ref(..))));
             let root = em.roots.local(em.p, em.tys, em.facts, k.0, k.1).ok();
@@ -9264,7 +9314,108 @@ fn task_captures(
             }
         }
     }
-    Ok(())
+    Ok(keeps)
+}
+
+/// The function values that operand `op` of body `body` holds in state `st`,
+/// also behind its references (`fs: &Vec<fn()>`). The references of a function
+/// value are its environment, so they lead to no other value here: the
+/// captures of a closure show them.
+fn held_fns(
+    em: &mut Em<'_>,
+    body: BodyId,
+    st: &State,
+    op: &Operand,
+) -> Result<std::collections::BTreeSet<FnVal>, AlphaError> {
+    let mut out = transfer::operand(&mut em.cx(), body, st, op)?.flat().fns;
+    out.extend(transfer::own_fns(&mut em.cx(), body, st, op)?.0);
+    Ok(out)
+}
+
+/// A function value `f` of a caller that variable `v` holds, and that task `t`
+/// captures. If the task runs the value, the caller checks the run (part
+/// `runs`). A task that only keeps the value (`|| { let g = f; () }`) or gives
+/// it to a callee that does not run it has no run, but the value goes to the
+/// thread of the task, and it can hold a nonportable value.
+///
+/// A `fork` branch gives such a value an entry of the part `runs` as a task of
+/// the branch: the caller then checks the captures of the value that it gives
+/// (W0401). For a task of a scope, the result is true: the task is pinned.
+fn kept_value(
+    em: &mut Em<'_>,
+    (block, n): (weft_ir::BlockId, NodeId),
+    (t, v): (weft_facts::TaskId, Option<weft_facts::VarId>),
+    f: &FnVal,
+) -> bool {
+    let (param, capture, result) = match f {
+        FnVal::Param(i) => (*i, false, false),
+        FnVal::ParamResult(i) => (*i, false, true),
+        FnVal::Capture(k) => (*k, true, false),
+        FnVal::CaptureResult(k) => (*k, true, true),
+        FnVal::Unknown => (0, false, false),
+        FnVal::Closure(_) | FnVal::Made(_) | FnVal::Item(..) => return false,
+    };
+    let known = !matches!(f, FnVal::Unknown);
+    let runs = em.runs.iter().any(|(r, _)| {
+        r.task_id == Some(t) && (r.param, r.capture, r.result) == (param, capture, result)
+    });
+    if known && runs {
+        return false;
+    }
+    let fork = em
+        .facts
+        .tasks
+        .get(t.index())
+        .is_some_and(|x| x.kind == weft_facts::TaskKind::Fork);
+    if !fork {
+        if !em.facts.opaque.contains(&t) {
+            em.facts.opaque.push(t);
+        }
+        return true;
+    }
+    if !known {
+        // No caller gives the value, so the branch itself is the error.
+        if let Some(info) = v.and_then(|v| em.facts.vars.get_mut(v.index())) {
+            info.flags.nonportable = true;
+        }
+        return false;
+    }
+    em.kept.push(transfer::RunOf::kept_by_task(
+        (param, capture, result),
+        (em.body, block, n),
+        t,
+    ));
+    false
+}
+
+/// Adds the values that a `fork` branch keeps ([`Em::kept`]) to the runs of the
+/// body, after the templates of all nodes.
+///
+/// The run of a value that also goes to code of a caller stays the worst way
+/// (`TaskHow::foreign`): a how of a task of the body would take its place, so the
+/// task gets no entry in `task_runs`.
+pub fn kept_runs(em: &mut Em<'_>) {
+    for run in std::mem::take(&mut em.kept) {
+        let same = |r: &transfer::RunOf| {
+            (r.param, r.capture, r.result) == (run.param, run.capture, run.result) && r.task
+        };
+        let mine = |r: &transfer::RunOf| same(r) && r.task_id == run.task_id;
+        let Some(t) = run
+            .task_id
+            .filter(|_| !em.runs.iter().any(|(r, _)| mine(r)))
+        else {
+            continue;
+        };
+        let unknown = em
+            .runs
+            .iter()
+            .any(|(r, _)| same(r) && !r.in_task && !r.maker);
+        if !unknown {
+            em.unself.insert((run.param, run.capture));
+            em.task_runs.push((t, run.param, run.capture, true));
+        }
+        em.runs.push((run, false));
+    }
 }
 
 /// True if closure `c` was made outside the bodies of the component and a

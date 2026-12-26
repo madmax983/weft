@@ -18781,8 +18781,33 @@ facts and proofs. Before, the refusal was a refusal of the whole program, and it
 The test `crates/weft-cli/tests/task_fn_values.rs` (8000 programs, three scheduler seeds for
 each accepted program) makes such functions, and the programs 364 and 365 have the cases.
 
+Four more forms were not in the facts, and the checker accepted them:
+
+- A task of a function reads an `rc` object while the function runs a function parameter,
+  and the value of the parameter changes the object through another handle. No argument of
+  the run has the place. `templates::during_check` now gives the group of the objects to
+  the run as a `call_arg` (W0312). A callee that runs the two values (`both(|| print(r.n),
+  || q())`) gives the places of its task to the other run (`templates::call_tasks`).
+- A closure in a closure starts a task in a scope of the outer closure. The how of the
+  outer closure now has the tasks of these sites (`decls::tasks_where`, `made` in
+  `closure_summary`).
+- A task captures a function value of a caller and does not run it (`|| { let g = p; () }`).
+  The value goes to the thread of the task, and it can hold an `rc` handle.
+  `templates::kept_value` gives a branch of a `fork` an entry of the part `runs`, so the
+  caller checks the value that it gives (W0401). It pins the task of a scope (`opaque`),
+  and the summary says so (`pins`).
+- A branch of a `fork` runs a value behind a reference argument (`fs[0]` of a `fs:
+  &Vec<fn()>`). The task at the call had the effects of the value, but not its captures
+  (`templates::held_fns`).
+
+The test `rc_task_values.rs` (8000 programs) shares `rc` objects between tasks, closures and
+clauses. The test `kept_callbacks.rs` (368 programs) gives a value with and without a handle
+to a task that keeps or runs it. The programs 341 to 345 have the cases.
+
 Known limits:
 
+- A branch of a `fork` that only keeps a function value counts as a run of the value. A value
+  that changes a place is then a false W0403, or W0405 if the other branch runs it.
 - `let y = f()` with a `y` that no code reads is not `ret_dropped`. A later store of the
   callee can then be a false W0301.
 - `ret_local` does not go through a second callee (`fn p(g, h) { f(g, h) }`).

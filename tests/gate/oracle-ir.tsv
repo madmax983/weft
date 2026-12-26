@@ -8154,7 +8154,7 @@ e18991dce7f5492b1c4adf79676de2a4476370f5aa5b60e0722ece2dd23e6e11	clean		tests/pr
 f5bb66d26d63e9adcc26b4fd2230cdf479d1f064993cc540d96d84cca164742f	not-runnable	no `main` and no test block	tests/programs/191_value_runs_with_tasks.wf
 f9b8b8ed06dc923f726b919063715b268ebf52b816547859a4211141facd99bb	clean		tests/programs/192_clause_scope_tasks.wf
 2a821e0823acd9043abf3bbdff5a0640547b4281ac6635634bb6379f544be9d5	not-runnable	no `main` and no test block	tests/programs/193_value_runs_once_value.wf
-e6f23b5e998db1863a371a2249e4e4d77e27f4d9c1c930a28e0cbfc050c37079	not-runnable	no `main` and no test block	tests/programs/194_task_runs.wf
+ef79cac550f80e6cb7bb326777d31480e7551b23592bac2c804feea31a889517	not-runnable	no `main` and no test block	tests/programs/194_task_runs.wf
 ae70afad1d22d3165613e2c50116f3e172b724255048494208bbbce35a3c8de2	clean		tests/programs/195_closure_conts.wf
 cab3e9cf08785100ade455b9757b324ab6b9e008d2ccaa85d4dee23ca1f2f5d5	clean		tests/programs/196_made_closure_tasks.wf
 816f73061c15b015283d538cc1a99e518e499f55a7167ae70ae161ee55375ba5	clean		tests/programs/197_fn_values_across_ops.wf
@@ -8275,6 +8275,11 @@ e6ce2a65b2a6b37f81a49c3c3c3ad8df03570fbc017510da9f2ee33485ce7140	not-runnable	no
 c29c12f2546d7ef1473d55fc54879883044c3c1d4fa8b34894bd2699a219e9aa	not-runnable	the program has no IR: `Acct.add` has no IR: a type error	tests/programs/330_exported_places.wf
 e304187f533d80481a0fa4395fb3617d49a8098e1a274259b37995a6ed8504e1	not-runnable	no `main` and no test block	tests/programs/33_rc_deps.wf
 833605898ecae4524e2387e4768752c8cd2c1d682b59819a0b98e3bb74999a36	not-runnable	the program has no IR: `structs` has no IR: a type error	tests/programs/340_operator_types.wf
+f974af036441d68af49da1a6a83c2822a7f06f16ba95e4782a418e957b998cc0	clean		tests/programs/341_tasks_during_callbacks.wf
+19a94e129d787f1d8b8408004c238193fe923231aa185eb736d7ecdd43a42910	clean		tests/programs/342_tasks_of_inner_closures.wf
+362f5adf60454d46af511d39af7862be2c403f10fa52c96ecc9e01737eeb9fd9	clean		tests/programs/343_kept_callbacks.wf
+5286cac81418981436ad00a4017f2582a7c83279944f1a0d0cea2f89b06fe321	fault	seed 1, workers 1: runtime error: oracle: data race: task 2 reads a buffer at [0], and task 1 wrote it at [0] with no join between at tests/programs/344_inner_tasks_refused.wf:16:16	tests/programs/344_inner_tasks_refused.wf
+8a1cf94662086b53b178d7765eddc8ebe54c826dd013b58f1f4ec124e520e763	clean		tests/programs/345_pinned_callbacks.wf
 26312287af6c7905e75539293350d86508ae3f3be56a50007593a60e56469f79	not-runnable	no `main` and no test block	tests/programs/34_task_frees.wf
 3911578d1cdf1295f5e535eae8aff519c60bac5849f76e05ccb402bd30175dbe	not-runnable	no `main` and no test block	tests/programs/35_wild_places.wf
 7e7de845a759286d5a729424e8337d64975895b0eb139a5d026c65f51a3f4ee4	clean		tests/programs/363_made_closure_reads.wf

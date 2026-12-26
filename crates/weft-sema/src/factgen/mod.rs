@@ -1197,6 +1197,7 @@ pub fn emit_parts(
             at: (weft_ir::BlockId(0), 0),
             returns: Vec::new(),
             runs: Vec::new(),
+            kept: Vec::new(),
             code_multi: false,
             code_unknown: false,
             run_nodes: Vec::new(),
@@ -2632,7 +2633,14 @@ fn closure_summary(
             || handlers::owned_site(p, cb, s)
             || handlers::owned_by_value(p, cb, &site_scopes, s)
     };
-    hx.task_ids = decls::tasks_where(p, &comp, &mut facts, owned);
+    // A closure that the body makes can start a task in a scope of the body
+    // (`|| { scope { s => apply(|| { s.spawn(p); .. }) } }`): the task starts
+    // and ends in the run of the body too.
+    let made: Vec<weft_ir::SpawnId> = (0..p.spawns.len())
+        .filter_map(|i| u32::try_from(i).ok().map(weft_ir::SpawnId))
+        .filter(|&s| p.spawns.get(s.index()).is_some_and(|d| !d.fork) && owned(s))
+        .collect();
+    hx.task_ids = decls::tasks_where(p, &comp, &mut facts, owned, &made);
     let has_tasks = !hx.task_ids.is_empty();
     let closure_then: Vec<(u32, bool)>;
     let closure_waits: crate::analysis::tasks::WaitRaw;
@@ -2666,6 +2674,7 @@ fn closure_summary(
             at: (weft_ir::BlockId(0), 0),
             returns: Vec::new(),
             runs: Vec::new(),
+            kept: Vec::new(),
             code_multi: false,
             code_unknown: false,
             run_nodes: Vec::new(),
@@ -3244,6 +3253,7 @@ fn emit_closure(
         at: (weft_ir::BlockId(0), 0),
         returns: Vec::new(),
         runs: Vec::new(),
+        kept: Vec::new(),
         code_multi: false,
         code_unknown: false,
         run_nodes: Vec::new(),
@@ -3638,6 +3648,7 @@ fn emit_clause(
         at: (weft_ir::BlockId(0), 0),
         returns: Vec::new(),
         runs: Vec::new(),
+        kept: Vec::new(),
         code_multi: false,
         code_unknown: false,
         run_nodes: Vec::new(),
@@ -4705,6 +4716,7 @@ fn emit_blocks(
     em.cleanup = false;
     em.skip_s = None;
     em.taken.clear();
+    templates::kept_runs(em);
     Ok(())
 }
 
