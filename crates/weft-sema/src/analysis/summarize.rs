@@ -226,6 +226,7 @@ pub fn summarize(
     changed.multi |= fv.code_multi;
     changed.unknown_runs |= fv.code_unknown;
     changed.dups = super::dups::dups_of(ir, tys, fv, entry);
+    changed.op_places = op_places(fv.op_places, &run_place);
     changed.caller_muts |= fv.caller_muts;
     for r in &runs {
         super::sig::join_run(&mut changed.runs, r);
@@ -664,6 +665,8 @@ pub struct FnParts<'a> {
     /// The parameters that a callee can use more than one time
     /// (`Handlers::dup_args`).
     pub dup_args: &'a std::collections::BTreeSet<u32>,
+    /// The places that the body gives to operations of handlers of a caller.
+    pub op_places: &'a super::clause::OpNodes,
     /// The join of the states where the body makes its closures (before
     /// each closure literal and each terminator): a `Kept` capture keeps
     /// the value that its variable has there, also after the variable ends.
@@ -758,6 +761,32 @@ fn from_runs(
     out
 }
 
+/// The part `op_places` of a body, from the nodes `ops`.
+fn op_places(
+    ops: &super::clause::OpNodes,
+    place: &dyn Fn(PlaceId) -> Option<IPlace>,
+) -> super::summary::OpPlaces {
+    super::summary::OpPlaces {
+        given: ops
+            .at
+            .iter()
+            .flat_map(|(_, ps)| ps)
+            .filter_map(|&q| place(q))
+            .collect(),
+        lost: ops.lost.iter().filter_map(|&q| place(q)).collect(),
+        acts: ops.acts.iter().map(|(_, e)| e.clone()).collect(),
+        // What the clause of an operation changes is in `op_first`.
+        before: ops
+            .before
+            .iter()
+            .filter_map(|&q| place(q))
+            .filter(|x| !matches!(x.root, IRoot::Caller | IRoot::Cap(_)))
+            .collect(),
+        run_first: ops.run_first,
+        op_first: ops.op_first.clone(),
+    }
+}
+
 /// The part `runs` of a body from the runs at its run nodes (`runs`): one
 /// entry for each parameter (`capture` false) or capture (`capture` true),
 /// `many` if a run node runs it more than once or two run nodes run it,
@@ -799,6 +828,9 @@ fn runs_of(
             .collect();
         kept.sort();
         kept.dedup();
+        let mut lost: Vec<IPlace> = r.lost.iter().filter_map(|&q| place(q)).collect();
+        lost.sort();
+        lost.dedup();
         let by_arg: Option<Vec<Vec<IPlace>>> = r.by_arg.as_ref().map(|ps| {
             ps.iter()
                 .map(|q| {
@@ -900,6 +932,7 @@ fn runs_of(
             ret_dropped: r.ret_dropped,
             ret_local: false,
             from: from(r),
+            lost,
             held_by_arg,
         };
         // A second run node of the value runs it again.
@@ -2556,6 +2589,9 @@ pub fn closure(
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
+    out.op_places = op_places(fv.op_places, &|q| {
+        closure_place(ir, facts, roots, body, q, true).map(|x| x.0)
+    });
     out.dups = super::dups::dups_of(ir, tys, fv, body)
         .into_iter()
         .collect();

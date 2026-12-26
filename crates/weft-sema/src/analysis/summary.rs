@@ -347,6 +347,61 @@ pub struct Run {
     /// interface place, but these places are. `None` if the body gives other
     /// numbers of arguments at its run nodes.
     pub held_by_arg: Option<Vec<Vec<IPlace>>>,
+    /// The interface places that the body gives to a run of a value of the
+    /// interface, and that can be gone at a later run of this value
+    /// (`fn t(f) { let b = [1]; f(&b[0]); b.clear(); f(&a) }`). A value can
+    /// keep a reference that a run gives it. So a caller that gives a value
+    /// whose environment points into such a place gets W0312. It has the
+    /// places of the locals of the body too (`IRoot::Frame`).
+    pub lost: Vec<IPlace>,
+}
+
+/// The places that a body gives to the operations of handlers of a caller.
+///
+/// A clause can keep a reference that an operation gives it, as a value of
+/// the interface can (`Run::lost`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpPlaces {
+    /// The interface places that the body (or a callee) gives to an
+    /// operation.
+    pub given: std::collections::BTreeSet<IPlace>,
+    /// The interface places that the body gives to an operation, or to a run
+    /// of a value of the interface, and that can be gone at a later
+    /// operation.
+    pub lost: std::collections::BTreeSet<IPlace>,
+    /// The effects whose operations the body (or a callee) does.
+    pub acts: std::collections::BTreeSet<String>,
+    /// The interface places that the body (or a callee) can change or free
+    /// before an operation or a run of a value of the interface. A clause
+    /// that runs then and reads a reference into such a place gets W0301.
+    pub before: std::collections::BTreeSet<IPlace>,
+    /// A run of a value of the interface can come before an operation or
+    /// another run: what it changes counts as `before` too.
+    pub run_first: bool,
+    /// The effects with an operation that can come before another operation
+    /// or a run: what the clause changes counts as `before` for the clauses
+    /// of the other handlers.
+    pub op_first: std::collections::BTreeSet<String>,
+}
+
+impl OpPlaces {
+    /// Adds the places of `o`. True if `self` grew.
+    pub fn join(&mut self, o: &Self) -> bool {
+        let size = |x: &Self| {
+            (
+                x.given.len() + x.lost.len() + x.before.len(),
+                (x.acts.len(), x.run_first, x.op_first.len()),
+            )
+        };
+        let old = size(self);
+        self.given.extend(o.given.iter().cloned());
+        self.lost.extend(o.lost.iter().cloned());
+        self.before.extend(o.before.iter().cloned());
+        self.acts.extend(o.acts.iter().cloned());
+        self.run_first |= o.run_first;
+        self.op_first.extend(o.op_first.iter().cloned());
+        size(self) != old
+    }
 }
 
 /// A run of a value of the interface that gets another value of the
@@ -880,6 +935,8 @@ pub struct Summary {
     /// { (g, g) }`, `fn f(g: fn()) -> fn() { g(); g }`). A caller must not
     /// give a `once` closure there (W0502).
     pub dups: Vec<u32>,
+    /// The places of the operations that a handler of a caller handles.
+    pub op_places: OpPlaces,
     /// The results of runs of values of the interface that the body holds
     /// across code of a caller, where the result type names a type
     /// parameter (plan stage R0z GENERIC, gret). The body gives no error for
@@ -965,13 +1022,14 @@ pub struct ParamIface {
 }
 
 impl Summary {
-    /// True if the result (or a function value that the body runs) can
-    /// point into the frame of the body: then the frame root of a run node
+    /// True if the result (or a function value that the body runs, or an
+    /// operation of a handler of a caller) can point into the frame of the body: then the frame root of a run node
     /// ends at its `FrameEnd`.
     pub fn ret_in_frame(&self) -> bool {
         self.runs
             .iter()
             .any(|r| r.args.iter().any(IPlace::in_frame))
+            || self.op_places.given.iter().any(IPlace::in_frame)
             || self
                 .puts
                 .iter()

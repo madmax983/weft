@@ -211,6 +211,7 @@ fn stated(
     out.caller_muts = body.caller_muts;
     out.unknown_runs = body.unknown_runs;
     out.dups.clone_from(&body.dups);
+    out.op_places.clone_from(&body.op_places);
     out.pins = body.pins;
     out.joins.clone_from(&body.joins);
     out.abort_joins.clone_from(&body.abort_joins);
@@ -282,6 +283,7 @@ fn summary_of(
             sum.caller_muts = inf.caller_muts;
             sum.unknown_runs = inf.unknown_runs;
             sum.dups = inf.dups.iter().copied().collect();
+            sum.op_places.clone_from(&inf.op_places);
             sum.pins = inf.pins;
             sum.joins.clone_from(&inf.joins);
             sum.abort_joins.clone_from(&inf.abort_joins);
@@ -579,6 +581,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 code_multi: e.code_multi,
                                 code_unknown: e.code_unknown,
                                 dup_args: &e.dup_args,
+                                op_places: &e.op_places,
                                 caller_muts: e.caller_muts,
                                 made: e.made.as_ref(),
                                 run_nodes: &[],

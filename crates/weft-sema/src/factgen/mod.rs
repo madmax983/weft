@@ -883,6 +883,8 @@ pub struct Emitted {
     /// The parameters that a callee can use more than one time
     /// (`Handlers::dup_args`).
     pub dup_args: std::collections::BTreeSet<u32>,
+    /// The places that the body gives to operations of handlers of a caller.
+    pub op_places: crate::analysis::clause::OpNodes,
     /// The `lends_mut` of the summaries that the entry body applies and that
     /// a caller does not apply again (`templates::Em::own_lends`).
     pub own_lends: Vec<(weft_facts::NodeId, PlaceId)>,
@@ -1505,6 +1507,7 @@ pub fn emit_parts(
         facts,
         &hx,
     );
+    hx.op_places.clause_changes = late.clause_changes();
     stored.extend(handlers::map_stored(
         &handlers::Tables {
             p,
@@ -1594,7 +1597,7 @@ pub fn emit_parts(
     gret::copy_other(facts, &hx.gret_like);
     // The uses of the clauses after the moves of their run nodes (follow-up
     // F20.3, F20.4).
-    handlers::late_uses(facts, &late);
+    handlers::late_uses(facts, &hx, &late);
     // The places that the body accesses after it runs a value of its
     // interface (`Run::rest`), with the effects of the clauses.
     let fn_after: Vec<(u32, bool, weft_facts::NodeId)> = fn_run_at
@@ -1654,6 +1657,8 @@ pub fn emit_parts(
         decls::place_names(&a.program, d, p, &tys, &roots, facts);
     }
     kept_runs(facts, &hx.runs, &mut runs);
+    lost_runs(facts, &mut hx.op_places, &mut runs);
+    changed_first(facts, &table, &mut hx.op_places, &runs);
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
     // the clause from a node that performs through the capability.
@@ -1708,6 +1713,7 @@ pub fn emit_parts(
         // their own.
         code_unknown: code_unknown || hx.clause_unknown || !hx.unknown_runs_at.is_empty(),
         dup_args: hx.dup_args.clone(),
+        op_places: hx.op_places.clone(),
         own_lends,
         value_lends,
         row_only_at: hx.row_only_at.clone(),
@@ -2087,6 +2093,276 @@ fn kept_runs(
         }
         r.kept.sort();
     }
+}
+
+/// The places that the body gives to a run of `runs` and that can be gone at
+/// a later run (`RunOf::lost`).
+///
+/// A value of the interface can keep a reference that a run gives it. The
+/// body does not see that reference, so W0301 does not find its use at the
+/// later run. A place is gone at a node after a change that makes a
+/// reference into it invalid, or after a node that frees it. The change that
+/// a run itself can do through its argument (`lends_mut` of the run) does
+/// not count: the caller knows the value and its changes.
+///
+/// The nodes of one call are one step: the part `runs` of its callee says
+/// what is gone between the runs of that callee.
+///
+/// The operations that a handler of a caller handles (`ops`) are such runs
+/// too: the clause can keep what it gets.
+fn lost_runs(
+    facts: &FnFacts,
+    ops: &mut crate::analysis::clause::OpNodes,
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let given: Vec<(BTreeSet<weft_facts::NodeId>, BTreeSet<PlaceId>)> = runs
+        .iter()
+        .map(|(r, _)| {
+            (
+                r.nodes.iter().copied().collect(),
+                r.places.iter().chain(&r.deep).copied().collect(),
+            )
+        })
+        .chain(
+            ops.at
+                .iter()
+                .map(|(n, ps)| (BTreeSet::from([*n]), ps.iter().copied().collect())),
+        )
+        .collect();
+    if given.iter().all(|(ns, ps)| ns.is_empty() || ps.is_empty()) {
+        return;
+    }
+    let mut succs: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succs.entry(a).or_default().push(b);
+    }
+    // The nodes after the nodes `from` on a path, and not `from` itself if
+    // no path goes back to it.
+    let after = |from: &BTreeSet<weft_facts::NodeId>| {
+        let mut seen: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+        let mut work: Vec<weft_facts::NodeId> = from.iter().copied().collect();
+        while let Some(p) = work.pop() {
+            for &q in succs.get(&p).into_iter().flatten() {
+                if seen.insert(q) {
+                    work.push(q);
+                }
+            }
+        }
+        seen
+    };
+    let run_nodes: BTreeSet<weft_facts::NodeId> = given
+        .iter()
+        .flat_map(|(ns, _)| ns.iter().copied())
+        .collect();
+    let changes: Vec<(weft_facts::NodeId, PlaceId)> = facts
+        .mutates_at
+        .iter()
+        .chain(
+            facts
+                .lends_mut
+                .iter()
+                .filter(|(n, _)| !run_nodes.contains(n)),
+        )
+        .copied()
+        .collect();
+    let owned: BTreeMap<weft_facts::VarId, Vec<PlaceId>> = {
+        let mut m: BTreeMap<weft_facts::VarId, Vec<PlaceId>> = BTreeMap::new();
+        for &(p, v) in &facts.owner {
+            m.entry(v).or_default().push(p);
+        }
+        m
+    };
+    let frees: Vec<(weft_facts::NodeId, PlaceId)> = facts
+        .moved_at
+        .iter()
+        .chain(&facts.scope_end)
+        .flat_map(|&(v, n)| owned.get(&v).into_iter().flatten().map(move |&p| (n, p)))
+        .chain(facts.moved_part.iter().map(|&(p, n)| (n, p)))
+        .chain(facts.releases_at.iter().copied())
+        .collect();
+    let mut lost: Vec<BTreeSet<PlaceId>> = vec![BTreeSet::new(); given.len()];
+    // One walk for the runs of one call.
+    let mut steps: BTreeMap<&BTreeSet<weft_facts::NodeId>, BTreeSet<PlaceId>> = BTreeMap::new();
+    for (ns, ps) in &given {
+        steps.entry(ns).or_default().extend(ps.iter().copied());
+    }
+    for (ns, ps) in steps {
+        let mut from = after(ns);
+        from.extend(ns.iter().copied());
+        for q in ps {
+            let gone: BTreeSet<weft_facts::NodeId> = changes
+                .iter()
+                .filter(|&&(n, m)| {
+                    from.contains(&n) && crate::analysis::apply::may_invalidate(facts, m, q)
+                })
+                .chain(frees.iter().filter(|&&(n, m)| {
+                    from.contains(&n) && crate::analysis::apply::may_free(facts, m, q)
+                }))
+                .map(|&(n, _)| n)
+                .collect();
+            if gone.is_empty() {
+                continue;
+            }
+            // A run at a node of the same call is a later run only if a path
+            // leaves the call and comes back.
+            let next = after(&gone);
+            let out: BTreeSet<weft_facts::NodeId> = next.difference(ns).copied().collect();
+            let back = after(&out);
+            for ((other, _), lost) in given.iter().zip(&mut lost) {
+                let later = if other.is_disjoint(ns) {
+                    other.iter().any(|n| next.contains(n) || gone.contains(n))
+                } else {
+                    other.iter().any(|n| back.contains(n))
+                };
+                if later {
+                    lost.insert(q);
+                }
+            }
+        }
+    }
+    ops.lost
+        .extend(lost.split_off(runs.len()).into_iter().flatten());
+    ops.lost.sort();
+    ops.lost.dedup();
+    for ((r, _), more) in runs.iter_mut().zip(lost) {
+        for q in more {
+            if !r.lost.contains(&q) {
+                r.lost.push(q);
+            }
+        }
+        r.lost.sort();
+    }
+}
+
+/// What the body changes before an operation of a handler of a caller or a
+/// run of a value of its interface (`OpNodes::before`, `run_first` and
+/// `op_first`).
+///
+/// The code that then runs can read a reference that the caller keeps, and
+/// the body does not see that reference. The nodes of one call are one step,
+/// as in [`lost_runs`]: `OpNodes::first` says what its callee changes before
+/// its own operations and runs.
+fn changed_first(
+    facts: &FnFacts,
+    table: &nodes::NodeTable,
+    ops: &mut crate::analysis::clause::OpNodes,
+    runs: &[(crate::analysis::transfer::RunOf, bool)],
+) {
+    use std::collections::{BTreeMap, BTreeSet};
+    use weft_facts::NodeId;
+    // The nodes of each step that runs code of a caller.
+    let run_steps: Vec<BTreeSet<NodeId>> = runs
+        .iter()
+        .map(|(r, _)| r.nodes.iter().copied().collect())
+        .collect();
+    let op_steps: Vec<BTreeSet<NodeId>> =
+        ops.at.iter().map(|&(n, _)| BTreeSet::from([n])).collect();
+    let mut succs: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    let mut preds: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succs.entry(a).or_default().push(b);
+        preds.entry(b).or_default().push(a);
+    }
+    // The nodes of the steps, and the other nodes of the step of each one.
+    let mut step_of: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
+    for step in run_steps.iter().chain(&op_steps) {
+        for &n in step {
+            step_of.entry(n).or_default().extend(step.iter().copied());
+        }
+    }
+    if step_of.is_empty() {
+        return;
+    }
+    // The nodes with a path of one edge or more to a step.
+    let mut leads: BTreeSet<NodeId> = BTreeSet::new();
+    let mut work: Vec<NodeId> = step_of.keys().copied().collect();
+    while let Some(n) = work.pop() {
+        for &p in preds.get(&n).into_iter().flatten() {
+            if leads.insert(p) {
+                work.push(p);
+            }
+        }
+    }
+    // True if a step can come after node `n`. For a node of a step: another
+    // step, or the same one again after a path that leaves it.
+    let mut known: BTreeMap<NodeId, bool> = BTreeMap::new();
+    let mut later = |n: NodeId| -> bool {
+        if !leads.contains(&n) {
+            return false;
+        }
+        let Some(own) = step_of.get(&n) else {
+            return true;
+        };
+        *known.entry(n).or_insert_with(|| {
+            let mut seen: BTreeSet<(NodeId, bool)> = BTreeSet::new();
+            let mut work = vec![(n, false)];
+            while let Some((x, left)) = work.pop() {
+                for &y in succs.get(&x).into_iter().flatten() {
+                    let left = left || !own.contains(&y);
+                    if left && step_of.contains_key(&y) {
+                        return true;
+                    }
+                    if leads.contains(&y) && seen.insert((y, left)) {
+                        work.push((y, left));
+                    }
+                }
+            }
+            false
+        })
+    };
+    let mut before: BTreeSet<PlaceId> = BTreeSet::new();
+    // What a run or an operation can change through its argument
+    // (`lends_mut` at its node) is in `run_first` and `op_first`: the caller
+    // knows what its value or its clause changes.
+    let run_nodes: BTreeSet<NodeId> = step_of.keys().copied().collect();
+    let mut changes: Vec<(NodeId, PlaceId)> = facts
+        .mutates_at
+        .iter()
+        .chain(
+            facts
+                .lends_mut
+                .iter()
+                .filter(|(n, _)| !run_nodes.contains(n)),
+        )
+        .chain(&facts.releases_at)
+        .copied()
+        .chain(facts.moved_part.iter().map(|&(p, n)| (n, p)))
+        .collect();
+    let mut owned: BTreeMap<weft_facts::VarId, Vec<PlaceId>> = BTreeMap::new();
+    for &(p, v) in &facts.owner {
+        owned.entry(v).or_default().push(p);
+    }
+    for &(v, n) in &facts.moved_at {
+        changes.extend(owned.get(&v).into_iter().flatten().map(|&p| (n, p)));
+    }
+    let mut run_first: BTreeSet<NodeId> = BTreeSet::new();
+    for f in &ops.first {
+        before.extend(f.before.iter().copied());
+        ops.run_first |= f.run_first;
+        ops.op_first.extend(f.op_first.iter().cloned());
+        if f.run_first {
+            run_first.insert(f.node);
+        }
+    }
+    let calls = handlers::call_nodes(table, &run_first);
+    let runs = ops
+        .run_changes
+        .iter()
+        .filter(|(n, _)| calls.contains_key(n));
+    before.extend(runs.chain(&ops.clause_changes).map(|&(_, p)| p));
+    for (n, p) in changes {
+        if later(n) {
+            before.insert(p);
+        }
+    }
+    ops.run_first |= run_steps.iter().flatten().any(|&n| later(n));
+    for (n, e) in &ops.acts {
+        if !ops.op_first.contains(e) && later(*n) {
+            ops.op_first.insert(e.clone());
+        }
+    }
+    ops.before = before.into_iter().collect();
 }
 
 /// The pairs of `Summary::self_kept` (stage ALIASRUN): each place that a
@@ -2982,6 +3258,7 @@ fn closure_summary(
             &mut facts,
             &hx,
         );
+        hx.op_places.clause_changes = late.clause_changes();
         let owners: Vec<(PlaceId, weft_facts::VarId)> = roots
             .local_roots()
             .filter_map(|(k, r)| vars.get(&vars::VarKey::S(k.0, k.1)).map(|v| (r, v)))
@@ -3005,10 +3282,12 @@ fn closure_summary(
             &late,
         )
         .map_err(|e| unsupported(&e))?;
-        handlers::late_uses(&mut facts, &late);
+        handlers::late_uses(&mut facts, &hx, &late);
     }
     runs_after(&mut runs, &cycles);
     kept_runs(&facts, &hx.runs, &mut runs);
+    lost_runs(&facts, &mut hx.op_places, &mut runs);
+    changed_first(&facts, &table, &mut hx.op_places, &runs);
     mark_ret_changed(
         gret::changed_keys(&facts, &roots, (&closure_run_at, &closure_run_lends)),
         &mut runs,
@@ -3108,6 +3387,7 @@ fn closure_summary(
             // does not know (plan stage R0i-b).
             code_unknown: closure_unknown || hx.clause_unknown || !hx.unknown_runs_at.is_empty(),
             dup_args: &hx.dup_args,
+            op_places: &hx.op_places,
             caller_muts: false,
             run_nodes: &run_nodes,
             run_multi: &run_multi,

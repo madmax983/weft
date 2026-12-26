@@ -3555,7 +3555,7 @@ Terminators:
 | `Return` | Main | cfg_edge, uses (of `_0`), ref_at, ref_in |
 | `Call` | Main | the operands; the summary parts (points_into, mutates_at, reads_at, performs_at, uses, moved_at, moved_part, rest_linear, releases_at, may_abort, multi_at, spared_at, resumes_at, escapes_at, spawned_at, task_reads, task_writes, captures, mut_through, kept, spawns_in, opaque, call_mut, call_arg, lends_mut); handler, sim_root, sim_run_at (`sim.run`); arg_at, param_in, uniq_param, arg_aliased, fn_arg_effect, param_effect |
 | `Call` | Ret | cfg_edge, points_into, rebound_at, moved_at (held arguments), empty_at; a second apply of a `Many` callback; joined_at (a task whose handle the callee joins only on the normal path, follow-up F19.3) |
-| `Call` | FrameEnd | cfg_edge, scope_end (the callee frame `F(n)`); lends_mut (the writes of a task that ends at `Ret`, follow-up F19.3) |
+| `Call` | FrameEnd | cfg_edge, scope_end (the callee frame `F(n)`); lends_mut (the writes of a task that ends at `Ret`, follow-up F19.3); uses (a clause that reads a reference into a place that a function value changes at `Ret`, before the clause runs) |
 | any | (a node with an edge into `Main` of a call) | spawned_at of a task that the call starts while code of a local handler can run at `Main` (follow-up F19.4); from follow-up F19.5 only for a `multi` resume, or a call with no wait nodes |
 | `Call` | Task (wait nodes, follow-up F19.5) | for each local handler whose clause runs while a task of the call can run, four nodes after the other task nodes: spawned_at and joined_at of the two tasks of `WaitTask`, task_writes (the changes of the tasks of the call; the changes of the clause), reads_at (what the clause accesses; what the tasks read) |
 | `Call` | FrameEnd (of an abort to a local handler) | spawned_at of a task of a late run that can run while the callee aborts after the run (follow-up F19.5) |
@@ -6470,6 +6470,9 @@ in the default set):
 - A run of a parameter also gets values that `Run::args` cannot name: the arguments with the
   type of a type parameter that the value takes (`apply::generic_given`), and the results of the
   runs in `Run::from` (`f(h())`, `transfer::RunOrder`).
+- The code of a caller can keep a reference that a run or an operation gives it, or have one of
+  its own. So a summary says which of these places can be gone at a later run (`Run::lost`) or
+  operation (`Summary::op_places`), and which places change before one.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

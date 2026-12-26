@@ -7390,6 +7390,20 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
         em.facts.call_arg.extend(ps.iter().map(|&p| (n, p, root)));
     }
     let lent: Vec<PlaceId> = out.args.iter().flatten().copied().collect();
+    let mut given: Vec<PlaceId> = lent
+        .iter()
+        .chain(out.values.iter().flatten())
+        .copied()
+        .collect();
+    given.extend(crate::analysis::apply::held_closure(
+        &mut em.cx(),
+        st,
+        &given,
+    ));
+    em.hx.op_places.at.push((n, given));
+    if let Some(d) = em.tys.effects().get(e.index()) {
+        em.hx.op_places.acts.push((n, d.identity.clone()));
+    }
     gets_linear(em, n, st, &lent);
     em.facts.reads_at.push((n, out.caller));
     em.facts.lends_mut.push((n, out.caller));

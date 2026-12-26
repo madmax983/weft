@@ -18873,6 +18873,33 @@ The test `callback_args.rs` (6000 programs) makes random functions with callback
 `shared_ref_state.rs` (4000 programs) makes closures that keep a reference, and uses them in
 tasks. The program 348 has the cases.
 
+A function runs code of its caller again after it changes a place. The code is a callback or a
+clause of a handler. The checker did not know that the code can still have a reference into
+the place:
+
+- A callback keeps its argument, and a later run reads it (`fn t(f: fn(&u64)) { let b = [2];
+  f(&b[0]); b.clear(); f(&c[0]) }`). The part `Run::lost` has the places that an earlier run got
+  and that can be gone at this run (`factgen::lost_runs`). A closure whose captures point into
+  such a place gets a W0312.
+- The same with a clause (`put(&w[0]); w.clear(); show()`, and the clause of `show` reads what
+  the clause of `put` kept). The part `Summary::op_places` has the places that the operations
+  get (`given`) and those that are gone at a later operation (`lost`).
+- A clause of a later operation reads its parameter after `resume`, and the function then
+  changes the place. The clause runs at the `Ret` node of the call, but the changes of the
+  function are at `Main`. The region of the continuation now has `Main` too
+  (`handlers::Region::of_quiet`).
+- A clause reads a reference of the caller (`w.clear(); show()`, and the clause of `show` reads
+  `r`, which points into `w`). The parts `before`, `run_first` and `op_first` of
+  `Summary::op_places` say what the function changes before an operation or a run
+  (`factgen::changed_first`). The clause then uses `r` after the call node too
+  (`handlers::late_uses`), so the reference is a W0301.
+
+No rule of the spec changed. The test `later_runs.rs` (8000 programs) makes random functions
+that run callbacks and operations, with callbacks and clauses that keep references. The
+program 349 has the cases. Two false errors stay: a callback that only writes a captured
+reference gets the W0312 too, as in one body, and an operation in the row of a function counts
+also if the function never does it.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

@@ -126,6 +126,11 @@ pub struct Sigma {
     /// such a reference invalid is W0312 at the node.
     pub kept: Vec<PlaceId>,
     /// For a run that a callee does ([`RunKind::Run`]): the places that the
+    /// callee gave to an earlier run and that can be gone at this run
+    /// (`Run::lost`). The environment of the value must not point into them
+    /// (W0312).
+    pub lost: Vec<PlaceId>,
+    /// For a run that a callee does ([`RunKind::Run`]): the places that the
     /// callee gives at each position of the run (`Run::by_arg`, stage
     /// ALIASRUN), if they are known. A change through parameter `i` of the
     /// value goes to the places of position `i` only.
@@ -315,6 +320,12 @@ fn own_places(cx: &mut Cx<'_>, s: &Sigma, place: &IPlace) -> Result<Vec<PlaceId>
                 || !by.iter().flatten().any(|&q| at_or_below(facts, p, q))
         })
         .collect())
+}
+
+/// True if a free of place `m` can end a reference into place `x`: one of
+/// them is at or below the other, or a change of `m` makes `x` invalid.
+pub(crate) fn may_free(facts: &weft_facts::FnFacts, m: PlaceId, x: PlaceId) -> bool {
+    at_or_below(facts, x, m) || at_or_below(facts, m, x) || may_invalidate(facts, m, x)
 }
 
 /// True if a change at fact place `m` can make a reference to fact place
@@ -2354,6 +2365,9 @@ pub fn main(
     // An `on abort` function gets the root handlers; a run that a callee
     // does performs and resumes as the value.
     let acts = kind != RunKind::OnAbort;
+    let rows =
+        |f: &weft_facts::FnFacts| [&f.mutates_at, &f.lends_mut, &f.releases_at].map(Vec::len);
+    let old_rows = rows(cx.facts);
     // The `reads_at`, `mutates_at` and `lends_mut` facts of the node: the
     // verified rule `kernel::call_main` gives them from the parts of the
     // summary after σ.
@@ -2595,6 +2609,32 @@ pub fn main(
             );
         }
     }
+    if run || shared {
+        for &x in &s.lost {
+            let facts = &*cx.facts;
+            let holds = s
+                .cap_helds
+                .iter()
+                .chain(&s.cap_deeps)
+                .flatten()
+                .any(|&p| at_or_below(facts, p, x) || at_or_below(facts, x, p));
+            if holds {
+                cx.facts.call_arg.push((n, x, crate::roots::KEPT));
+                cx.facts.call_mut.push((n, x, crate::roots::KEPT_CHANGE));
+            }
+        }
+    }
+    if acts {
+        op_places(cx, n, sum, s, item)?;
+        if !item {
+            let facts = &*cx.facts;
+            let all = [&facts.mutates_at, &facts.lends_mut, &facts.releases_at];
+            for (rows, old) in all.into_iter().zip(old_rows) {
+                let new = rows.get(old..).unwrap_or_default();
+                cx.hx.op_places.run_changes.extend_from_slice(new);
+            }
+        }
+    }
     self_kept(cx, n, sum, s)?;
     if !acts {
         // The root handlers serve the effects of an `on abort` function:
@@ -2683,6 +2723,71 @@ pub fn main(
         check_args(cx, n, sum, s, site)?;
     }
     Ok(changed)
+}
+
+/// The places that the callee at node `n` gives to operations of a handler
+/// (`Summary::op_places`).
+///
+/// A clause that runs at the node can keep a reference into such a place. A
+/// place of the callee frame that is gone at a later operation is free at
+/// the node (`releases_at`): the clauses run after it, so a clause that
+/// reads the reference gets W0301. The frame of a value that a callee runs
+/// ends in the call, before the operations of the next run. The body itself
+/// changes the places of the interface at the node.
+///
+/// The places that the callee changes before an operation go to
+/// `OpNodes::first`: `crate::factgen::handlers::late_uses` gives a clause
+/// that reads a reference into one of them its use after the node.
+fn op_places(
+    cx: &mut Cx<'_>,
+    n: NodeId,
+    sum: &Summary,
+    s: &Sigma,
+    item: bool,
+) -> Result<(), AlphaError> {
+    let mut given = Vec::new();
+    let mut gone = Vec::new();
+    for x in &sum.op_places.given {
+        let ps = places(cx, s, x, Base::Args)?;
+        if !item && matches!(x.root, IRoot::Frame) {
+            gone.extend(ps.iter().copied());
+        }
+        given.extend(ps);
+    }
+    for x in &sum.op_places.lost {
+        let ps = places(cx, s, x, Base::Args)?;
+        if matches!(x.root, IRoot::Frame) {
+            gone.extend(ps.iter().copied());
+        }
+        cx.hx.op_places.lost.extend(ps);
+    }
+    let acts = &sum.op_places.acts;
+    cx.hx
+        .op_places
+        .acts
+        .extend(acts.iter().map(|e| (n, e.clone())));
+    if !acts.is_empty() {
+        cx.hx.op_places.at.push((n, given));
+    }
+    let mut before = Vec::new();
+    for x in &sum.op_places.before {
+        before.extend(places(cx, s, x, Base::Args)?);
+    }
+    let (run_first, op_first) = (sum.op_places.run_first, sum.op_places.op_first.clone());
+    if !before.is_empty() || run_first || !op_first.is_empty() {
+        cx.hx.op_places.first.push(super::clause::OpFirst {
+            node: n,
+            before,
+            run_first,
+            op_first,
+        });
+    }
+    gone.sort();
+    gone.dedup();
+    cx.facts
+        .releases_at
+        .extend(gone.into_iter().map(|p| (n, p)));
+    Ok(())
 }
 
 /// The checks of the arguments of the call at node `n` against the

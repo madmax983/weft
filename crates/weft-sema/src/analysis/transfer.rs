@@ -3063,6 +3063,10 @@ pub struct RunOf {
     /// a caller runs the value (`Run::during` of the callee, issue #180): the
     /// body gives the value to that code (`via_up`).
     pub during: (Vec<PlaceId>, Vec<PlaceId>),
+    /// The places that a callee gave to an earlier run and that are gone at
+    /// this run (`Run::lost`, through σ), and those of the body itself
+    /// (`crate::factgen` `lost_runs`).
+    pub lost: Vec<PlaceId>,
 }
 
 impl RunOf {
@@ -3095,6 +3099,7 @@ impl RunOf {
             self_via: false,
             handled: BTreeSet::new(),
             kept: Vec::new(),
+            lost: Vec::new(),
             nodes: vec![node],
             by_arg: None,
             task_id: Some(t),
@@ -3979,6 +3984,31 @@ impl Apps {
                     None => &mut a.sigma.kept,
                 };
                 have.extend(kept.iter().copied());
+                have.sort();
+                have.dedup();
+            }
+            work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
+    /// The places `lost` can be gone at a run of value `g` (`Run::lost`): the
+    /// apps of `g` and of the values that it runs get them.
+    fn add_lost(&mut self, g: &FnVal, lost: &[PlaceId]) {
+        if lost.is_empty() {
+            return;
+        }
+        let mut done: BTreeSet<FnVal> = BTreeSet::new();
+        let mut work = vec![g.clone()];
+        while let Some(v) = work.pop() {
+            if !done.insert(v.clone()) {
+                continue;
+            }
+            if let Some(a) = self.seen.get(&v).and_then(|&k| self.out.get_mut(k)) {
+                let have = match a.run.as_mut() {
+                    Some(x) => &mut x.lost,
+                    None => &mut a.sigma.lost,
+                };
+                have.extend(lost.iter().copied());
                 have.sort();
                 have.dedup();
             }
@@ -8002,6 +8032,8 @@ fn apply_runs(
         // (`Run::kept`, stage ALIASRUN): the value must not change them so
         // that the reference becomes invalid (W0312).
         let kept = all_iplaces(cx, sigma, &run.kept)?;
+        // The places that are gone at the run (`Run::lost`).
+        let lost = all_iplaces(cx, sigma, &run.lost)?;
         // The places of each position of the run, at the caller.
         let by_arg: Option<Vec<Vec<PlaceId>>> = match &run.by_arg {
             Some(ps) => Some(
@@ -8427,6 +8459,15 @@ fn apply_runs(
                         a.sigma.kept.push(q);
                     }
                 }
+                for &q in &lost {
+                    let have = match a.run.as_mut() {
+                        Some(x) => &mut x.lost,
+                        None => &mut a.sigma.lost,
+                    };
+                    if !have.contains(&q) {
+                        have.push(q);
+                    }
+                }
                 // A value that the closure runs through a capture changes
                 // the places of the environment through the environment.
                 if run.capture {
@@ -8447,6 +8488,9 @@ fn apply_runs(
             if !fresh {
                 apps.add_rest(g, (&rest_writes, &rest_reads), run.rest_caught);
                 apps.add_maker(g, &maker_tasks, maker_how.as_ref());
+            }
+            if !fresh {
+                apps.add_lost(g, &lost);
             }
             apps.add_over(g, &over);
             // One run takes one closure out of a value that holds several
@@ -9283,6 +9327,7 @@ fn apply_value_at(
                     self_via: true,
                     handled: BTreeSet::new(),
                     kept: Vec::new(),
+                    lost: Vec::new(),
                     nodes: Vec::new(),
                     task_id: None,
                     maker: false,
@@ -9321,6 +9366,7 @@ fn apply_value_at(
                     self_via: true,
                     handled: BTreeSet::new(),
                     kept: Vec::new(),
+                    lost: Vec::new(),
                     nodes: Vec::new(),
                     task_id: None,
                     maker: false,
