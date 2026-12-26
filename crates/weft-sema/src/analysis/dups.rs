@@ -143,7 +143,7 @@ fn params_in(
                 out.insert(i);
                 continue;
             }
-            FnVal::Closure(c) | FnVal::Made(c) => c,
+            FnVal::Closure(c) | FnVal::Made(c, _) => c,
             _ => continue,
         };
         let Some(decl) = ir.closures.get(c.index()) else {

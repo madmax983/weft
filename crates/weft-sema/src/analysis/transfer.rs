@@ -80,7 +80,7 @@ pub fn dispatch_cut(
     let k = key(p, body, value.local)?;
     let mut out = st.clone();
     let any = out.cut_fns(k, &|f| match f {
-        FnVal::Closure(c) | FnVal::Made(c) => keep(*c),
+        FnVal::Closure(c) | FnVal::Made(c, _) => keep(*c),
         _ => false,
     });
     Ok(any.then_some(out))
@@ -101,7 +101,7 @@ pub fn dispatch_known(
 ) -> Result<bool, AlphaError> {
     let k = key(p, body, value.local)?;
     Ok(st.value(k, &[]).flat().fns.iter().all(|f| match f {
-        FnVal::Closure(c) | FnVal::Made(c) => known(*c),
+        FnVal::Closure(c) | FnVal::Made(c, _) => known(*c),
         _ => false,
     }))
 }
@@ -259,7 +259,7 @@ pub fn held_at(
         // A reference in a result of a run whose type names a type
         // parameter (plan stage R0z GENERIC) points into what the result
         // points into: the wildcard place of its root.
-        Some(Role::Frame(_) | Role::Gret(..)) => {
+        Some(Role::Frame(_) | Role::State(_) | Role::Gret(..)) => {
             let mut top = at;
             while let Some(up) = facts.places.get(top.index()).and_then(|i| i.parent) {
                 top = up;
@@ -762,7 +762,7 @@ fn copy_env_value(
                 .iter()
                 .find(|r| r.body == body && r.env_local == Some(place.local))
                 .and_then(|r| r.env_fns.iter().find(|(x, _)| *x == k).map(|(_, f)| *f));
-        if whole.fns.contains(&FnVal::Made(c)) {
+        if has_made(&whole.fns, c) {
             v.fns = made_held(cx.p, c, k, &whole.fns);
         } else if let Some(f) = known {
             v.fns.insert(FnVal::Closure(f));
@@ -814,7 +814,7 @@ fn copy_env_value_of(
     let held: Vec<weft_ir::ClosureId> = cs
         .iter()
         .copied()
-        .filter(|&c| whole.fns.contains(&FnVal::Closure(c)) || whole.fns.contains(&FnVal::Made(c)))
+        .filter(|&c| whole.fns.contains(&FnVal::Closure(c)) || has_made(&whole.fns, c))
         .collect();
     let cs: &[weft_ir::ClosureId] = if held.is_empty() || whole.fns.contains(&FnVal::Unknown) {
         cs
@@ -831,7 +831,7 @@ fn copy_env_value_of(
             let sv = place_value(cx, *sb, st, q)?.flat();
             v.join(&sv);
         } else if fns_ty {
-            if whole.fns.contains(&FnVal::Made(c)) {
+            if has_made(&whole.fns, c) {
                 v.fns.extend(made_held(cx.p, c, k, &whole.fns));
             } else {
                 v.fns.insert(FnVal::Unknown);
@@ -1951,6 +1951,7 @@ pub fn call_out(
         inst,
         st,
         op: None,
+        from: None,
     };
     // The values that the callee puts into places of the caller (stage F13).
     let (put_refs, put_fns) =
@@ -2287,7 +2288,7 @@ fn once_of_each(apps: &mut Apps, runs: &[(Range<usize>, Range<usize>)]) {
 /// True if the function value `f` is a closure that moves a value that can
 /// be linear into its environment (a `ByMove` capture of such a type).
 pub(crate) fn linear_closure(cx: &mut Cx<'_>, f: &FnVal) -> bool {
-    let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+    let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
         return false;
     };
     let p = cx.p;
@@ -2330,7 +2331,7 @@ fn drop_makers(cx: &mut Cx<'_>, fns: &mut BTreeSet<FnVal>, t: TyId) {
 /// The smallest depth ([`super::apply::fn_depth`]) that the type of the
 /// closure `f` can have; 0 for another function value.
 fn least_depth(cx: &mut Cx<'_>, f: &FnVal) -> usize {
-    let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+    let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
         return 0;
     };
     let p = cx.p;
@@ -2348,7 +2349,7 @@ fn least_depth(cx: &mut Cx<'_>, f: &FnVal) -> usize {
 /// environment. The environment of a value of a caller is not known.
 fn can_hold_fns(cx: &mut Cx<'_>, f: &FnVal) -> bool {
     let c = match f {
-        FnVal::Closure(c) | FnVal::Made(c) => *c,
+        FnVal::Closure(c) | FnVal::Made(c, _) => *c,
         FnVal::Item(..) => return false,
         _ => return true,
     };
@@ -2399,6 +2400,25 @@ fn plain_env(cx: &mut Cx<'_>, app: &Applied) -> BTreeSet<PlaceId> {
     }
     plain.retain(|q| !other.contains(q));
     plain
+}
+
+/// The places that the values `apps` of a run node change and that can get
+/// a function value there: not the environment of a closure that changes
+/// only captures that can hold no function value ([`plain_env`]). In
+/// `par(f, g)` a run of `f` that counts does not put `g` into `f`.
+fn app_changes(cx: &mut Cx<'_>, apps: &[Applied]) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    for a in apps {
+        let plain = plain_env(cx, a);
+        let given: BTreeSet<PlaceId> = a.sigma.args.iter().flatten().copied().collect();
+        out.extend(
+            a.muts
+                .iter()
+                .map(|(q, _)| *q)
+                .filter(|q| given.contains(q) || !plain.contains(q)),
+        );
+    }
+    out
 }
 
 /// A run node with the arguments `args` that changes the places `changed`
@@ -2548,7 +2568,7 @@ pub(crate) fn call(
     }
     apply_apps(cx, st, &out.apps, fns);
     note_multi_apps(cx, (body, block), &out.apps)?;
-    changed.extend(out.apps.iter().flat_map(|a| a.muts.iter().map(|(q, _)| *q)));
+    changed.extend(app_changes(cx, &out.apps));
     store_fns(cx, body, (&before, st), args, &results, &changed)?;
     bind_result(cx, body, st, args, dest, out.ret)?;
     st.find_tasks(&out.back_tasks);
@@ -4007,7 +4027,7 @@ impl Apps {
     /// of such a value that has an app keeps the result of each walk through
     /// it. Each other new app can change a walk ([`Apps::touch`]).
     fn note_app(&mut self, v: &FnVal, at: usize) {
-        let same = matches!(v, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_))
+        let same = matches!(v, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _))
             && self.seen.contains_key(v);
         if !same {
             self.touch(v);
@@ -4200,6 +4220,7 @@ pub fn value_out_ty(
                 inst,
                 st,
                 op: None,
+                from: None,
             },
             fv,
             (callee, body),
@@ -4235,7 +4256,7 @@ pub fn value_out_ty(
     // corpus 120).
     let unknown = fns
         .iter()
-        .any(|fv| !matches!(fv, FnVal::Closure(_) | FnVal::Made(_) | FnVal::Item(..)));
+        .any(|fv| !matches!(fv, FnVal::Closure(_) | FnVal::Made(_, _) | FnVal::Item(..)));
     let once = fns.iter().any(|fv| once_value(cx.p, fv)) || (callee_val.linear && unknown);
     let mut ret = ret.unwrap_or_else(|| Tree::leaf(AbsVal::plain()));
     // The value can give back a function value that a clause of a local
@@ -4501,7 +4522,7 @@ fn capture_slot_keys(
     for f in fns {
         match f {
             FnVal::Closure(c) if task_caps(*c) => owners.push(*c),
-            FnVal::Made(c) if task_caps(*c) => return Ok(none),
+            FnVal::Made(c, _) if task_caps(*c) => return Ok(none),
             _ => {}
         }
     }
@@ -4728,7 +4749,7 @@ fn callee_caller_muts(
             }
             for g in &fns {
                 let sum = match g {
-                    FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                    FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
                     FnVal::Item(f, _) => cx.sums.get(*f).ok(),
                     _ => None,
                 };
@@ -4755,7 +4776,7 @@ pub fn can_race(cx: &mut Cx<'_>, fv: &FnVal) -> bool {
 /// (a later run reads through it). The facts of code of a caller have no
 /// part for a value that it keeps (R0f, open item 1).
 pub fn kept_value_risk(cx: &mut Cx<'_>, fv: &FnVal) -> bool {
-    let (FnVal::Closure(c) | FnVal::Made(c)) = fv else {
+    let (FnVal::Closure(c) | FnVal::Made(c, _)) = fv else {
         return false;
     };
     let p = cx.p;
@@ -4813,6 +4834,7 @@ pub fn given_back_apps(
         inst,
         st,
         op: None,
+        from: None,
     };
     let none = Operand::Const(weft_ir::Const::Unit);
     let mut apps = Apps::default();
@@ -4911,6 +4933,7 @@ pub fn op_value_out(
             inst,
             st,
             op: Some(op),
+            from: None,
         },
         &FnVal::Unknown,
         (&none, body),
@@ -4959,7 +4982,7 @@ pub fn op_fn_args(
         // when it runs later (stage R0h fix, the review of R0h:
         // `c13_param_fn_vec`).
         for g in &fns {
-            let known = matches!(g, FnVal::Closure(_) | FnVal::Made(_) | FnVal::Item(..));
+            let known = matches!(g, FnVal::Closure(_) | FnVal::Made(_, _) | FnVal::Item(..));
             if !known || (!task_unsafe(cx, g) && kept_value_risk(cx, g)) {
                 if !weak_row_ops() {
                     return Err(AlphaError::Later(OP_KEPT));
@@ -5124,12 +5147,12 @@ fn weak_values_stay(
                 FnVal::Item(f, _) => WeakKey::Fn(f),
                 // A closure whose only runs are copy regions (plan stage
                 // R0k-b2, `CopyRegion::sole`): no run applies its summary.
-                FnVal::Closure(c) | FnVal::Made(c)
+                FnVal::Closure(c) | FnVal::Made(c, _)
                     if cx.p.regions.iter().any(|r| r.sole && r.closure == c) =>
                 {
                     continue
                 }
-                FnVal::Closure(c) | FnVal::Made(c) => WeakKey::Closure(c),
+                FnVal::Closure(c) | FnVal::Made(c, _) => WeakKey::Closure(c),
                 _ => continue,
             };
             if WEAK_FNS.with(|m| m.borrow().get(&k).is_some_and(|x| !x.is_empty())) {
@@ -5188,7 +5211,7 @@ pub fn note_weak_call(
 /// value).
 pub fn once_value(p: &Program, fv: &FnVal) -> bool {
     match fv {
-        FnVal::Closure(c) | FnVal::Made(c) => p.closures.get(c.index()).is_some_and(|d| d.once),
+        FnVal::Closure(c) | FnVal::Made(c, _) => p.closures.get(c.index()).is_some_and(|d| d.once),
         FnVal::Item(..)
         | FnVal::Param(_)
         | FnVal::ParamResult(_)
@@ -5212,6 +5235,10 @@ pub(super) struct Run0<'s> {
     /// The operation of a handler of a caller that the node performs, for
     /// the code of the clause ([`op_value_out`], stage R0h).
     pub(super) op: Option<&'s OpTy>,
+    /// The run node that keeps the variables of the closure that runs
+    /// (`FnVal::Made`), for the closures that it gives back
+    /// (`apply::made_site`).
+    from: Option<u32>,
 }
 
 /// The parameter types and the result type of an operation of a handler of
@@ -5341,7 +5368,8 @@ fn rets_fns(
                 out.insert(FnVal::Item(*g, t.clone()));
             }
             RetFn::Made(c) => {
-                out.insert(FnVal::Made(*c));
+                let site = super::apply::made_site(cx, *c, r.from, r.inst);
+                out.insert(FnVal::Made(*c, site));
             }
             RetFn::Param(i) => match given {
                 Given::Args(args) => match args.get(*i as usize) {
@@ -5521,7 +5549,7 @@ fn with_fns(
 /// closure of the component, or one that a callee made).
 fn has_closure(fns: &BTreeSet<FnVal>) -> bool {
     fns.iter()
-        .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_)))
+        .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_, _)))
 }
 
 /// True if the references of a value with the function values `fns` can be
@@ -5673,7 +5701,7 @@ const TASK_RUN: &str =
 /// plan stage F16).
 fn task_unsafe(cx: &mut Cx<'_>, fv: &FnVal) -> bool {
     let sum = match fv {
-        FnVal::Closure(c) | FnVal::Made(c) => {
+        FnVal::Closure(c) | FnVal::Made(c, _) => {
             let p = cx.p;
             let Some(decl) = p.closures.get(c.index()) else {
                 return true;
@@ -5771,7 +5799,7 @@ fn nested_once(cx: &Cx<'_>, r: Run0<'_>, fns: &BTreeSet<FnVal>) {
     let at = node_span(cx, r);
     for f in fns {
         match f {
-            FnVal::Closure(_) | FnVal::Made(_) if once_value(cx.p, f) => {
+            FnVal::Closure(_) | FnVal::Made(_, _) if once_value(cx.p, f) => {
                 if let Some(at) = at {
                     note_once_twice(at);
                 }
@@ -5841,7 +5869,7 @@ fn node_span(cx: &Cx<'_>, r: Run0<'_>) -> Option<weft_ir::Span> {
 /// value of a caller: the caller checks it.
 fn local_reads(cx: &Cx<'_>, fv: &FnVal) -> bool {
     match fv {
-        FnVal::Closure(c) | FnVal::Made(c) => {
+        FnVal::Closure(c) | FnVal::Made(c, _) => {
             cx.p.closures
                 .get(c.index())
                 .is_none_or(|d| !d.captures.is_empty())
@@ -5989,7 +6017,7 @@ fn seed_fn(cx: &Cx<'_>, f: &FnVal) -> bool {
         caps || performs || tasks || any_perform
     };
     match f {
-        FnVal::Closure(d) | FnVal::Made(d) => !holds_cap(cx, *d),
+        FnVal::Closure(d) | FnVal::Made(d, _) => !holds_cap(cx, *d),
         FnVal::Item(..) => true,
         _ => false,
     }
@@ -6298,7 +6326,7 @@ fn via_total(
         let mut most = 0u32;
         for f in &fns {
             let sum = match f {
-                FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
                 FnVal::Param(_)
                 | FnVal::ParamResult(_)
@@ -6346,7 +6374,7 @@ fn via_sure(
         let arg = v.arg;
         let runs_it = |cx: &Cx<'_>, f: &FnVal| {
             let sum = match f {
-                FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
                 _ => None,
             };
@@ -6472,7 +6500,7 @@ fn via_plain(
         }
         for f in &fns {
             let sum = match f {
-                FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
                 FnVal::Param(_)
                 | FnVal::ParamResult(_)
@@ -6553,7 +6581,7 @@ fn self_plain(
 pub(super) fn plain_code(cx: &Cx<'_>, f: &FnVal) -> bool {
     use super::summary::RetFn;
     let sum = match f {
-        FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+        FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
         FnVal::Item(g, _) => cx.sums.get(*g).ok(),
         FnVal::Param(_)
         | FnVal::ParamResult(_)
@@ -6677,7 +6705,7 @@ fn via_code_twice(
         };
         for f in &fns {
             let sum = match f {
-                FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
                 FnVal::Param(_)
                 | FnVal::ParamResult(_)
@@ -6724,7 +6752,7 @@ fn via_tasks(
         };
         for f in &fns {
             let sum = match f {
-                FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+                FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
                 FnVal::Item(g, _) => cx.sums.get(*g).ok(),
                 FnVal::Param(_)
                 | FnVal::ParamResult(_)
@@ -7180,7 +7208,7 @@ fn known_refs(
     }
     // The body of the value, if it has one.
     let value_body = match one {
-        FnVal::Closure(c) | FnVal::Made(c) => {
+        FnVal::Closure(c) | FnVal::Made(c, _) => {
             let Some(d) = p.closures.get(c.index()) else {
                 return Ok(false);
             };
@@ -7437,7 +7465,7 @@ fn literal_only(b: &weft_ir::Body, l: weft_ir::LocalId, c: weft_ir::ClosureId) -
 /// not quiet either.
 fn quiet_value(cx: &Cx<'_>, fv: &FnVal) -> bool {
     let sum = match fv {
-        FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok(),
+        FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
         FnVal::Item(f, _) => cx.sums.get(*f).ok(),
         _ => None,
     };
@@ -7595,7 +7623,7 @@ fn nested_how(
         FnVal::Param(i) => {
             run.capture && one_flow(cx.p, r.body, closure, Some((run.param, FlowSrc::Param(*i))))
         }
-        FnVal::Closure(_) | FnVal::Made(_) | FnVal::Item(..) => {
+        FnVal::Closure(_) | FnVal::Made(_, _) | FnVal::Item(..) => {
             // R-NONCE: a `once` value moves where the closure runs only if
             // the local that the closure captures holds its literal.
             let lit = match one {
@@ -7665,7 +7693,7 @@ fn nested_how(
     // slot leaves it out: one view of the code, one diagnostic (question Q6
     // of the design review of Z9c). A parameter of the body or a value of
     // the callee has no footprint in the closure body.
-    let known = matches!(one, FnVal::Closure(_) | FnVal::Made(_) | FnVal::Item(..));
+    let known = matches!(one, FnVal::Closure(_) | FnVal::Made(_, _) | FnVal::Item(..));
     let inner = if known {
         SlotHow::default()
     } else {
@@ -9053,7 +9081,7 @@ fn apply_value_at(
                             .flat()
                             .fns
                             .iter()
-                            .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_))) =>
+                            .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_, _))) =>
                 {
                     Vec::new()
                 }
@@ -9499,6 +9527,7 @@ fn apply_value_at(
             Ok(())
         }
         FnVal::Item(f, targs) => {
+            let r = Run0 { from: None, ..r };
             let summary = cx.sums.get(*f).map_err(AlphaError::Later)?.clone();
             let decl = p
                 .fns
@@ -9609,8 +9638,13 @@ fn apply_value_at(
             );
             ret_changed_into(cx, apps, first, back, &[])
         }
-        FnVal::Closure(c) | FnVal::Made(c) => {
-            let made = matches!(fv, FnVal::Made(_));
+        FnVal::Closure(c) | FnVal::Made(c, _) => {
+            let from = match fv {
+                FnVal::Made(_, site) => *site,
+                _ => None,
+            };
+            let r = Run0 { from, ..r };
+            let made = matches!(fv, FnVal::Made(_, _));
             let summary = cx.sums.closure(*c).map_err(AlphaError::Later)?.clone();
             let ret_fns_out = summary.ret.fns.clone();
             let put_fns_out = summary.put_fns.clone();
@@ -9673,8 +9707,16 @@ fn apply_value_at(
                     }
                 }
             }
-            let mut sigma = if made {
-                super::apply::made_sigma(cx, body, st, *c, (callee, cb), given, r.inst)?
+            let mut sigma = if let FnVal::Made(_, site) = fv {
+                super::apply::made_sigma(
+                    cx,
+                    body,
+                    st,
+                    *c,
+                    (callee, cb),
+                    given,
+                    (r.inst, super::apply::VarState::Run(*site)),
+                )?
             } else {
                 super::apply::closure_sigma(cx, body, st, *c, (callee, cb), given, r.inst)?
             };
@@ -10122,6 +10164,12 @@ fn apply_value_at(
     }
 }
 
+/// True if `fns` has closure `c` as a closure that a callee made.
+pub(crate) fn has_made(fns: &BTreeSet<FnVal>, c: weft_ir::ClosureId) -> bool {
+    fns.iter()
+        .any(|f| matches!(f, FnVal::Made(x, _) if *x == c))
+}
+
 /// The function values that capture `k` of closure `c` holds, for a closure
 /// that a callee made and gave back as the value `held` (follow-up F13.2).
 ///
@@ -10137,12 +10185,12 @@ pub(crate) fn made_held(
     k: u32,
     held: &BTreeSet<FnVal>,
 ) -> BTreeSet<FnVal> {
-    if !held.contains(&FnVal::Made(c)) {
+    if !has_made(held, c) {
         return BTreeSet::from([FnVal::Unknown]);
     }
     let mut out: BTreeSet<FnVal> = held
         .iter()
-        .filter(|f| **f != FnVal::Made(c))
+        .filter(|f| !matches!(f, FnVal::Made(x, _) if *x == c))
         .cloned()
         .collect();
     let kept = p
@@ -10255,7 +10303,7 @@ fn gives_back(
     let mut next = BTreeSet::new();
     for f in level {
         let sum = match f {
-            FnVal::Closure(c) | FnVal::Made(c) => cx.sums.closure(*c).ok().cloned(),
+            FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok().cloned(),
             FnVal::Item(g, _) => cx.sums.get(*g).ok().cloned(),
             // A value of the interface gives back a result of it, if its
             // type can (issue #144): the caller applies what its own value
@@ -10285,7 +10333,12 @@ fn gives_back(
                     next.insert(FnVal::Item(*g, t.clone()));
                 }
                 (RetFn::Made(c), _) => {
-                    next.insert(FnVal::Made(*c));
+                    let from = match f {
+                        FnVal::Made(_, s) => *s,
+                        _ => None,
+                    };
+                    let site = super::apply::made_site(cx, *c, from, r.inst);
+                    next.insert(FnVal::Made(*c, site));
                 }
                 // A `ByMove` capture: the value of the closure holds its
                 // values, as for a closure that a callee made (`apply_value`).
@@ -10298,7 +10351,7 @@ fn gives_back(
                 // A closure that a callee made gives back a capture: the
                 // values that the operand holds (gap G3 of stage C1.5:
                 // `run2(mk(m, g))` with `fn run2(w) { let k = w(); k() }`).
-                (RetFn::Capture(k), FnVal::Made(c)) => {
+                (RetFn::Capture(k), FnVal::Made(c, _)) => {
                     next.extend(made_held(cx.p, *c, *k, held));
                 }
                 _ => {
@@ -10337,7 +10390,7 @@ fn results_of(
             FnVal::Unknown => {
                 out.insert(f.clone());
             }
-            FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_) => {
+            FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _) => {
                 known.insert(f.clone());
             }
         }
@@ -10576,7 +10629,7 @@ fn result_refs(
 ) -> Result<BTreeSet<PlaceId>, AlphaError> {
     use super::summary::RetFn;
     let mut out = BTreeSet::new();
-    let (FnVal::Closure(c) | FnVal::Made(c)) = fv else {
+    let (FnVal::Closure(c) | FnVal::Made(c, _)) = fv else {
         return Ok(out);
     };
     if depth > RESULT_DEPTH {
@@ -10603,14 +10656,22 @@ fn result_refs(
     let Some(ret_ty) = cb_decl.locals.first().map(|d| d.ty) else {
         return Ok(out);
     };
-    let sigma = if matches!(fv, FnVal::Made(_)) {
-        super::apply::made_sigma(cx, r.body, r.st, *c, (callee, cb), Given::Args(&[]), r.inst)?
+    let sigma = if let FnVal::Made(_, site) = fv {
+        super::apply::made_sigma(
+            cx,
+            r.body,
+            r.st,
+            *c,
+            (callee, cb),
+            Given::Args(&[]),
+            (r.inst, super::apply::VarState::Run(*site)),
+        )?
     } else {
         super::apply::closure_sigma(cx, r.body, r.st, *c, (callee, cb), Given::Args(&[]), r.inst)?
     };
     let v = super::apply::ret_value(cx, &summary, &sigma, ret_ty)?;
     v.places(&mut out);
-    if matches!(fv, FnVal::Made(_)) {
+    if matches!(fv, FnVal::Made(_, _)) {
         return Ok(out);
     }
     for rf in &summary.ret.fns {
@@ -10676,11 +10737,7 @@ fn call_value(
     note_late_slots(cx, (body, block), &out.late);
     apply_apps(cx, st, &out.apps, fns);
     note_multi_apps(cx, (body, block), &out.apps)?;
-    let changed: Vec<PlaceId> = out
-        .apps
-        .iter()
-        .flat_map(|a| a.muts.iter().map(|(q, _)| *q))
-        .collect();
+    let changed = app_changes(cx, &out.apps);
     store_fns(cx, body, (&before, st), args, &AbsVal::none(), &changed)?;
     bind_result(cx, body, st, args, dest, out.ret)
 }
@@ -10759,6 +10816,7 @@ pub fn arg_results(
         inst: run_inst(body, block),
         st,
         op: None,
+        from: None,
     };
     let param = super::summary::RetFn::Param(u32::try_from(i).unwrap_or(u32::MAX));
     let (_, refs) = rets_fns(cx, r, &[param], Given::Args(args), &mut |_, _| {
@@ -10853,11 +10911,7 @@ fn perform_row(
         let before = st.clone();
         apply_apps(cx, st, &v.apps, fns);
         note_multi_apps(cx, (body, block), &v.apps)?;
-        let changed: Vec<PlaceId> = v
-            .apps
-            .iter()
-            .flat_map(|a| a.muts.iter().map(|(q, _)| *q))
-            .collect();
+        let changed = app_changes(cx, &v.apps);
         store_fns(cx, body, (&before, st), args, &AbsVal::none(), &changed)?;
         ret = Tree::leaf(ret.flat().joined(&v.ret.flat()));
     }

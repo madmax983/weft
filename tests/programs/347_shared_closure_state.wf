@@ -1,0 +1,111 @@
+// Two copies of a closure share the variables that the closure changes, also
+// if the function or the clause that made the closure is gone. A task that
+// runs one copy while other code runs the other copy is a data race.
+
+struct Pair { a: fn(), b: fn() }
+
+effect Count { fn count(n: u64) -> fn() }
+
+fn counter(n: u64) -> fn() {
+    let c = n
+    || {
+        c = c + 1
+        print(c)
+    }
+}
+
+// Two closures of one variable.
+fn both(n: u64) -> Pair {
+    let c = n
+    Pair { a: || { c = c + 1 }, b: || print(c) }
+}
+
+// Each result changes the variable of `maker`.
+fn maker(n: u64) -> fn() -> fn() {
+    let c = n
+    || { || { c = c + 1 } }
+}
+
+fn same(f: fn()) -> fn() { f }
+
+fn wrap(f: fn()) -> fn() { || f() }
+
+fn par(f: fn(), g: fn()) / async {
+    scope { s =>
+        let t = s.spawn(|| f())
+        g()
+        t.join()
+    }
+}
+
+fn copies() {
+    let f = counter(1)
+    let g = f
+    scope { s =>
+        let t = s.spawn(|| f())
+        g()   //~ W0405
+        t.join()
+    }
+}
+
+fn copies_in_a_fork() {
+    let f = counter(1)
+    let g = same(f)
+    fork(|| f(), || g())   //~ W0403 W0403 W0405
+}
+
+fn copies_in_closures() {
+    let f = counter(1)
+    par(wrap(f), wrap(f))   //~ W0405
+}
+
+fn two_closures() {
+    let q = both(1)
+    par(q.a, q.b)   //~ W0405
+}
+
+fn results_of_a_maker() {
+    let m = maker(1)
+    let f = m()
+    let g = m()
+    par(f, g)   //~ W0405
+}
+
+fn from_a_clause() {
+    handle Count {
+        fn count(n) {
+            let c = n
+            resume(|| { c = c + 1 })
+            print(c)
+        }
+    } in {
+        let f = count(1)
+        scope { s =>
+            let t = s.spawn(|| f())
+            f()   //~ W0405
+            t.join()
+        }
+    }
+}
+
+// Two calls make two variables, and one task after the other is no race.
+fn clean() {
+    let f = counter(1)
+    let g = counter(2)
+    par(f, g)
+    let h = f
+    h()
+    f()
+    scope { s =>
+        let t = s.spawn(|| f())
+        t.join()
+        h()
+    }
+    let m = maker(1)
+    let k = maker(2)
+    par(m(), k())
+}
+
+fn main() {
+    clean()
+}

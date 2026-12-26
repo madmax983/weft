@@ -530,7 +530,7 @@ fn env_can_hold_refs(
     let tys = &*cx.tys;
     fns.iter().any(|f| match f {
         FnVal::Item(..) => false,
-        FnVal::Closure(c) | FnVal::Made(c) => p.closures.get(c.index()).is_none_or(|d| {
+        FnVal::Closure(c) | FnVal::Made(c, _) => p.closures.get(c.index()).is_none_or(|d| {
             d.captures.iter().any(|cap| {
                 cap.mode == weft_ir::CaptureMode::ByRef
                     || !cap.source.proj.is_empty()

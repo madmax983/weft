@@ -78,6 +78,10 @@ pub enum Role {
     /// The callee frame of the run node with this id: the locals of the
     /// callee that its result points into.
     Frame(u32),
+    /// A variable that a closure captures and that a closure changes, for
+    /// the closures that the run node with this id gives back: the frame of
+    /// the variable is gone, and each copy of the closures shares it.
+    State(u32),
     /// A place of a caller that the body cannot name (`docs/ir.md` 6.3):
     /// code of a caller can give a reference into it.
     Caller,
@@ -133,6 +137,8 @@ pub struct Roots {
     handle_groups: HashMap<PlaceId, PlaceId>,
     /// The callee frame root of each run node.
     frames: HashMap<u32, PlaceId>,
+    /// The roots of the variables of made closures ([`Role::State`]).
+    states: HashMap<(u32, crate::analysis::summary::VarKey), PlaceId>,
     /// For each callee frame root: what the references in the frame can
     /// point into (`Summary::frame_held`, issue #171).
     frame_helds: HashMap<PlaceId, BTreeSet<PlaceId>>,
@@ -535,6 +541,27 @@ impl Roots {
         let r = facts.add_root(format!("a local of {callee}"), RootKind::Local);
         self.frames.insert(inst, r);
         self.roles.insert(facts.place(r).root, Role::Frame(inst));
+        r
+    }
+
+    /// The root of the variable `var` (its name is `name`) that the closures
+    /// that run node `inst` gives back share ([`Role::State`]).
+    pub(crate) fn state(
+        &mut self,
+        facts: &mut FnFacts,
+        inst: u32,
+        var: crate::analysis::summary::VarKey,
+        name: &str,
+    ) -> PlaceId {
+        if let Some(&r) = self.states.get(&(inst, var)) {
+            return r;
+        }
+        let r = facts.add_root(
+            format!("the variable `{name}` of a closure"),
+            RootKind::Local,
+        );
+        self.states.insert((inst, var), r);
+        self.roles.insert(facts.place(r).root, Role::State(inst));
         r
     }
 

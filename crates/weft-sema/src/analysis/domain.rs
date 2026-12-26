@@ -39,7 +39,11 @@ pub enum FnVal {
     /// A closure that a callee made and gave back (its result, `Ret::fns`).
     /// Its maker frame is gone: the value itself holds its environment, so
     /// the references of the value are the references of the captures.
-    Made(ClosureId),
+    ///
+    /// The number is the run node that gave it back, if a closure changes a
+    /// variable that the closure captures: copies of the closure share the
+    /// variable (`super::apply::made_site`).
+    Made(ClosureId, Option<u32>),
     /// A function value that parameter `i` of the body holds, or that is
     /// inside the value of the parameter (a field, an element, behind a
     /// reference): a value of a caller. A call of it is code of a caller,

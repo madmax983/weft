@@ -1029,7 +1029,13 @@ pub struct Summaries {
     /// The summary of each closure of the component that the fact generator
     /// emits.
     by_closure: std::collections::HashMap<weft_ir::ClosureId, Summary>,
+    /// The variables that a closure changes ([`Self::changed_vars`]).
+    changed: std::cell::OnceCell<std::collections::HashSet<VarKey>>,
 }
+
+/// A variable that a closure captures: its body, its local, and for a value
+/// in the environment of a closure body its field.
+pub(crate) type VarKey = (weft_ir::BodyId, weft_ir::LocalId, Option<u32>);
 
 impl Summaries {
     /// The summary of function `f`.
@@ -1064,6 +1070,24 @@ impl Summaries {
     /// Gives closure `c` the summary `s`.
     pub fn insert_closure(&mut self, c: weft_ir::ClosureId, s: Summary) {
         self.by_closure.insert(c, s);
+        self.changed.take();
+    }
+
+    /// The variables that a closure with a summary changes through a `Kept`
+    /// or a `ByRef` capture.
+    pub(crate) fn changed_vars(&self, p: &weft_ir::Program) -> &std::collections::HashSet<VarKey> {
+        self.changed.get_or_init(|| {
+            let mut out = std::collections::HashSet::new();
+            for (c, s) in &self.by_closure {
+                for (m, _) in &s.muts {
+                    let IRoot::Capture(k) = m.root else { continue };
+                    if let Some((b, src)) = super::apply::capture_var(p, *c, k as usize) {
+                        out.insert(super::apply::var_key(b, &src));
+                    }
+                }
+            }
+            out
+        })
     }
 
     /// True if a closure has a summary.

@@ -173,7 +173,7 @@ pub fn summarize(
         place(p).or_else(|| {
             let info = facts.places.get(p.index())?;
             match roots.role(info.root) {
-                Some(Role::Local(_) | Role::Frame(_) | Role::Cell(_)) => {
+                Some(Role::Local(_) | Role::Frame(_) | Role::State(_) | Role::Cell(_)) => {
                     Some(IPlace::wild(IRoot::Frame))
                 }
                 _ => None,
@@ -594,7 +594,7 @@ fn gives_frame(
         let root = facts.place(q).root;
         matches!(
             roots.role(root),
-            Some(Role::Local(_) | Role::Frame(_) | Role::Cell(_))
+            Some(Role::Local(_) | Role::Frame(_) | Role::State(_) | Role::Cell(_))
         )
     };
     if facts
@@ -1636,7 +1636,7 @@ fn fn_parts_of(
     let mut caps: CapPlaces = BTreeMap::new();
     let one = |f: &FnVal| match f {
         FnVal::Item(g, t) => RetFn::Item(*g, t.clone()),
-        FnVal::Closure(c) | FnVal::Made(c) => RetFn::Made(*c),
+        FnVal::Closure(c) | FnVal::Made(c, _) => RetFn::Made(*c),
         // For a result of a run of a parameter, the caller gives back the
         // values of the argument and what their runs give back
         // (`transfer::with_results`).
@@ -1662,7 +1662,7 @@ fn fn_parts_of(
             // shares a variable of the body through the captures of the
             // makers, so it holds the value of the variable at the `Return`
             // (class K3-Made of the review of stage F13).
-            let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+            let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
                 continue;
             };
             let Some(decl) = ir.closures.get(c.index()) else {
@@ -1688,7 +1688,7 @@ fn fn_parts_of(
                     }
                     // A made closure of another maker holds its environment
                     // in its value.
-                    None if decl.maker != body && matches!(f, FnVal::Made(_)) => continue,
+                    None if decl.maker != body && matches!(f, FnVal::Made(_, _)) => continue,
                     // A `ByMove` capture: the value where the closure is made.
                     None => {
                         let Ok(k) =

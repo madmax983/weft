@@ -18831,10 +18831,31 @@ The test `returned_closures.rs` (4000 programs) makes such closures. The test `s
 (4000 programs) changes data through `@ shared` references and compares the data. The program
 346 has the cases.
 
+Copies of a closure share the variables that the closure changes (`let g = f`), also when
+the frame of the maker is gone. The facts had only the place of the closure value, so `f` and
+`g` were two places, and the checker accepted a data race of two runs. A closure that a
+clause gives back had no place at all for a variable with no reference.
+
+- `FnVal::Made` now has the run node that gave the closure back, if a closure changes a
+  variable that it captures (`apply::made_site`, `Summaries::changed_vars`). The variable has
+  a root of its own at that node (`Role::State`), and each run of a copy reads and changes it
+  (`apply::var_state`). Two closures of one variable share the root.
+- For a closure of a clause, the place is the variable of the clause.
+- A run of a closure that changes only variables with no function value does not put the other
+  arguments of the call into the closure (`transfer::app_changes`). Without this, `par(f, g)`
+  with two counters was a false W0405.
+
+The test `shared_closure_state.rs` (4000 programs) makes such closures and runs two of them.
+The program 347 has the cases.
+
 Known limits:
 
 - A clause or a generic callee that makes a closure of the second form gives the error where
   the closure is made, also if no code runs the closure.
+- The parts of a result share their function values: `p.b` can be the closure of `p.a`. If one
+  of them changes a variable, `par(p.a, p.b)` can be a false W0405 with two variables.
+- Each run of a clause has the same places, so two closures of two performs of one operation
+  share the variable of the clause (a false W0405).
 - The captures of a closure that a callee made share the references of the closure value. So
   `bind(|q| { w.push(1); q }, &v[0])()` can be a false W0301.
 - A branch of a `fork` that only keeps a function value counts as a run of the value. A value

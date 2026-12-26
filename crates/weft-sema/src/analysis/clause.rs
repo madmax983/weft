@@ -611,7 +611,7 @@ fn resumes_kont<'f>(
     st: &State,
 ) -> bool {
     let closure = |f: &super::FnVal| match f {
-        super::FnVal::Closure(c) | super::FnVal::Made(c) => Some(*c),
+        super::FnVal::Closure(c) | super::FnVal::Made(c, _) => Some(*c),
         _ => None,
     };
     let mut work: Vec<weft_ir::ClosureId> = fns.into_iter().filter_map(closure).collect();
@@ -5036,7 +5036,7 @@ pub fn call_clauses(
         let mut callees: Vec<transfer::WeakKey> = Vec::new();
         let key = |g: &super::FnVal| match g {
             super::FnVal::Item(f, _) => Some(transfer::WeakKey::Fn(*f)),
-            super::FnVal::Closure(c) | super::FnVal::Made(c) => {
+            super::FnVal::Closure(c) | super::FnVal::Made(c, _) => {
                 Some(transfer::WeakKey::Closure(*c))
             }
             _ => None,
@@ -5183,7 +5183,7 @@ pub fn call_clauses(
         let known = |g: &super::FnVal| {
             matches!(
                 g,
-                super::FnVal::Closure(_) | super::FnVal::Made(_) | super::FnVal::Item(..)
+                super::FnVal::Closure(_) | super::FnVal::Made(_, _) | super::FnVal::Item(..)
             )
         };
         for g in &fns {
@@ -5276,7 +5276,7 @@ fn call_performs(
                 };
             for g in &fns {
                 let (sum, c) = match g {
-                    super::FnVal::Closure(c) | super::FnVal::Made(c) => {
+                    super::FnVal::Closure(c) | super::FnVal::Made(c, _) => {
                         (cx.sums.closure(*c).ok(), Some(*c))
                     }
                     super::FnVal::Item(f, _) => (cx.sums.get(*f).ok(), None),
@@ -5600,7 +5600,7 @@ fn performs_cap(
     let mut work = vec![f.clone()];
     let mut seen = std::collections::BTreeSet::new();
     while let Some(f) = work.pop() {
-        let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
+        let (super::FnVal::Closure(c) | super::FnVal::Made(c, _)) = f else {
             continue;
         };
         if !seen.insert(c) {
@@ -5648,7 +5648,7 @@ fn performs_cap(
                         | super::FnVal::ParamResult(_)
                         | super::FnVal::Capture(_)
                         | super::FnVal::CaptureResult(_) => return true,
-                        super::FnVal::Closure(_) | super::FnVal::Made(_) => work.push(g),
+                        super::FnVal::Closure(_) | super::FnVal::Made(_, _) => work.push(g),
                         super::FnVal::Item(..) => {}
                     }
                 }

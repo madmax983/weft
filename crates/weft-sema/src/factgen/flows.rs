@@ -701,7 +701,7 @@ fn performed(
                 Ok(s) => out.extend(row_performs(s)),
                 Err(_) => unknown = true,
             },
-            FnVal::Closure(c) | FnVal::Made(c) => match em.sums.closure(*c) {
+            FnVal::Closure(c) | FnVal::Made(c, _) => match em.sums.closure(*c) {
                 Ok(s) => out.extend(row_performs(s)),
                 Err(_) => unknown = true,
             },

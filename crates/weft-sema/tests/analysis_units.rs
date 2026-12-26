@@ -7735,7 +7735,7 @@ mod r0zq01 {
             FnVal::Closure(d),
             FnVal::Param(0),
             FnVal::Unknown,
-            FnVal::Made(c),
+            FnVal::Made(c, None),
             FnVal::Capture(0),
         ] {
             let hx = tables((cb, c, h), &[FnVal::Closure(c), other.clone()], true);

@@ -6363,8 +6363,8 @@ As built (plan stage F12, `analysis::transfer::value_out`, `apply_runs`, `unknow
 `summarize::runs_of`, `summarize::ret_fns_of`; group C was a preview until stage F13 put it
 in the default set):
 
-- Function sets (`domain::FnVal`): an item, a closure of the component, `Made(c)` (a closure that a
-  callee made and gave back: the value holds its environment, so σ maps each capture to the place
+- Function sets (`domain::FnVal`): an item, a closure of the component, `Made(c, n)` (a closure that a
+  callee made and gave back at run node `n`: the value holds its environment, so σ maps each capture to the place
   and the references of the value, `apply::made_sigma`), `Param(i)` (a value of parameter `i`, or a
   value inside it or behind it), `Capture(k)` (a value of a capture in the summary of a closure),
   and `Unknown`. A function parameter starts with `Param(i)`; a read through a pointer or of an
@@ -6462,6 +6462,9 @@ in the default set):
   or `Kept` capture to each place that the value points into as well as to the value
   itself (`apply::made_sigma`): a closure that a closure gives back keeps the cell of
   its `ByRef` capture.
+- Copies of a `Made` closure share its variables. A `Kept` capture whose variable a closure
+  changes also maps to the root of the variable at run node `n` (`Role::State`,
+  `apply::var_state`), or to the variable of the clause that made the closure.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

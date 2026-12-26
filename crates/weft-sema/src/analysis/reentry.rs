@@ -666,7 +666,7 @@ pub(super) fn plain_value(cx: &Cx<'_>, summary: &Summary, i: u32, v: &FnVal) -> 
                 _ => return false,
             }
         }
-        FnVal::Made(_)
+        FnVal::Made(_, _)
         | FnVal::Param(_)
         | FnVal::ParamResult(_)
         | FnVal::Capture(_)
@@ -724,7 +724,7 @@ pub(super) fn inert_value(cx: &Cx<'_>, v: &FnVal) -> bool {
                 _ => return false,
             }
         }
-        FnVal::Made(_)
+        FnVal::Made(_, _)
         | FnVal::Param(_)
         | FnVal::ParamResult(_)
         | FnVal::Capture(_)

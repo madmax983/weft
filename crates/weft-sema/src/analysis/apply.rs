@@ -966,7 +966,15 @@ pub fn closure_sigma(
         // (stage R0g): the states there have no values of the locals of the
         // clause, so the value of the closure holds its environment, as for
         // a closure that a callee made.
-        return made_sigma(cx, body, st, c, (callee, callee_body), given, inst);
+        return made_sigma(
+            cx,
+            body,
+            st,
+            c,
+            (callee, callee_body),
+            given,
+            (inst, VarState::Clause),
+        );
     }
     let cb = p
         .bodies
@@ -1107,7 +1115,7 @@ pub fn made_sigma(
     c: weft_ir::ClosureId,
     (callee, callee_body): (&Operand, BodyId),
     given: transfer::Given<'_>,
-    inst: u32,
+    (inst, state): (u32, VarState),
 ) -> Result<Sigma, AlphaError> {
     let p = cx.p;
     let decl = p
@@ -1144,8 +1152,7 @@ pub fn made_sigma(
             // A value that a run of the callee gives back (`with_results`:
             // the run of a maker `mk` makes the closure) is not in the
             // place of the callee: only its references are the environment.
-            let holds =
-                transfer::reach_fns(cx, callee_body, st, callee)?.contains(&super::FnVal::Made(c));
+            let holds = transfer::has_made(&transfer::reach_fns(cx, callee_body, st, callee)?, c);
             let a = if holds {
                 transfer::alpha(cx, callee_body, st, q)?
             } else {
@@ -1250,14 +1257,145 @@ pub fn made_sigma(
         {
             at.extend(refs.iter().copied());
             at.extend(cells.iter().copied());
-            at.sort();
-            at.dedup();
         }
+        at.extend(var_state(cx, (body, st), (c, k), state)?);
+        at.sort();
+        at.dedup();
         s.captures.push(at);
         s.cap_helds.push(helds.clone());
         s.cap_deeps.push(deep.clone());
     }
     Ok(s)
+}
+
+/// Where the variables of a made closure are, for [`made_sigma`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VarState {
+    /// A clause of the component made the closure: the variables are locals
+    /// of the clause.
+    Clause,
+    /// A callee made the closure at this run node (`FnVal::Made`), or the
+    /// closure has no variable that a closure changes (`None`).
+    Run(Option<u32>),
+}
+
+/// The place of the variable that capture `k` of the made closure `c`
+/// shares with the copies of the closure, and with the other closures that
+/// capture the variable.
+///
+/// Two copies of a closure share the cells of its `Kept` captures
+/// (`let g = f`), so a run of `g` changes what a run of `f` reads. The place
+/// of the closure value does not show this: `f` and `g` are two places.
+fn var_state(
+    cx: &mut Cx<'_>,
+    (body, st): (BodyId, &State),
+    (c, k): (weft_ir::ClosureId, usize),
+    state: VarState,
+) -> Result<Vec<PlaceId>, AlphaError> {
+    let Some((b, src)) = capture_var(cx.p, c, k) else {
+        return Ok(Vec::new());
+    };
+    match state {
+        VarState::Clause => frame_var(cx, st, b, &src),
+        VarState::Run(None) => Ok(Vec::new()),
+        VarState::Run(Some(inst)) => {
+            let var = var_key(b, &src);
+            if !cx.sums.changed_vars(cx.p).contains(&var) {
+                return Ok(Vec::new());
+            }
+            let name =
+                crate::factgen::alpha::capture_name(cx.p, c, u32::try_from(k).unwrap_or(u32::MAX));
+            let mut out = vec![cx.roots.state(cx.facts, inst, var, &name)];
+            // A closure that a clause gives, and that gives back a closure
+            // (`resume(|| || n += 1)`): the variable is a local of the
+            // clause.
+            let of_frame = cx.p.body(b).is_some_and(|d| d.kind.has_upvars());
+            if of_frame && !other_maker(cx.p, b, body) {
+                out.extend(frame_var(cx, st, b, &src)?);
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// The places of the variable `src` of body `b` of the component: none for
+/// a value in the environment of a closure body, or behind a reference.
+fn frame_var(
+    cx: &mut Cx<'_>,
+    st: &State,
+    b: BodyId,
+    src: &weft_ir::Place,
+) -> Result<Vec<PlaceId>, AlphaError> {
+    if src.has_deref() || crate::factgen::alpha::env_capture(cx.p, b, src).is_some() {
+        return Ok(Vec::new());
+    }
+    Ok(transfer::alpha(cx, b, st, src)?.places)
+}
+
+/// The key of the variable `src` of body `b`: its local, and for a capture
+/// of the environment of a closure body its field.
+pub(crate) fn var_key(b: BodyId, src: &weft_ir::Place) -> super::summary::VarKey {
+    let field = match src.proj.first() {
+        Some(weft_ir::Proj::Field(f)) => Some(f.0),
+        _ => None,
+    };
+    (b, src.local, field)
+}
+
+/// The body and the place of the variable that capture `k` of closure `c`
+/// shares, if the capture is `Kept` or `ByRef`: the walk goes through the
+/// `Kept` and `ByRef` captures of the makers and through upvar locals. It
+/// stops at a `ByMove` capture (the closure owns the value).
+pub(crate) fn capture_var(
+    p: &weft_ir::Program,
+    c: weft_ir::ClosureId,
+    k: usize,
+) -> Option<(BodyId, weft_ir::Place)> {
+    use weft_ir::CaptureMode;
+    let shared = |m| matches!(m, CaptureMode::Kept | CaptureMode::ByRef);
+    let decl = p.closures.get(c.index())?;
+    let cap = decl.captures.get(k)?;
+    if !shared(cap.mode) {
+        return None;
+    }
+    let (mut b, mut q) = (decl.maker, cap.source.clone());
+    // A maker has a lower id than its closures, so the walk ends.
+    for _ in 0..=p.bodies.len() {
+        let body = p.body(b)?;
+        if let Some(weft_ir::LocalKind::Upvar(t)) = body.local_kind(q.local) {
+            if body.kind.has_upvars() {
+                b = body.parent?;
+                q.local = t;
+                continue;
+            }
+        }
+        let (b2, q2) = crate::factgen::alpha::capture_source(p, b, &q);
+        if (b2, &q2) == (b, &q) {
+            return Some((b, q));
+        }
+        (b, q) = (b2, q2);
+    }
+    None
+}
+
+/// The run node that keeps the variables of closure `c`, for a closure that
+/// run node `inst` gives back (`FnVal::Made`): `None` if no closure changes
+/// a variable that `c` captures.
+///
+/// `from` is the site of the closure whose run gives `c` back, if a callee
+/// made that closure too. Then `c` can share a variable of the first maker
+/// (`|| || n += 1`), so its site stays: this can only add accesses.
+pub(crate) fn made_site(
+    cx: &Cx<'_>,
+    c: weft_ir::ClosureId,
+    from: Option<u32>,
+    inst: u32,
+) -> Option<u32> {
+    let n = cx.p.closures.get(c.index())?.captures.len();
+    (0..n)
+        .filter_map(|k| capture_var(cx.p, c, k))
+        .any(|(b, src)| cx.sums.changed_vars(cx.p).contains(&var_key(b, &src)))
+        .then(|| from.unwrap_or(inst))
 }
 
 /// The capability roots of the local handler whose capability capture `k`

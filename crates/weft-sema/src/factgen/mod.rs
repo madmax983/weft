@@ -4705,7 +4705,7 @@ fn kept_escapes(
                 // A closure of the component, or a closure that a closure of
                 // the component made (class K3-Made of the review of stage
                 // F13: `let m = || || print(r.hp); let g = m()`).
-                let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+                let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
                     continue;
                 };
                 let Some(decl) = p.closures.get(c.index()) else {
@@ -7254,7 +7254,7 @@ fn not_many(
                     continue;
                 }
                 let holds = st.value((b, l), &[]).flat().fns.iter().any(|f| match f {
-                    crate::analysis::FnVal::Closure(c) | crate::analysis::FnVal::Made(c) => {
+                    crate::analysis::FnVal::Closure(c) | crate::analysis::FnVal::Made(c, _) => {
                         not_many_closure(facts, *c)
                     }
                     _ => false,
