@@ -127,6 +127,49 @@ impl SiteCount {
     }
 }
 
+/// The nodes that give places to operations of handlers of a caller
+/// (`Summary::op_places`).
+#[derive(Clone, Debug, Default)]
+pub struct OpNodes {
+    /// Each node that performs an operation, or whose callee does, with the
+    /// places that the operation gets.
+    pub at: Vec<(weft_facts::NodeId, Vec<weft_facts::PlaceId>)>,
+    /// The places that are gone at a later operation: of the callees
+    /// (`OpPlaces::lost`), and of the body (`crate::factgen` `lost_runs`).
+    pub lost: Vec<weft_facts::PlaceId>,
+    /// What each node whose callee does operations or runs values changes
+    /// before one of them.
+    pub first: Vec<OpFirst>,
+    /// The effects of the operations of each node of `at`.
+    pub acts: Vec<(weft_facts::NodeId, String)>,
+    /// The places that a run of a value changes, each with its node.
+    pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The places that the clauses of the operations of `OpFirst::op_first`
+    /// change at their run nodes.
+    pub clause_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The part `before` of `OpPlaces` of the body (`crate::factgen`
+    /// `changed_first`).
+    pub before: Vec<weft_facts::PlaceId>,
+    /// The part `run_first`.
+    pub run_first: bool,
+    /// The part `op_first`.
+    pub op_first: BTreeSet<String>,
+}
+
+/// What the callee of a node changes before an operation or a run of a value
+/// (`OpPlaces::before`, `run_first`, `op_first`).
+#[derive(Clone, Debug)]
+pub struct OpFirst {
+    /// The node.
+    pub node: weft_facts::NodeId,
+    /// The places that the callee itself changes.
+    pub before: Vec<weft_facts::PlaceId>,
+    /// A run of a value comes first.
+    pub run_first: bool,
+    /// The effects with an operation that comes first.
+    pub op_first: BTreeSet<String>,
+}
+
 /// What the analysis keeps about the handlers of one component, and the
 /// run nodes of the clauses in the facts.
 #[derive(Clone, Debug, Default)]
@@ -480,6 +523,8 @@ pub struct Handlers {
     /// The parameters whose function value the body gives to a callee that
     /// can use it more than one time (`Summary::dups`).
     pub dup_args: BTreeSet<u32>,
+    /// The places that the body gives to operations of handlers of a caller.
+    pub op_places: OpNodes,
     /// What the values that the clauses of the local handlers of a call give
     /// to `resume` point into, for an operation with a reference result, by
     /// the body and the block of the call (stage R0h, D3 form R): a join
@@ -611,7 +656,7 @@ fn resumes_kont<'f>(
     st: &State,
 ) -> bool {
     let closure = |f: &super::FnVal| match f {
-        super::FnVal::Closure(c) | super::FnVal::Made(c) => Some(*c),
+        super::FnVal::Closure(c) | super::FnVal::Made(c, _) => Some(*c),
         _ => None,
     };
     let mut work: Vec<weft_ir::ClosureId> = fns.into_iter().filter_map(closure).collect();
@@ -5036,7 +5081,7 @@ pub fn call_clauses(
         let mut callees: Vec<transfer::WeakKey> = Vec::new();
         let key = |g: &super::FnVal| match g {
             super::FnVal::Item(f, _) => Some(transfer::WeakKey::Fn(*f)),
-            super::FnVal::Closure(c) | super::FnVal::Made(c) => {
+            super::FnVal::Closure(c) | super::FnVal::Made(c, _) => {
                 Some(transfer::WeakKey::Closure(*c))
             }
             _ => None,
@@ -5183,7 +5228,7 @@ pub fn call_clauses(
         let known = |g: &super::FnVal| {
             matches!(
                 g,
-                super::FnVal::Closure(_) | super::FnVal::Made(_) | super::FnVal::Item(..)
+                super::FnVal::Closure(_) | super::FnVal::Made(_, _) | super::FnVal::Item(..)
             )
         };
         for g in &fns {
@@ -5276,7 +5321,7 @@ fn call_performs(
                 };
             for g in &fns {
                 let (sum, c) = match g {
-                    super::FnVal::Closure(c) | super::FnVal::Made(c) => {
+                    super::FnVal::Closure(c) | super::FnVal::Made(c, _) => {
                         (cx.sums.closure(*c).ok(), Some(*c))
                     }
                     super::FnVal::Item(f, _) => (cx.sums.get(*f).ok(), None),
@@ -5600,7 +5645,7 @@ fn performs_cap(
     let mut work = vec![f.clone()];
     let mut seen = std::collections::BTreeSet::new();
     while let Some(f) = work.pop() {
-        let (super::FnVal::Closure(c) | super::FnVal::Made(c)) = f else {
+        let (super::FnVal::Closure(c) | super::FnVal::Made(c, _)) = f else {
             continue;
         };
         if !seen.insert(c) {
@@ -5648,7 +5693,7 @@ fn performs_cap(
                         | super::FnVal::ParamResult(_)
                         | super::FnVal::Capture(_)
                         | super::FnVal::CaptureResult(_) => return true,
-                        super::FnVal::Closure(_) | super::FnVal::Made(_) => work.push(g),
+                        super::FnVal::Closure(_) | super::FnVal::Made(_, _) => work.push(g),
                         super::FnVal::Item(..) => {}
                     }
                 }

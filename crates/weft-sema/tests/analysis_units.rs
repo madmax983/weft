@@ -453,6 +453,28 @@ fn a_join_is_a_union_of_the_may_parts_and_an_intersection_of_the_must_parts() {
     assert_eq!(a.clone().joined(&AbsVal::none()), a);
 }
 
+/// A place is in `cells` only if each side that has it has it from a `ByRef`
+/// capture, and a place that comes from another source leaves the set.
+#[test]
+fn a_join_keeps_the_cells_that_no_other_source_gives() {
+    let cell = |q: u32| {
+        let mut v = AbsVal::refs([PlaceId(q)]);
+        v.cells.insert(PlaceId(q));
+        v
+    };
+    let both = cell(1).joined(&cell(1)).joined(&cell(2));
+    assert_eq!(both.cells, [PlaceId(1), PlaceId(2)].into());
+    let mut one = cell(1);
+    assert!(one.join(&AbsVal::refs([PlaceId(1)])));
+    assert!(one.cells.is_empty());
+    assert!(!one.join(&cell(1)));
+    assert!(one.cells.is_empty());
+    let mut given = cell(1);
+    given.add_refs([PlaceId(1), PlaceId(2)]);
+    assert!(given.cells.is_empty());
+    assert_eq!(given.refs, [PlaceId(1), PlaceId(2)].into());
+}
+
 #[test]
 fn uniq_is_the_meet() {
     let t = tys();
@@ -7459,11 +7481,21 @@ mod r0zc10 {
         // (skips and values).
         let c = counts(&probe("n17_mutual_reader_value_rev_ok"));
         assert!(c.skips > 0 && c.values > 0, "{c:?}");
-        // With `y` first, the definition side refuses first (no skip), as
-        // for `n17_mutual_caller_ok`: a loss of precision only. The program keeps the note of main.
+        // With `y` first, the definition side refuses, as for
+        // `n17_mutual_caller_ok`: a loss of precision only. The program keeps the
+        // note of main.
+        // In the first pass the closure of `y` has no run of `f`, so its task
+        // keeps `f` (`templates::kept_value`). The self form then skips the note
+        // until `y` has the summary of `z`. The last pass gives the note of main,
+        // and the use side can note the value too.
+        let c = counts(&probe("n17_mutual_caller_ok"));
+        assert_eq!((c.values, c.escapes), (0, 0), "{c:?}");
         for name in ["n17_mutual_caller_ok", "n17_mutual_reader_value_ok"] {
-            let c = counts(&probe(name));
-            assert_eq!((c.skips, c.values), (0, 0), "{name}: {c:?}");
+            let r = reasons(&probe(name));
+            assert!(
+                r.iter().any(|r| r.contains("with no nested slot")),
+                "{name}: {r:?}"
+            );
         }
         // The item as a value (R-SELF-ESCAPE).
         // Through a field, a result, an argument and a `Vec`, with an inert
@@ -7703,7 +7735,7 @@ mod r0zq01 {
             FnVal::Closure(d),
             FnVal::Param(0),
             FnVal::Unknown,
-            FnVal::Made(c),
+            FnVal::Made(c, None),
             FnVal::Capture(0),
         ] {
             let hx = tables((cb, c, h), &[FnVal::Closure(c), other.clone()], true);

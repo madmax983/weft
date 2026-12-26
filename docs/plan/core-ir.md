@@ -18166,10 +18166,11 @@ A checker hole is next to these shapes (W0301): a closure that a callee
 made and gave back (`FnVal::Made`) holds its environment, and each copy
 of the value shares it. A run that puts a new value into a capture
 (`|x| { print(s); s = x }`) gives the new places only to the copy of the
-run (the callee temporary). So the checker accepts
+run (the callee temporary). So the checker accepted
 `f(&b[0]); b.clear(); f(&a[0])`, whose second run reads a reference into
-the cleared `b`. The fix of the hole hunt (round 5) closes it. Program
-366 has the clean cases.
+the cleared `b`. The fix of the hole hunt (round 5, in main) closes it. Program
+366 has the clean cases and the bad cases `kept_then_cleared` and
+`kept_then_freed` (W0301).
 
 Open: a function parameter that the caller gives a closure that keeps
 its argument (`fn t(f: fn(&u64)) { f(&b[0]); b.clear(); f(&c[0]) }`)
@@ -18226,15 +18227,16 @@ copy breaks the group check.
 The shapes of program 369 have no checker hole: the bad twins (a read
 of `s` after a change of the new referent, also through a second closure
 that captures `s`, and after a callee that gives the closure its own
-local) are W0301. A hole is next to them, in the facts, not in the glue:
+local) are W0301. A hole was next to them, in the facts, not in the glue:
 a closure that a callee made (`FnVal::Made`) and that gives back the old
 value of a capture (`swapper` of program 366). After `f(&v[0])`, the
-second run `let q = f(&a)` gives back a reference into `v`, but the facts
-give `q` only the places of `a`. So the checker accepts
-`v.clear(); print(q)`, and the interpreter reads a dangling reference.
-The fact oracle finds the same miss on the clean case `swapped_twice` of
+second run `let q = f(&a)` gives back a reference into `v`. Before, the
+facts gave `q` only the places of `a`, so the checker accepted
+`v.clear(); print(q)`, and the interpreter read a dangling reference.
+The fact oracle found the same miss on the clean case `swapped_twice` of
 program 366 (C1: `q` holds a reference to `b`). The fix of the hole hunt
-(round 5) must close it. The function-parameter hole above (a callee
+(round 5, in main) closes it. Program 366 has the bad case `hole` (W0301)
+and the clean case `swapped_element`. The function-parameter hole above (a callee
 that runs a closure that keeps its argument) stays open.
 
 ### The late timeout at a local resume, as built, and the next step (track P)
@@ -18918,8 +18920,140 @@ facts and proofs. Before, the refusal was a refusal of the whole program, and it
 The test `crates/weft-cli/tests/task_fn_values.rs` (8000 programs, three scheduler seeds for
 each accepted program) makes such functions, and the programs 364 and 365 have the cases.
 
+Four more forms were not in the facts, and the checker accepted them:
+
+- A task of a function reads an `rc` object while the function runs a function parameter,
+  and the value of the parameter changes the object through another handle. No argument of
+  the run has the place. `templates::during_check` now gives the group of the objects to
+  the run as a `call_arg` (W0312). A callee that runs the two values (`both(|| print(r.n),
+  || q())`) gives the places of its task to the other run (`templates::call_tasks`).
+- A closure in a closure starts a task in a scope of the outer closure. The how of the
+  outer closure now has the tasks of these sites (`decls::tasks_where`, `made` in
+  `closure_summary`).
+- A task captures a function value of a caller and does not run it (`|| { let g = p; () }`).
+  The value goes to the thread of the task, and it can hold an `rc` handle.
+  `templates::kept_value` gives a branch of a `fork` an entry of the part `runs`, so the
+  caller checks the value that it gives (W0401). It pins the task of a scope (`opaque`),
+  and the summary says so (`pins`).
+- A branch of a `fork` runs a value behind a reference argument (`fs[0]` of a `fs:
+  &Vec<fn()>`). The task at the call had the effects of the value, but not its captures
+  (`templates::held_fns`).
+
+The test `rc_task_values.rs` (8000 programs) shares `rc` objects between tasks, closures and
+clauses. The test `kept_callbacks.rs` (368 programs) gives a value with and without a handle
+to a task that keeps or runs it. The programs 341 to 345 have the cases.
+
+Four forms of closures that a function gives back were not in the facts, and the checker
+accepted them:
+
+- A value of the type of a type parameter lost its references in a closure (`fn konst<A,
+  B>(b: B) -> fn(A) -> B { |a| b }`). Such a capture now has a `CaptureHeld` root and such a
+  parameter a `Param` root (`factgen::capture_held`, `decls::arg_params`).
+- A closure changes a place and then reads a captured reference that points into it
+  (`|w| { w.push(1); print(q) }`). A capture is no variable, so the liveness of `self_kept`
+  did not have it. `factgen::env_kept` gives these pairs. A pair of two captures
+  (`Summary::cap_kept`) goes to the body that makes the closure
+  (`templates::made_kept`): in a closure body it is a part `self_kept` of that body, and in
+  a clause it is a W0312 at the closure. A generic callee gives no place for its argument,
+  so `apply::self_kept` then uses the other arguments of the call.
+- A closure runs a captured function value and then reads a captured reference
+  (`|| { f(); print(b) }`). The part `kept` of the run now has the reference, and a run of a
+  closure that a callee made gives it to the value.
+- A closure in its maker runs a parameter of the maker (`let g = |a| { f(a); print(b) };
+  g(v)`). The call of `g` removed the captured places from `kept`, as for a known value. It
+  now keeps them for a value of a caller.
+
+The caller checks what its value changes, so the lends of a run of a value of the interface
+give no pair of `self_kept` (`factgen::only_run_lends`). This removes false W0312 errors.
+
+The test `returned_closures.rs` (4000 programs) makes such closures. The test `shared_refs.rs`
+(4000 programs) changes data through `@ shared` references and compares the data. The program
+346 has the cases.
+
+Copies of a closure share the variables that the closure changes (`let g = f`), also when
+the frame of the maker is gone. The facts had only the place of the closure value, so `f` and
+`g` were two places, and the checker accepted a data race of two runs. A closure that a
+clause gives back had no place at all for a variable with no reference.
+
+- `FnVal::Made` now has the run node that gave the closure back, if a closure changes a
+  variable that it captures (`apply::made_site`, `Summaries::changed_vars`). The variable has
+  a root of its own at that node (`Role::State`), and each run of a copy reads and changes it
+  (`apply::var_state`). Two closures of one variable share the root.
+- For a closure of a clause, the place is the variable of the clause.
+- A run of a closure that changes only variables with no function value does not put the other
+  arguments of the call into the closure (`transfer::app_changes`). Without this, `par(f, g)`
+  with two counters was a false W0405.
+
+The test `shared_closure_state.rs` (4000 programs) makes such closures and runs two of them.
+The program 347 has the cases.
+
+A callback can keep what a function gives it. The checker did not know all of these values:
+
+- An argument with the type of a type parameter (`fn call<A, B>(f: fn(A) -> B, a: A) -> B {
+  f(a) }`). The summary has no place for `a`, because `A` has no reference there. The run node
+  now uses the declared types: each other argument whose type names a type parameter that `f`
+  takes gives its references to `f` (`apply::generic_given`).
+- The result of another callback (`fn give(f: fn(&P), h: fn() -> &P) { f(h()) }`). The part
+  `Run::from` now names the callbacks whose results a run gets. The run node applies these
+  first (`transfer::RunOrder`) and gives the places to the run. If results go in a cycle
+  (`f(f(a))`), a run applies again until its places do not grow.
+- `f` changes the list that the result of `h` points into, and then reads the result. This is
+  a W0312 now (`Sigma::results`). A change of the list by a third callback stays with the part
+  `held_results`.
+- A closure that a callee made gives back a reference that an earlier run put into its variable
+  (`let f = swap(&w[0]); f(&v[0]); let y = f(&w[0])`). `made_sigma` now also uses the values that
+  the heap slot of the variable has.
+
+A callback, and not the body, changes and reads the result that it gets. So
+`Run::ret_changed` and `Run::ret_read` do not have these accesses (`gret::changed_keys`): the
+caller applies the callback with the places.
+
+The test `callback_args.rs` (6000 programs) makes random functions with callbacks. The test
+`shared_ref_state.rs` (4000 programs) makes closures that keep a reference, and uses them in
+tasks. The program 348 has the cases.
+
+A function runs code of its caller again after it changes a place. The code is a callback or a
+clause of a handler. The checker did not know that the code can still have a reference into
+the place:
+
+- A callback keeps its argument, and a later run reads it (`fn t(f: fn(&u64)) { let b = [2];
+  f(&b[0]); b.clear(); f(&c[0]) }`). The part `Run::lost` has the places that an earlier run got
+  and that can be gone at this run (`factgen::lost_runs`). A closure whose captures point into
+  such a place gets a W0312.
+- The same with a clause (`put(&w[0]); w.clear(); show()`, and the clause of `show` reads what
+  the clause of `put` kept). The part `Summary::op_places` has the places that the operations
+  get (`given`) and those that are gone at a later operation (`lost`).
+- A clause of a later operation reads its parameter after `resume`, and the function then
+  changes the place. The clause runs at the `Ret` node of the call, but the changes of the
+  function are at `Main`. The region of the continuation now has `Main` too
+  (`handlers::Region::of_quiet`).
+- A clause reads a reference of the caller (`w.clear(); show()`, and the clause of `show` reads
+  `r`, which points into `w`). The parts `before`, `run_first` and `op_first` of
+  `Summary::op_places` say what the function changes before an operation or a run
+  (`factgen::changed_first`). The clause then uses `r` after the call node too
+  (`handlers::late_uses`), so the reference is a W0301.
+
+No rule of the spec changed. The test `later_runs.rs` (8000 programs) makes random functions
+that run callbacks and operations, with callbacks and clauses that keep references. The
+program 349 has the cases. Two false errors stay: a callback that only writes a captured
+reference gets the W0312 too, as in one body, and an operation in the row of a function counts
+also if the function never does it.
+
 Known limits:
 
+- A generic callee gives the result of a callback to a second generic callee, which gives it to a
+  callback (`ap(f, h())`, and `f` keeps it). The result can be a function there, so the second
+  callee can run it. If the place already has a reference, this can be a false W0301 or W0405.
+- A clause or a generic callee that makes a closure of the second form gives the error where
+  the closure is made, also if no code runs the closure.
+- The parts of a result share their function values: `p.b` can be the closure of `p.a`. If one
+  of them changes a variable, `par(p.a, p.b)` can be a false W0405 with two variables.
+- Each run of a clause has the same places, so two closures of two performs of one operation
+  share the variable of the clause (a false W0405).
+- The captures of a closure that a callee made share the references of the closure value. So
+  `bind(|q| { w.push(1); q }, &v[0])()` can be a false W0301.
+- A branch of a `fork` that only keeps a function value counts as a run of the value. A value
+  that changes a place is then a false W0403, or W0405 if the other branch runs it.
 - `let y = f()` with a `y` that no code reads is not `ret_dropped`. A later store of the
   callee can then be a false W0301.
 - `ret_local` does not go through a second callee (`fn p(g, h) { f(g, h) }`).

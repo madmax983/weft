@@ -228,11 +228,13 @@ fn drop_a_needed_gen(m: &mut EmbedBody) -> bool {
         let (EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. }) = &node.instr else {
             continue;
         };
-        // One group of a mutable argument above one group of `v`.
+        // One group of a mutable argument above one group of `v`. The
+        // argument `v` itself stays valid (`spec_is_own`).
         let hit = node.gen.iter().position(|&v| {
             groups.get(v).is_some_and(|gv| {
                 args.iter().any(|&(a, is_mut)| {
                     is_mut
+                        && a != v
                         && groups
                             .get(a)
                             .is_some_and(|ga| ga.iter().any(|x| gv.iter().any(|y| above(x, y))))
@@ -7592,6 +7594,45 @@ fn through_handle() {
 fn main() { payload(true); wide_list(); tail(); through_handle() }
 ";
     for f in ["payload", "wide_list", "tail", "through_handle"] {
+        assert_proved(src, f);
+    }
+}
+
+/// A closure that a callee made (`FnVal::Made`) gives back the old value of
+/// a capture (`swapper` of program 366). The facts end the variable of the
+/// made closure at each node up to the node after the first run, and the
+/// second run reads it. The mirror binds it at the last end, a new borrow
+/// of its group after the run (`foreign_ref_binds`, `after_run`). Before,
+/// the binding came right after the run, the next end killed it, and the
+/// body was out ("a kill that is not a binding or the end of a version").
+/// The bad case `hole` stays out of a proof: the checker rejects it.
+#[test]
+fn the_variable_of_a_made_closure_is_bound_at_its_last_end() {
+    let src = "fn swapper(a: &u64) -> fn(&u64) -> &u64 {
+    let s = a
+    |x: &u64| { let o = s; s = x; o }
+}
+fn swapped_twice() {
+    let a = 1
+    let b = 2
+    let f = swapper(&a)
+    let p = f(&b)
+    let q = f(&a)
+    print(p + q)
+}
+fn swapped_element() {
+    let a = 1
+    let v: Vec<u64> = [2]
+    let f = swapper(&a)
+    let p = f(&v[0])
+    let q = f(&a)
+    print(p + q)
+    v.clear()
+    print(a)
+}
+fn main() { swapped_twice(); swapped_element() }
+";
+    for f in ["swapped_twice", "swapped_element"] {
         assert_proved(src, f);
     }
 }

@@ -92,6 +92,55 @@ fn kept_element() {
     f(&a[0])
 }
 
+// Clean: a closure from a callee gives back the old value, an element of a
+// vector. The old value is read before the clear, and nothing reads it
+// after the clear.
+fn swapped_element() {
+    let a = 1
+    let v: Vec<u64> = [2]
+    let f = swapper(&a)
+    let p = f(&v[0])
+    let q = f(&a)
+    print(p + q)
+    v.clear()
+    print(a)
+}
+
+// The closure keeps `&b[0]`, the clear makes it invalid, and the second run
+// reads it.
+fn kept_then_cleared() {
+    let a = [1]
+    let b = [2]
+    let f = keeper(&a[0])
+    f(&b[0])
+    b.clear()
+    f(&a[0])   //~ W0301
+}
+
+// The closure keeps a reference into `b`, and `b` goes out of scope before
+// the second run.
+fn kept_then_freed() {
+    let a = [1]
+    let f = keeper(&a[0])
+    {
+        let b = [2]
+        f(&b[0])
+    }
+    f(&a[0])   //~ W0301
+}
+
+// The second run gives back the old value, a reference into `v`. The clear
+// makes it invalid, and the print reads it.
+fn hole() {
+    let a = 1
+    let v: Vec<u64> = [2]
+    let f = swapper(&a)
+    let p = f(&v[0])
+    let q = f(&a)
+    v.clear()
+    print(q)   //~ W0301
+}
+
 fn main() {
     swap_once()
     swap_twice()
@@ -100,4 +149,5 @@ fn main() {
     kept_copy()
     swapped_twice()
     kept_element()
+    swapped_element()
 }

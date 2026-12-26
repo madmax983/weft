@@ -809,10 +809,10 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun w hw => hsubN w (List.mem_cons_of_mem _ hw))
   -- No cell of `f1` is an own cell of the frames of the records, and the other way.
   have hA : OwnedIn (SFrame.code f :: ws) := by
-    refine ownedIn_of_lentIn _ ⟨fun g' e => ?_, ?_⟩
+    refine ownedIn_of_lentIn _ ⟨⟨fun g' e => ?_, fun _ _ _ _ _ e => by cases e⟩, ?_⟩
     · cases e; exact lentIn_head hinv hfr
     · rw [hws]
-      exact lentIn_mark (fun _ e => by cases e)
+      exact lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e)
         (lentIn_code (waits_lentIn hwg) (chain_lentIn _ fs _ _ (Nat.le_refl _) hcg))
   have hsc1 : SameCells (.code f1) (.code f) := fun x =>
     ⟨by simp only [SFrame.cellOf]; rw [hf1c], by simp only [SFrame.ownCell]; rw [hf1c, hf1l]⟩

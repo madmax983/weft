@@ -1,0 +1,17 @@
+// The checker refuses this program.   //~ W0708
+// A closure inside a closure starts a task in a scope of the outer closure. The
+// task runs a parameter of the function while the inner closure runs it too.
+// The facts of the call have no slot for such a task.
+// Before, the checker accepted the program (a data race: the summary of the
+// outer closure did not say that it runs the parameter as a task).
+fn apply(f: fn()) { f() }
+fn bg(f: fn()) / async { scope { s => s.spawn(f); () } }
+fn later(p: fn()) / async {
+    bg(|| {
+        scope { s => apply(|| { let t = s.spawn(|| p()); p(); t.join() }) }
+    })
+}
+fn main() / async {
+    let v = [1]
+    later(|| { v[0] += 1 })
+}

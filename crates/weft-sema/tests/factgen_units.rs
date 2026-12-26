@@ -1507,7 +1507,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         ),
         // The writes of a task that a callee joins only on the normal path
         // end after `Ret` (follow-up F19.3, E-1).
-        "call frame end" => (&["cfg_edge", "scope_end", "lends_mut"], &[]),
+        // A clause can read a reference into a place that a function value
+        // changes at `Ret`, before the clause runs (`handlers::late_uses`).
+        "call frame end" => (&["cfg_edge", "scope_end", "lends_mut", "uses"], &[]),
         "call frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at"], &[]),
         // Handlers (plan stage F14, `docs/ir.md` 6.4). `Exit`: the value of
         // the handled body is used and the value of the `handle` binds, as

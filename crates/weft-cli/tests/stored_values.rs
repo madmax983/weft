@@ -331,7 +331,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// closes 5 more: 725.
 /// The versions of enum values with other places (program 371) close
 /// 12 more: 713.
-const GAP_BODIES: usize = 713;
+/// The merge with main (rounds 5 and 6 of the hole hunt) and a binding at
+/// the last end of a variable of a made closure (`foreign_ref_binds`)
+/// close 11 more: 702.
+const GAP_BODIES: usize = 702;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

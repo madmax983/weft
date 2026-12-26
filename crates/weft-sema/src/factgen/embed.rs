@@ -9846,6 +9846,50 @@ fn read_after_or_at(out: &[EmbedNode], n: usize, v: usize) -> bool {
     out.get(n).is_some_and(|d| reads_var(&d.instr, v)) || !ends_unread(out, &[(n, v)])
 }
 
+/// True if node `n` of the mirror `out` runs code of another body
+/// ([`runs_other_body`]), or if a chain of nodes that end `v` (each the one
+/// node before the next) goes back from `n` to such a node that gives back a
+/// value (a `Ret` node, or a run of a closure value). The facts end
+/// the variable of a made closure at each node up to its new value, and
+/// the new value comes from the run ([`foreign_ref_binds`]).
+fn after_run(
+    out: &[EmbedNode],
+    n: usize,
+    v: usize,
+    ended: &BTreeSet<(usize, usize)>,
+    (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
+) -> bool {
+    let mut m = n;
+    for _ in 0..out.len() {
+        if runs_other_body(out, m, (keys, nodes)) {
+            // At the end of a chain, only a run that can give back a value
+            // counts: a result of a call, or a run of a closure value.
+            return m == n
+                || out.get(m).is_some_and(|d| {
+                    matches!(
+                        d.instr,
+                        EmbedInstr::Ret { .. }
+                            | EmbedInstr::Invoke { .. }
+                            | EmbedInstr::CallClo { .. }
+                    )
+                });
+        }
+        let mut preds = out
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.succs.contains(&m))
+            .map(|(k, _)| k);
+        let (Some(q), None) = (preds.next(), preds.next()) else {
+            return false;
+        };
+        if !ended.contains(&(q, v)) {
+            return false;
+        }
+        m = q;
+    }
+    false
+}
+
 /// True if the node `n` of the mirror `out` runs code of another body: a
 /// run of a closure value, or the `Ret` node of a call ([`foreign_clo_binds`]).
 fn runs_other_body(
@@ -9907,18 +9951,26 @@ fn foreign_ref_binds(
         .copied()
         .filter(|&(n, v)| !is_clo(v) && read_after_or_at(out, n, v))
         .collect();
+    let ended: BTreeSet<(usize, usize)> = ends.iter().copied().collect();
     let mut any = false;
     for (n, v) in read {
         // A run that invalidates `v` in the facts can change a group of `v`
         // after the other body gives `v` its new value. A new borrow after
         // the run does not state that change, so the node stays as it is.
         let inval = out.get(n).is_some_and(|d| d.gen.contains(&v));
-        if inval || !runs_other_body(out, n, (keys, nodes)) {
-            continue;
-        }
         let Some(&[next]) = out.get(n).map(|d| d.succs.as_slice()) else {
             continue;
         };
+        // The next node ends `v` again (the variable of a made closure,
+        // which the facts end at each node up to its new value): the last
+        // end binds `v`, unless the node itself reads `v`.
+        let reads = out.get(n).is_some_and(|d| reads_var(&d.instr, v));
+        if ended.contains(&(next, v)) && !reads {
+            continue;
+        }
+        if inval || !after_run(out, n, v, &ended, (keys, nodes)) {
+            continue;
+        }
         let gs = groups_of(v).filter(|gs| !gs.is_empty() && gs.iter().all(|g| !g.wild));
         let Some(gs) = gs else {
             // A new parameter is the new value (`rets`).

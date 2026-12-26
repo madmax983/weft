@@ -303,6 +303,8 @@ of a whole function local with a value (M7 part 1), with arguments of the fragme
 whose result goes to a whole local of a shape, a `Vec` local or (for an item, step T) a
 task handle local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
+  -- An `assert` (stage A): the condition is a bool. A false condition aborts the task.
+  | .Assert o _ _ => opKindM tys bd i o == some .bool
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
@@ -354,10 +356,11 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
       (opsKindM tys bd (i.run (capOps cap)) args.toList).isSome
   | _ => false
 
-/-- A terminator that leaves the frame: a `Return` or a call. -/
+/-- A terminator that leaves the frame: a `Return` or a call, or an `assert`, which can
+abort the task. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
-  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. | .Spawn .. | .Join .. =>
-    true
+  | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. | .Spawn .. | .Join ..
+  | .Assert .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

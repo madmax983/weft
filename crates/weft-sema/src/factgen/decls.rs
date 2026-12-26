@@ -204,7 +204,8 @@ fn arg_params(
         } else {
             let r = roots.local(p, tys, facts, body, l)?;
             let fnv = matches!(tys.try_get(d.ty), Some(Ty::Fn(_)));
-            if !fnv && ir_props(tys, d.ty).holds_refs {
+            let pr = ir_props(tys, d.ty);
+            if !fnv && (pr.holds_refs || pr.generic) {
                 let q = roots.param(facts, body, i32, &name);
                 (vec![r, q], vec![q])
             } else {
@@ -280,7 +281,14 @@ fn held_refs(
                 let h = roots.capture_deep_of(p, facts, b, k);
                 out.push(facts.wildcard(h));
             }
-            Some(Role::Group | Role::Frame(_) | Role::Caller | Role::Cell(_) | Role::Gret(..))
+            Some(
+                Role::Group
+                | Role::Frame(_)
+                | Role::State(_)
+                | Role::Caller
+                | Role::Cell(_)
+                | Role::Gret(..),
+            )
             | None => {}
         }
     }
@@ -420,19 +428,22 @@ pub fn ret_places(
 /// a `fork`, in the order of the sites (the order of the source). Returns the
 /// task of each site.
 pub fn tasks(p: &Program, comp: &[BodyId], facts: &mut FnFacts) -> BTreeMap<SpawnId, TaskId> {
-    tasks_where(p, comp, facts, |_| true)
+    tasks_where(p, comp, facts, |_| true, &[])
 }
 
-/// [`tasks`] for the sites that `keep` accepts (stage R0e: the summary of a
-/// closure body has a task for each task that starts and ends in a run of
-/// the closure).
+/// [`tasks`] for the sites that `keep` accepts, and for the sites `more`.
+///
+/// The summary of a closure body has a task for each task that starts and ends
+/// in a run of the closure (stage R0e). `more` has the spawns in other bodies
+/// that start a task in a scope of the closure body.
 pub fn tasks_where(
     p: &Program,
     comp: &[BodyId],
     facts: &mut FnFacts,
     keep: impl Fn(SpawnId) -> bool,
+    more: &[SpawnId],
 ) -> BTreeMap<SpawnId, TaskId> {
-    let mut sites: BTreeSet<SpawnId> = BTreeSet::new();
+    let mut sites: BTreeSet<SpawnId> = more.iter().copied().collect();
     for &bid in comp {
         let Some(b) = p.bodies.get(bid.index()) else {
             continue;

@@ -335,6 +335,11 @@ pub struct Run {
     /// (`fn f(g: fn() -> &u64, h: fn() -> &u64) -> &u64 { print(g()); h() }`).
     /// `false` if the analysis does not know it.
     pub ret_local: bool,
+    /// The parameters (or captures, with `true`) whose runs give back what
+    /// the body gives to this run (`fn g(f: fn(&P), h: fn() -> &P) { f(h()) }`:
+    /// the runs of `f` get what `h` gives back). The summary cannot name such
+    /// a place: only the run node knows the value of `h`.
+    pub from: std::collections::BTreeSet<(u32, bool)>,
     /// The interface places behind each position of the run (issue #157):
     /// what the references in the argument point into, at each level. It is
     /// `Held(i)` of the value for position `i`. A body can give a local that
@@ -342,6 +347,61 @@ pub struct Run {
     /// interface place, but these places are. `None` if the body gives other
     /// numbers of arguments at its run nodes.
     pub held_by_arg: Option<Vec<Vec<IPlace>>>,
+    /// The interface places that the body gives to a run of a value of the
+    /// interface, and that can be gone at a later run of this value
+    /// (`fn t(f) { let b = [1]; f(&b[0]); b.clear(); f(&a) }`). A value can
+    /// keep a reference that a run gives it. So a caller that gives a value
+    /// whose environment points into such a place gets W0312. It has the
+    /// places of the locals of the body too (`IRoot::Frame`).
+    pub lost: Vec<IPlace>,
+}
+
+/// The places that a body gives to the operations of handlers of a caller.
+///
+/// A clause can keep a reference that an operation gives it, as a value of
+/// the interface can (`Run::lost`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpPlaces {
+    /// The interface places that the body (or a callee) gives to an
+    /// operation.
+    pub given: std::collections::BTreeSet<IPlace>,
+    /// The interface places that the body gives to an operation, or to a run
+    /// of a value of the interface, and that can be gone at a later
+    /// operation.
+    pub lost: std::collections::BTreeSet<IPlace>,
+    /// The effects whose operations the body (or a callee) does.
+    pub acts: std::collections::BTreeSet<String>,
+    /// The interface places that the body (or a callee) can change or free
+    /// before an operation or a run of a value of the interface. A clause
+    /// that runs then and reads a reference into such a place gets W0301.
+    pub before: std::collections::BTreeSet<IPlace>,
+    /// A run of a value of the interface can come before an operation or
+    /// another run: what it changes counts as `before` too.
+    pub run_first: bool,
+    /// The effects with an operation that can come before another operation
+    /// or a run: what the clause changes counts as `before` for the clauses
+    /// of the other handlers.
+    pub op_first: std::collections::BTreeSet<String>,
+}
+
+impl OpPlaces {
+    /// Adds the places of `o`. True if `self` grew.
+    pub fn join(&mut self, o: &Self) -> bool {
+        let size = |x: &Self| {
+            (
+                x.given.len() + x.lost.len() + x.before.len(),
+                (x.acts.len(), x.run_first, x.op_first.len()),
+            )
+        };
+        let old = size(self);
+        self.given.extend(o.given.iter().cloned());
+        self.lost.extend(o.lost.iter().cloned());
+        self.before.extend(o.before.iter().cloned());
+        self.acts.extend(o.acts.iter().cloned());
+        self.run_first |= o.run_first;
+        self.op_first.extend(o.op_first.iter().cloned());
+        size(self) != old
+    }
 }
 
 /// A run of a value of the interface that gets another value of the
@@ -862,12 +922,21 @@ pub struct Summary {
     /// make the reference invalid. A node that runs the closure checks each
     /// pair with its σ (W0312).
     pub self_kept: Vec<(IPlace, IPlace)>,
+    /// As [`Summary::self_kept`], for a change through one capture and a
+    /// live reference in another capture. The node that makes the closure
+    /// knows the values of the captures. If one of them comes from a
+    /// parameter of the maker, only the caller of the maker knows that the
+    /// two places are one (`|q| || { v.push(1); print(q) }`): the pair goes
+    /// to the part `self_kept` of the maker.
+    pub cap_kept: Vec<(IPlace, IPlace)>,
     /// The parameters whose function value the body can use more than one
     /// time, where one use at least is a copy that it gives back or stores:
     /// a later run of the copy is a use too (`fn f(g: fn()) -> (fn(), fn())
     /// { (g, g) }`, `fn f(g: fn()) -> fn() { g(); g }`). A caller must not
     /// give a `once` closure there (W0502).
     pub dups: Vec<u32>,
+    /// The places of the operations that a handler of a caller handles.
+    pub op_places: OpPlaces,
     /// The results of runs of values of the interface that the body holds
     /// across code of a caller, where the result type names a type
     /// parameter (plan stage R0z GENERIC, gret). The body gives no error for
@@ -953,13 +1022,14 @@ pub struct ParamIface {
 }
 
 impl Summary {
-    /// True if the result (or a function value that the body runs) can
-    /// point into the frame of the body: then the frame root of a run node
+    /// True if the result (or a function value that the body runs, or an
+    /// operation of a handler of a caller) can point into the frame of the body: then the frame root of a run node
     /// ends at its `FrameEnd`.
     pub fn ret_in_frame(&self) -> bool {
         self.runs
             .iter()
             .any(|r| r.args.iter().any(IPlace::in_frame))
+            || self.op_places.given.iter().any(IPlace::in_frame)
             || self
                 .puts
                 .iter()
@@ -1022,7 +1092,13 @@ pub struct Summaries {
     /// The summary of each closure of the component that the fact generator
     /// emits.
     by_closure: std::collections::HashMap<weft_ir::ClosureId, Summary>,
+    /// The variables that a closure changes ([`Self::changed_vars`]).
+    changed: std::cell::OnceCell<std::collections::HashSet<VarKey>>,
 }
+
+/// A variable that a closure captures: its body, its local, and for a value
+/// in the environment of a closure body its field.
+pub(crate) type VarKey = (weft_ir::BodyId, weft_ir::LocalId, Option<u32>);
 
 impl Summaries {
     /// The summary of function `f`.
@@ -1057,6 +1133,24 @@ impl Summaries {
     /// Gives closure `c` the summary `s`.
     pub fn insert_closure(&mut self, c: weft_ir::ClosureId, s: Summary) {
         self.by_closure.insert(c, s);
+        self.changed.take();
+    }
+
+    /// The variables that a closure with a summary changes through a `Kept`
+    /// or a `ByRef` capture.
+    pub(crate) fn changed_vars(&self, p: &weft_ir::Program) -> &std::collections::HashSet<VarKey> {
+        self.changed.get_or_init(|| {
+            let mut out = std::collections::HashSet::new();
+            for (c, s) in &self.by_closure {
+                for (m, _) in &s.muts {
+                    let IRoot::Capture(k) = m.root else { continue };
+                    if let Some((b, src)) = super::apply::capture_var(p, *c, k as usize) {
+                        out.insert(super::apply::var_key(b, &src));
+                    }
+                }
+            }
+            out
+        })
     }
 
     /// True if a closure has a summary.

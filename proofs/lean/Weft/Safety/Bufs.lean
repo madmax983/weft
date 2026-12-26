@@ -797,36 +797,77 @@ def innerCells : SFrame → List Addr
   | .code f => (List.range f.cells.size).filterMap fun j => f.cells[j]?.join
   | _ => []
 
+/-- The own cells of a code frame inside an unwinding (stage UL): the cells of its locals
+that are not lent. -/
+def innerOwn : SFrame → List Addr
+  | .code f => (List.range f.cells.size).filterMap fun j => if j ∈ f.lent then none else f.cells[j]?.join
+  | _ => []
+
+/-- The lent cells of a code frame inside an unwinding (stage UL). -/
+def innerLent : SFrame → List Addr
+  | .code f => (List.range f.cells.size).filterMap fun j => if j ∈ f.lent then f.cells[j]?.join else none
+  | _ => []
+
 /-- The cell of local `l` of a stack frame, if it is a code frame. An unwinding has the
 cells of the code frames inside it (U5f.2): local `l` of the unwinding names the `l`-th
-of them. -/
+of them, first the own cells, then the lent cells (stage UL). -/
 def _root_.Weft.Sem.SFrame.cellOf : SFrame → LocalId → Option Addr
   | .code f, l => f.cells[l]?.join
-  | .unwind W _ _ _ _, l => (W.flatMap innerCells)[l]?
+  | .unwind W _ _ _ _, l => (W.flatMap innerOwn ++ W.flatMap innerLent)[l]?
   | _, _ => none
 
 /-- The cell of local `l` of a stack frame that the frame owns: not a cell of the site
 that an upvar local names (`Frame.lent`). Two frames share only such cells. An unwinding
-owns each cell of the frames inside it: their lent cells are cells of frames inside it
-too. -/
+owns the own cells of the frames inside it (stage UL): a lent cell of a frame inside it
+can be a cell of its site below the unwinding. -/
 def _root_.Weft.Sem.SFrame.ownCell : SFrame → LocalId → Option Addr
   | .code f, l => if l ∈ f.lent then none else f.cells[l]?.join
-  | .unwind W _ _ _ _, l => (W.flatMap innerCells)[l]?
+  | .unwind W _ _ _ _, l => (W.flatMap innerOwn)[l]?
   | _, _ => none
+
+/-- A cell of `innerOwn` or `innerLent` of a frame is a cell of the frame. -/
+theorem mem_inner_cellOf {w : SFrame} {a : Addr} (h : a ∈ innerOwn w ∨ a ∈ innerLent w) :
+    ∃ l' : LocalId, w.cellOf l' = some a := by
+  cases w with
+  | code f =>
+    simp only [innerOwn, innerLent, List.mem_filterMap, List.mem_range] at h
+    rcases h with ⟨j, -, hj⟩ | ⟨j, -, hj⟩ <;> refine ⟨j, ?_⟩ <;> split at hj <;>
+      first | cases hj | exact hj
+  | _ => simp [innerOwn, innerLent] at h
+
+/-- An own cell of a frame inside an unwinding is a cell of `innerOwn` of the frame. -/
+theorem mem_innerOwn {f : Frame} {l : LocalId} {a : Addr} (hn : l ∉ f.lent)
+    (h : f.cells[l]?.join = some a) : a ∈ innerOwn (.code f) := by
+  have hl : l < f.cells.size := by
+    cases e : f.cells[l]? with
+    | none => rw [e] at h; cases h
+    | some _ => exact (Array.getElem?_eq_some_iff.mp e).1
+  simp only [innerOwn, List.mem_filterMap, List.mem_range]
+  exact ⟨l, hl, by simp only [hn, ↓reduceIte]; exact h⟩
 
 /-- A cell of an unwinding is a cell of a code frame inside it. -/
 theorem cellOf_unwind_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
     {k : List Nat} {l : LocalId} {a : Addr}
     (h : (SFrame.unwind W ab af p k).cellOf l = some a) :
     ∃ w ∈ W, ∃ l' : LocalId, w.cellOf l' = some a := by
-  have hm : a ∈ W.flatMap innerCells := List.mem_of_getElem? h
+  have hm : a ∈ W.flatMap innerOwn ++ W.flatMap innerLent := List.mem_of_getElem? h
+  rcases List.mem_append.mp hm with hm | hm <;> obtain ⟨w, hw, ha⟩ := List.mem_flatMap.mp hm
+  · exact ⟨w, hw, mem_inner_cellOf (.inl ha)⟩
+  · exact ⟨w, hw, mem_inner_cellOf (.inr ha)⟩
+
+/-- An own cell of an unwinding is an own cell of a code frame inside it. -/
+theorem ownCell_unwind_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
+    {k : List Nat} {l : LocalId} {a : Addr}
+    (h : (SFrame.unwind W ab af p k).ownCell l = some a) :
+    ∃ w ∈ W, ∃ l' : LocalId, w.ownCell l' = some a := by
+  have hm : a ∈ W.flatMap innerOwn := List.mem_of_getElem? h
   obtain ⟨w, hw, ha⟩ := List.mem_flatMap.mp hm
   cases w with
   | code f =>
-    simp only [innerCells, List.mem_filterMap, List.mem_range] at ha
+    simp only [innerOwn, List.mem_filterMap, List.mem_range] at ha
     obtain ⟨j, -, hj⟩ := ha
-    exact ⟨.code f, hw, j, hj⟩
-  | _ => simp [innerCells] at ha
+    exact ⟨.code f, hw, j, by simp only [SFrame.ownCell]; exact hj⟩
+  | _ => simp [innerOwn] at ha
 
 /-- A cell of a code frame inside an unwinding is a cell of the unwinding. -/
 theorem cellOf_unwind_of_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
@@ -838,11 +879,25 @@ theorem cellOf_unwind_of_mem {W : List SFrame} {ab : List Val} {af : After} {p :
     cases e : f.cells[l]? with
     | none => rw [e] at h; cases h
     | some _ => exact (Array.getElem?_eq_some_iff.mp e).1
-  have hm : a ∈ W.flatMap innerCells :=
-    List.mem_flatMap.mpr ⟨_, hf, by
-      simp only [innerCells, List.mem_filterMap, List.mem_range]; exact ⟨l, hl, h⟩⟩
+  have hm : a ∈ W.flatMap innerOwn ++ W.flatMap innerLent := by
+    by_cases hn : l ∈ f.lent
+    · refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, hf, ?_⟩)
+      simp only [innerLent, List.mem_filterMap, List.mem_range]
+      exact ⟨l, hl, by simp only [hn, ↓reduceIte]; exact h⟩
+    · exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨_, hf, mem_innerOwn hn h⟩)
   obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp hm
   exact ⟨i, by simp only [SFrame.cellOf]; rw [List.getElem?_eq_getElem hi, e]⟩
+
+/-- An own cell of a code frame inside an unwinding is an own cell of the unwinding. -/
+theorem ownCell_unwind_of_mem {W : List SFrame} {ab : List Val} {af : After} {p : Bool}
+    {k : List Nat} {f : Frame} (hf : SFrame.code f ∈ W) {l : LocalId} {a : Addr}
+    (h : (SFrame.code f).ownCell l = some a) :
+    ∃ l' : LocalId, (SFrame.unwind W ab af p k).ownCell l' = some a := by
+  have hn : l ∉ f.lent := fun hl => by simp [SFrame.ownCell, hl] at h
+  have h' : f.cells[l]?.join = some a := by simpa [SFrame.ownCell, hn] using h
+  have hm : a ∈ W.flatMap innerOwn := List.mem_flatMap.mpr ⟨_, hf, mem_innerOwn hn h'⟩
+  obtain ⟨i, hi, e⟩ := List.mem_iff_getElem.mp hm
+  exact ⟨i, by simp only [SFrame.ownCell]; rw [List.getElem?_eq_getElem hi, e]⟩
 
 theorem ownCell_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.ownCell l = some a) :
     w.cellOf l = some a := by
@@ -852,7 +907,9 @@ theorem ownCell_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.ownCell l = 
     split at h
     · cases h
     · exact h
-  | unwind W ab af p k => exact h
+  | unwind W ab af p k =>
+    simp only [SFrame.ownCell, SFrame.cellOf] at h ⊢
+    rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]; exact h
   | _ => cases h
 
 theorem ownCell_of_cellOf {w : SFrame} {l : LocalId} {a : Addr} (h : w.cellOf l = some a)
@@ -898,31 +955,71 @@ def freshFr (r : ContRec) : List SFrame := match r.st with
 
 /-- A stack frame with only the cells that it owns (stage MM-g): the cells of its lent
 locals are cells of a frame of the stack. -/
-def stripF : SFrame → SFrame
+def stripC : SFrame → SFrame
   | .code f => .code { f with
       cells := f.cells.mapIdx fun l o => if l ∈ f.lent then none else o, lent := [] }
   | w => w
+
+/-- A stack frame with only the cells that it owns: for an unwinding, the frames inside it
+with only their own cells (stage UL). -/
+def stripF : SFrame → SFrame
+  | .unwind W ab af p k => .unwind (W.map stripC) ab af p k
+  | w => stripC w
+
+theorem innerOwn_stripC (w : SFrame) : innerOwn (stripC w) = innerOwn w := by
+  cases w with
+  | code f =>
+    simp only [stripC, innerOwn, Array.size_mapIdx, List.not_mem_nil, ↓reduceIte]
+    congr 1
+    funext j
+    rw [Array.getElem?_mapIdx]
+    by_cases hl : j ∈ f.lent <;> cases f.cells[j]? <;> simp [hl]
+  | _ => rfl
+
+theorem innerLent_stripC (w : SFrame) : innerLent (stripC w) = [] := by
+  cases w with
+  | code f => simp [stripC, innerLent]
+  | _ => rfl
 
 /-- A cell of a frame with only its own cells is a cell that the frame owns. -/
 theorem cellOf_stripF (w : SFrame) (l : LocalId) : (stripF w).cellOf l = w.ownCell l := by
   cases w with
   | code f =>
-    simp only [stripF, SFrame.cellOf, SFrame.ownCell, Array.getElem?_mapIdx]
+    simp only [stripF, stripC, SFrame.cellOf, SFrame.ownCell, Array.getElem?_mapIdx]
     by_cases hl : l ∈ f.lent
     · cases f.cells[l]? <;> simp [hl]
     · cases f.cells[l]? <;> simp [hl]
+  | unwind W ab af p k =>
+    have e1 : (W.map stripC).flatMap innerOwn = W.flatMap innerOwn := by
+      simp only [List.flatMap_map, innerOwn_stripC]
+    have e2 : (W.map stripC).flatMap innerLent = [] := by
+      simp only [List.flatMap_map, innerLent_stripC]; simp
+    simp only [stripF, SFrame.cellOf, SFrame.ownCell, e1, e2, List.append_nil]
   | _ => rfl
 
-/-- A frame with no lent local is its own stripped frame. -/
-theorem stripF_of_nil {w : SFrame} (h : ∀ g, w = .code g → g.lent = []) : stripF w = w := by
+/-- A code frame with no lent local is its own stripped frame. -/
+theorem stripC_of_nil {w : SFrame} (h : ∀ g, w = .code g → g.lent = []) : stripC w = w := by
   cases w with
   | code f =>
     have e := h f rfl
     cases f
     simp only at e
     subst e
-    simp only [stripF, List.not_mem_nil, ite_false, SFrame.code.injEq, Frame.mk.injEq, and_true]
+    simp only [stripC, List.not_mem_nil, ite_false, SFrame.code.injEq, Frame.mk.injEq, and_true]
     exact ⟨trivial, trivial, trivial, Array.ext (by simp) (fun i _ _ => by simp)⟩
+  | _ => rfl
+
+/-- A frame with no lent local is its own stripped frame: for an unwinding, the frames
+inside it have no lent local. -/
+theorem stripF_of_nil {w : SFrame} (h : ∀ g, w = .code g → g.lent = [])
+    (hu : ∀ W ab af p k, w = .unwind W ab af p k → ∀ g, SFrame.code g ∈ W → g.lent = []) :
+    stripF w = w := by
+  cases w with
+  | unwind W ab af p k =>
+    simp only [stripF, SFrame.unwind.injEq, and_true]
+    conv => rhs; rw [← List.map_id W]
+    exact List.map_congr_left fun x hx => stripC_of_nil fun g e => hu W ab af p k rfl g (e ▸ hx)
+  | code f => exact stripC_of_nil h
   | _ => rfl
 
 /-- The frames of a continuation record that is not fresh (the template of a `multi`

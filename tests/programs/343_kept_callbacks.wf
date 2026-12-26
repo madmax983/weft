@@ -1,0 +1,44 @@
+// A `fork` branch captures a function value of the caller and does not run it.
+// The value goes to another thread, so it cannot hold a nonportable value
+// (W0401 at the call).
+// Before, the checker accepted the calls with W0401.
+struct N { n: u64 }
+struct Job { f: fn(), id: u64 }
+fn count(fs: &Vec<fn()>) { print(fs.len()) }
+
+fn keeps(p: fn()) / par { fork(|| { let g = p; () }, || print(1)) }
+fn keeps_field(j: Job) / par { fork(|| { let g = j; () }, || print(1)) }
+fn keeps_list(fs: &Vec<fn()>) / par { fork(|| count(fs), || print(1)) }
+fn runs_list(fs: &Vec<fn()>) / par { fork(|| { let g = fs[0]; g() }, || print(1)) }
+fn passes(p: fn()) / par { keeps(p) }
+// The branch reads only a number.
+fn reads_id(j: Job) / par { let id = j.id; fork(|| print(id), || print(1)) }
+
+fn value_bad() / par {
+    let a = Rc.new(N { n: 1 })
+    keeps(|| print(a.n))   //~ W0401
+    passes(|| print(a.n))   //~ W0401
+}
+fn field_bad() / par {
+    let a = Rc.new(N { n: 1 })
+    keeps_field(Job { f: || print(a.n), id: 1 })   //~ W0401
+}
+fn list_bad() / par {
+    let a = Rc.new(N { n: 1 })
+    let fs = [|| print(a.n)]
+    keeps_list(&fs)   //~ W0401
+    runs_list(&fs)   //~ W0401
+}
+
+fn clean() / par {
+    let a = Rc.new(N { n: 1 })
+    let x = 2
+    let fs = [|| print(x)]
+    keeps(|| print(x))
+    passes(|| print(x))
+    keeps_field(Job { f: || print(x), id: 1 })
+    keeps_list(&fs)
+    runs_list(&fs)
+    reads_id(Job { f: || print(a.n), id: 1 })
+}
+fn main() / par { clean() }

@@ -821,9 +821,10 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
         · exact ⟨w, List.mem_append_left _ h1, x, hx⟩
         · exact ⟨w, List.mem_append_right _ h1, x, hx⟩
       · exact ⟨w, List.mem_append_right _ (hcV w hw), x, hx⟩
-    · refine lentIn_of_nil fun f hf => ?_
+    · refine lentIn_of_nil (fun f hf => ?_) fun w hw =>
+        (hFUW w hw).imp (fun ⟨f, e, _⟩ => ⟨f, e⟩) fun hm => hm.cellOf_none
       rcases hFUW _ hf with ⟨f', e, hf'⟩ | hm
-      · cases e; exact hf'.lent_nil
+      · cases e; exact hf'.lent_nil hnkE
       · exact absurd hm MarkU.not_code
   have hU : UnwInvR env (.fail "timeout" h) rest V0 :=
     unwInvR_one (fs := [.code F] ++ r.frames ++ (.code g :: (P ++ [.timeout id h]))) (ab := [])
@@ -907,7 +908,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
         exact ⟨v, by rw [hSh]; exact hv, cellVal_unw hcv (hunw l')⟩
     · refine .inr ⟨bd, blk, p, pblk, st, kl, a, hb, hch, hblk, Nat.le_of_eq hst.symm, hp, hpb, hst0,
         hkd', hcl', by rw [hSh]; exact hall k r hk hrst, ?_⟩
-      rw [hrf]; exact List.cons_ne_nil _ _
+      exact ⟨by rw [hrf]; exact List.cons_ne_nil _ _, hnkE⟩
   refine ⟨⟨.inl ⟨[.code F], .code g :: (P ++ [.timeout id h]), rest, h, false, k, r, hSf, hk',
     hrst, hnk, hnw, hnsc, .inr ⟨F, rfl, hGd⟩, hV⟩, hStill⟩, ?_, ?_, ?_, ?_⟩
   · exact othersKept_of_eq hSh hSk hSl

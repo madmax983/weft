@@ -1,0 +1,168 @@
+// A function runs code of its caller again (a callback, or a clause of a
+// handler) after it changes a place. The code can read a reference into that
+// place: one that an earlier run got, or one that the caller has.
+
+effect Log {
+    fn put(x: &u64)
+    fn show()
+}
+
+fn twice(f: fn(&u64), other: &u64) {
+    let b = [2]
+    f(&b[0])
+    b.clear()
+    f(other)
+}
+
+fn twice_in_a_callee(f: fn(&u64), other: &u64) { twice(f, other) }
+
+fn once(f: fn(&u64)) {
+    let b = [2]
+    f(&b[0])
+    b.clear()
+}
+
+fn put_and_show(w: &Vec<u64>) / mut(w), Log {
+    put(&w[0])
+    w.clear()
+    show()
+}
+
+fn show_and_put(w: &Vec<u64>) / mut(w), Log {
+    show()
+    put(&w[0])
+    w.clear()
+}
+
+fn clear_and_show(w: &Vec<u64>) / mut(w), Log {
+    w.clear()
+    show()
+}
+
+fn show_and_clear(w: &Vec<u64>) / mut(w), Log {
+    show()
+    w.clear()
+}
+
+fn run_and_show(f: fn()) / Log {
+    f()
+    show()
+}
+
+// The callback keeps `x`, and reads it at the next run.
+fn kept_by_a_callback() {
+    let a = [1]
+    let s = &a[0]
+    twice(|x: &u64| {   //~ W0312
+        print(s)
+        s = x
+    }, &a[0])
+}
+
+fn kept_by_a_callback_of_a_callee() {
+    let a = [1]
+    let s = &a[0]
+    twice_in_a_callee(|x: &u64| {   //~ W0312
+        print(s)
+        s = x
+    }, &a[0])
+}
+
+// The clause of `put` keeps `x`, and the clause of `show` reads it.
+fn kept_by_a_clause() {
+    let a = [1]
+    let w = [2]
+    let s = &a[0]
+    handle Log {
+        fn put(x) {
+            s = x
+            resume(())
+        }
+        fn show() {
+            print(s)
+            resume(())
+        }
+    } in {
+        put_and_show(&w)   //~ W0301
+    }
+}
+
+// The clause reads its parameter after `resume`, and `show` runs first.
+fn read_after_resume() {
+    let w = [2]
+    handle Log {
+        fn put(x) {
+            resume(())
+            print(x)   //~ W0301
+        }
+        fn show() { resume(()) }
+    } in {
+        show_and_put(&w)
+    }
+}
+
+// The clause reads a reference of the caller into the list that the function
+// clears before the operation.
+fn reference_of_the_caller() {
+    let a = [1]
+    let r = &a[0]
+    handle Log {
+        fn put(x) { resume(()) }
+        fn show() {
+            print(r)
+            resume(())
+        }
+    } in {
+        clear_and_show(&a)   //~ W0301
+    }
+}
+
+fn change_by_a_callback() {
+    let a = [1]
+    let r = &a[0]
+    handle Log {
+        fn put(x) { resume(()) }
+        fn show() {
+            print(r)
+            resume(())
+        }
+    } in {
+        run_and_show(|| a.clear())   //~ W0301
+    }
+}
+
+// The callback keeps `x` and does not run again, or it keeps nothing.
+fn clean_callback() {
+    let a = [1]
+    let s = &a[0]
+    print(s)
+    once(|x: &u64| { s = x })
+    twice(|x: &u64| print(x), &a[0])
+}
+
+fn clean_clauses() {
+    let a = [1]
+    let b = [3]
+    let w = [2]
+    let r = &a[0]
+    handle Log {
+        fn put(x) {
+            print(x)
+            resume(())
+        }
+        fn show() {
+            print(r)
+            resume(())
+        }
+    } in {
+        put_and_show(&w)
+        clear_and_show(&b)
+        run_and_show(|| b.clear())
+        show_and_clear(&a)
+    }
+}
+
+fn main() {
+    clean_callback()
+    clean_clauses()
+}

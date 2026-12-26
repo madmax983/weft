@@ -173,14 +173,21 @@ pub fn summarize(
         place(p).or_else(|| {
             let info = facts.places.get(p.index())?;
             match roots.role(info.root) {
-                Some(Role::Local(_) | Role::Frame(_) | Role::Cell(_)) => {
+                Some(Role::Local(_) | Role::Frame(_) | Role::State(_) | Role::Cell(_)) => {
                     Some(IPlace::wild(IRoot::Frame))
                 }
                 _ => None,
             }
         })
     };
-    let mut runs = runs_of(ir, fv.runs, false, &run_place, ir.body(entry));
+    let mut runs = runs_of(
+        ir,
+        &|r| from_runs(facts, roots, fv.runs, r),
+        fv.runs,
+        false,
+        &run_place,
+        ir.body(entry),
+    );
     // A run that gets a place of the frame reaches what the references
     // there point into (issue #171): the part `frame_held`.
     for (r, _) in fv.runs {
@@ -219,6 +226,7 @@ pub fn summarize(
     changed.multi |= fv.code_multi;
     changed.unknown_runs |= fv.code_unknown;
     changed.dups = super::dups::dups_of(ir, tys, fv, entry);
+    changed.op_places = op_places(fv.op_places, &run_place);
     changed.caller_muts |= fv.caller_muts;
     for r in &runs {
         super::sig::join_run(&mut changed.runs, r);
@@ -594,7 +602,7 @@ fn gives_frame(
         let root = facts.place(q).root;
         matches!(
             roots.role(root),
-            Some(Role::Local(_) | Role::Frame(_) | Role::Cell(_))
+            Some(Role::Local(_) | Role::Frame(_) | Role::State(_) | Role::Cell(_))
         )
     };
     if facts
@@ -639,6 +647,9 @@ pub struct FnParts<'a> {
     /// In a closure body: each change and each place that a live reference
     /// points into across it (`Summary::self_kept`, stage ALIASRUN).
     pub self_kept: &'a [(PlaceId, PlaceId)],
+    /// The pairs of the closures that the body makes (`Summary::cap_kept`),
+    /// in the places of the body.
+    pub made_kept: &'a [(PlaceId, PlaceId)],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
@@ -654,6 +665,8 @@ pub struct FnParts<'a> {
     /// The parameters that a callee can use more than one time
     /// (`Handlers::dup_args`).
     pub dup_args: &'a std::collections::BTreeSet<u32>,
+    /// The places that the body gives to operations of handlers of a caller.
+    pub op_places: &'a super::clause::OpNodes,
     /// The join of the states where the body makes its closures (before
     /// each closure literal and each terminator): a `Kept` capture keeps
     /// the value that its variable has there, also after the variable ends.
@@ -717,6 +730,63 @@ pub struct FnParts<'a> {
     pub waits: &'a super::tasks::WaitRaw,
 }
 
+/// The parameters (or captures, with `true`) whose runs give back what run
+/// `r` of a body with the runs `runs` gets (`Run::from`).
+///
+/// A result has the root [`Role::Gret`] of its value. A result with no such
+/// root (`gret_key`: a result that holds a function value, or a result of a
+/// result) points into a place of a caller. Then each run can give it.
+fn from_runs(
+    facts: &FnFacts,
+    roots: &Roots,
+    runs: &[(crate::analysis::transfer::RunOf, bool)],
+    r: &crate::analysis::transfer::RunOf,
+) -> std::collections::BTreeSet<(u32, bool)> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut caller = false;
+    for q in r.places.iter().chain(&r.deep) {
+        match facts.places.get(q.index()).and_then(|i| roots.role(i.root)) {
+            Some(Role::Gret(i, capture)) => {
+                out.insert((i, capture));
+            }
+            Some(Role::Caller) => caller = true,
+            _ => {}
+        }
+    }
+    // Code of a caller that gets the value (`via_only`) has places of its own:
+    // the run node applies that code.
+    if caller && out.is_empty() && !r.via_only {
+        out.extend(runs.iter().map(|(x, _)| (x.param, x.capture)));
+    }
+    out
+}
+
+/// The part `op_places` of a body, from the nodes `ops`.
+fn op_places(
+    ops: &super::clause::OpNodes,
+    place: &dyn Fn(PlaceId) -> Option<IPlace>,
+) -> super::summary::OpPlaces {
+    super::summary::OpPlaces {
+        given: ops
+            .at
+            .iter()
+            .flat_map(|(_, ps)| ps)
+            .filter_map(|&q| place(q))
+            .collect(),
+        lost: ops.lost.iter().filter_map(|&q| place(q)).collect(),
+        acts: ops.acts.iter().map(|(_, e)| e.clone()).collect(),
+        // What the clause of an operation changes is in `op_first`.
+        before: ops
+            .before
+            .iter()
+            .filter_map(|&q| place(q))
+            .filter(|x| !matches!(x.root, IRoot::Caller | IRoot::Cap(_)))
+            .collect(),
+        run_first: ops.run_first,
+        op_first: ops.op_first.clone(),
+    }
+}
+
 /// The part `runs` of a body from the runs at its run nodes (`runs`): one
 /// entry for each parameter (`capture` false) or capture (`capture` true),
 /// `many` if a run node runs it more than once or two run nodes run it,
@@ -724,6 +794,7 @@ pub struct FnParts<'a> {
 /// `closure`, the body is a closure body (its captures count).
 fn runs_of(
     ir: &weft_ir::Program,
+    from: &dyn Fn(&crate::analysis::transfer::RunOf) -> std::collections::BTreeSet<(u32, bool)>,
     runs: &[(crate::analysis::transfer::RunOf, bool)],
     closure: bool,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
@@ -757,6 +828,9 @@ fn runs_of(
             .collect();
         kept.sort();
         kept.dedup();
+        let mut lost: Vec<IPlace> = r.lost.iter().filter_map(|&q| place(q)).collect();
+        lost.sort();
+        lost.dedup();
         let by_arg: Option<Vec<Vec<IPlace>>> = r.by_arg.as_ref().map(|ps| {
             ps.iter()
                 .map(|q| {
@@ -857,6 +931,8 @@ fn runs_of(
             ret_read: r.ret_read && !r.result,
             ret_dropped: r.ret_dropped,
             ret_local: false,
+            from: from(r),
+            lost,
             held_by_arg,
         };
         // A second run node of the value runs it again.
@@ -1633,7 +1709,7 @@ fn fn_parts_of(
     let mut caps: CapPlaces = BTreeMap::new();
     let one = |f: &FnVal| match f {
         FnVal::Item(g, t) => RetFn::Item(*g, t.clone()),
-        FnVal::Closure(c) | FnVal::Made(c) => RetFn::Made(*c),
+        FnVal::Closure(c) | FnVal::Made(c, _) => RetFn::Made(*c),
         // For a result of a run of a parameter, the caller gives back the
         // values of the argument and what their runs give back
         // (`transfer::with_results`).
@@ -1659,7 +1735,7 @@ fn fn_parts_of(
             // shares a variable of the body through the captures of the
             // makers, so it holds the value of the variable at the `Return`
             // (class K3-Made of the review of stage F13).
-            let (FnVal::Closure(c) | FnVal::Made(c)) = f else {
+            let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
                 continue;
             };
             let Some(decl) = ir.closures.get(c.index()) else {
@@ -1685,7 +1761,7 @@ fn fn_parts_of(
                     }
                     // A made closure of another maker holds its environment
                     // in its value.
-                    None if decl.maker != body && matches!(f, FnVal::Made(_)) => continue,
+                    None if decl.maker != body && matches!(f, FnVal::Made(_, _)) => continue,
                     // A `ByMove` capture: the value where the closure is made.
                     None => {
                         let Ok(k) =
@@ -2513,6 +2589,9 @@ pub fn closure(
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
+    out.op_places = op_places(fv.op_places, &|q| {
+        closure_place(ir, facts, roots, body, q, true).map(|x| x.0)
+    });
     out.dups = super::dups::dups_of(ir, tys, fv, body)
         .into_iter()
         .collect();
@@ -2624,6 +2703,7 @@ pub fn closure(
     // and its parameters (stage F12).
     out.runs = runs_of(
         ir,
+        &|r| from_runs(facts, roots, runs, r),
         runs,
         true,
         &|q| closure_place(ir, facts, roots, body, q, true).map(|x| x.0),
@@ -2638,7 +2718,12 @@ pub fn closure(
         )
     };
     let param = |r: &IRoot| matches!(r, IRoot::Param(_) | IRoot::Held(_));
-    for &(m, k) in fv.self_kept {
+    let capture_of = |p: &IPlace| match p.root {
+        IRoot::Capture(k) | IRoot::CaptureHeld(k) | IRoot::CaptureDeep(k) => Some(k),
+        _ => None,
+    };
+    let pairs = fv.self_kept.iter().map(|&x| (x, false));
+    for ((m, k), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
         let (Some((im, _)), Some((ik, _))) = (
             closure_place(ir, facts, roots, body, m, true),
             closure_place(ir, facts, roots, body, k, true),
@@ -2647,10 +2732,19 @@ pub fn closure(
         };
         if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
             out.self_kept.push((im, ik));
+        } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
+            // The closure that the body makes changes one parameter and
+            // reads the other one: the body itself changes nothing, so its
+            // call has no check of the arguments for it.
+            out.self_kept.push((im, ik));
+        } else if capture(&im.root) && capture(&ik.root) && capture_of(&im) != capture_of(&ik) {
+            out.cap_kept.push((im, ik));
         }
     }
-    out.self_kept.sort();
-    out.self_kept.dedup();
+    for x in [&mut out.self_kept, &mut out.cap_kept] {
+        x.sort();
+        x.dedup();
+    }
     for r in &mut out.runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }
