@@ -323,7 +323,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// versions that the exit of a handle binds, the abort values on a path that
 /// no clause takes, and the retries for a base mirror that fails close 35
 /// more: 1321.
-const GAP_BODIES: usize = 1321;
+/// The retries of the enum payloads (unread versions, operands with no
+/// place, closure values with references, wider copies, values with no
+/// reference, and the check of B1rc in each retry) close 591 more: 730.
+const GAP_BODIES: usize = 730;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

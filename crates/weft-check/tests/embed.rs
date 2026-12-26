@@ -7060,3 +7060,176 @@ fn main() { spared() }
 ";
     assert_proved(src, "spared");
 }
+
+/// Borrowing glue: a new value of `r` whose version no node reads (the
+/// version has a wildcard group, so the mirror leaves it out). No version
+/// of the mirror fits the value, so the node binds nothing and its kill is
+/// the end of the old version (`Retry::unread`). Before, the body was out
+/// ("no version fits the binding").
+#[test]
+fn a_binding_into_a_version_with_no_use_is_in() {
+    let src = "fn id(d: &u64) -> &u64 in d.. { d }
+fn unread() {
+    let w: Vec<u64> = [3]
+    let r = &w[0]
+    r = id(r)
+}
+fn main() { unread() }
+";
+    assert_proved(src, "unread");
+}
+
+/// Borrowing glue: a variant with a closure value and a value with no
+/// place (`Next(|| v.clear(), Stop)`). The operand with no place holds no
+/// reference, so the variant is a copy of the closure value
+/// (`Retry::bare`). A list whose bindings read one another
+/// (`fs = Next(.., fs)`) stays out: `JoinClo` gives a family the captured
+/// references of its sources one list after the other, so a family that
+/// holds itself has no kind. Before, both bodies were out.
+#[test]
+fn a_variant_with_a_closure_value_and_no_other_reference_is_in() {
+    let src = "enum Fns { Next(fn(), Fns), Stop }
+fn run_all(l: Fns) { match l { Next(f, r) => { f(); run_all(r) }, Stop => () } }
+fn bare() {
+    let v: Vec<u64> = [1, 2]
+    let fs = Next(|| v.clear(), Stop)
+    run_all(fs)
+}
+fn main() { bare() }
+";
+    assert_proved(src, "bare");
+}
+
+/// Borrowing glue: a variant with a reference and a closure value
+/// (`Both(&w[0], || v.clear())`). The value is a closure value: it holds
+/// the closure value and a new closure value that captures the reference
+/// (`Retry::mixed`, `JoinClo` with `More::CloRefs`). A change of `w`
+/// before a use of the value is an error. Before, the body was out ("a
+/// binding that is not in the fragment").
+#[test]
+fn a_variant_with_a_reference_and_a_closure_value_is_in() {
+    let head = "enum E { Ref(&u64), Run(fn()), Both(&u64, fn()), Non }
+fn show(x: &u64) { print(x) }
+fn look(e: E) {
+    match e {
+        Ref(x) => show(x)
+        Run(f) => f()
+        Both(x, f) => { show(x); f() }
+        Non => ()
+    }
+}
+";
+    let good = format!(
+        "{head}fn mixed(c: bool) {{
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Non
+    if c {{ e = Both(&w[0], || v.clear()) }}
+    look(e)
+}}
+fn main() {{ mixed(true) }}
+"
+    );
+    assert_proved(&good, "mixed");
+    let bad = format!(
+        "{head}fn mixed() {{
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Both(&w[0], || v.clear())
+    w.clear()
+    look(e)
+}}
+fn main() {{ mixed() }}
+"
+    );
+    let c = check_source("t.wf", &bad, Options::from_markers(&bad));
+    assert!(!c.ok(), "the change of `w` is an error");
+}
+
+/// Borrowing glue: a copy of a join of versions (`r` has the place of
+/// `&v[0]` and the places of the result of `or`, B1m) into a value whose
+/// variable has only the place of `&v[0]` (`More(r, End)` before the new
+/// value of `r`). The destination gets the places of the source
+/// (`Retry::widen`): it is only stricter. Before, the body was out ("no
+/// version fits the binding").
+#[test]
+fn a_copy_of_a_join_of_versions_with_more_places_is_in() {
+    let src = "enum N { One(u64), Many(Vec<u64>), Nop }
+enum Refs { More(&u64, Refs), End }
+fn show(x: &u64) { print(x) }
+fn pick(n: &N) -> Option<&u64 in n..> { match n { Many(x) => Some(&x[0]), _ => None } }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn widen() {
+    let v: Vec<u64> = [1, 2]
+    let n = Many([4, 5])
+    let r = &v[0]
+    let g = || show(r)
+    let rs = More(r, End)
+    r = or(pick(&n), r)
+}
+fn main() { widen() }
+";
+    assert_proved(src, "widen");
+}
+
+/// Borrowing glue: values with no reference in a local whose other value
+/// is a reference into a local that the body starts. `Run(noop)` holds a
+/// function item in a temporary that only a constant binds, and `End`
+/// holds no operand. With `Retry::late`, both are values with no
+/// reference (`More::Empty`): a borrow of the groups of the destination
+/// (`fresh_results`, `descend` for a wildcard group). Before, both bodies
+/// were out ("a result with no argument above it, with groups that the
+/// entry does not give").
+#[test]
+fn a_value_with_no_reference_in_a_local_of_a_started_root_is_in() {
+    let src = "enum N { One(u64), Many(Vec<u64>), Nop }
+enum E { Ref(&u64), Run(fn()), Node(&N), Non }
+enum Refs { More(&u64, Refs), End }
+fn noop() { }
+fn pick(n: &N) -> Option<&u64 in n..> { match n { Many(x) => Some(&x[0]), _ => None } }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn item() {
+    let n = Nop
+    let e = Run(noop)
+    e = Node(&n)
+}
+fn empty() {
+    let w: Vec<u64> = [3]
+    let n = Many([4, 5])
+    let r = or(pick(&n), &w[0])
+    let rs = End
+    rs = More(r, rs)
+}
+fn main() { item(); empty() }
+";
+    assert_proved(src, "item");
+    assert_proved(src, "empty");
+}
+
+/// Borrowing glue: a local that holds a function item and then a closure
+/// value (`g = noop`, then `g = || w.push(1)`). The reason of the first
+/// mirror is the one of an aggregate into a closure value, so the retry of
+/// that reason adds the retry of `fn_items` (`Retry::with_reason`). And a
+/// copy of a temporary that only an aggregate of constants binds
+/// (`rs = End`) is a value with no reference (`Retry::empties`,
+/// `empty_temp`). Before, both bodies were out.
+#[test]
+fn a_function_item_before_a_closure_and_a_copy_of_an_empty_value_are_in() {
+    let src = "enum Refs { More(&u64, Refs), End }
+fn noop() { }
+fn item(c: bool) {
+    let w: Vec<u64> = [3]
+    let g = noop
+    if c { g = || w.push(1) }
+    g()
+}
+fn ended() {
+    let v: Vec<u64> = [1, 2]
+    let rs = More(&v[0], End)
+    rs = End
+}
+fn main() { item(true); ended() }
+";
+    assert_proved(src, "item");
+    assert_proved(src, "ended");
+}
