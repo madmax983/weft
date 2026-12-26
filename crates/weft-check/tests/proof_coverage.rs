@@ -292,7 +292,9 @@ const EFFECTS_BODIES: usize = 6547;
 /// after the programs 274 to 283 is 222, and after the programs 284 to 295
 /// it is 233. The bad cases of program 300 add two: 235. The bad cases of
 /// program 310 add two: 237. The bad cases of program 312 add two: 239.
-const EFFECTS_BY_MODEL: usize = 239;
+/// The exact count with the programs of main up to the carried values
+/// glue (`carrier_values`) is 296.
+const EFFECTS_BY_MODEL: usize = 296;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is

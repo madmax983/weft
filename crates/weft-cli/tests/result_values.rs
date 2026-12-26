@@ -282,8 +282,9 @@ fn each_fault_of_a_result_that_a_callee_gives_back_is_an_error() {
 /// 99 bodies: 586.
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
-/// refinement check in each retry) closes 136 more: 450.
-const GAP_BODIES: usize = 450;
+/// refinement check in each retry) closes 136 more: 450. The tokens of the
+/// values that a callee gives a new value (`renews_at`) close 4 more: 446.
+const GAP_BODIES: usize = 446;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

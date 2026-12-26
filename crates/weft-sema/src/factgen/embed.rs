@@ -147,7 +147,16 @@
 //!   task or a callback that assigns it): a new node right after the run
 //!   makes it again, with a new borrow of each group of its places, and
 //!   each maker of its family captures these borrows too
-//!   (`foreign_clo_binds`);
+//!   (`foreign_clo_binds`). A run that reads the old value keeps it also
+//!   when no later node reads the variable (`read_after_or_at`);
+//! - the `Exit` and `PostValue` nodes of a `handle` that end more versions
+//!   of the destination give a value to the version that a later node reads
+//!   (`ended_at`), and an `AbortValue` node where the facts bind no value
+//!   gets a new borrow of the groups of the destination (`abort_binds`);
+//! - a mirror that fails the check of the embedding or `accepts` with no
+//!   reason of the glue gets the retries of a kill that is not a binding,
+//!   and each retry must hold with the nodes that no entry reaches
+//!   (`unreached_into`);
 //! - in the retry `Retry::clo_aggs`, an aggregate of such aggregates
 //!   (`Some(G { x: || print(0) })`) is a closure value with no captures too
 //!   (`closure_temp`).
@@ -3143,34 +3152,61 @@ pub fn mirrors(
             one.keys = super::stores::node_keys(&fact_keys, &one);
             one
         };
+        let mut attempt = |retry: Retry, stacked: bool| -> Option<Mirrored> {
+            let run = if stacked { stacked_body } else { one_body };
+            let x = run(
+                p,
+                (c, &fact_keys),
+                gen,
+                (&gs, &locals, &changed, &full),
+                (b, i == 0, retry),
+                &nodes,
+                &succs,
+            )
+            .ok()
+            .filter(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))?;
+            let one = finish(Ok(x));
+            // The nodes that no entry reaches (`unreached_into`) can
+            // invalidate a reference that only a node of the retry
+            // reads: the checks must hold with them too.
+            let whole = one
+                .mirror
+                .as_ref()
+                .is_ok_and(|m| embed_errors(m).is_empty() && accepts(m));
+            if !whole {
+                return None;
+            }
+            let graph = graph.get_or_insert_with(|| {
+                let gv: Vec<(usize, usize)> =
+                    gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
+                fact_graph(&f.rows(), &gv)
+            });
+            let holds = match (&*graph, &one.mirror) {
+                (Some(g), Ok(m)) => refinement(g, &one).is_some_and(|r| refines(g, m, &r)),
+                _ => false,
+            };
+            holds.then_some(one)
+        };
         let mut one = match mirror {
-            Err(why) => retried_mirror(why, &mut |retry, stacked| {
-                let run = if stacked { stacked_body } else { one_body };
-                let x = run(
-                    p,
-                    (c, &fact_keys),
-                    gen,
-                    (&gs, &locals, &changed, &full),
-                    (b, i == 0, retry),
-                    &nodes,
-                    &succs,
-                )
-                .ok()
-                .filter(|x| embed_errors(&x.0).is_empty() && accepts(&x.0))?;
-                let one = finish(Ok(x));
-                let graph = graph.get_or_insert_with(|| {
-                    let gv: Vec<(usize, usize)> =
-                        gen.iter().map(|&(v, n)| (v.index(), n.index())).collect();
-                    fact_graph(&f.rows(), &gv)
-                });
-                let holds = match (&*graph, &one.mirror) {
-                    (Some(g), Ok(m)) => refinement(g, &one).is_some_and(|r| refines(g, m, &r)),
-                    _ => false,
-                };
-                holds.then_some(one)
-            })
-            .unwrap_or_else(|| finish(Err(why))),
-            ok => finish(ok),
+            Err(why) => retried_mirror(why, &mut attempt).unwrap_or_else(|| finish(Err(why))),
+            // A mirror that fails the check of the embedding or `accepts`
+            // with no reason of the glue: a kill of a version of a local
+            // that the glue does not bind, or the nodes that no entry
+            // reaches (`unreached_into`). The retries of a kill that is not
+            // a binding run, and the first mirror that holds is used. Else
+            // the mirror stays as it is.
+            ok => {
+                let base = finish(ok);
+                let fails = base
+                    .mirror
+                    .as_ref()
+                    .is_ok_and(|m| !embed_errors(m).is_empty() || !accepts(m));
+                if fails {
+                    retried_mirror(KILL_NOT_BOUND, &mut attempt).unwrap_or(base)
+                } else {
+                    base
+                }
+            }
         };
         // A load after a call that changes the storage of its root: the
         // node right after the call binds the held reference again
@@ -5814,6 +5850,20 @@ fn one_body_with(
     // `embed_errors` and `accepts` hold (`stored_copy`).
     let mut stored_copy = false;
     let mut stored_dsts: BTreeSet<usize> = BTreeSet::new();
+    // The variables that node `n` ends: the ends of `ends`, and each
+    // version of a local that the node kills. A `handle` whose clauses are
+    // in other islands gives its destination local more versions, and its
+    // `Exit` and `PostValue` nodes kill each of them. The node gives a
+    // value to the version that a later node reads.
+    let ended_at = |out: &[EmbedNode], ends: &[(usize, usize)], n: usize| -> Vec<usize> {
+        let mut vs: Vec<usize> = ends.iter().filter(|e| e.0 == n).map(|e| e.1).collect();
+        for &v in out.get(n).map_or(&[][..], |d| d.kill.as_slice()) {
+            if is_version(v) && !vs.contains(&v) {
+                vs.push(v);
+            }
+        }
+        vs
+    };
     for (n, &g) in nodes.iter().enumerate() {
         let exit = keys.get(&g).is_some_and(|k| k.phase == Phase::Exit);
         let stored = keys
@@ -5857,10 +5907,9 @@ fn one_body_with(
             }
             _ => continue,
         };
-        let read: Vec<usize> = ends
-            .iter()
-            .filter(|&&(m, v)| m == n && !is_clo(v) && !ends_unread(&out, &[(m, v)]))
-            .map(|&(_, v)| v)
+        let read: Vec<usize> = ended_at(&out, &ends, n)
+            .into_iter()
+            .filter(|&v| !is_clo(v) && !ends_unread(&out, &[(n, v)]))
             .collect();
         let [dst] = read.as_slice() else { continue };
         let dst = *dst;
@@ -5933,11 +5982,35 @@ fn one_body_with(
             Some(gs) => retry.values && !gs.is_empty(),
             None => false,
         };
-        let read: Vec<usize> = ends
-            .iter()
-            .filter(|&&(n, v)| n == c && !is_clo(v) && fits(v) && !ends_unread(&out, &[(n, v)]))
-            .map(|&(_, v)| v)
+        let read: Vec<usize> = ended_at(&out, &ends, c)
+            .into_iter()
+            .filter(|&v| !is_clo(v) && fits(v) && !ends_unread(&out, &[(c, v)]))
             .collect();
+        // An `AbortValue` node where the facts bind no variable: no clause
+        // that the call can run gives the `handle` a value there
+        // (`handlers::call_clauses`), so no run takes the path. A variable
+        // that can be unbound at the node and that a later node reads gets
+        // a new borrow of its groups right after the node, as a value of a
+        // clause (`abort_binds`).
+        if read.is_empty() {
+            abort_binds(
+                &mut out,
+                (&ends, &params),
+                (c, vars.len()),
+                (&keys, nodes),
+                &|v| {
+                    if is_clo(v) {
+                        return None;
+                    }
+                    group_of(v)
+                        .filter(|gs| {
+                            !gs.is_empty()
+                                && gs.iter().all(|g| !g.wild && !rc_roots.contains(&g.root))
+                        })
+                        .map(|gs| gs.iter().map(|g| (g.root, g.path.clone())).collect())
+                },
+            );
+        }
         if let [dst] = read.as_slice() {
             let dst = *dst;
             if let Some(d) = out.get_mut(c) {
@@ -8700,7 +8773,7 @@ fn foreign_clo_binds(
     let read: Vec<(usize, usize)> = ends
         .iter()
         .copied()
-        .filter(|&(n, v)| is_clo(v) && !ends_unread(out, &[(n, v)]))
+        .filter(|&(n, v)| is_clo(v) && read_after_or_at(out, n, v))
         .collect();
     // The families of the closure values (union-find over the copies). The
     // variables of the mirror are below `first`.
@@ -8838,6 +8911,75 @@ fn foreign_clo_binds(
     true
 }
 
+/// The root and the path of a group with no wildcard ([`abort_binds`]).
+type RootPath = (usize, Vec<u32>);
+
+/// The `AbortValue` node `c` of the mirror `out` binds no variable, and a
+/// later node reads a variable (below `nv`) that can be unbound at `c`
+/// (`unbound_at`) and that `c` does not kill. The facts bind no value of
+/// the `handle` at `c`: no clause that the call can run ends there, so no
+/// run takes the path. The facts have the variable valid on the path, and
+/// the mirror must bind it: one new node right after `c` borrows one group
+/// of `groups_of` into the variable, and a new node next to it borrows each
+/// other group (`branch_borrows`). Only when exactly one variable needs it
+/// and `c` has one successor.
+///
+/// The new node kills the variable, a mapped variable:
+/// `ir_refine::refines` permits it only where the facts have it valid. The
+/// caller uses the mirror only if `embed_errors` and `accepts` hold for it.
+fn abort_binds(
+    out: &mut Vec<EmbedNode>,
+    (ends, params): (&[(usize, usize)], &[usize]),
+    (c, nv): (usize, usize),
+    (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
+    groups_of: &dyn Fn(usize) -> Option<Vec<RootPath>>,
+) {
+    let abort = nodes
+        .get(c)
+        .and_then(|g| keys.get(g))
+        .is_some_and(|k| k.phase == Phase::AbortValue);
+    let Some(d) = out.get(c) else { return };
+    if !abort || !matches!(d.instr, EmbedInstr::Nop) {
+        return;
+    }
+    let &[next] = d.succs.as_slice() else { return };
+    let want: Vec<(usize, Vec<RootPath>)> = (0..nv)
+        .filter(|v| !params.contains(v) && !d.kill.contains(v))
+        .filter_map(|v| groups_of(v).map(|gs| (v, gs)))
+        .filter(|(v, _)| {
+            unbound_at(out, ends, params, *v)
+                .get(c)
+                .copied()
+                .unwrap_or(false)
+                && !ends_unread(out, &[(c, *v)])
+        })
+        .collect();
+    let [(v, gs)] = want.as_slice() else { return };
+    let k = out.len();
+    for (j, (root, path)) in gs.iter().enumerate() {
+        let instr = borrow_of(*v, *root, path.clone());
+        if j == 0 {
+            insert_from(out, &mut Some(vec![c]), next, instr);
+            if let Some(x) = out.get_mut(k) {
+                x.kill = vec![*v];
+                x.uses = Vec::new();
+            }
+        } else {
+            branch_borrows(out, k, instr);
+        }
+    }
+}
+
+/// True if a node after node `n` of the mirror `out` reads `v` before a
+/// new binding, or if the instruction of node `n` reads `v` itself. A run
+/// that reads the old value of `v` (a captured reference of the closure
+/// value that it runs) must not kill `v`, also when no later node reads
+/// `v`: the kill ends `v` before the run reads it ([`foreign_clo_binds`],
+/// [`foreign_ref_binds`]).
+fn read_after_or_at(out: &[EmbedNode], n: usize, v: usize) -> bool {
+    out.get(n).is_some_and(|d| reads_var(&d.instr, v)) || !ends_unread(out, &[(n, v)])
+}
+
 /// True if the node `n` of the mirror `out` runs code of another body: a
 /// run of a closure value, or the `Ret` node of a call ([`foreign_clo_binds`]).
 fn runs_other_body(
@@ -8893,7 +9035,7 @@ fn foreign_ref_binds(
     let read: Vec<(usize, usize)> = ends
         .iter()
         .copied()
-        .filter(|&(n, v)| !is_clo(v) && !ends_unread(out, &[(n, v)]))
+        .filter(|&(n, v)| !is_clo(v) && read_after_or_at(out, n, v))
         .collect();
     let mut any = false;
     for (n, v) in read {
