@@ -1435,6 +1435,10 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 "rebound_at",
                 "empty_at",
                 "unwound_at",
+                // The run of a local clause that moves a value of the site
+                // and gives it a new value on each path (ADR 0026), as at
+                // the `Ret` of a call.
+                "renews_at",
             ],
             &[],
         ),

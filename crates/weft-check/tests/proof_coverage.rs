@@ -210,8 +210,9 @@ use weft_sema::Options;
 /// binding: 6447.
 /// The merge of programs 366 to 370 (track P): program 368 (a clause in
 /// a loop that renews a value) brings in 12, 367 and 370 bring in 24, and
-/// 366 and 369 bring in 33: 6483.
-const BORROWING_BODIES: usize = 6483;
+/// 366 and 369 bring in 33: 6483. The `main` of program 368 no longer runs
+/// its bad case, so its closure body goes: 6482.
+const BORROWING_BODIES: usize = 6482;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -293,8 +294,9 @@ const BORROWING_BODIES: usize = 6483;
 /// Program 366 adds 17: 6564.
 /// Program 369 adds 17: 6581.
 /// The merge of programs 366 to 370: 368 brings in 11, 367 and 370
-/// bring in 28, and 366 and 369 bring in 34: 6620.
-const EFFECTS_BODIES: usize = 6620;
+/// bring in 28, and 366 and 369 bring in 34: 6620. The `main` of program
+/// 368 no longer runs its bad case: 6619.
+const EFFECTS_BODIES: usize = 6619;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -447,8 +449,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// reads) adds 16, 8 of them with the write of a `Kept` capture as a
 /// binding: 6033.
 /// The merge of programs 366 to 370: 368 brings in 11, 367 and 370
-/// bring in 24, and 366 and 369 bring in 33: 6068.
-const PROVED_BODIES: usize = 6068;
+/// bring in 24, and 366 and 369 bring in 33: 6068. The `main` of program
+/// 368 no longer runs its bad case: 6067.
+const PROVED_BODIES: usize = 6067;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local

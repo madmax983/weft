@@ -6,7 +6,6 @@ fn f4 move_in_loop<T0>(fn() -> T0) -> (): b8
 fn f5 main() -> (): b11
 closure c0: body b12, maker b11, cap_env e0, captures []
 closure c1: body b13, maker b11, cap_env e0, captures []
-closure c2: body b14, maker b11, cap_env e0, captures []
 handler h0 main.E: handled b3, site b2, clauses [op: b4]
 handler h1 main.E: handled b6, site b5, clauses [op: b7]
 handler h2 main.E: handled b9, site b8, clauses [op: b10]
@@ -397,20 +396,18 @@ body b10: clause h2 op; parent b8; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b11: fn main; cap_env e0; unwind_exit bb10
+body b11: fn main; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: P (User `a`)
   _2: fn() -> P (Temp(Operand))
   _3: () (Temp(Discarded))
   _4: P (User `b`)
   _5: fn() -> P (Temp(Operand))
-  _6: () (Temp(Discarded))
-  _7: fn() -> P (Temp(Operand))
   bb0:
     Live(_1)
     Live(_2)
     _2 = closure c0()
-    _1 = call renew_in_loop<P>(move _2) / e0 -> [bb1, unwind: bb7]
+    _1 = call renew_in_loop<P>(move _2) / e0 -> [bb1, unwind: bb5]
   bb1:
     Dead(_2)
     Live(_3)
@@ -420,40 +417,30 @@ body b11: fn main; cap_env e0; unwind_exit bb10
     Live(_4)
     Live(_5)
     _5 = closure c1()
-    _4 = call renew_from_call<P>(move _5) / e0 -> [bb2, unwind: bb5]
+    _4 = call renew_from_call<P>(move _5) / e0 -> [bb2, unwind: bb3]
   bb2:
     Dead(_5)
-    Live(_6)
     Print(copy _4.0)
-    _6 = const ()
-    Dead(_6)
-    Live(_7)
-    _7 = closure c2()
-    _0 = call move_in_loop<P>(move _7) / e0 -> [bb3, unwind: bb4]
-  bb3:
+    _0 = const ()
     Dead(_4)
     Dead(_1)
-    Dead(_7)
     Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
   bb4 (cleanup):
-    Dead(_7)
+    Dead(_4)
     Goto(bb6)
   bb5 (cleanup):
-    Dead(_5)
+    Dead(_2)
     Goto(bb6)
   bb6 (cleanup):
-    Dead(_4)
-    Goto(bb8)
+    Dead(_1)
+    Goto(bb7)
   bb7 (cleanup):
-    Dead(_2)
+    Dead(_0)
     Goto(bb8)
   bb8 (cleanup):
-    Dead(_1)
-    Goto(bb9)
-  bb9 (cleanup):
-    Dead(_0)
-    Goto(bb10)
-  bb10 (cleanup):
     UnwindExit
 
 body b12: closure c0; parent b11; cap_env e0; unwind_exit bb3
@@ -474,19 +461,6 @@ body b13: closure c1; parent b11; cap_env e0; unwind_exit bb3
   _1: fn() -> P (Env)
   bb0:
     _0 = call p(const 2u64) / e0 -> [bb1, unwind: bb2]
-  bb1:
-    Return
-  bb2 (cleanup):
-    Dead(_0)
-    Goto(bb3)
-  bb3 (cleanup):
-    UnwindExit
-
-body b14: closure c2; parent b11; cap_env e0; unwind_exit bb3
-  _0: P (Return)
-  _1: fn() -> P (Env)
-  bb0:
-    _0 = call p(const 3u64) / e0 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):

@@ -33,6 +33,7 @@ fn renew_from_call<T>(g: fn() -> T) -> T {
 
 // The clause moves `x` and gives it no new value: the second run of the
 // loop uses a moved value (at the `perform` of the second run).
+// `main` does not run it: the run stops with a use of a moved value.
 fn move_in_loop<T>(g: fn() -> T) {
     let x = g()
     for i in 0..2 {
@@ -47,5 +48,4 @@ fn main() {
     print(a.n)
     let b = renew_from_call(|| p(2))
     print(b.n)
-    move_in_loop(|| p(3))
 }
