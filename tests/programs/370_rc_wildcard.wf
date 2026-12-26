@@ -1,0 +1,62 @@
+// A callee result with a wildcard group of the object of an `Rc` handle.
+// The result points into the handle place and below a part of the object,
+// at some depth. The proof binds it as a borrow through the handle at each
+// depth (B1rc).
+struct C { v: Vec<u64>, n: N, k: u64 }
+enum N { One(u64), Many(Vec<u64>), Nop }
+
+fn first(v: &Vec<u64>) -> &u64 in v.. { &v[0] }
+fn pick(n: &N) -> Option<&u64 in n..> {
+    match n {
+        Many(x) => Some(&x[0])
+        _ => None
+    }
+}
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+
+// The result of a call on a part of the object.
+fn result_below() {
+    let h = Rc.new(C { v: [4, 5], n: Nop, k: 0 })
+    let r = first(&h.v)
+    print(r)
+}
+
+// A change of another part of the object keeps the result valid.
+fn other_part() {
+    let h = Rc.new(C { v: [4, 5], n: Nop, k: 0 })
+    let r = first(&h.v)
+    h.k = 3
+    print(r)
+}
+
+// Two results, each through the handle, joined into one reference.
+fn joined() {
+    let w: Vec<u64> = [1]
+    let h = Rc.new(C { v: [4, 5], n: Many([6]), k: 0 })
+    let r = &w[0]
+    r = or(pick(&h.n), r)
+    r = or(pick(&h.n), r)
+    print(r)
+}
+
+// A new value of the handle ends the object: the result is not valid.
+fn new_handle() {
+    let h = Rc.new(C { v: [4, 5], n: Nop, k: 0 })
+    let r = first(&h.v)
+    h = Rc.new(C { v: [6], n: Nop, k: 0 })
+    print(r)   //~ W0301
+}
+
+// A change of the part that the result points into.
+fn same_part() {
+    let h = Rc.new(C { v: [4, 5], n: Nop, k: 0 })
+    let r = first(&h.v)
+    h.v.push(6)
+    print(r)   //~ W0301
+}
+
+fn main() {
+    result_below()
+    other_part()
+    joined()
+}

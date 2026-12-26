@@ -1,5 +1,5 @@
 # DESC: B1 joins: `sub_state` does not compare the locals, so the two sides of a join can have different locals.
-# EXPECT: 429 verified, 2 errors
+# EXPECT: 458 verified, 2 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/cfg.rs",

@@ -198,7 +198,12 @@ use weft_sema::Options;
 /// The mirror glue of the last carried values (`clo_refs`, `fn_tasks` and
 /// more) brings in 4 more bodies of these programs: 6412.
 /// The retries of the enum payloads bring in 2 more: 6414.
-const BORROWING_BODIES: usize = 6426;
+/// Program 367 (wide closure values: closure lists that hold themselves,
+/// and makes of one closure with other captures) brings in 17 more: 6431.
+/// Program 370 (results with a wildcard group of the object of an `Rc`
+/// handle, a borrow through the handle at each depth) brings in 7 more:
+/// 6438.
+const BORROWING_BODIES: usize = 6438;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -275,7 +280,9 @@ const BORROWING_BODIES: usize = 6426;
 /// more: 6494.
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
-const EFFECTS_BODIES: usize = 6558;
+/// Program 367 (wide closure values) brings in 19 more: 6566.
+/// Program 370 (results through an `Rc` handle) brings in 9 more: 6575.
+const EFFECTS_BODIES: usize = 6575;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -295,7 +302,7 @@ const EFFECTS_BODIES: usize = 6558;
 /// program 310 add two: 237. The bad cases of program 312 add two: 239.
 /// The exact count with the programs of main up to the carried values
 /// glue (`carrier_values`) is 296.
-const EFFECTS_BY_MODEL: usize = 297;
+const EFFECTS_BY_MODEL: usize = 296;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -420,7 +427,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
 /// The mirror glue of the last carried values brings in 4 more: 5998.
 /// The retries of the enum payloads bring in 2 more: 6000.
-const PROVED_BODIES: usize = 6011;
+/// Program 367 (wide closure values) brings in 17 more: 6017.
+/// Program 370 (results through an `Rc` handle) brings in 7 more: 6024.
+const PROVED_BODIES: usize = 6024;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -511,7 +520,9 @@ const PROVED_BODIES: usize = 6011;
 /// Programs 364 and 365 (function parameters that run in tasks) add 18.
 /// The mirror glue of the last carried values brings in 1 more: 2923.
 /// The retries of the enum payloads bring in 2 more: 2925.
-const PROVED_FUNCTIONS: usize = 2930;
+/// Program 367 (wide closure values) brings in 6 more: 2931.
+/// Program 370 (results through an `Rc` handle) brings in 7 more: 2938.
+const PROVED_FUNCTIONS: usize = 2938;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

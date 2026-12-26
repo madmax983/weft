@@ -308,7 +308,7 @@ pub fn ex_homes_owned_not_vacuous() {
     }
     let mut nodes: Vec<EmbedNode> = Vec::new();
     nodes.push(ex_node(EmbedInstr::Nop, None));
-    let b = EmbedBody { nodes, groups: ex_groups(2), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let b = EmbedBody { nodes, groups: ex_groups(2), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     let homes = mirror_homes(&b, pairs.as_slice());
     proof {
         let p = pairs@;

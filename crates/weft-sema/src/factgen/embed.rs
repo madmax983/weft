@@ -189,7 +189,10 @@
 //!   of borrows (`branch_borrows`).
 //! - a call result with a wildcard group and a root that the body starts
 //!   is a choice of a borrow of each group, at each depth below a
-//!   wildcard group (`descend`).
+//!   wildcard group (`descend`). A group of the object of an `Rc` handle
+//!   whose handle place is a group of the result too is a borrow through
+//!   the handle (B1rc); below a wildcard group, the handle place is a
+//!   wildcard group in each variable.
 //!
 //! Loads (`docs/plan/core-ir.md` 6, "Loads as built"): a copy through a
 //! reference (`copy (*r).V.0`, `copy (*r)[i]`, `copy (*x.f).g`) is a
@@ -1094,6 +1097,10 @@ struct Retry {
     /// or reads (the end of a result that no node reads) has no captured
     /// references ([`closure_kinds`], [`NO_MAKER`]).
     unmade: bool,
+    /// The makers of one closure family capture other references: the
+    /// family is wide, and each maker keeps its own captured references
+    /// ([`closure_kinds`], [`OTHER_CAPTURES`], `EmbedBody::wide`).
+    covers: bool,
 }
 
 impl Retry {
@@ -3556,6 +3563,7 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                     false,
                 ),
                 (Retry { fn_refs: true, ..r }, true),
+                (Retry { covers: true, ..r }, true),
             ],
         ),
         // An aggregate of closures with no captures into a closure value: a
@@ -6844,7 +6852,12 @@ fn one_body_with(
                     .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
             })
         },
-        (retry.merge, retry.merge && retry.versions, retry.unmade),
+        (
+            retry.merge,
+            retry.merge && retry.versions,
+            retry.unmade,
+            retry.covers,
+        ),
     )?;
     // With `merge` (and no versions), a maker that captures a reference
     // that is not bound at the maker binds it again right before the maker
@@ -7003,6 +7016,24 @@ fn one_body_with(
             })
         })
     };
+    // A group of the `rc` group root of a handle `h` whose handle place
+    // `h.*` is a group of the result: the handle and the group of its
+    // handle place (`descend` borrows through the handle).
+    let rc_place = |gd: &[EmbedGroup], og: &EmbedGroup| -> Option<(usize, EmbedGroup)> {
+        rc_handles.get(&og.root)?.iter().find_map(|(h, place)| {
+            let pg = place.as_ref()?;
+            gd.iter()
+                .any(|g| !g.wild && g.root == pg.root && g.path == pg.path)
+                .then(|| {
+                    let hg = EmbedGroup {
+                        root: pg.root,
+                        path: pg.path.clone(),
+                        wild: false,
+                    };
+                    (*h, hg)
+                })
+        })
+    };
     let mut rc_rets: Vec<(usize, usize)> = Vec::new();
     let (probe, descended) = fresh_results(
         &mut out,
@@ -7014,6 +7045,7 @@ fn one_body_with(
         (
             retry.late.then_some(&own_root as &LateOwn<'_>),
             Some(&rc_result as &RcResult<'_>),
+            &rc_place as &RcPlace<'_>,
             &mut rc_rets,
         ),
     )?;
@@ -7174,6 +7206,7 @@ fn one_body_with(
         }
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
+    let wide = wide_vars(&out, &clos);
     let mut m = EmbedBody {
         nodes: out,
         groups,
@@ -7181,6 +7214,7 @@ fn one_body_with(
         nl,
         live,
         clos,
+        wide,
     };
     // A change that B1 states with more invalidations than the checker
     // (`coarse`): each node gets the invalidations of its instruction in
@@ -7437,6 +7471,12 @@ fn borrow_of(dst: usize, x: usize, path: Vec<u32>) -> EmbedInstr {
 /// group of the `rc` group root of `h`.
 type RcResult<'a> = dyn Fn(&[EmbedGroup]) -> Option<(usize, usize, Vec<u32>)> + 'a;
 
+/// The handle `h` and the group of its handle place `h.*`, for a group of
+/// the `rc` group root of `h` in the groups of a result, when the handle
+/// place is a group of the result too (`descend`). `None` if no handle of
+/// the root has its handle place in the groups.
+type RcPlace<'a> = dyn Fn(&[EmbedGroup], &EmbedGroup) -> Option<(usize, EmbedGroup)> + 'a;
+
 /// The root of the local of a variable, for the late bindings of
 /// `fresh_results` (`Retry::late`).
 type LateOwn<'a> = dyn Fn(usize) -> Option<usize> + 'a;
@@ -7477,7 +7517,12 @@ type LateOwn<'a> = dyn Fn(usize) -> Option<usize> + 'a;
 /// - A wildcard group, or more groups, with a root that a node of the body
 ///   starts (so no new parameter can have it), of a call result (not a
 ///   copy or a load of a value of the caller): a choice of a borrow of
-///   each group, at each depth below a wildcard group (`descend`).
+///   each group, at each depth below a wildcard group (`descend`). A group
+///   of the `rc` group root of a handle `h`, with the handle place `h.*`
+///   in the groups too (`rc_place`), is a borrow through the handle. Below
+///   a wildcard group of the object, the handle place is a wildcard group
+///   in each variable: so each child group of the descent keeps it, and
+///   the mirror is only stricter.
 ///
 /// Gives, for each new parameter, the `Ret` node, the result, and the root
 /// and path of its first group: a borrow there is the probe of `one_body`.
@@ -7494,11 +7539,17 @@ fn fresh_results(
     params: &mut Vec<usize>,
     (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
     (empties, empty_descents): (&[usize], bool),
-    (late, rc_result, through): (Option<&LateOwn<'_>>, Option<&RcResult<'_>>, &mut RcBorrows),
+    (late, rc_result, rc_place, through): (
+        Option<&LateOwn<'_>>,
+        Option<&RcResult<'_>>,
+        &RcPlace<'_>,
+        &mut RcBorrows,
+    ),
 ) -> Result<(Vec<Probe>, bool), Out> {
     let mut probe = Vec::new();
     let mut alts = Vec::new();
     let mut descents = Vec::new();
+    let mut wide_handles: Vec<Vec<EmbedGroup>> = Vec::new();
     // The locals that a node starts do not exist at the entry.
     let started: BTreeSet<usize> = out
         .iter()
@@ -7557,10 +7608,25 @@ fn fresh_results(
                 && !loads.iter().any(|&(m, _)| m == call)
                 && gd.iter().any(|g| started.contains(&g.root)) =>
             {
+                // A group of the `rc` group root of a handle whose handle
+                // place is a group of the result: the descent borrows it
+                // through the handle (B1rc). Below a wildcard group of the
+                // object, the handle place becomes a wildcard group in each
+                // variable (`wide_handles`), so each child group of the
+                // descent keeps it.
+                let handles: Vec<Option<(usize, EmbedGroup)>> =
+                    gd.iter().map(|g| rc_place(gd, g)).collect();
+                for (g, hp) in gd.iter().zip(&handles) {
+                    if let Some((_, hg)) = hp.as_ref().filter(|_| g.wild) {
+                        wide_handles.push(copy_groups(std::slice::from_ref(hg)));
+                    }
+                }
+                let rc: Vec<Option<usize>> =
+                    handles.iter().map(|hp| hp.as_ref().map(|x| x.0)).collect();
                 let t = groups.len();
                 groups.push(copy_groups(gd));
                 clos.push(None);
-                descents.push((r, t));
+                descents.push((r, t, rc));
                 if let Some(d) = out.get_mut(r) {
                     d.uses.push(t);
                 }
@@ -7616,8 +7682,17 @@ fn fresh_results(
         branch_borrows(out, r, instr);
     }
     let descended = !descents.is_empty();
-    for (r, t) in descents {
-        descend(out, groups, clos, r, t);
+    // A handle place that a descent keeps is a wildcard group: it stands
+    // for each group at or below it, so the mirror is only stricter.
+    for hg in wide_handles.iter().flatten() {
+        for g in groups.iter_mut().flatten() {
+            if !g.wild && g.root == hg.root && g.path == hg.path {
+                g.wild = true;
+            }
+        }
+    }
+    for (r, t, rc) in descents {
+        descend(out, (groups, clos), r, (t, &rc), through);
     }
     Ok((probe, descended))
 }
@@ -7730,15 +7805,24 @@ fn all_labels(out: &[EmbedNode], groups: &[Vec<EmbedGroup>]) -> Vec<u32> {
 /// result, so a borrow at the `Ret` node stands for it (as for a result
 /// with one group). The first successor of each new node is on a path to
 /// `r` with no loop: `ir_refine` follows the first successors.
+///
+/// `rc` gives, for each group of the result, the handle `h` if the group is
+/// a group of the `rc` group root of `h` and the handle place `h.*` is a
+/// group of the result too. Then the borrow of the group is a `BorrowPath`
+/// through the handle (B1rc), and the node goes to `through`: the handle
+/// must be live there (`handle_nodes`). For a wildcard group, the handle
+/// place of `t` is a wildcard group (`fresh_results`), and `u` and `u2`
+/// have it too: the borrow is a reference of the handle, and each child
+/// group keeps it.
 fn descend(
     out: &mut Vec<EmbedNode>,
-    groups: &mut Vec<Vec<EmbedGroup>>,
-    clos: &mut Vec<VarKind>,
+    (groups, clos): (&mut Vec<Vec<EmbedGroup>>, &mut Vec<VarKind>),
     r: usize,
-    t: usize,
+    (t, rc): (usize, &[Option<usize>]),
+    through: &mut RcBorrows,
 ) {
     let labels = all_labels(out, groups);
-    let gd = groups.get(t).map(|g| copy_groups(g)).unwrap_or_default();
+    let all = groups.get(t).map(|g| copy_groups(g)).unwrap_or_default();
     // Each edge into `r` goes to the first new node.
     let first = out.len();
     for d in out.iter_mut() {
@@ -7756,22 +7840,41 @@ fn descend(
             uses,
             gen: Vec::new(),
         };
+    // The borrow of the group at `path` of root `x` into `dst`: through
+    // the handle `h`, a `BorrowPath` (`ir_rc::rc_ok`).
+    let borrow = |dst: usize, x: usize, path: Vec<u32>, h: Option<usize>| match h {
+        Some(_) => EmbedInstr::BorrowPath { dst, x, path },
+        None => borrow_of(dst, x, path),
+    };
     // The choice: a `Nop` with an edge to the start of each path.
     let fork = out.len();
     out.push(node(EmbedInstr::Nop, Vec::new(), Vec::new(), Vec::new()));
     let mut starts = Vec::new();
-    for g in &gd {
+    for (i, g) in all.iter().enumerate().take(rc.len()) {
+        let h = rc.get(i).copied().flatten();
+        if let Some(h) = h {
+            through.push((out.len(), h));
+        }
         if !g.wild {
             starts.push(out.len());
             out.push(node(
-                borrow_of(t, g.root, g.path.clone()),
+                borrow(t, g.root, g.path.clone(), h),
                 vec![r],
                 vec![t],
                 Vec::new(),
             ));
             continue;
         }
-        let one = || vec![copy_groups(std::slice::from_ref(g))];
+        // Through a handle: the wildcard group of the handle place too.
+        let hw = h.and_then(|h| all.iter().find(|w| w.wild && w.root == h));
+        let one = || {
+            let mut gs = copy_groups(std::slice::from_ref(g));
+            gs.extend(
+                hw.map(|w| copy_groups(std::slice::from_ref(w)))
+                    .unwrap_or_default(),
+            );
+            vec![gs]
+        };
         let u = groups.len();
         groups.extend(one());
         clos.push(None);
@@ -7783,7 +7886,7 @@ fn descend(
         let exit = b + 2;
         starts.push(b);
         out.push(node(
-            borrow_of(u, g.root, g.path.clone()),
+            borrow(u, g.root, g.path.clone(), h),
             vec![head],
             vec![u],
             Vec::new(),
@@ -11156,6 +11259,60 @@ fn kept_runs_ok(
     })
 }
 
+/// B2+: the wide closure values of the mirror (`EmbedBody::wide`): each
+/// closure value that a `MkClosure`, a `CopyClo` or a `JoinClo` binds with
+/// other captured references than its kind, and each closure value that a
+/// copy or a join of a wide closure value binds. An empty list if there is
+/// none. The verified check (`ir_embed::spec_kinds_ok`) decides if the kind
+/// of each one covers what the instruction gives it.
+fn wide_vars(out: &[EmbedNode], clos: &[VarKind]) -> Vec<bool> {
+    let kind = |c: usize| clos.get(c).and_then(Option::as_ref);
+    let mut wide = vec![false; clos.len()];
+    for d in out {
+        let (dst, given): (usize, Option<Vec<(usize, bool)>>) = match &d.instr {
+            EmbedInstr::MkClosure { clo, caps } => (*clo, Some(caps.clone())),
+            EmbedInstr::CopyClo { dst, src } => (*dst, kind(*src).cloned()),
+            EmbedInstr::JoinClo { dst, srcs } => {
+                let all: Option<Vec<Vec<(usize, bool)>>> =
+                    srcs.iter().map(|&c| kind(c).cloned()).collect();
+                (*dst, all.map(|l| l.concat()))
+            }
+            _ => continue,
+        };
+        if kind(dst).cloned() != given {
+            if let Some(w) = wide.get_mut(dst) {
+                *w = true;
+            }
+        }
+    }
+    // A copy or a join of a wide closure value is wide.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for d in out {
+            let (dst, srcs): (usize, &[usize]) = match &d.instr {
+                EmbedInstr::CopyClo { dst, src } => (*dst, std::slice::from_ref(src)),
+                EmbedInstr::JoinClo { dst, srcs } => (*dst, srcs),
+                _ => continue,
+            };
+            let from_wide = srcs.iter().any(|&c| wide.get(c).copied().unwrap_or(false));
+            if from_wide {
+                if let Some(w) = wide.get_mut(dst) {
+                    if !*w {
+                        *w = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if wide.contains(&true) {
+        wide
+    } else {
+        Vec::new()
+    }
+}
+
 /// B2+: the kind of each variable of a mirror (`EmbedBody::clos`): the
 /// captured references of each closure value, `None` for a reference.
 ///
@@ -11180,10 +11337,16 @@ fn kept_runs_ok(
 /// makers: each maker captures the references of the families that it
 /// holds, if its own captured references are among them.
 ///
+/// A family that holds itself, or that holds other families at other
+/// joins, is wide: it captures each reference of each family that it holds,
+/// one time, and each maker of it keeps its own captured references
+/// ([`wide_vars`]). With `covers`, a family whose makers capture other
+/// references is wide in the same way.
+///
 /// # Errors
 ///
 /// A family with no maker in the mirror ([`NO_MAKER`]), with makers that capture other
-/// references (if not `merge`), or a family that holds other families and
+/// references (if not `merge` and not `covers`), or a family that holds other families and
 /// also has a maker (with `merge`: a maker with a captured reference that
 /// the family does not hold).
 fn closure_kinds(
@@ -11191,7 +11354,7 @@ fn closure_kinds(
     nv: usize,
     is_clo: &dyn Fn(usize) -> bool,
     mutated: &dyn Fn(usize, usize) -> bool,
-    (merge, own, unmade): (bool, bool, bool),
+    (merge, own, unmade, covers): (bool, bool, bool, bool),
 ) -> Result<Vec<VarKind>, Out> {
     // The family of each variable (union-find over the copies).
     let mut up: Vec<usize> = (0..nv).collect();
@@ -11208,6 +11371,9 @@ fn closure_kinds(
     let mut caps_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut makers: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
     let mut joins: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // The families with joins of other families: they are wide (each
+    // family that they hold, in one list).
+    let mut multi: BTreeSet<usize> = BTreeSet::new();
     let mut runs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (n, d) in out.iter().enumerate() {
         match &d.instr {
@@ -11218,8 +11384,19 @@ fn closure_kinds(
             EmbedInstr::JoinClo { dst, srcs } => {
                 let fam = find(&up, *dst);
                 let fs: Vec<usize> = srcs.iter().map(|&c| find(&up, c)).collect();
-                if joins.insert(fam, fs.clone()).is_some_and(|old| old != fs) {
-                    return Err(OTHER_CAPTURES);
+                match joins.get_mut(&fam) {
+                    Some(old) if *old != fs => {
+                        for f in fs {
+                            if !old.contains(&f) {
+                                old.push(f);
+                            }
+                        }
+                        multi.insert(fam);
+                    }
+                    Some(_) => {}
+                    None => {
+                        joins.insert(fam, fs);
+                    }
                 }
             }
             EmbedInstr::Invoke { clo, .. } | EmbedInstr::InvokeRet { clo, .. } => {
@@ -11237,7 +11414,10 @@ fn closure_kinds(
     }
     // Makers of one family with other captures: each maker of the family
     // captures the references of all its makers, in the order of the
-    // makers. Only with `merge`: the caller checks that mirror.
+    // makers. With `merge`, each maker captures all of them: the caller
+    // checks that mirror. With `covers`, the family is wide and each maker
+    // keeps its own captured references (`mixed`).
+    let mut mixed: BTreeSet<usize> = BTreeSet::new();
     for (fam, lists) in makers {
         let mut all: Vec<usize> = Vec::new();
         for i in lists.iter().flatten() {
@@ -11246,7 +11426,10 @@ fn closure_kinds(
             }
         }
         if !merge && lists.iter().any(|l| *l != all) {
-            return Err(OTHER_CAPTURES);
+            if !covers {
+                return Err(OTHER_CAPTURES);
+            }
+            mixed.insert(fam);
         }
         caps_of.insert(fam, all);
     }
@@ -11314,7 +11497,7 @@ fn closure_kinds(
     for _ in 0..=fams {
         let mut changed = false;
         for (fam, fs) in &joins {
-            if full.contains_key(fam) {
+            if full.contains_key(fam) || multi.contains(fam) {
                 continue;
             }
             if fs.iter().all(|f| full.contains_key(f)) {
@@ -11332,9 +11515,39 @@ fn closure_kinds(
             break;
         }
     }
-    if joins.keys().any(|f| !full.contains_key(f)) {
-        return Err("a closure value that holds itself");
+    // A family that holds itself (`fs = Next(c, fs)`), or that holds
+    // other families at other joins, has no list of each one after the
+    // other. It is wide: it captures each reference of each family that it
+    // holds (through more joins too), one time, with a flag that is true if
+    // the flag of one of them is true. Such a list covers the captured
+    // references of each value of the family (`EmbedBody::wide`).
+    let wide_fams: Vec<usize> = joins
+        .keys()
+        .copied()
+        .filter(|f| !full.contains_key(f))
+        .collect();
+    let mut wide_caps: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
+    for &f in &wide_fams {
+        let mut seen: Vec<usize> = vec![f];
+        let mut k = 0;
+        let mut caps: Vec<(usize, bool)> = Vec::new();
+        while let Some(&g) = seen.get(k) {
+            k += 1;
+            for &(i, m) in full.get(&g).map_or(&[][..], Vec::as_slice) {
+                match caps.iter_mut().find(|x| x.0 == i) {
+                    Some(x) => x.1 |= m,
+                    None => caps.push((i, m)),
+                }
+            }
+            for &h in joins.get(&g).map_or(&[][..], Vec::as_slice) {
+                if !seen.contains(&h) {
+                    seen.push(h);
+                }
+            }
+        }
+        wide_caps.insert(f, caps);
     }
+    full.extend(wide_caps);
     for (f, mine) in &joined_makers {
         let held = full.get(f).map_or(&[][..], Vec::as_slice);
         if !mine.iter().all(|i| held.iter().any(|x| x.0 == *i)) {
@@ -11344,7 +11557,8 @@ fn closure_kinds(
     for d in out.iter_mut() {
         if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
             if let Some(c) = full.get(&find(&up, *clo)) {
-                if own {
+                let fam = find(&up, *clo);
+                if own || wide_fams.contains(&fam) || mixed.contains(&fam) {
                     // The own captured references of the maker, with the
                     // flags of the family.
                     let mine: Vec<usize> = caps.iter().map(|x| x.0).collect();

@@ -49,7 +49,7 @@ use crate::ir_embed::{
     spec_instr_vars_ok, spec_ret_node_ok, spec_result_ok, spec_below_at, spec_anchor_ok, spec_accepts,
     spec_succ_view, spec_gen_of, spec_kill_of, spec_has, spec_set_below, spec_inv_set, spec_set_below_at,
     spec_anchor_one, spec_prefix, spec_covers, spec_grow, spec_all_in, spec_is_own, spec_explicit,
-    spec_anchor_caps, spec_anchor_cap_one,
+    spec_anchor_caps, spec_anchor_cap_one, spec_is_wide, spec_cap_sub, spec_cap_in,
 };
 use crate::ir_embed::spec_binds as e_binds;
 use crate::ir_embed::spec_uses as e_uses;
@@ -58,7 +58,10 @@ use crate::dataflow::{spec_in_lfp, spec_closed};
 use crate::model::{Instr, SState, Group, Var, CVar, Local, Label, DState, Ret, ub, strict_child, cat_clos, anchor_group};
 use crate::cfg::{Cfg, Node, is_cfg_trace};
 use crate::soundness::inv;
-use crate::multi::{MState, sel, sub_seq_m, child_set, ext_set, ret_ok_m, killed_m, killed_mo, is_own, arg_vars, ret_own, anchor_set};
+use crate::multi::{
+    MState, sel, sub_seq_m, child_set, ext_set, ret_ok_m, killed_m, killed_mo, is_own, arg_vars, ret_own, anchor_set, clo_sub,
+    cov_n, cov_at, has_cov, wide_ok,
+};
 use crate::dataflow_link::{
     binds, uses, cfg_succ, cfg_wf, fits, arg_uses, lemma_grp_invalidates, grp_invalidates, locals_ok, next_locals,
 };
@@ -295,6 +298,51 @@ pub open spec fn embed_groups(b: EmbedBody) -> Map<Var, ISet<Group>> {
     )
 }
 
+/// The wide closure values of the mirror (`EmbedBody::wide`).
+pub open spec fn embed_wide(b: EmbedBody) -> Set<CVar> {
+    Seq::new(b.wide@.len(), |c: int| c as nat).to_set().filter(|c: CVar| b.wide@[c as int])
+}
+
+/// A closure value of the mirror is wide exactly when the mirror says so.
+pub proof fn lemma_wide(b: EmbedBody)
+    ensures
+        forall|c: usize| #[trigger] embed_wide(b).contains(c as nat) == spec_is_wide(b.wide@, c),
+        forall|c: CVar| #[trigger] embed_wide(b).contains(c) ==> c < b.wide@.len(),
+{
+    let s = Seq::new(b.wide@.len(), |c: int| c as nat);
+    s.to_set_ensures();
+    assert forall|c: usize| #[trigger] embed_wide(b).contains(c as nat) == spec_is_wide(b.wide@, c) by {
+        if spec_is_wide(b.wide@, c) {
+            assert(s[c as int] == c as nat);
+        }
+    }
+}
+
+/// The captured list `a` of a closure value of the mirror is the list `l`
+/// that an instruction gives it, or covers it if it is wide: then the
+/// captured sets of `a` are above the sets of `l` (`clo_sub`).
+pub proof fn lemma_cap_sub(b: EmbedBody, a: Seq<(usize, bool)>, l: Seq<(usize, bool)>, wide: bool)
+    requires
+        spec_cap_sub(a, l, wide),
+    ensures
+        clo_sub(sarg_sets(embed_groups(b), embed_args(a)), sarg_sets(embed_groups(b), embed_args(l)), wide),
+{
+    let g = embed_groups(b);
+    let sa = sarg_sets(g, embed_args(a));
+    let sl = sarg_sets(g, embed_args(l));
+    if wide {
+        assert forall|k: int| 0 <= k < sl.len() implies #[trigger] has_cov(sa, sl, 0, k) by {
+            assert(spec_cap_in(a, l[k]));
+            let j = choose|j: int| 0 <= j < a.len() && #[trigger] a[j].0 == l[k].0 && (l[k].1 ==> a[j].1);
+            assert(sa[j].0 == sl[k].0);
+            assert(cov_at(sa, sl, 0, k, j));
+        }
+    } else {
+        assert(sa == sl);
+        assert forall|k: int| #![trigger sa[k]] 0 <= k < sa.len() implies sl[k].0.subset_of(sa[k].0) && sa[k].1 == sl[k].1 by {}
+    }
+}
+
 /// The static captured group sets of the closure values of the mirror: the
 /// group sets of their captured references, with the `is_mut` flags.
 pub open spec fn embed_cgroups(b: EmbedBody) -> CSets {
@@ -516,7 +564,7 @@ pub proof fn lemma_node(b: EmbedBody, n: int)
         spec_instr_vars_ok(b.nodes@[n].instr, b.groups@.len() as nat),
         spec_group_ok(b.nodes@[n].instr, b.groups@),
         spec_facts_ok(b.nodes@[n], b.groups@, b.clos@),
-        spec_kinds_ok(b.nodes@[n].instr, b.clos@),
+        spec_kinds_ok(b.nodes@[n].instr, b.clos@, b.wide@),
         spec_clos_shape(b),
         spec_ret_node_ok(b, n),
         b.groups@.len() <= usize::MAX,
@@ -588,9 +636,7 @@ pub proof fn lemma_uses_c(b: EmbedBody, n: int, v: Var)
         EmbedInstr::MkClosure { clo, caps } => {
             let ea = embed_args(caps@);
             let k = choose|k: int| 0 <= k < ea.len() && #[trigger] ea[k].0 == v;
-            assert(spec_caps(b.clos@, clo) == caps@);
-            assert(b.clos@[clo as int]->0@[k] == caps@[k]);
-            assert(caps@[k].0 < b.clos@.len() && !spec_is_clo(b.clos@, caps@[k].0));
+            assert(caps@[k].0 < b.groups@.len() && !spec_is_clo(b.clos@, caps@[k].0));
             assert(caps@[k].0 == v as usize);
         },
         _ => {},
@@ -1302,8 +1348,9 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
         spec_embed_ok(b),
         0 <= n < b.nodes@.len(),
     ensures
-        instr_groups_ok_m(embed(b)[n].instr, embed_groups(b), embed_cgroups(b)),
+        instr_groups_ok_m(embed(b)[n].instr, embed_groups(b), embed_cgroups(b), embed_wide(b)),
 {
+    lemma_wide(b);
     lemma_node(b, n);
     lemma_doms(b);
     let g = embed_groups(b);
@@ -1393,6 +1440,7 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
                 assert(b.clos@[clo as int]->0@[k].0 < b.clos@.len());
             }
             lemma_anchor_caps_not_killed(b, caps, arg, up);
+            assert(!embed_wide(b).contains(clo as nat));
             let ea = embed_args(caps);
             assert(embed_args(Seq::<(usize, bool)>::empty()) =~= Seq::<(Var, bool)>::empty());
             assert(sarg_sets(g, Seq::<(Var, bool)>::empty()) + cg[clo as nat] =~= sarg_sets(g, ea));
@@ -1424,15 +1472,20 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
         },
         EmbedInstr::MkClosure { clo, caps } => {
             assert(clo as nat as usize == clo);
-            assert(spec_caps(b.clos@, clo) == caps@);
-            assert forall|k: int| 0 <= k < caps@.len() implies !spec_is_clo(b.clos@, #[trigger] caps@[k].0) by {
-                assert(b.clos@[clo as int]->0@[k] == caps@[k]);
-            }
+            assert(is_cv(b, clo as nat));
+            assert forall|k: int| 0 <= k < caps@.len() implies !spec_is_clo(b.clos@, #[trigger] caps@[k].0) by {}
             lemma_args_in(b, caps@);
+            lemma_cap_sub(b, spec_caps(b.clos@, clo), caps@, spec_is_wide(b.wide@, clo));
+            assert(embed_wide(b).contains(clo as nat) == spec_is_wide(b.wide@, clo));
         },
         EmbedInstr::CopyClo { dst, src } => {
             assert(dst as nat as usize == dst);
             assert(src as nat as usize == src);
+            assert(is_cv(b, dst as nat));
+            assert(is_cv(b, src as nat));
+            lemma_cap_sub(b, spec_caps(b.clos@, dst), spec_caps(b.clos@, src), spec_is_wide(b.wide@, dst));
+            assert(embed_wide(b).contains(dst as nat) == spec_is_wide(b.wide@, dst));
+            assert(embed_wide(b).contains(src as nat) == spec_is_wide(b.wide@, src));
         },
         EmbedInstr::JoinClo { dst, srcs } => {
             assert(dst as nat as usize == dst);
@@ -1447,7 +1500,14 @@ proof fn lemma_node_groups(b: EmbedBody, n: int)
                 assert(is_cv(b, srcs@[k] as nat));
             }
             lemma_cat(b, srcs@);
-            assert(spec_caps(b.clos@, dst) == spec_cat_caps(b.clos@, srcs@));
+            lemma_cap_sub(b, spec_caps(b.clos@, dst), spec_cat_caps(b.clos@, srcs@), spec_is_wide(b.wide@, dst));
+            assert(embed_wide(b).contains(dst as nat) == spec_is_wide(b.wide@, dst));
+            assert forall|k: int| 0 <= k < ecs.len() implies embed_wide(b).contains(#[trigger] ecs[k]) == spec_is_wide(
+                b.wide@,
+                srcs@[k],
+            ) by {
+                assert(srcs@[k] as nat as usize == srcs@[k]);
+            }
         },
         EmbedInstr::Invoke { clo, args } => {
             assert(clo as nat as usize == clo);
@@ -1485,7 +1545,7 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody, ss0: SState)
         spec_embed_ok(b),
         ss0.locals == live_set(b, 0),
     ensures
-        facts_ok_m(embed(b), embed_groups(b), embed_cgroups(b)),
+        facts_ok_m(embed(b), embed_groups(b), embed_cgroups(b), embed_wide(b)),
         locals_ok(embed(b), ss0, embed_ls(b)),
 {
     lemma_doms(b);
@@ -1500,7 +1560,7 @@ pub proof fn lemma_embed_facts_ok(b: EmbedBody, ss0: SState)
         assert(b.nodes@[n].succs@[j] < nn);
     }
     assert(cfg_wf(cfg));
-    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok_m(cfg[n].instr, g, cg) by {
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_groups_ok_m(cfg[n].instr, g, cg, embed_wide(b)) by {
         lemma_node_groups(b, n);
     }
     assert forall|v: Var| #[trigger] g.contains_key(v) implies set_fits(g[v]) by {
@@ -1992,6 +2052,7 @@ pub proof fn thm_ir_w0301_no_ub(
         embed_cgroups(b),
         embed_unb(b, unb),
         embed_cunb(b, unb),
+        embed_wide(b),
         path,
         trace,
     );

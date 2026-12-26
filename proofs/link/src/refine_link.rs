@@ -431,7 +431,7 @@ pub fn ex_refines_not_vacuous() {
     g0.push(EmbedGroup { root: 0, path: Vec::new(), wild: false });
     let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
     groups.push(g0);
-    let b = EmbedBody { nodes: mnodes, groups, params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let b = EmbedBody { nodes: mnodes, groups, params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     let mut node_of: Vec<Option<usize>> = Vec::new();
     node_of.push(Some(0));
     node_of.push(Some(1));
@@ -463,7 +463,7 @@ pub fn ex_refines_not_vacuous() {
     g0.push(EmbedGroup { root: 0, path: Vec::new(), wild: false });
     let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
     groups.push(g0);
-    let lost = EmbedBody { nodes: mnodes, groups, params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let lost = EmbedBody { nodes: mnodes, groups, params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     proof {
         assert(f.nodes@[1].uses@[0] == 0);
         assert(spec_var(r, f.nodes@[1].uses@[0]).is_some());

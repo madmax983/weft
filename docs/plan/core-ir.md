@@ -15336,6 +15336,45 @@ After the merge with #300 (main d1be91e1): borrowing 4950 to 4954, both
 After the merge with #301: borrowing 4955 to 4959, both 4696 to 4700,
 functions 2306 to 2310, the soundness gap 53 to 50.
 
+### Results through an `Rc` handle at each depth (track P)
+
+The bucket "a borrow through an `Rc` handle that B1rc does not cover" had 17
+bodies in the proof gap of `enum_values.rs` (branch clofam, gap 791). In each,
+a call result through an `Rc` handle `h` has the handle place `h.*` and a
+wildcard group of the object (`r = first(&h.v)` with `-> &u64 in v..`). The
+object root starts in the body (`Rc.new`), so `fresh_results` binds the result
+with `descend`: a borrow of the base of the group, then a loop that goes down
+one child group at a time. The borrow of the base named the `rc` group root
+directly, and `ir_rc::rc_ok` refused the mirror (`spec_plain`).
+
+The fix is glue (`fresh_results`, `descend` and `rc_place` in
+`factgen/embed.rs`). No model change and no new theorem.
+
+- A group of the `rc` group root of a handle `h` whose handle place is a group
+  of the result too (`rc_place`, as `rc_result` finds it) is a `BorrowPath`
+  through the handle, in `through` and in `handle_nodes` (the handle must be
+  live there). This is for each path of the choice: the base of a wildcard
+  group and a group that is not a wildcard group.
+- `rc_ok` wants a group of `h` with a path that is not empty in the
+  destination of the borrow. Each `Child` of the loop grows each group that is
+  not a wildcard group, so the handle place of the result becomes a wildcard
+  group in each variable of the mirror. A wildcard group stands for each group
+  at or below it: the mirror is only stricter, and no borrow goes away. The
+  new references `u` and `u2` of the loop have the object group and the
+  wildcard handle place.
+
+Test: `a_result_with_a_wildcard_group_of_an_rc_object_is_a_borrow_through_the_handle`
+(`crates/weft-check/tests/embed.rs`) on `tests/programs/370_rc_wildcard.wf`.
+Mutations: with no entry in the `rc` table, `rc_ok` fails; with a handle place
+that is not a wildcard group, the check of the embedding fails. The bad cases
+(a new value of the handle, a change of the part) are W0301.
+
+The `enum_values.rs` gap goes from 791 to 714: the 17 bodies of the bucket,
+and 60 bodies of other buckets whose retries now get to a mirror that holds.
+No body comes into the gap. `cli.rs` `OUTSIDE` was a body of this bucket. It
+is now a change of a part of an `Rc` object before a result through the
+handle with a wildcard group ("a change of a place with no reference to it").
+
 ### Reads of a linear value in another body (track P)
 
 The bucket "a linear value that another body shares" had 5 bodies in the

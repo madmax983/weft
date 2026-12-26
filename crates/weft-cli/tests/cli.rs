@@ -1392,25 +1392,24 @@ fn main() {
 }
 ";
 
-/// A program with a body outside the fragment of the proof: the makers of
-/// the closure value `keep` capture other references (one family with
-/// other captures). The merged captures are not bound at the first maker,
-/// and the run can get the value of either maker (two bindings of a
-/// version reach it), so the body is out.
-const OUTSIDE: &str = "struct S { n: u64 }
-fn pick(st: &S, b: bool) / mut(st), async {
-    let keep = || print(0)
-    scope { s =>
-        if b {
-            keep = || { s.spawn(|| st.n += 1); () }
-        }
-        keep()
-    }
+/// A program with a body outside the fragment of the proof: a change of a
+/// part of the object of an `Rc` handle, then a result through the handle
+/// with a wildcard group (`n..`). The mirror has no reference for the
+/// change. (A borrow through an `Rc` handle whose result has a wildcard
+/// group, the example before, is now a borrow through the handle at each
+/// depth: in the proof.)
+const OUTSIDE: &str = "enum N { One(u64), Many(Vec<u64>), Nop }
+struct C { n: N, k: u64 }
+fn part(n: &N) -> Option<&u64 in n..> { match n { Many(x) => Some(&x[0]), _ => None } }
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn pick(c: bool) / mut(C.n) {
+    let v: Vec<u64> = [1, 2]
+    let h = Rc.new(C { n: Nop, k: 0 })
+    let r = &v[0]
+    h.n = Many([4, 5])
+    r = or(part(&h.n), r)
 }
-fn main() / async {
-    let st = S { n: 0 }
-    pick(&st, true)
-}
+fn main() { pick(true) }
 ";
 
 /// A reference with two places after a join. The proof covers it (B1m).
@@ -1557,28 +1556,28 @@ fn proof_coverage_shows_a_body_outside_the_fragment() {
     assert_eq!(out.code, 0, "{}", out.text);
     assert!(
         out.text.contains(
-            "proof: `pick`: unproved: 3 of 4 bodies (borrowing 3, effects 4); body 0: borrowing: closure values of one family with other captures"
+            "proof: `pick`: unproved: 0 of 1 bodies (borrowing 0, effects 1); body 0: borrowing: a change of a place with no reference to it"
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("proof coverage: 4 of 5 bodies proved (1 of 2 functions), 0 disagreement(s); borrowing 4 of 5, effects 5 of 5 bodies"),
+            .contains("proof coverage: 3 of 4 bodies proved (3 of 4 functions), 0 disagreement(s); borrowing 3 of 4, effects 4 of 4 bodies"),
         "{}",
         out.text
     );
     let out = cmd(&["check", "--json", "--proof-coverage", &path]);
     assert!(
         out.text.contains(
-            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":4,\"proved_bodies\":3,\"borrowing_bodies\":3,\"effects_bodies\":4,\"unproved\":{\"body\":0,\"certificate\":\"borrowing\",\"kind\":\"outside\""
+            "{\"proof\":{\"function\":\"pick\",\"proved\":false,\"bodies\":1,\"proved_bodies\":0,\"borrowing_bodies\":0,\"effects_bodies\":1,\"unproved\":{\"body\":0,\"certificate\":\"borrowing\",\"kind\":\"outside\""
         ),
         "{}",
         out.text
     );
     assert!(
         out.text
-            .contains("{\"proof_coverage\":{\"proved_bodies\":4,\"bodies\":5,\"borrowing_bodies\":4,\"effects_bodies\":5,"),
+            .contains("{\"proof_coverage\":{\"proved_bodies\":3,\"bodies\":4,\"borrowing_bodies\":3,\"effects_bodies\":4,"),
         "{}",
         out.text
     );
@@ -1592,14 +1591,14 @@ fn require_proof_refuses_a_body_with_no_proof_with_w0709() {
     assert_eq!(out.code, 1, "{}", out.text);
     assert!(
         out.text.starts_with(
-            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (closure values of one family with other captures)"
+            "error[W0709]: `pick` has no proof of W0301: its body is outside the proof (a change of a place with no reference to it)"
         ),
         "{}",
         out.text
     );
     assert_eq!(out.text.matches("W0709").count(), 1, "{}", out.text);
     assert!(
-        out.text.contains("1 error(s), 2 function(s) checked"),
+        out.text.contains("1 error(s), 4 function(s) checked"),
         "{}",
         out.text
     );

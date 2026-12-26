@@ -1,0 +1,71 @@
+// A list of closures that holds itself: each round of the loop puts a new
+// closure in front of the list (`fs = Next(c, fs)`). The proof of the
+// borrowing check gives the list one list of captured references that
+// covers the references of each closure in it (a wide closure value).
+enum Fns { Next(fn(), Fns), Stop }
+
+fn show(x: &u64) { print(x) }
+fn run_all(l: Fns) { match l { Next(f, r) => { f(); run_all(r) }, Stop => () } }
+
+// Clean: the closures read `r`, and `w` does not change.
+fn grow(c: bool) {
+    let w: Vec<u64> = [3]
+    let r = &w[0]
+    let fs = Next(|| show(r), Stop)
+    let i = 0
+    while i < 2 {
+        i = i + 1
+        fs = Next(|| show(r), fs)
+    }
+    run_all(fs)
+}
+
+// Clean: closures of two families with other captures in one list.
+fn mixed(c: bool) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let r = &w[0]
+    let fs = Stop
+    if c { fs = Next(|| show(r), fs) } else { fs = Next(|| v.clear(), fs) }
+    fs = Next(|| show(r), fs)
+    run_all(fs)
+}
+
+// Bad: a change of `w` after the list captures `r`, then a run of the list.
+fn stale() {
+    let w: Vec<u64> = [3]
+    let r = &w[0]
+    let fs = Next(|| show(r), Stop)
+    let i = 0
+    while i < 2 {
+        i = i + 1
+        fs = Next(|| show(r), fs)
+    }
+    w.push(4)
+    run_all(fs) //~ W0301
+}
+
+// Clean: two makes of one closure with other captures, and a run after the
+// join. The closure is wide too: its list covers the captures of each make.
+fn either(c: bool) {
+    let v: Vec<u64> = [1, 2]
+    let g = || print(0)
+    if c { g = || v.clear() }
+    g()
+}
+
+// Bad: the run after the join can change `v`, and `r` points into `v`.
+fn either_stale(c: bool) {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = || print(0)
+    if c { g = || v.clear() }
+    g()
+    show(r) //~ W0301
+}
+
+fn main() {
+    grow(true)
+    mixed(false)
+    either(true)
+}
