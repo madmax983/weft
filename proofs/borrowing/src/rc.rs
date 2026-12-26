@@ -1866,8 +1866,76 @@ pub proof fn lemma_env(k: nat, rr: Set<Local>, hg: Map<Local, Local>, rs: RState
 // Main theorem
 // ---------------------------------------------------------------------------
 
-/// Along an accepted run, a B1 state that the run gives keeps the
-/// invariant with the checker state of the next node.
+/// The invariant with covers for the wide closure values `w`: it holds
+/// for a checker state `m2` with exact captured lists below `ms`.
+pub open spec fn rc_inv_w(k: nat, rr: Set<Local>, hg: Map<Local, Local>, rs: RState, ss: SState, ms: MState, w: Set<CVar>) -> bool {
+    exists|m2: MState| rc_inv(k, rr, hg, rs, ss, m2) && #[trigger] sub_w(ms, m2, w)
+}
+
+/// The argument sets of a state below `a` are covered by the argument sets
+/// of `a`.
+pub proof fn lemma_eff_sets_w(a: MState, b: MState, i: Instr, w: Set<CVar>)
+    requires
+        sub_w(a, b, w),
+        instr_ok_m(a, i),
+    ensures
+        cov_n(eff_sets(a, i), eff_sets(b, i), 0),
+{
+    match i {
+        Instr::Call { args, .. } => {
+            lemma_arg_sets_w(a, b, w, args);
+            lemma_sub_seq_cov(arg_sets(a, args), arg_sets(b, args), 0);
+        },
+        Instr::Invoke { clo, args, .. } => {
+            lemma_arg_sets_w(a, b, w, args);
+            assert(b.clos.contains_key(clo));
+            lemma_sub_seq_cov(arg_sets(a, args), arg_sets(b, args), 0);
+            lemma_clo_sub_cov(a.clos[clo], b.clos[clo], w.contains(clo));
+            lemma_cov_concat0(arg_sets(a, args), arg_sets(b, args), a.clos[clo], b.clos[clo]);
+        },
+        Instr::CallClo { args, clos, .. } => {
+            lemma_arg_sets_w(a, b, w, args);
+            assert forall|j: int| 0 <= j < clos.len() implies #[trigger] a.clos.contains_key(clos[j]) && b.clos.contains_key(clos[j])
+                && clo_sub(a.clos[clos[j]], b.clos[clos[j]], w.contains(clos[j])) by {
+                assert(a.clos.contains_key(clos[j]));
+            }
+            lemma_cat_clos_w(a.clos, b.clos, clos, w);
+            lemma_sub_seq_cov(arg_sets(a, args), arg_sets(b, args), 0);
+            lemma_cov_concat0(arg_sets(a, args), arg_sets(b, args), cat_clos(a.clos, clos), cat_clos(b.clos, clos));
+        },
+        _ => {
+            assert(eff_sets(b, i).len() == 0);
+        },
+    }
+}
+
+/// `plain_node_ok` in a state below `a`.
+pub proof fn lemma_plain_node_w(k: nat, rr: Set<Local>, hg: Map<Local, Local>, i: Instr, a: MState, b: MState, w: Set<CVar>)
+    requires
+        sub_w(a, b, w),
+        instr_ok_m(a, i),
+        plain_node_ok(k, rr, hg, i, a),
+    ensures
+        plain_node_ok(k, rr, hg, i, b),
+{
+    if has_ret(i) {
+        lemma_eff_sets_w(a, b, i, w);
+        let ga = eff_sets(a, i);
+        let gb = eff_sets(b, i);
+        assert forall|j: int, h: Local|
+            #![trigger gb[j], hg.contains_key(h)]
+            0 <= j < gb.len() && gb[j].1 && hg.contains_key(h) implies !gb[j].0.contains(Group { root: h, path: Seq::empty() }) by {
+            assert(has_cov(ga, gb, 0, j));
+            let j2 = choose|j2: int| #[trigger] cov_at(ga, gb, 0, j, j2);
+            assert(ga[j2].1);
+            assert(!ga[j2].0.contains(Group { root: h, path: Seq::empty() }));
+        }
+    }
+}
+
+/// Along an accepted run with covers for the wide closure values `w`, a B1
+/// state that the run gives keeps the invariant with the checker state of
+/// the next node.
 pub proof fn lemma_rc_along(
     k: nat,
     rr: Set<Local>,
@@ -1877,6 +1945,7 @@ pub proof fn lemma_rc_along(
     ss0: SState,
     ms0: MState,
     ann: Seq<MState>,
+    w: Set<CVar>,
     path: Seq<nat>,
     trace: Seq<RState>,
     j: nat,
@@ -1884,44 +1953,74 @@ pub proof fn lemma_rc_along(
     requires
         params_ok(k, rr, hg),
         rc_cfg_ok(k, rr, hg, cfg, rb, ann),
-        cfg_check_m(cfg, ms0, ann),
+        cfg_check_w(cfg, ms0, ann, w),
         rc_inv(k, rr, hg, trace[0], ss0, ms0),
         is_rc_trace(k, rr, hg, cfg, rb, path, trace),
         j < trace.len(),
     ensures
-        rc_inv(k, rr, hg, trace[j as int], ss, ann[path[j as int] as int]),
+        rc_inv_w(k, rr, hg, trace[j as int], ss, ann[path[j as int] as int], w),
     decreases j,
 {
     if j == 0 {
-        lemma_rc_inv_sub(k, rr, hg, trace[0], ss0, ann[0], ms0);
+        assert(sub_w(ann[0], ms0, w));
         ss0
     } else {
         let jm = (j - 1) as int;
-        let ss1 = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, path, trace, jm as nat);
+        let ss1 = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, w, path, trace, jm as nat);
         let n = path[jm] as int;
         assert(path[jm] < cfg.len());
         let ms = ann[n];
+        let m2 = choose|m2: MState| rc_inv(k, rr, hg, trace[jm], ss1, m2) && #[trigger] sub_w(ms, m2, w);
         let rs = trace[jm];
         let rs2 = trace[jm + 1];
         if env_step(k, rr, hg, rs, rs2) && path[jm + 1] == path[jm] {
-            lemma_env(k, rr, hg, rs, rs2, ss1, ms)
+            let ss2 = lemma_env(k, rr, hg, rs, rs2, ss1, m2);
+            assert(sub_w(ann[path[j as int] as int], m2, w));
+            ss2
         } else {
             assert(node_step(k, cfg, rb, n, rs, rs2) && cfg[n].succs.contains(path[jm + 1]));
             let i = cfg[n].instr;
             let jj = choose|jj: int| 0 <= jj < cfg[n].succs.len() && cfg[n].succs[jj] == path[jm + 1];
             assert(instr_ok_m(ms, i));
-            assert(sub_m(ann[cfg[n].succs[jj] as int], post_m(ms, i)));
+            assert(wide_ok(i, w));
             let c = ann[path[j as int] as int];
+            assert(sub_w(ann[cfg[n].succs[jj] as int], post_m(ms, i), w));
+            lemma_post_w(ms, m2, i, w);
+            let p2 = post_m(m2, i);
+            lemma_sub_w_trans(c, post_m(ms, i), p2, w);
             match rb[n] {
                 Some(h) => {
                     assert(rc_node_ok(hg, cfg, ann, n, h));
-                    if c.vars.contains_key(i->BorrowPath_dst) {
+                    // The references of `c`, with the exact captured lists
+                    // of `m2` (a borrow changes no closure value).
+                    let c2 = MState { locals: c.locals, vars: c.vars, clos: Map::new(c.clos.dom(), |cv: CVar| m2.clos[cv]) };
+                    assert(p2.clos == m2.clos);
+                    assert forall|cv: CVar| #[trigger] c2.clos.contains_key(cv) implies p2.clos.contains_key(cv) && sub_seq_m(
+                        c2.clos[cv],
+                        p2.clos[cv],
+                    ) by {
+                        assert(c.clos.contains_key(cv));
+                    }
+                    assert(sub_m(c2, p2));
+                    if c2.vars.contains_key(i->BorrowPath_dst) {
                         assert(ann[cfg[n].succs[jj] as int].vars.contains_key(i->BorrowPath_dst));
                     }
-                    lemma_rc_node(k, rr, hg, rs, rs2, ss1, ms, h, i, c)
+                    let ss2 = lemma_rc_node(k, rr, hg, rs, rs2, ss1, m2, h, i, c2);
+                    assert forall|cv: CVar| #[trigger] c.clos.contains_key(cv) implies c2.clos.contains_key(cv) && clo_sub(
+                        c.clos[cv],
+                        c2.clos[cv],
+                        w.contains(cv),
+                    ) by {
+                        assert(p2.clos.contains_key(cv));
+                    }
+                    assert(sub_w(c, c2, w));
+                    ss2
                 },
                 None => {
-                    lemma_plain_node(k, rr, hg, rs, rs2, ss1, ms, i, c);
+                    assert(plain_node_ok(k, rr, hg, i, ms));
+                    lemma_plain_node_w(k, rr, hg, i, ms, m2, w);
+                    lemma_sub_m_refl(p2);
+                    lemma_plain_node(k, rr, hg, rs, rs2, ss1, m2, i, p2);
                     post(ss1, i)
                 },
             }
@@ -1929,9 +2028,10 @@ pub proof fn lemma_rc_along(
     }
 }
 
-/// **Soundness of B1rc.** If B1m accepts the CFG and the conditions of
-/// B1rc hold, then no run with shared `rc` objects, from a state whose B1
-/// state selects the start state on the groups of the run, has UB.
+/// **Soundness of B1rc.** If B1m accepts the CFG with covers for the wide
+/// closure values `w` and the conditions of B1rc hold, then no run with
+/// shared `rc` objects, from a state whose B1 state selects the start state
+/// on the groups of the run, has UB.
 pub proof fn cfg_soundness_rc(
     k: nat,
     rr: Set<Local>,
@@ -1941,30 +2041,35 @@ pub proof fn cfg_soundness_rc(
     ss0: SState,
     ms0: MState,
     ann: Seq<MState>,
+    w: Set<CVar>,
     path: Seq<nat>,
     trace: Seq<RState>,
 )
     requires
         params_ok(k, rr, hg),
         rc_cfg_ok(k, rr, hg, cfg, rb, ann),
-        cfg_check_m(cfg, ms0, ann),
+        cfg_check_w(cfg, ms0, ann, w),
         rc_inv(k, rr, hg, trace[0], ss0, ms0),
         is_rc_trace(k, rr, hg, cfg, rb, path, trace),
     ensures
         forall|j: int| 0 <= j < trace.len() ==> !#[trigger] ub(trace[j].v, cfg[path[j] as int].instr),
 {
     assert forall|j: int| 0 <= j < trace.len() implies !#[trigger] ub(trace[j].v, cfg[path[j] as int].instr) by {
-        let ss = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, path, trace, j as nat);
+        let ss = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, w, path, trace, j as nat);
         let n = path[j] as int;
         assert(path[j] < cfg.len());
         let ms = ann[n];
+        let m2 = choose|m2: MState| rc_inv(k, rr, hg, trace[j], ss, m2) && #[trigger] sub_w(ms, m2, w);
         let i = cfg[n].instr;
         assert(instr_ok_m(ms, i));
+        assert(wide_ok(i, w));
+        lemma_post_w(ms, m2, i, w);
         if rb[n] is None {
             assert(plain_node_ok(k, rr, hg, i, ms));
-            lemma_sel_tr(k, rr, trace[j], ss, ms);
-            lemma_tr_instr_ok(k, rr, trace[j], ms, i);
-            lemma_sel_post(ss, tr(k, rr, trace[j], ms), i);
+            lemma_plain_node_w(k, rr, hg, i, ms, m2, w);
+            lemma_sel_tr(k, rr, trace[j], ss, m2);
+            lemma_tr_instr_ok(k, rr, trace[j], m2, i);
+            lemma_sel_post(ss, tr(k, rr, trace[j], m2), i);
             lemma_no_ub(trace[j].v, ss, i);
         } else {
             assert(rc_node_ok(hg, cfg, ann, n, rb[n]->0));
@@ -2040,6 +2145,7 @@ pub proof fn thm_cell_moves_rc(
     ss0: SState,
     ms0: MState,
     ann: Seq<MState>,
+    w: Set<CVar>,
     path: Seq<nat>,
     trace: Seq<RState>,
     j: int,
@@ -2049,7 +2155,7 @@ pub proof fn thm_cell_moves_rc(
     requires
         params_ok(k, rr, hg),
         rc_cfg_ok(k, rr, hg, cfg, rb, ann),
-        cfg_check_m(cfg, ms0, ann),
+        cfg_check_w(cfg, ms0, ann, w),
         rc_inv(k, rr, hg, trace[0], ss0, ms0),
         is_rc_trace(k, rr, hg, cfg, rb, path, trace),
         0 <= j < trace.len(),
@@ -2064,15 +2170,17 @@ pub proof fn thm_cell_moves_rc(
     ensures
         fp_handle(trace[j].v, cfg[path[j] as int].instr, h),
 {
-    let ss = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, path, trace, j as nat);
+    let ss = lemma_rc_along(k, rr, hg, cfg, rb, ss0, ms0, ann, w, path, trace, j as nat);
     let n = path[j] as int;
     assert(path[j] < cfg.len());
     let i = cfg[n].instr;
+    let m2 = choose|m2: MState| rc_inv(k, rr, hg, trace[j], ss, m2) && #[trigger] sub_w(ann[n], m2, w);
     assert(instr_ok_m(ann[n], i));
     match i {
         Instr::Call { args, ret } => {
             assert(ann[n].vars.contains_key(args[a].0));
-            lemma_cell_fp(k, rr, hg, trace[j], ss, ann[n], args, ret, h, a);
+            assert(m2.vars.contains_key(args[a].0));
+            lemma_cell_fp(k, rr, hg, trace[j], ss, m2, args, ret, h, a);
         },
         _ => {},
     }

@@ -5428,12 +5428,19 @@ fn reread(st: &Stats) / mut(st), async {{
         "a copy of a version into a version"
     );
     // A run that the make before the scope and the make in the scope can
-    // both reach is out.
-    let (bad, _, _) = body_of("joined");
-    assert_eq!(
-        bad.mirror.err(),
-        Some("closure values of one family with other captures")
-    );
+    // both reach: the family is wide (its kind covers the captured
+    // references of each make), and the mirror passes.
+    let (one, graph, r) = body_of("joined");
+    let m = one
+        .mirror
+        .unwrap_or_else(|e| panic!("`joined` is out: {e}"));
+    assert!(m.wide.contains(&true), "a wide closure value");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(refines(&graph, &m, &r), "the mirror refines the facts");
+    // Each make keeps its own captured references.
+    assert!(m.nodes.iter().any(|d| matches!(&d.instr,
+        EmbedInstr::MkClosure { caps, .. } if caps.is_empty())));
 }
 
 /// The mirror, the `rc` table, the fact graph and the map of the body of

@@ -8280,6 +8280,7 @@ e304187f533d80481a0fa4395fb3617d49a8098e1a274259b37995a6ed8504e1	not-runnable	no
 7e7de845a759286d5a729424e8337d64975895b0eb139a5d026c65f51a3f4ee4	clean		tests/programs/363_made_closure_reads.wf
 f9b2e510dfcbe3a1406de3da3409c1c6b199c735ad91128a8821d0241d65e6b8	clean		tests/programs/364_tasks_of_parameters.wf
 394a19ab4c1fc0f6b962f4a871449dcf25e14a487c389d37f1e774c7ee536163	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a buffer at [0], and task 2 wrote it at [0] with no join between at tests/programs/365_tasks_in_clauses.wf:20:22	tests/programs/365_tasks_in_clauses.wf
+31d1fe913b0c3c4dbd4205a42e1d56e3a542b6fc5bef7a4547061b4c1c8fc9f5	clean		tests/programs/367_closure_lists.wf
 1be9d2950d31ddd2a511bf6bb4a16d702e82341a8def771a7aad3423208978d4	not-runnable	no `main` and no test block	tests/programs/36_captures.wf
 783528ab2df10d4252a74640d5d5bd619fa79184ea7cc09a555f555e0048bf50	not-runnable	no `main` and no test block	tests/programs/37_fn_values.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf

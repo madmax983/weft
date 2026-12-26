@@ -413,7 +413,8 @@ pub proof fn example_rc_sound()
     example_rc_ok();
     lemma_ok_trace();
     lemma_ok_start();
-    cfg_soundness_rc(rk(), rrs(), hgs(), rc_cfg(1), rc_rb(), ass0(), rms0(), rc_ann(), ok_path(), ok_trace());
+    lemma_cfg_check_m_w(rc_cfg(1), rms0(), rc_ann());
+    cfg_soundness_rc(rk(), rrs(), hgs(), rc_cfg(1), rc_rb(), ass0(), rms0(), rc_ann(), Set::empty(), ok_path(), ok_trace());
 }
 
 } // verus!

@@ -1068,6 +1068,7 @@ mod tests {
             nl: 0,
             live: Vec::new(),
             clos: Vec::new(),
+            wide: Vec::new(),
         }
     }
 

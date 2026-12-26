@@ -1,5 +1,5 @@
 # DESC: B1: `cfg_check` checks only forward edges, so back edges do not join.
-# EXPECT: 423 verified, 8 errors
+# EXPECT: 452 verified, 8 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/cfg.rs",

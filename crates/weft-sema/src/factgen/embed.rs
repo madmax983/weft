@@ -1094,6 +1094,10 @@ struct Retry {
     /// or reads (the end of a result that no node reads) has no captured
     /// references ([`closure_kinds`], [`NO_MAKER`]).
     unmade: bool,
+    /// The makers of one closure family capture other references: the
+    /// family is wide, and each maker keeps its own captured references
+    /// ([`closure_kinds`], [`OTHER_CAPTURES`], `EmbedBody::wide`).
+    covers: bool,
 }
 
 impl Retry {
@@ -3556,6 +3560,7 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                     false,
                 ),
                 (Retry { fn_refs: true, ..r }, true),
+                (Retry { covers: true, ..r }, true),
             ],
         ),
         // An aggregate of closures with no captures into a closure value: a
@@ -6844,7 +6849,12 @@ fn one_body_with(
                     .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
             })
         },
-        (retry.merge, retry.merge && retry.versions, retry.unmade),
+        (
+            retry.merge,
+            retry.merge && retry.versions,
+            retry.unmade,
+            retry.covers,
+        ),
     )?;
     // With `merge` (and no versions), a maker that captures a reference
     // that is not bound at the maker binds it again right before the maker
@@ -7174,6 +7184,7 @@ fn one_body_with(
         }
     }
     let (nl, live) = live_locals(&out, &groups, &restarts)?;
+    let wide = wide_vars(&out, &clos);
     let mut m = EmbedBody {
         nodes: out,
         groups,
@@ -7181,6 +7192,7 @@ fn one_body_with(
         nl,
         live,
         clos,
+        wide,
     };
     // A change that B1 states with more invalidations than the checker
     // (`coarse`): each node gets the invalidations of its instruction in
@@ -11156,6 +11168,60 @@ fn kept_runs_ok(
     })
 }
 
+/// B2+: the wide closure values of the mirror (`EmbedBody::wide`): each
+/// closure value that a `MkClosure`, a `CopyClo` or a `JoinClo` binds with
+/// other captured references than its kind, and each closure value that a
+/// copy or a join of a wide closure value binds. An empty list if there is
+/// none. The verified check (`ir_embed::spec_kinds_ok`) decides if the kind
+/// of each one covers what the instruction gives it.
+fn wide_vars(out: &[EmbedNode], clos: &[VarKind]) -> Vec<bool> {
+    let kind = |c: usize| clos.get(c).and_then(Option::as_ref);
+    let mut wide = vec![false; clos.len()];
+    for d in out {
+        let (dst, given): (usize, Option<Vec<(usize, bool)>>) = match &d.instr {
+            EmbedInstr::MkClosure { clo, caps } => (*clo, Some(caps.clone())),
+            EmbedInstr::CopyClo { dst, src } => (*dst, kind(*src).cloned()),
+            EmbedInstr::JoinClo { dst, srcs } => {
+                let all: Option<Vec<Vec<(usize, bool)>>> =
+                    srcs.iter().map(|&c| kind(c).cloned()).collect();
+                (*dst, all.map(|l| l.concat()))
+            }
+            _ => continue,
+        };
+        if kind(dst).cloned() != given {
+            if let Some(w) = wide.get_mut(dst) {
+                *w = true;
+            }
+        }
+    }
+    // A copy or a join of a wide closure value is wide.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for d in out {
+            let (dst, srcs): (usize, &[usize]) = match &d.instr {
+                EmbedInstr::CopyClo { dst, src } => (*dst, std::slice::from_ref(src)),
+                EmbedInstr::JoinClo { dst, srcs } => (*dst, srcs),
+                _ => continue,
+            };
+            let from_wide = srcs.iter().any(|&c| wide.get(c).copied().unwrap_or(false));
+            if from_wide {
+                if let Some(w) = wide.get_mut(dst) {
+                    if !*w {
+                        *w = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if wide.contains(&true) {
+        wide
+    } else {
+        Vec::new()
+    }
+}
+
 /// B2+: the kind of each variable of a mirror (`EmbedBody::clos`): the
 /// captured references of each closure value, `None` for a reference.
 ///
@@ -11180,10 +11246,16 @@ fn kept_runs_ok(
 /// makers: each maker captures the references of the families that it
 /// holds, if its own captured references are among them.
 ///
+/// A family that holds itself, or that holds other families at other
+/// joins, is wide: it captures each reference of each family that it holds,
+/// one time, and each maker of it keeps its own captured references
+/// ([`wide_vars`]). With `covers`, a family whose makers capture other
+/// references is wide in the same way.
+///
 /// # Errors
 ///
 /// A family with no maker in the mirror ([`NO_MAKER`]), with makers that capture other
-/// references (if not `merge`), or a family that holds other families and
+/// references (if not `merge` and not `covers`), or a family that holds other families and
 /// also has a maker (with `merge`: a maker with a captured reference that
 /// the family does not hold).
 fn closure_kinds(
@@ -11191,7 +11263,7 @@ fn closure_kinds(
     nv: usize,
     is_clo: &dyn Fn(usize) -> bool,
     mutated: &dyn Fn(usize, usize) -> bool,
-    (merge, own, unmade): (bool, bool, bool),
+    (merge, own, unmade, covers): (bool, bool, bool, bool),
 ) -> Result<Vec<VarKind>, Out> {
     // The family of each variable (union-find over the copies).
     let mut up: Vec<usize> = (0..nv).collect();
@@ -11208,6 +11280,9 @@ fn closure_kinds(
     let mut caps_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut makers: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
     let mut joins: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    // The families with joins of other families: they are wide (each
+    // family that they hold, in one list).
+    let mut multi: BTreeSet<usize> = BTreeSet::new();
     let mut runs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (n, d) in out.iter().enumerate() {
         match &d.instr {
@@ -11218,8 +11293,19 @@ fn closure_kinds(
             EmbedInstr::JoinClo { dst, srcs } => {
                 let fam = find(&up, *dst);
                 let fs: Vec<usize> = srcs.iter().map(|&c| find(&up, c)).collect();
-                if joins.insert(fam, fs.clone()).is_some_and(|old| old != fs) {
-                    return Err(OTHER_CAPTURES);
+                match joins.get_mut(&fam) {
+                    Some(old) if *old != fs => {
+                        for f in fs {
+                            if !old.contains(&f) {
+                                old.push(f);
+                            }
+                        }
+                        multi.insert(fam);
+                    }
+                    Some(_) => {}
+                    None => {
+                        joins.insert(fam, fs);
+                    }
                 }
             }
             EmbedInstr::Invoke { clo, .. } | EmbedInstr::InvokeRet { clo, .. } => {
@@ -11237,7 +11323,10 @@ fn closure_kinds(
     }
     // Makers of one family with other captures: each maker of the family
     // captures the references of all its makers, in the order of the
-    // makers. Only with `merge`: the caller checks that mirror.
+    // makers. With `merge`, each maker captures all of them: the caller
+    // checks that mirror. With `covers`, the family is wide and each maker
+    // keeps its own captured references (`mixed`).
+    let mut mixed: BTreeSet<usize> = BTreeSet::new();
     for (fam, lists) in makers {
         let mut all: Vec<usize> = Vec::new();
         for i in lists.iter().flatten() {
@@ -11246,7 +11335,10 @@ fn closure_kinds(
             }
         }
         if !merge && lists.iter().any(|l| *l != all) {
-            return Err(OTHER_CAPTURES);
+            if !covers {
+                return Err(OTHER_CAPTURES);
+            }
+            mixed.insert(fam);
         }
         caps_of.insert(fam, all);
     }
@@ -11314,7 +11406,7 @@ fn closure_kinds(
     for _ in 0..=fams {
         let mut changed = false;
         for (fam, fs) in &joins {
-            if full.contains_key(fam) {
+            if full.contains_key(fam) || multi.contains(fam) {
                 continue;
             }
             if fs.iter().all(|f| full.contains_key(f)) {
@@ -11332,9 +11424,39 @@ fn closure_kinds(
             break;
         }
     }
-    if joins.keys().any(|f| !full.contains_key(f)) {
-        return Err("a closure value that holds itself");
+    // A family that holds itself (`fs = Next(c, fs)`), or that holds
+    // other families at other joins, has no list of each one after the
+    // other. It is wide: it captures each reference of each family that it
+    // holds (through more joins too), one time, with a flag that is true if
+    // the flag of one of them is true. Such a list covers the captured
+    // references of each value of the family (`EmbedBody::wide`).
+    let wide_fams: Vec<usize> = joins
+        .keys()
+        .copied()
+        .filter(|f| !full.contains_key(f))
+        .collect();
+    let mut wide_caps: BTreeMap<usize, Vec<(usize, bool)>> = BTreeMap::new();
+    for &f in &wide_fams {
+        let mut seen: Vec<usize> = vec![f];
+        let mut k = 0;
+        let mut caps: Vec<(usize, bool)> = Vec::new();
+        while let Some(&g) = seen.get(k) {
+            k += 1;
+            for &(i, m) in full.get(&g).map_or(&[][..], Vec::as_slice) {
+                match caps.iter_mut().find(|x| x.0 == i) {
+                    Some(x) => x.1 |= m,
+                    None => caps.push((i, m)),
+                }
+            }
+            for &h in joins.get(&g).map_or(&[][..], Vec::as_slice) {
+                if !seen.contains(&h) {
+                    seen.push(h);
+                }
+            }
+        }
+        wide_caps.insert(f, caps);
     }
+    full.extend(wide_caps);
     for (f, mine) in &joined_makers {
         let held = full.get(f).map_or(&[][..], Vec::as_slice);
         if !mine.iter().all(|i| held.iter().any(|x| x.0 == *i)) {
@@ -11344,7 +11466,8 @@ fn closure_kinds(
     for d in out.iter_mut() {
         if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
             if let Some(c) = full.get(&find(&up, *clo)) {
-                if own {
+                let fam = find(&up, *clo);
+                if own || wide_fams.contains(&fam) || mixed.contains(&fam) {
                     // The own captured references of the maker, with the
                     // flags of the family.
                     let mine: Vec<usize> = caps.iter().map(|x| x.0).collect();
