@@ -318,8 +318,9 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// closures (`closure_temp`) close 13 more: 1461.
 /// More mirror glue (the bindings that a run of another body
 /// gives, merged captures, joins of kept values and task results, and a
-/// refinement check in each retry) closes 49 more: 1412.
-const GAP_BODIES: usize = 1412;
+/// refinement check in each retry) closes 49 more: 1412. The retries of
+/// the last carried values (`carrier_values`) close 56 more: 1356.
+const GAP_BODIES: usize = 1356;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

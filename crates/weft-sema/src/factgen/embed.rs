@@ -730,6 +730,11 @@ const CLO_AGG_OUT: Out = "a closure value that is not in the fragment";
 /// The reason of a binding that no version of the facts fits.
 const NO_VERSION: Out = "no version fits the binding";
 
+/// A closure value whose family has no maker in the mirror
+/// ([`closure_kinds`]). A retry gives a family that no instruction binds or
+/// reads no captured references ([`Retry::unmade`]).
+const NO_MAKER: Out = "a closure value with no maker in the body";
+
 /// A variable that a closure body or a clause body uses, that the body does
 /// not bind, and that no run in another body uses.
 const UNRUN: Out = "a captured reference with no use at a run";
@@ -836,6 +841,11 @@ enum More {
     /// reference. As `Untracked`, but `fresh_results` can borrow the groups
     /// of the destination at the node.
     Empty,
+    /// A maker that captures closure values and these references
+    /// ([`Retry::clo_refs`]): the instruction is a `JoinClo` of the closure
+    /// values, and a new closure value that captures the references joins
+    /// it too ([`clo_ref_temps`]).
+    CloRefs(Vec<usize>),
 }
 
 /// The variables of a mirror and what the glue knows of each one.
@@ -893,6 +903,15 @@ struct VarView<'a> {
     /// An aggregate of closures with no captures into a closure value is a
     /// closure value with no captures ([`Retry::clo_aggs`]).
     clo_aggs: bool,
+    /// A maker that captures closure values and references holds a new
+    /// closure value with the references ([`Retry::clo_refs`]).
+    clo_refs: bool,
+    /// With [`Retry::moved_parts`], the one variable of the mirror of a
+    /// local that the facts move at the node, else `None`.
+    moved: &'a dyn Fn((BodyId, LocalId)) -> Option<usize>,
+    /// Set to the variable of `moved` that a binding reads: the node uses
+    /// it too.
+    moved_use: &'a Cell<Option<usize>>,
     /// A move of a whole local whose references point behind its `Box` is a
     /// new borrow of the destination ([`Retry::moves`], [`moved_borrow`]).
     moves: bool,
@@ -998,6 +1017,43 @@ struct Retry {
     /// locals that only closures bind, and that hold no reference of the
     /// mirror, is a closure value with no captures ([`CLO_AGG_OUT`]).
     clo_aggs: bool,
+    /// A maker that captures closure values and references: a new closure
+    /// value right before it captures the references, and the maker holds
+    /// it and the closure values (`JoinClo`, [`CLO_CAPTURES_CLO`],
+    /// [`clo_ref_temps`]).
+    clo_refs: bool,
+    /// The `join` of a task into a local that is not a function value
+    /// (`Option<fn()>`) whose variable points only into the places of the
+    /// handle: the result is a closure value ([`closure_values`],
+    /// [`TASK_RET`]). It holds each closure value that the run of the
+    /// handle gets ([`task_binds`]).
+    clo_rets: bool,
+    /// A value node (a `Copy`, `PostValue` or `AbortValue` node) that ends a
+    /// reference variable with more groups, or with a wildcard group, that
+    /// a later node reads: the node is a new result (`fresh_results`), as
+    /// for one group ([`KILL_NOT_BOUND`]).
+    values: bool,
+    /// The `spawn` of a task that is a function value with no maker in the
+    /// body (a reference, such as a captured `f`): the handle is a copy of
+    /// it, at a new node right after the `spawn` node ([`task_binds`],
+    /// [`KILL_NOT_BOUND`]).
+    fn_tasks: bool,
+    /// A reference variable that a run of another body gives a new value,
+    /// with a wildcard group or a group of an `rc` root: a new parameter
+    /// right after the run is its value, as a result with no argument
+    /// above it ([`foreign_ref_binds`], `fresh_results`,
+    /// [`KILL_NOT_BOUND`]).
+    foreign_rets: bool,
+    /// A move of a part of a local (`x = move t.1`) whose source no used
+    /// variable holds, at a node where the facts move the one variable of
+    /// the local (a second part of a value that an earlier node moves from
+    /// in part): the source is that variable ([`NO_VERSION`],
+    /// `VarView::moved`).
+    moved_parts: bool,
+    /// A closure family with no maker whose variables no instruction binds
+    /// or reads (the end of a result that no node reads) has no captured
+    /// references ([`closure_kinds`], [`NO_MAKER`]).
+    unmade: bool,
 }
 
 impl Retry {
@@ -1009,8 +1065,12 @@ impl Retry {
         if why == OTHER_CAPTURES {
             r.merge = true;
         } else if why == NO_VERSION {
-            r.fn_items = true;
-            r.moves = true;
+            if r.fn_items && r.moves {
+                r.moved_parts = true;
+            } else {
+                r.fn_items = true;
+                r.moves = true;
+            }
         } else if why == UNRUN {
             r.unrun = true;
         } else if why == NOT_IN_FRAGMENT {
@@ -1022,7 +1082,11 @@ impl Retry {
         } else if why == ENTRY_KILL {
             r.parts = true;
         } else if why == CLO_CAPTURES_CLO {
-            r.kept_parts = true;
+            if r.kept_parts {
+                r.clo_refs = true;
+            } else {
+                r.kept_parts = true;
+            }
         } else if why == COARSE_MORE_PLACES {
             r.narrow = true;
         } else if why == NOT_AT_ENTRY {
@@ -1031,6 +1095,20 @@ impl Retry {
             r.rows = true;
         } else if why == COARSE_CAPTURE {
             r.remake = true;
+        } else if why == CLO_AGG_OUT {
+            r.clo_aggs = true;
+        } else if why == NO_MAKER {
+            r.unmade = true;
+        } else if why == TASK_RET {
+            r.clo_rets = true;
+        } else if why == KILL_NOT_BOUND {
+            if !r.values {
+                r.values = true;
+            } else if !r.fn_tasks {
+                r.fn_tasks = true;
+            } else {
+                r.foreign_rets = true;
+            }
         } else {
             return None;
         }
@@ -1384,6 +1462,25 @@ fn binding_into(
                             More::No,
                         )));
                     }
+                    // A closure that captures closure values and references
+                    // (`Retry::clo_refs`): a new closure value captures the
+                    // references, and the closure holds it and the closure
+                    // values (`clo_ref_temps`). Each other used variable
+                    // must be a reference. The mirror must hold with it.
+                    let refs: Vec<usize> = view
+                        .all_used
+                        .iter()
+                        .copied()
+                        .filter(|i| !held.contains(i))
+                        .collect();
+                    if view.clo_refs && refs.iter().all(|&i| !(view.clo)(i)) {
+                        view.clo_join.set(true);
+                        return Ok(Some((
+                            dst,
+                            EmbedInstr::JoinClo { dst, srcs: held },
+                            More::CloRefs(refs),
+                        )));
+                    }
                     return Err(CLO_CAPTURES_CLO);
                 }
                 let caps = view
@@ -1535,7 +1632,16 @@ fn binding_into(
             if !s.proj.iter().any(|x| matches!(x, Proj::Deref(_))) =>
         {
             let (sb, s) = value_through_captures(p, body, s);
-            let srcs = (view.part_srcs)(sb, &s);
+            let mut srcs = (view.part_srcs)(sb, &s);
+            // No used variable holds the part, and the facts move the one
+            // variable of the local here (`Retry::moved_parts`): it is the
+            // source, and the node uses it.
+            if srcs.is_empty() {
+                if let Some(m) = (view.moved)(own(p, sb, s.local)) {
+                    view.moved_use.set(Some(m));
+                    srcs.push(m);
+                }
+            }
             from_source(f, &srcs, &[], dsts, view)
         }
         // An aggregate (a struct, a tuple, a variant, a vector) with one
@@ -3185,17 +3291,35 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         ),
         // A local that holds a function item and then a closure value: the
         // function item is a closure value with no captures (`fn_items`).
+        // Else a move of a second part of a value that the facts move: the
+        // source is the one variable of the local (`moved_parts`), with the
+        // retries of the reasons of its mirror.
         (
             vec![NO_VERSION],
-            vec![(
-                Retry {
-                    fn_items: true,
-                    moves: true,
-                    ..r
-                },
-                false,
-            )],
+            vec![
+                (
+                    Retry {
+                        fn_items: true,
+                        moves: true,
+                        ..r
+                    },
+                    false,
+                ),
+                (
+                    Retry {
+                        fn_items: true,
+                        moves: true,
+                        moved_parts: true,
+                        ..r
+                    },
+                    true,
+                ),
+            ],
         ),
+        // A closure family with no maker that no instruction binds or reads:
+        // no captured references (`unmade`), with the retries of the
+        // reasons of its mirror.
+        (vec![NO_MAKER], vec![(Retry { unmade: true, ..r }, true)]),
         // A variable of a closure body or a clause body with no use at a
         // run and no `gen` fact in the body: no mirror variable (`unrun`).
         (vec![UNRUN], vec![(Retry { unrun: true, ..r }, false)]),
@@ -3235,15 +3359,28 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         // A maker with a `Kept` capture of a local whose part holds a
         // closure value: the part is not a captured reference
         // (`kept_parts`).
+        // Else a maker that captures closure values and references holds a
+        // new closure value with the references (`clo_refs`), with the
+        // retries of the reasons of its mirror.
         (
             vec![CLO_CAPTURES_CLO],
-            vec![(
-                Retry {
-                    kept_parts: true,
-                    ..r
-                },
-                false,
-            )],
+            vec![
+                (
+                    Retry {
+                        kept_parts: true,
+                        ..r
+                    },
+                    false,
+                ),
+                (
+                    Retry {
+                        kept_parts: true,
+                        clo_refs: true,
+                        ..r
+                    },
+                    true,
+                ),
+            ],
         ),
         // A call that changes only some places of a mutable argument with
         // more places: new mutable references to the changed places
@@ -3263,6 +3400,45 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         (
             vec![COARSE_CAPTURE],
             vec![(Retry { remake: true, ..r }, false)],
+        ),
+        // A value node that ends a reference variable with more groups that a
+        // later node reads: a new result (`values`), with the retries of the
+        // reasons of its mirror.
+        (
+            vec![KILL_NOT_BOUND],
+            vec![
+                (Retry { values: true, ..r }, true),
+                (
+                    Retry {
+                        values: true,
+                        fn_tasks: true,
+                        ..r
+                    },
+                    true,
+                ),
+                (
+                    Retry {
+                        values: true,
+                        fn_tasks: true,
+                        foreign_rets: true,
+                        ..r
+                    },
+                    true,
+                ),
+            ],
+        ),
+        // The `join` of a task into a local that is not a function value:
+        // the result is a closure value (`clo_rets`), with the retries of
+        // the reasons of its mirror.
+        (
+            vec![TASK_RET],
+            vec![(
+                Retry {
+                    clo_rets: true,
+                    ..r
+                },
+                true,
+            )],
         ),
         // A reference variable that a node of another island binds: the
         // body reads a version of it with the groups of its bindings in the
@@ -4027,8 +4203,17 @@ fn closure_values(
     keys: &BTreeMap<usize, NodeKey>,
     (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
     nodes: &[usize],
-    (fn_items, fn_refs): (bool, bool),
+    (fn_items, fn_refs, clo_rets): (bool, bool, bool),
 ) -> BTreeSet<VarId> {
+    // With `clo_rets`, the places of each variable (`points_into`): the
+    // result of a `join` into a local that is not a function value is a
+    // closure value if its variable points only into places of the handle.
+    let mut places: BTreeMap<VarId, BTreeSet<PlaceId>> = BTreeMap::new();
+    if clo_rets {
+        for &(v, q) in &f.points_into {
+            places.entry(v).or_default().insert(q);
+        }
+    }
     let mut kills: BTreeMap<usize, Vec<VarId>> = BTreeMap::new();
     for &(v, n) in &f.rebound_at {
         kills.entry(n.index()).or_default().push(v);
@@ -4049,7 +4234,7 @@ fn closure_values(
             keys,
             (locals, part_of),
             nodes,
-            fn_items,
+            (fn_items, clo_rets.then_some(&places)),
             &banned,
         );
         if !fn_refs {
@@ -4157,10 +4342,13 @@ fn join_handle(p: &weft_ir::Program, key: NodeKey) -> Option<(BodyId, LocalId)> 
 /// The handle local and the destination local of the `join` whose `Ret`
 /// node has the key `key`, if the destination is a whole local that can
 /// hold a function value (`Props::callable`): the task gives a closure
-/// value back.
+/// value back. With `loose`, the destination can be each whole local that
+/// holds no reference type (`Props::holds_refs`, such as `Option<fn()>`):
+/// the caller must then find that the value is a closure value.
 fn join_clo_result(
     p: &weft_ir::Program,
     key: NodeKey,
+    loose: bool,
 ) -> Option<((BodyId, LocalId), (BodyId, LocalId))> {
     if key.phase != Phase::Ret || key.at != TERM {
         return None;
@@ -4177,7 +4365,7 @@ fn join_clo_result(
             && body
                 .locals
                 .get(dest.local.index())
-                .is_some_and(|d| d.props.callable) =>
+                .is_some_and(|d| d.props.callable || (loose && !d.props.holds_refs)) =>
         {
             Some((own(p, key.body, q.local), own(p, key.body, dest.local)))
         }
@@ -4195,7 +4383,7 @@ fn closure_values_with(
     keys: &BTreeMap<usize, NodeKey>,
     (locals, part_of): (&BTreeMap<VarId, (BodyId, LocalId)>, &PartOf),
     nodes: &[usize],
-    fn_items: bool,
+    (fn_items, places): (bool, Option<&BTreeMap<VarId, BTreeSet<PlaceId>>>),
     banned: &BTreeSet<VarId>,
 ) -> BTreeSet<VarId> {
     // The variable holds a part or all of the value of place `q` of body
@@ -4239,7 +4427,17 @@ fn closure_values_with(
             // The closure value that a task gives back is a copy of the
             // handle (`task_binds`): the task can reach only what it
             // captures.
-            if let Some((h, dest)) = keys.get(&g).and_then(|&k| join_clo_result(p, k)) {
+            //
+            // With `places` (`Retry::clo_rets`), the destination can be a
+            // local that is not a function value (`Option<fn()>`): its
+            // variable must point only into places of the closure values of
+            // the handle that the run uses.
+            let strict = keys.get(&g).and_then(|&k| join_clo_result(p, k, false));
+            let loose = keys
+                .get(&g)
+                .and_then(|&k| join_clo_result(p, k, true))
+                .zip(places.filter(|_| strict.is_none()));
+            if let Some((h, dest)) = strict.or_else(|| loose.map(|(x, _)| x)) {
                 let main = keys.get(&g).and_then(|k| {
                     nodes.iter().copied().find(|m| {
                         keys.get(m).is_some_and(|mk| {
@@ -4253,12 +4451,25 @@ fn closure_values_with(
                 let used_main = main
                     .and_then(|m| used.get(&m))
                     .map_or(&[][..], Vec::as_slice);
-                if used_main
+                let handles: Vec<&VarId> = used_main
                     .iter()
-                    .any(|v| out.contains(v) && locals.get(v) == Some(&h))
-                {
+                    .filter(|v| out.contains(v) && locals.get(v) == Some(&h))
+                    .collect();
+                // The places of the handles, for a loose destination.
+                let inside = |v: &VarId| match loose {
+                    None => true,
+                    Some((_, pl)) => pl.get(v).is_some_and(|vp| {
+                        !vp.is_empty()
+                            && vp.iter().all(|q| {
+                                handles
+                                    .iter()
+                                    .any(|w| pl.get(w).is_some_and(|wp| wp.contains(q)))
+                            })
+                    }),
+                };
+                if !handles.is_empty() {
                     for &v in kills.get(&g).map_or(&[][..], Vec::as_slice) {
-                        if locals.get(&v) == Some(&dest) && !banned.contains(&v) {
+                        if locals.get(&v) == Some(&dest) && !banned.contains(&v) && inside(&v) {
                             out.insert(v);
                         }
                     }
@@ -4422,7 +4633,7 @@ fn one_body_with(
         &keys,
         (locals, &part_of),
         nodes,
-        (retry.fn_items, retry.fn_refs),
+        (retry.fn_items, retry.fn_refs, retry.clo_rets),
     );
     // The roots of the locals of the component.
     let local_roots: BTreeSet<usize> = e
@@ -4796,6 +5007,9 @@ fn one_body_with(
     let mut fresh: Vec<usize> = Vec::new();
     // The new nodes of a choice of copies (`More::Choice`).
     let mut choices: Vec<(usize, EmbedInstr)> = Vec::new();
+    // The makers of closure values and references, each with the
+    // references (`More::CloRefs`).
+    let mut clo_refs: Vec<(usize, Vec<usize>)> = Vec::new();
     // A load with a new parameter at a node with other references (`load_binding`).
     let loose_load = Cell::new(false);
     // The nodes of `fresh` that copy a local that the mirror does not
@@ -4843,6 +5057,8 @@ fn one_body_with(
         |n: usize, h: usize| !retry.handles || pre_live.get(n).is_some_and(|l| l.contains(&h));
     for (n, &global) in nodes.iter().enumerate() {
         let mut extra_uses: Vec<usize> = Vec::new();
+        // The variable of `VarView::moved` that the binding reads.
+        let moved_use: Cell<Option<usize>> = Cell::new(None);
         // A use of two versions of one local: a join of the paths that give
         // the local its values. B1 has one variable for each use.
         let mut seen_locals = BTreeSet::new();
@@ -5017,6 +5233,19 @@ fn one_body_with(
                     })
                     .collect()
             };
+            // `Retry::moved_parts`: the one variable of the local that the
+            // facts move at the node.
+            let moved_of = |l: (BodyId, LocalId)| -> Option<usize> {
+                if !retry.moved_parts || per_local.get(&l) != Some(&1) {
+                    return None;
+                }
+                let i = (0..vars.len()).find(|&i| local_of(i) == Some(l))?;
+                let v = vars.get(i)?;
+                f.moved_at
+                    .iter()
+                    .any(|&(w, m)| w == *v && m.index() == global)
+                    .then_some(i)
+            };
             let view = VarView {
                 used: &used_of,
                 group: &placed_group,
@@ -5035,6 +5264,9 @@ fn one_body_with(
                 fn_items: retry.fn_items,
                 fn_refs: retry.fn_refs,
                 clo_aggs: retry.clo_aggs,
+                clo_refs: retry.clo_refs,
+                moved: &moved_of,
+                moved_use: &moved_use,
                 moves: retry.moves,
                 joins: retry.joins,
                 owners: retry.owners,
@@ -5076,6 +5308,9 @@ fn one_body_with(
                 _ => None,
             }
         };
+        if let Some(u) = moved_use.take() {
+            extra_uses.push(u);
+        }
         // A chain of children (`&(*s)[i].f[j]`): each label before the
         // last one is a `Child` into a new reference, at a new node before
         // the node (`insert_before`). The node is a `Child` of the last new
@@ -5160,6 +5395,12 @@ fn one_body_with(
                 for src in srcs {
                     choices.push((n, EmbedInstr::Copy { dst, src }));
                 }
+                Some((dst, instr))
+            }
+            // A maker of closure values and references: a new closure value
+            // captures the references (`clo_ref_temps`).
+            Some((dst, instr, More::CloRefs(refs))) => {
+                clo_refs.push((n, refs));
                 Some((dst, instr))
             }
             b => b.map(|(dst, instr, _)| (dst, instr)),
@@ -5678,18 +5919,23 @@ fn one_body_with(
         })
         .map(|(n, _)| n)
         .collect();
+    // A value node (the value of a clause or of a `handle`) that ends one
+    // reference variable that a later node reads: the node gives it a new
+    // value, a result with no argument above it (`fresh_results`). The
+    // variable has one group that is not a wildcard, or each group with
+    // `Retry::values`.
     for &c in &value_nodes {
         if !matches!(out.get(c).map(|d| &d.instr), Some(EmbedInstr::Nop)) {
             continue;
         }
+        let fits = |v: usize| match group_of(v) {
+            Some([g]) => !g.wild || retry.values,
+            Some(gs) => retry.values && !gs.is_empty(),
+            None => false,
+        };
         let read: Vec<usize> = ends
             .iter()
-            .filter(|&&(n, v)| {
-                n == c
-                    && !is_clo(v)
-                    && matches!(group_of(v), Some([g]) if !g.wild)
-                    && !ends_unread(&out, &[(n, v)])
-            })
+            .filter(|&&(n, v)| n == c && !is_clo(v) && fits(v) && !ends_unread(&out, &[(n, v)]))
             .map(|&(_, v)| v)
             .collect();
         if let [dst] = read.as_slice() {
@@ -5775,6 +6021,7 @@ fn one_body_with(
         (&keys, nodes, p),
         &|i| is_clo(i),
         &local_of,
+        (retry.clo_rets, retry.fn_tasks),
     );
     // A closure value that a run of another body gives a new value
     // (`foreign_clo_binds`): a new node right after the run makes it again,
@@ -5857,6 +6104,7 @@ fn one_body_with(
         (&keys, nodes),
         &|i| is_clo(i),
         &foreign_groups,
+        retry.foreign_rets.then_some((&mut fresh, &mut untracked)),
     ) || clo_frame_bound;
     let joins = part_joins(&out, &ends, &params, &|i| {
         if is_clo(i) {
@@ -5935,6 +6183,25 @@ fn one_body_with(
     // values: the run gets the one closure variable of each such local too
     // (`kept_runs_add`). The body is in only if `embed_errors` and
     // `accepts` hold with it.
+    // A maker of closure values and references: a new closure value right
+    // before it captures the references (`clo_ref_temps`). Its variable is
+    // a new reference of `temps`: the loop of `temps` below gives it its
+    // groups and its kind.
+    let clo_temps = clo_ref_temps(&mut out, &mut temps, vars.len(), &clo_refs, &group_of);
+    // A run of a closure value that the run gives a new value (a task that
+    // assigns a kept closure value that it also gets): the run reads the
+    // value before it changes it. A kill there would make the variable
+    // unbound for that read, so the node keeps the old value. A mirror with
+    // fewer kills only has more invalid variables (`ir_refine::refines`
+    // permits it).
+    for d in &mut out {
+        let run: Vec<usize> = match &d.instr {
+            EmbedInstr::Invoke { clo, .. } => vec![*clo],
+            EmbedInstr::CallClo { clos, .. } => clos.clone(),
+            _ => continue,
+        };
+        d.kill.retain(|x| !run.contains(x));
+    }
     let kept_added = kept_runs_add(&mut out, vars.len(), &|i| is_clo(i), &clo_local);
     // Makers of one family with other captures: with `merge`, each maker
     // captures the references of all of them (`closure_kinds`). The caller
@@ -5949,13 +6216,13 @@ fn one_body_with(
                     .is_some_and(|ms| g.0.iter().any(|q| ms.contains(q)))
             })
         },
-        (retry.merge, retry.merge && retry.versions),
+        (retry.merge, retry.merge && retry.versions, retry.unmade),
     )?;
     // With `merge` (and no versions), a maker that captures a reference
     // that is not bound at the maker binds it again right before the maker
     // (`bind_merged_caps`). The caller keeps that mirror only if it holds.
     if retry.merge && !retry.versions {
-        bind_merged_caps(&mut out, &ends, &params);
+        bind_merged_caps(&mut out, &ends, &params, None);
     }
     if !kept_runs_ok(&out, vars.len(), &|i| is_clo(i), &clo_local) {
         return Err(KEPT_RUNS);
@@ -6025,7 +6292,7 @@ fn one_body_with(
         }
     }
     let mut clos = clos;
-    let has_temps = temps.len() > chains;
+    let has_temps = temps.len() > chains + clo_temps.len();
     let any_temps = !temps.is_empty();
     let first_join = vars.len() + temps.len();
     let mut tails = BTreeMap::new();
@@ -6035,6 +6302,18 @@ fn one_body_with(
     // The nodes of the new references through a handle, with the handle.
     let mut handle_nodes: Vec<(usize, usize)> = via_handles;
     for (j, (n, instr, g)) in temps.into_iter().enumerate() {
+        // A new closure value of `clo_ref_temps`: its node is in the mirror
+        // already, and its kind is the captured references of the maker
+        // there (with the flags of `closure_kinds`).
+        if let Some(&(k, ref gv)) = clo_temps.get(&j) {
+            let caps = match out.get(k).map(|d| &d.instr) {
+                Some(EmbedInstr::MkClosure { caps, .. }) => caps.clone(),
+                _ => Vec::new(),
+            };
+            groups.push(copy_groups(gv));
+            clos.push(Some(caps));
+            continue;
+        }
         let mut gv = vec![g];
         if let Some((h, hg)) = temp_handles.remove(&j) {
             gv.push(hg);
@@ -6116,6 +6395,20 @@ fn one_body_with(
     rc_borrows.append(&mut rc_rets);
     if groups.len() > first_new {
         temp_gens(&mut out, &groups, &clos, first_new);
+    }
+    // With `merge` (and no versions), a maker that captures a result that
+    // is not bound at the maker: now that the results have their borrows,
+    // the maker binds them again (`bind_merged_caps`).
+    if retry.merge && !retry.versions {
+        bind_merged_caps(&mut out, &ends, &params, Some(nn));
+        // A captured reference that is still not bound at the maker (it
+        // has more bindings): a new parameter with its groups stands for
+        // it, as for a result with no argument above it.
+        let first_param = groups.len();
+        merged_params(&mut out, (&mut groups, &mut clos, &mut params), &ends);
+        if groups.len() > first_param {
+            temp_gens(&mut out, &groups, &clos, first_param);
+        }
     }
     let rerun = reentered_rets(&mut out, &rets);
     for &(n, x, sb) in &scope_starts {
@@ -6939,13 +7232,33 @@ fn branch_borrows(out: &mut Vec<EmbedNode>, r: usize, instr: EmbedInstr) {
 /// permits it only where the facts have the reference valid. The caller
 /// uses the mirror only if `embed_errors` and `accepts` hold for it (a
 /// source that is not bound at the new node is an error of the check).
-fn bind_merged_caps(out: &mut Vec<EmbedNode>, ends: &[(usize, usize)], params: &[usize]) {
-    let mut adds: Vec<(usize, EmbedInstr)> = Vec::new();
+///
+/// With `late` (a second pass after `fresh_results`, which gives the `Ret`
+/// nodes of the results their borrows and copies), a new copy whose source
+/// is not bound there gets a new node for the source too, at most
+/// [`MERGED_ROUNDS`] times.
+fn bind_merged_caps(
+    out: &mut Vec<EmbedNode>,
+    ends: &[(usize, usize)],
+    params: &[usize],
+    late: Option<usize>,
+) {
+    // The pairs of a node and a reference that it reads: first each
+    // captured reference of each maker, then (with `late`) the source of
+    // each new copy: a copy of a node from index `late` on (a node that no
+    // fact node has), and each copy that a round adds.
+    let mut todo: Vec<(usize, usize)> = Vec::new();
     for (n, d) in out.iter().enumerate() {
-        let EmbedInstr::MkClosure { caps, .. } = &d.instr else {
-            continue;
-        };
-        for &(r, _) in caps {
+        match &d.instr {
+            EmbedInstr::MkClosure { caps, .. } => todo.extend(caps.iter().map(|&(r, _)| (n, r))),
+            EmbedInstr::Copy { src, .. } if late.is_some_and(|f| n >= f) => todo.push((n, *src)),
+            _ => {}
+        }
+    }
+    let rounds = if late.is_some() { MERGED_ROUNDS } else { 1 };
+    for _ in 0..rounds {
+        let mut adds: Vec<(usize, EmbedInstr)> = Vec::new();
+        for &(n, r) in &todo {
             if !unbound_at(out, ends, params, r)
                 .get(n)
                 .copied()
@@ -6973,20 +7286,82 @@ fn bind_merged_caps(out: &mut Vec<EmbedNode>, ends: &[(usize, usize)], params: &
             };
             adds.push((n, instr));
         }
-    }
-    for (n, instr) in adds {
-        let k = out.len();
-        let copy = match instr {
-            EmbedInstr::Copy { dst, src } => Some((dst, src)),
-            _ => None,
-        };
-        insert_before(out, n, instr);
-        if let (Some((dst, src)), Some(x)) = (copy, out.get_mut(k)) {
-            x.kill = vec![dst];
-            x.uses = vec![src];
+        todo.clear();
+        for (n, instr) in adds {
+            let k = out.len();
+            let copy = match instr {
+                EmbedInstr::Copy { dst, src } => Some((dst, src)),
+                _ => None,
+            };
+            insert_before(out, n, instr);
+            if let (Some((dst, src)), Some(x)) = (copy, out.get_mut(k)) {
+                x.kill = vec![dst];
+                x.uses = vec![src];
+                todo.push((k, src));
+            }
+        }
+        if todo.is_empty() {
+            break;
         }
     }
 }
+
+/// With [`Retry::merge`], after [`bind_merged_caps`]: a captured reference
+/// `r` of a maker that is not bound at the maker (it has more than one
+/// binding in the mirror) gets a new parameter `p` with the groups of `r`,
+/// and a new node right before the maker copies `p` into `r`. A parameter
+/// starts in each group of its set (B1m), so it must be valid from the
+/// entry to the maker: that is stricter than the facts. The new node kills
+/// `r`, a mapped variable: `ir_refine::refines` permits it only where the
+/// facts have `r` valid. The caller uses the mirror only if `embed_errors`
+/// and `accepts` hold for it.
+fn merged_params(
+    out: &mut Vec<EmbedNode>,
+    (groups, clos, params): (
+        &mut Vec<Vec<EmbedGroup>>,
+        &mut Vec<VarKind>,
+        &mut Vec<usize>,
+    ),
+    ends: &[(usize, usize)],
+) {
+    let mut todo: Vec<(usize, usize)> = Vec::new();
+    for (n, d) in out.iter().enumerate() {
+        if let EmbedInstr::MkClosure { caps, .. } = &d.instr {
+            for &(r, _) in caps {
+                let unbound = unbound_at(out, ends, params, r)
+                    .get(n)
+                    .copied()
+                    .unwrap_or(false);
+                if unbound && !todo.contains(&(n, r)) {
+                    todo.push((n, r));
+                }
+            }
+        }
+    }
+    for (n, r) in todo {
+        let Some(g) = groups.get(r).map(|g| copy_groups(g)) else {
+            continue;
+        };
+        if g.is_empty() {
+            continue;
+        }
+        let p = groups.len();
+        groups.push(g);
+        clos.push(None);
+        params.push(p);
+        let k = out.len();
+        insert_before(out, n, EmbedInstr::Copy { dst: r, src: p });
+        if let Some(x) = out.get_mut(k) {
+            x.kill = vec![r];
+            x.uses = vec![p];
+        }
+    }
+}
+
+/// The most rounds of [`bind_merged_caps`] after the results
+/// (`fresh_results`): a new copy can read a reference that is not bound
+/// there either.
+const MERGED_ROUNDS: usize = 4;
 
 /// The instruction gives `v` a new value (`spec_binds` of `ir_embed`).
 const fn binds(i: &EmbedInstr, v: usize) -> bool {
@@ -8138,6 +8513,17 @@ fn insert_from(
 /// closure value captures at most the captured references of the task. A
 /// new node right after the `Ret` node of the `join` binds it.
 ///
+/// With `clo_rets` (`Retry::clo_rets`), the destination can be a local that
+/// is not a function value (`join_clo_result`), and a run that also gets the
+/// closure values that the `Kept` captures of the task read
+/// (`kept_runs_add`) gives back a closure value that holds all of them
+/// (`JoinClo`): the task can give back such a value too.
+///
+/// With `fn_tasks` (`Retry::fn_tasks`), the task of a `spawn` can be a
+/// function value with no maker in the body: the node is a `Call` that
+/// uses it as a reference. A new node right after the `spawn` node then
+/// copies it into the handle, if the handle is a reference too (`Copy`).
+///
 /// The caller uses the mirror only if `embed_errors` and `accepts` hold.
 ///
 /// Returns true if a node is new.
@@ -8147,6 +8533,7 @@ fn task_binds(
     (keys, nodes, p): (&BTreeMap<usize, NodeKey>, &[usize], &weft_ir::Program),
     is_clo: &dyn Fn(usize) -> bool,
     local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+    (clo_rets, fn_tasks): (bool, bool),
 ) -> bool {
     let mut any = false;
     for (n, g) in nodes.iter().enumerate() {
@@ -8157,6 +8544,41 @@ fn task_binds(
         let clos: &[usize] = match &d.instr {
             EmbedInstr::Invoke { clo, .. } => std::slice::from_ref(clo),
             EmbedInstr::CallClo { clos, .. } => clos,
+            // A task that is a reference (`fn_tasks`): the handle copies it.
+            EmbedInstr::Call { args } if fn_tasks => {
+                let srcs: Vec<usize> = args
+                    .iter()
+                    .map(|a| a.0)
+                    .filter(|&c| !is_clo(c) && local_of(c) == Some(task))
+                    .collect();
+                let hs: Vec<usize> = ends
+                    .iter()
+                    .filter(|&&(m, v)| {
+                        m == n
+                            && !is_clo(v)
+                            && local_of(v) == Some(dest)
+                            && !ends_unread(out, &[(m, v)])
+                    })
+                    .map(|&(_, v)| v)
+                    .collect();
+                let (&[src], &[h], &[next]) = (srcs.as_slice(), hs.as_slice(), d.succs.as_slice())
+                else {
+                    continue;
+                };
+                let k = out.len();
+                insert_from(
+                    out,
+                    &mut Some(vec![n]),
+                    next,
+                    EmbedInstr::Copy { dst: h, src },
+                );
+                if let Some(x) = out.get_mut(k) {
+                    x.kill = vec![h];
+                    x.uses = vec![src];
+                }
+                any = true;
+                continue;
+            }
             _ => continue,
         };
         let srcs: Vec<usize> = clos
@@ -8191,7 +8613,8 @@ fn task_binds(
     // the `Ret` node copies the handle into it. The `Main` node of the
     // `join` is the one node before the `Ret` node, and it runs the handle.
     for (n, g) in nodes.iter().enumerate() {
-        let Some((handle, dest)) = keys.get(g).and_then(|&k| join_clo_result(p, k)) else {
+        let Some((handle, dest)) = keys.get(g).and_then(|&k| join_clo_result(p, k, clo_rets))
+        else {
             continue;
         };
         let Some(d) = out.get(n) else { continue };
@@ -8199,12 +8622,13 @@ fn task_binds(
             .filter(|&m| out.get(m).is_some_and(|x| x.succs.contains(&n)))
             .collect();
         let [main] = preds.as_slice() else { continue };
-        let srcs: &[usize] = match out.get(*main).map(|x| &x.instr) {
+        let all: &[usize] = match out.get(*main).map(|x| &x.instr) {
             Some(EmbedInstr::Invoke { clo, args }) if args.is_empty() => std::slice::from_ref(clo),
             Some(EmbedInstr::CallClo { args, clos }) if args.is_empty() => clos,
             _ => continue,
         };
-        let srcs: Vec<usize> = srcs
+        let all: Vec<usize> = all.to_vec();
+        let srcs: Vec<usize> = all
             .iter()
             .copied()
             .filter(|&c| local_of(c) == Some(handle))
@@ -8219,16 +8643,22 @@ fn task_binds(
         let (&[src], &[dst], &[next]) = (srcs.as_slice(), gs.as_slice(), d.succs.as_slice()) else {
             continue;
         };
+        let (instr, uses) = if clo_rets && all.len() > 1 {
+            (
+                EmbedInstr::JoinClo {
+                    dst,
+                    srcs: all.clone(),
+                },
+                all,
+            )
+        } else {
+            (EmbedInstr::CopyClo { dst, src }, vec![src])
+        };
         let k = out.len();
-        insert_from(
-            out,
-            &mut Some(vec![n]),
-            next,
-            EmbedInstr::CopyClo { dst, src },
-        );
+        insert_from(out, &mut Some(vec![n]), next, instr);
         if let Some(x) = out.get_mut(k) {
             x.kill = vec![dst];
-            x.uses = vec![src];
+            x.uses = uses;
         }
         any = true;
     }
@@ -8443,6 +8873,14 @@ fn runs_other_body(
 /// that invalidates `v` in the facts gets no new node. The
 /// caller uses the mirror only if `embed_errors` and `accepts` hold for it.
 ///
+/// With `rets` (`Retry::foreign_rets`), a variable whose groups are not all
+/// groups that a borrow can give (a wildcard group, a group of an `rc`
+/// root) gets a new node right after the run that is a result with no
+/// argument above it: a new parameter with the groups of `v`
+/// (`fresh_results`, with the node in `fresh` and in `untracked`). The new
+/// parameter must be valid from the entry to the node: that is stricter
+/// than the facts.
+///
 /// Returns true if a node is new.
 fn foreign_ref_binds(
     out: &mut Vec<EmbedNode>,
@@ -8450,6 +8888,7 @@ fn foreign_ref_binds(
     (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
     is_clo: &dyn Fn(usize) -> bool,
     groups_of: &dyn Fn(usize) -> Option<Vec<EmbedGroup>>,
+    mut rets: Option<(&mut Vec<usize>, &mut Vec<usize>)>,
 ) -> bool {
     let read: Vec<(usize, usize)> = ends
         .iter()
@@ -8468,12 +8907,30 @@ fn foreign_ref_binds(
         let Some(&[next]) = out.get(n).map(|d| d.succs.as_slice()) else {
             continue;
         };
-        let Some(gs) = groups_of(v) else {
+        let gs = groups_of(v).filter(|gs| !gs.is_empty() && gs.iter().all(|g| !g.wild));
+        let Some(gs) = gs else {
+            // A new parameter is the new value (`rets`).
+            if let Some((fresh, untracked)) = rets.as_mut() {
+                if let Some(d) = out.get_mut(n) {
+                    d.kill.retain(|&x| x != v);
+                }
+                let k = out.len();
+                insert_from(
+                    out,
+                    &mut Some(vec![n]),
+                    next,
+                    EmbedInstr::Ret { dst: v, call: k },
+                );
+                if let Some(x) = out.get_mut(k) {
+                    x.kill = vec![v];
+                    x.uses = Vec::new();
+                }
+                fresh.push(k);
+                untracked.push(k);
+                any = true;
+            }
             continue;
         };
-        if gs.is_empty() || gs.iter().any(|g| g.wild) {
-            continue;
-        }
         if let Some(d) = out.get_mut(n) {
             d.kill.retain(|&x| x != v);
         }
@@ -9662,6 +10119,68 @@ fn task_ret_instr<'g>(
     Some(EmbedInstr::InvokeRet { clo, arg, up, path })
 }
 
+/// The new closure values of the makers that capture closure values and
+/// references ([`Retry::clo_refs`]). For each one `(n, refs)`: the node `n`
+/// is a `JoinClo` of the closure values, and a new closure value `t` (the
+/// next variable of `temps`, after the `nv` variables of the facts)
+/// captures `refs` (`MkClosure`), at a new node right before `n`. The node
+/// `n` holds `t` too, and uses it. Nothing runs between the two nodes, so
+/// the references are valid at the new node when the facts use them at `n`.
+/// `closure_kinds` then gives `t` its captured references with the flags of
+/// the runs of the family of `n`.
+///
+/// Returns, for each index of `temps` that is such a closure value, the new
+/// node and the groups of the variable: each group of `refs`.
+fn clo_ref_temps<'g>(
+    out: &mut Vec<EmbedNode>,
+    temps: &mut Vec<(usize, EmbedInstr, EmbedGroup)>,
+    nv: usize,
+    makers: &[(usize, Vec<usize>)],
+    group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
+) -> BTreeMap<usize, (usize, Vec<EmbedGroup>)> {
+    let mut made = BTreeMap::new();
+    for (n, refs) in makers {
+        let t = nv + temps.len();
+        let k = out.len();
+        let caps: Vec<(usize, bool)> = refs.iter().map(|&i| (i, false)).collect();
+        insert_before(out, *n, EmbedInstr::MkClosure { clo: t, caps });
+        if let Some(x) = out.get_mut(k) {
+            x.kill = vec![t];
+            x.uses.clone_from(refs);
+        }
+        if let Some(d) = out.get_mut(*n) {
+            if let EmbedInstr::JoinClo { srcs, .. } = &mut d.instr {
+                srcs.push(t);
+            }
+            d.uses.push(t);
+        }
+        let mut gt: Vec<EmbedGroup> = Vec::new();
+        for &i in refs {
+            for g in copy_groups(group_of(i).unwrap_or(&[])) {
+                if !gt
+                    .iter()
+                    .any(|x| x.root == g.root && x.path == g.path && x.wild == g.wild)
+                {
+                    gt.push(g);
+                }
+            }
+        }
+        made.insert(temps.len(), (k, gt));
+        // The entry of `temps` only keeps the index: the loop of `temps`
+        // makes no node for it.
+        temps.push((
+            *n,
+            EmbedInstr::Nop,
+            EmbedGroup {
+                root: 0,
+                path: Vec::new(),
+                wild: false,
+            },
+        ));
+    }
+    made
+}
+
 /// The `join`s of tasks with a result whose run also gets the closure
 /// values that the `Kept` captures of the task read (`kept_runs_add`): a
 /// `CallClo` of the handle and of these values. For each one `(n, dst,
@@ -9794,7 +10313,9 @@ fn find(up: &[usize], mut c: usize) -> usize {
 /// the run, if it is bound there (`embed_errors` finds an unbound use). An
 /// `Invoke` becomes a `CallClo` of the invoked value and the added values.
 /// The node uses the added variables too: the mirror uses more than the
-/// facts, and `refines` permits that.
+/// facts, and `refines` permits that. The node does not kill an added
+/// variable: the run reads the value before the run gives the cell a new
+/// one.
 ///
 /// Returns true if a run changed.
 fn kept_runs_add(
@@ -9877,6 +10398,12 @@ fn kept_runs_add(
             if !d.uses.contains(&i) {
                 d.uses.push(i);
             }
+            // The run reads the value that the cell holds before it runs. A
+            // kill of the variable at the node (the run gives the cell a new
+            // value) would make it unbound for that read: the node keeps the
+            // old value. A mirror with fewer kills only has more invalid
+            // variables (`ir_refine::refines` permits it).
+            d.kill.retain(|&x| x != i);
         }
         changed = true;
     }
@@ -9948,19 +10475,24 @@ fn kept_runs_ok(
 /// captured reference is true when a node that runs a closure value of the
 /// family (an `Invoke` of it, or a `CallClo` with it) changes the place of
 /// the reference (`mutated(i, n)`: `mutates_at`), or passes the reference
-/// as a mutable explicit argument.
+/// as a mutable explicit argument. With `unmade`, a family with no maker
+/// that no instruction binds or reads has no captured references. With
+/// `merge` and not `own`, a family that holds other families can also have
+/// makers: each maker captures the references of the families that it
+/// holds, if its own captured references are among them.
 ///
 /// # Errors
 ///
-/// A family with no maker in the mirror, with makers that capture other
+/// A family with no maker in the mirror ([`NO_MAKER`]), with makers that capture other
 /// references (if not `merge`), or a family that holds other families and
-/// also has a maker.
+/// also has a maker (with `merge`: a maker with a captured reference that
+/// the family does not hold).
 fn closure_kinds(
     out: &mut [EmbedNode],
     nv: usize,
     is_clo: &dyn Fn(usize) -> bool,
     mutated: &dyn Fn(usize, usize) -> bool,
-    (merge, own): (bool, bool),
+    (merge, own, unmade): (bool, bool, bool),
 ) -> Result<Vec<VarKind>, Out> {
     // The family of each variable (union-find over the copies).
     let mut up: Vec<usize> = (0..nv).collect();
@@ -10018,6 +10550,18 @@ fn closure_kinds(
             return Err(OTHER_CAPTURES);
         }
         caps_of.insert(fam, all);
+    }
+    // With `merge` (and no versions), a family that holds other families
+    // and also has makers: each maker captures the references of the
+    // families that it holds (as the copies of a `JoinClo`), if its own
+    // captured references are among them (checked below).
+    let mut joined_makers: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    if merge && !own {
+        for f in joins.keys() {
+            if let Some(all) = caps_of.remove(f) {
+                joined_makers.insert(*f, all);
+            }
+        }
     }
     if joins.keys().any(|f| caps_of.contains_key(f)) {
         return Err(OTHER_CAPTURES);
@@ -10092,6 +10636,12 @@ fn closure_kinds(
     if joins.keys().any(|f| !full.contains_key(f)) {
         return Err("a closure value that holds itself");
     }
+    for (f, mine) in &joined_makers {
+        let held = full.get(f).map_or(&[][..], Vec::as_slice);
+        if !mine.iter().all(|i| held.iter().any(|x| x.0 == *i)) {
+            return Err(OTHER_CAPTURES);
+        }
+    }
     for d in out.iter_mut() {
         if let EmbedInstr::MkClosure { clo, caps } = &mut d.instr {
             if let Some(c) = full.get(&find(&up, *clo)) {
@@ -10113,12 +10663,31 @@ fn closure_kinds(
             }
         }
     }
+    // With `unmade`, the families that an instruction binds or reads: a
+    // family with no maker and none of these has no captured references.
+    let none: Vec<(usize, bool)> = Vec::new();
+    let touched: BTreeSet<usize> = out
+        .iter()
+        .flat_map(|d| match &d.instr {
+            EmbedInstr::MkClosure { clo, .. }
+            | EmbedInstr::Invoke { clo, .. }
+            | EmbedInstr::InvokeRet { clo, .. } => vec![*clo],
+            EmbedInstr::CopyClo { dst, src } => vec![*dst, *src],
+            EmbedInstr::JoinClo { dst, srcs } => {
+                srcs.iter().copied().chain(std::iter::once(*dst)).collect()
+            }
+            EmbedInstr::CallClo { clos, .. } => clos.clone(),
+            _ => Vec::new(),
+        })
+        .map(|c| find(&up, c))
+        .collect();
     let mut kinds = vec![None; nv];
     for (i, k) in kinds.iter_mut().enumerate() {
         if is_clo(i) {
             let caps = full
                 .get(&find(&up, i))
-                .ok_or("a closure value with no maker in the body")?;
+                .or_else(|| (unmade && !touched.contains(&find(&up, i))).then_some(&none))
+                .ok_or(NO_MAKER)?;
             *k = Some(caps.clone());
         }
     }

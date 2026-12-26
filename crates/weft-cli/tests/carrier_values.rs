@@ -578,8 +578,12 @@ fn each_fault_of_a_carried_value_is_an_error() {
 /// closure values, the references that a run gives a new value, the kept
 /// values of kept values and of the `join` of a task, the copies of kept
 /// function values) and a refinement check in each retry close 242 more:
-/// 36.
-const GAP_BODIES: usize = 36;
+/// 36. The closure values that capture a closure value and a reference,
+/// the task results of `Option<fn()>`, the tasks that run a function value,
+/// the values that moved into parts, the closure values with no maker and
+/// the merged captures with no binding close 33 more: 3 (the effects glue
+/// keeps them out).
+const GAP_BODIES: usize = 3;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
