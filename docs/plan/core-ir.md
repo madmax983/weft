@@ -18754,6 +18754,33 @@ functions of the two types (`apply::fn_depth`). The test
 `crates/weft-cli/tests/nested_fn_values.rs` (8000 programs) makes such functions, and the
 programs 303 and 306 have the cases.
 
+A function can run its function parameters in tasks. The caller applies the values that it
+gives, so the part `how` of the run (`summary::TaskHow`) must say which runs can be at the
+same time. Four forms were not in it, and the checker accepted a data race:
+
+- A task of the body runs the value in tasks of its own (`fork(|| .., || { fork(|| p(), ||
+  p()) })`). The window rule of `tasks::task_hows` sees only the tasks of the body. The how
+  of the code of the task now goes into the how of the body (`templates::inner_hows`,
+  `tasks::add_inner`).
+- A closure starts the task in a scope of its maker (`let k = || s.spawn(|| p()); k();
+  k()`). The run in the maker is now a run of that task (`templates::maker_sites`), and the
+  closure says what it runs at the same time (`tasks::maker_hows`, `Applied::maker_hows`).
+- A closure has a parameter and a capture that are one value. `TaskHow::with` now has
+  parameters and captures, not only values of the kind of its run. The `with` check of the
+  fact oracle compares both kinds too.
+- A clause runs the value as a task, and the body runs it as a task too. The nodes of the
+  clause are not in the flow of the body, so the run is the worst way (`foreign`,
+  `tasks::clause_tasks`), also if the body has a how for the value. A call with a value
+  that changes a place is an error (W0403, W0405).
+
+Such a run has no full facts for a value that can race (`transfer::note_task_run`): the
+functions that reach it get W0708, or errors of their own. The other functions keep their
+facts and proofs. Before, the refusal was a refusal of the whole program, and it removed
+381 proofs of `callee_values.rs`.
+
+The test `crates/weft-cli/tests/task_fn_values.rs` (8000 programs, three scheduler seeds for
+each accepted program) makes such functions, and the programs 364 and 365 have the cases.
+
 Known limits:
 
 - `let y = f()` with a `y` that no code reads is not `ret_dropped`. A later store of the
@@ -18764,6 +18791,9 @@ Known limits:
   `let (x, y) = pair(f, g); x(); y` can give a false W0601 for a linear closure.
 - The facts leave out a read of a plain variable that no code changes, where a closure that a
   run gave back reads it in a closure that reads it too (`|| { a(); print(n) }`).
+- A task that a closure starts and joins, where a callee runs the closure two times
+  (`twice(|| { let t = s.spawn(p); t.join() })`), is a false W0405: the window of the task
+  has the second start. A task that another task joins has the same limit.
 - The proof glue gives `Unbound` for a closure that reads a captured reference and then gives
   it a new value (`value_reads_then_rebinds.wf`). `main` has this too.
 - The proof does not cover a result node that does not follow its call. This is the case of a

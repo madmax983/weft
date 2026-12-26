@@ -15,7 +15,7 @@ fn read_in_a_closure() / async {
             t.join()
         }
     }
-    b(|| n = 6)
+    b(|| n = 6)   //~ W0405
 }
 
 // The same in a closure that reads `n` too.
@@ -31,7 +31,7 @@ fn read_twice() / async {
         }
         print(n)
     }
-    b(|| n = 6)
+    b(|| n = 6)   //~ W0405
 }
 
 // Clean: the task only reads `n`.

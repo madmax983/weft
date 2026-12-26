@@ -141,6 +141,12 @@ pub struct Em<'a> {
     /// runs at `Ret` or at the task nodes of another slot of the call
     /// (`analysis::tasks::add_with`).
     pub task_with: Vec<(weft_facts::TaskId, u32, bool)>,
+    /// How the code of a task of the body runs the values of the interface
+    /// in tasks of its own (`analysis::tasks::add_inner`).
+    pub inner_hows: Vec<crate::analysis::tasks::RawHow>,
+    /// While a node emits its apps one by one: the values of the interface
+    /// that all of them run.
+    pub ifaces: Option<IfaceValues>,
     /// While the template of a spawn applies its task: the spawn site, if
     /// the facts have no task for it (a task of a scope of the maker of a
     /// closure, in the facts of the closure summary; stage R0f).
@@ -148,7 +154,12 @@ pub struct Em<'a> {
     /// The runs of a value of the interface in a task of [`Em::maker_site`]:
     /// the site, the parameter (or capture), and if it is a capture (part
     /// `TaskHow::tasks` of the closure summary, stage R0f).
-    pub maker_runs: Vec<(u32, u32, bool)>,
+    pub maker_runs: Vec<crate::analysis::tasks::MakerRun>,
+    /// The runs of `run_at` that a task of the body of a closure that the
+    /// node runs does (`Applied::maker_tasks`): the task is in `task_runs`,
+    /// so [`crate::analysis::tasks::task_hows`] does not count them as code
+    /// that is not a task.
+    pub maker_at: std::collections::BTreeSet<(u32, bool, NodeId)>,
     /// The nodes where the body runs a function value of the interface (a
     /// parameter, or a capture with `true`) as code that is not a task.
     pub run_at: Vec<(u32, bool, NodeId)>,
@@ -3583,6 +3594,7 @@ pub fn call(
         frames
     } else if tasks {
         let mut frames = Vec::new();
+        em.ifaces = Some(ifaces.clone());
         for app in out.apps.iter().filter(|a| a.task_run.is_none()) {
             let marks = (
                 em.facts.mutates_at.len(),
@@ -3600,6 +3612,7 @@ pub fn call(
                 e.1.extend(rd);
             }
         }
+        em.ifaces = None;
         frames
     } else {
         emit_apps(em, nodes, st, block, args, &out.apps, at, &spans, &bases)?
@@ -4960,11 +4973,13 @@ fn preds(em: &Em<'_>, n: NodeId) -> Vec<NodeId> {
 /// them as plain code ([`call_tasks`]).
 type PlainPlaces = std::collections::BTreeMap<(u32, bool), (Vec<PlaceId>, Vec<PlaceId>)>;
 
-/// The values of the interface of the body (the parameter or capture, and
-/// true for a capture) that the values of each parameter of a callee (or
-/// capture of a closure that the call runs, true) run, as plain code or as
-/// a task ([`call_tasks`], plan stage R0z Z9c-A, C1).
-type IfaceValues = std::collections::BTreeMap<(u32, bool), Vec<(u32, bool)>>;
+/// The values of the interface of the body that the values of a callee run.
+///
+/// The key is a parameter of the callee, or a capture of a closure that the
+/// call runs (true). Its values are the parameters and the captures (true) of
+/// the body that it runs, as plain code or as a task (`call_tasks`, plan
+/// stage R0z Z9c-A, C1).
+pub type IfaceValues = std::collections::BTreeMap<(u32, bool), Vec<(u32, bool)>>;
 
 /// One value that a call runs as a task at four task nodes ([`call_tasks`]).
 ///
@@ -5003,7 +5018,7 @@ struct TaskSlot {
     /// (`Run::self_via`, issue #165).
     pub self_via: bool,
     /// The parameters whose values the callee runs while the task runs.
-    pub with: std::collections::BTreeSet<u32>,
+    pub with: std::collections::BTreeSet<(u32, bool)>,
     /// The places that the callee changes while the task runs.
     pub writes: Vec<PlaceId>,
     /// The places that the callee reads while the task runs.
@@ -5043,6 +5058,77 @@ fn iface_values(apps: &[transfer::Applied]) -> IfaceValues {
         }
     }
     out
+}
+
+/// Gives `Em::inner_hows` how the code of a task, with the apps `apps`, runs
+/// the values of the interface of the body in tasks of its own. With `maker`,
+/// the task is a task of a scope of the maker of the closure body.
+fn inner_hows(em: &mut Em<'_>, apps: &[transfer::Applied], maker: bool) {
+    if apps.iter().all(|a| a.task_how.is_none()) {
+        return;
+    }
+    let ifaces = iface_values(apps);
+    for a in apps {
+        if let Some(how) = &a.task_how {
+            inner_how(em, a, (how, &[]), &ifaces, maker);
+        }
+    }
+}
+
+/// Gives `Em::inner_hows` how the callee of app `a` runs the value of the
+/// interface of `a` (`how`, and the values `more` that run at the same time).
+fn inner_how(
+    em: &mut Em<'_>,
+    a: &transfer::Applied,
+    (how, more): (&transfer::TaskOf, &[(u32, bool)]),
+    ifaces: &IfaceValues,
+    maker: bool,
+) {
+    let Some(run) = a.run.as_ref().filter(|r| !r.result) else {
+        return;
+    };
+    // The callee only gives the value to code of a caller: the worst way is
+    // no task of the callee. The caller knows the code (`Run::via`).
+    if how.foreign && !how.clause {
+        return;
+    }
+    let me = (run.param, run.capture);
+    let mut with: std::collections::BTreeSet<(u32, bool)> = how
+        .with
+        .iter()
+        .filter_map(|j| ifaces.get(j))
+        .flatten()
+        .chain(more)
+        .copied()
+        .collect();
+    // Two values of the callee can be one value of the interface.
+    let same = with.remove(&me);
+    em.inner_hows.push(crate::analysis::tasks::RawHow {
+        param: run.param,
+        capture: run.capture,
+        thread: how.thread,
+        twice: how.twice || same,
+        with,
+        writes: how.writes.iter().copied().collect(),
+        reads: how.reads.iter().copied().collect(),
+        self_via: false,
+        foreign: how.clause,
+        maker,
+    });
+}
+
+/// The tasks of the body of the sites `Applied::maker_tasks` of app `app`,
+/// and the sites that are tasks of a scope of a maker of the body.
+fn maker_sites(em: &Em<'_>, app: &transfer::Applied) -> (Vec<weft_facts::TaskId>, Vec<u32>) {
+    let mut tasks = Vec::new();
+    let mut sites = Vec::new();
+    for &s in &app.maker_tasks {
+        match em.hx.task_ids.get(&weft_ir::SpawnId(s)) {
+            Some(&t) => tasks.push(t),
+            None => sites.push(s),
+        }
+    }
+    (tasks, sites)
 }
 
 /// The slots of a call of a function item with summary `sum` and σ `sigma`:
@@ -5424,6 +5510,13 @@ fn call_tasks(
             }
         }
         let mine = &slot.mine;
+        // A clause of the callee runs the value as a task: the summary of
+        // the body says so too.
+        for a in mine {
+            if let Some(how) = a.task_how.as_ref().filter(|h| h.clause) {
+                inner_how(em, a, (how, &[]), ifaces, false);
+            }
+        }
         let bad = task_w0314(em, mine, origin, (Some(callee), slot.foreign));
         let marks = (
             em.facts.mutates_at.len(),
@@ -5557,19 +5650,19 @@ fn call_tasks(
         places.insert((slot.param, cap), (writes.clone(), reads.clone()));
         started.push((
             (slot.twice, slot.with, slot.writes, slot.reads),
-            (t, cap),
+            t,
             (d, x, e),
             writes,
             reads,
         ));
     }
-    for ((twice, with, how_writes, how_reads), (t, cap), (d, x, e), writes, reads) in started {
+    for ((twice, with, how_writes, how_reads), t, (d, x, e), writes, reads) in started {
         // The values of the interface that the callee runs while the task
         // runs (`with`) run outside the window of the task: at `Ret`, or at
         // the task nodes of another slot. The how of the value of the task
         // gets them (plan stage R0z Z9c-A, C1; `analysis::tasks::add_with`).
         for &j in &with {
-            for &(q, c) in ifaces.get(&(j, cap)).into_iter().flatten() {
+            for &(q, c) in ifaces.get(&j).into_iter().flatten() {
                 em.task_with.push((t, q, c));
             }
         }
@@ -5581,7 +5674,7 @@ fn call_tasks(
                 .extend(writes.iter().chain(&reads).map(|&q| (d, q)));
         }
         for &j in &with {
-            if let Some((w, r)) = places.get(&(j, cap)) {
+            if let Some((w, r)) = places.get(&j) {
                 em.facts.lends_mut.extend(w.iter().map(|&q| (x, q)));
                 em.facts.reads_at.extend(w.iter().chain(r).map(|&q| (x, q)));
             }
@@ -5811,6 +5904,7 @@ fn value_run(
             let mut frames = Vec::new();
             let mut plain = PlainPlaces::new();
             let ifaces = iface_values(&out.apps);
+            em.ifaces = Some(ifaces.clone());
             for app in out.apps.iter().filter(|a| a.task_run.is_none()) {
                 let marks = (
                     em.facts.mutates_at.len(),
@@ -5835,6 +5929,7 @@ fn value_run(
                     e.1.extend(rd);
                 }
             }
+            em.ifaces = None;
             let label = em
                 .facts
                 .nodes
@@ -6421,8 +6516,28 @@ fn emit_apps(
             // (`RunOf::kept`, stage ALIASRUN, `super::kept_runs`).
             r.nodes.push(main);
             r.nodes.extend(nodes.ret);
+            // A closure that the node runs starts a task of a scope of this
+            // body, or of a maker of this body, and the task runs the value.
+            let (tasks, sites) = maker_sites(em, app);
+            for &t in &tasks {
+                em.task_runs.push((t, r.param, r.capture, false));
+                r.task = true;
+                r.in_task = true;
+                r.task_id = Some(t);
+                em.unself.insert((r.param, r.capture));
+            }
+            for (how, more) in &app.maker_hows {
+                // A node that emits its apps one by one has the values of
+                // all of them.
+                let ifaces = match &em.ifaces {
+                    Some(x) => x.clone(),
+                    None => iface_values(apps),
+                };
+                inner_how(em, app, (how, more), &ifaces, tasks.is_empty());
+            }
             // A run of a value of the interface in a task: the body runs it
             // as a task (part `runs`, plan stage F19).
+            r.maker = !sites.is_empty() || em.maker_site.is_some();
             if let Some((t, thread)) = em.in_task {
                 r.task = true;
                 r.in_task = true;
@@ -6433,10 +6548,6 @@ fn emit_apps(
                 r.task_id = Some(t);
                 em.task_runs.push((t, r.param, r.capture, thread));
             } else {
-                // A run in a task of a scope of the maker (stage R0f).
-                if let Some(site) = em.maker_site {
-                    em.maker_runs.push((site, r.param, r.capture));
-                }
                 let at = if app.again {
                     vec![Some(main), nodes.ret]
                 } else if app.late {
@@ -6444,8 +6555,21 @@ fn emit_apps(
                 } else {
                     vec![Some(main)]
                 };
-                em.run_at
-                    .extend(at.into_iter().flatten().map(|n| (r.param, r.capture, n)));
+                // A run in a task of a scope of the maker (stage R0f). The
+                // task of a spawn starts at the last node of the spawn
+                // ([`task_start`]): a run again there is in the same task.
+                if let (Some(site), Some(&n)) = (em.maker_site, at.iter().flatten().next_back()) {
+                    em.maker_runs.push((site, r.param, r.capture, n));
+                }
+                for n in at.into_iter().flatten() {
+                    for &site in &sites {
+                        em.maker_runs.push((site, r.param, r.capture, n));
+                    }
+                    if !tasks.is_empty() {
+                        em.maker_at.insert((r.param, r.capture, n));
+                    }
+                    em.run_at.push((r.param, r.capture, n));
+                }
                 if app.then {
                     em.then_runs.push((r.param, r.capture));
                 }
@@ -8769,6 +8893,7 @@ fn task_start(
     em.in_task = None;
     em.maker_site = None;
     let frames = frames?;
+    inner_hows(em, &out.apps, !em.hx.task_ids.contains_key(&site));
     // The `Ret` parts of a run that happens once go to `n`, and those of a
     // run again to the second node (review round 3 of Z9a: else the one-time
     // run of `cb` in `{ twice(f); cb() }` rebinds `a` after its own push).

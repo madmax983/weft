@@ -64,8 +64,19 @@ pub fn run_error(pkg: &Package, c: &Checked) -> Option<weft_interp::RuntimeError
 /// Runs `main` of a checked program as [`run_error`] does, also with the
 /// fact oracle (`--fact-oracle`) if `facts` is true.
 pub fn run_with(pkg: &Package, c: &Checked, facts: bool) -> Option<weft_interp::RuntimeError> {
+    run_seed(pkg, c, facts, 1)
+}
+
+/// Runs `main` of a checked program as [`run_with`] does, with the seed `seed`
+/// of the scheduler.
+pub fn run_seed(
+    pkg: &Package,
+    c: &Checked,
+    facts: bool,
+    seed: u64,
+) -> Option<weft_interp::RuntimeError> {
     let opts = weft_interp::RunOptions {
-        seed: 1,
+        seed,
         capture_output: true,
         no_runtime: pkg.options(Profile::default()).no_runtime,
         oracle: true,

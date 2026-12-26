@@ -1163,6 +1163,8 @@ pub fn emit_parts(
     let abort_joins: Vec<u32>;
     let fn_then: Vec<(u32, bool)>;
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
+    let fn_plain_at: Vec<(u32, bool, weft_facts::NodeId)>;
+    let fn_inner_hows: Vec<crate::analysis::tasks::RawHow>;
     let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let fn_unself: std::collections::BTreeSet<(u32, bool)>;
@@ -1203,8 +1205,11 @@ pub fn emit_parts(
             value_lends: Vec::new(),
             task_runs: Vec::new(),
             task_with: Vec::new(),
+            inner_hows: Vec::new(),
+            ifaces: None,
             maker_site: None,
             maker_runs: Vec::new(),
+            maker_at: std::collections::BTreeSet::new(),
             run_at: Vec::new(),
             then_runs: Vec::new(),
             run_during: Vec::new(),
@@ -1234,9 +1239,11 @@ pub fn emit_parts(
         if has_tasks {
             templates::task_ends(&mut em);
         }
+        fn_plain_at = plain_at(&em.run_at, &em.maker_at);
         task_hows =
-            crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+            crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &fn_plain_at, &em.task_with);
         fn_unself = std::mem::take(&mut em.unself);
+        fn_inner_hows = std::mem::take(&mut em.inner_hows);
         fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
@@ -1323,6 +1330,7 @@ pub fn emit_parts(
         })
         .collect();
     clause_bodies.sort();
+    let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
     let mut fn_clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
     let mut fn_clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     for &cb in &clause_bodies {
@@ -1365,6 +1373,9 @@ pub fn emit_parts(
         let n = n.map_err(|e| unsupported(&e))?;
         clause_entries.push((cb, n.0));
         clause_stored.extend(n.1.into_iter().map(|x| (cb, x)));
+        clause_hows.extend(crate::analysis::tasks::clause_tasks(
+            n.3.iter().map(|(r, _)| r),
+        ));
         runs.extend(n.3);
         fn_clause_at.extend((n.4).1 .0.into_iter().map(|x| (cb, x)));
         fn_clause_inherited.extend((n.4).1 .1);
@@ -1449,8 +1460,9 @@ pub fn emit_parts(
     // report: `let k = || s.spawn(|| v.clear()); k(); s.spawn(|| f())`).
     if !fn_task_runs.is_empty() {
         task_hows =
-            crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_run_at, &fn_task_with);
+            crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &fn_task_with);
     }
+    crate::analysis::tasks::add_inner(&mut task_hows, &fn_inner_hows);
     crate::analysis::tasks::mark_self(&mut task_hows, &fn_unself);
     // A run of a value in a clause runs at the nodes that run the clause
     // (stage R0e fix 4: the callee runs the value in a clause of its own
@@ -1464,6 +1476,7 @@ pub fn emit_parts(
         &handlers::clause_perform_run_at(p, &table, &hx, &fn_clause_at),
     );
     crate::analysis::tasks::add_with(&mut task_hows, &fn_task_runs, &more);
+    task_hows.append(&mut clause_hows);
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)> =
         fn_run_at.into_iter().chain(fn_clause_run_at).collect();
     let fn_inherited: Vec<crate::analysis::tasks::Inherited> = fn_inherited
@@ -2625,8 +2638,9 @@ fn closure_summary(
     let closure_waits: crate::analysis::tasks::WaitRaw;
     let run_multi: Vec<weft_facts::NodeId>;
     let mut closure_hows: Vec<crate::analysis::tasks::RawHow>;
+    let closure_inner_hows: Vec<crate::analysis::tasks::RawHow>;
     let closure_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
-    let closure_maker_runs: Vec<(u32, u32, bool)>;
+    let closure_maker_runs: Vec<crate::analysis::tasks::MakerRun>;
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inherited: Vec<crate::analysis::tasks::Inherited>;
     let closure_opaque: Vec<weft_facts::TaskId>;
@@ -2660,8 +2674,11 @@ fn closure_summary(
             value_lends: Vec::new(),
             task_runs: Vec::new(),
             task_with: Vec::new(),
+            inner_hows: Vec::new(),
+            ifaces: None,
             maker_site: None,
             maker_runs: Vec::new(),
+            maker_at: std::collections::BTreeSet::new(),
             run_at: Vec::new(),
             then_runs: Vec::new(),
             run_during: Vec::new(),
@@ -2691,8 +2708,13 @@ fn closure_summary(
         if has_tasks {
             templates::task_ends(&mut em);
         }
-        closure_hows =
-            crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &em.run_at, &em.task_with);
+        closure_hows = crate::analysis::tasks::task_hows(
+            em.facts,
+            &em.task_runs,
+            &plain_at(&em.run_at, &em.maker_at),
+            &em.task_with,
+        );
+        closure_inner_hows = std::mem::take(&mut em.inner_hows);
         crate::analysis::tasks::mark_self(&mut closure_hows, &em.unself);
         closure_task_runs = std::mem::take(&mut em.task_runs);
         closure_maker_runs = std::mem::take(&mut em.maker_runs);
@@ -2723,6 +2745,7 @@ fn closure_summary(
     };
     let mut runs = runs;
     let mut clause_started: Vec<u32> = Vec::new();
+    let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
     let mut clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
     let mut clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     // The clauses inside the closure body (stage R0d): their facts, then the
@@ -2772,6 +2795,9 @@ fn closure_summary(
             .map_err(|e| unsupported(&e))?;
             // A run of a value of the interface in a clause is `many`: the
             // clause runs at each perform of its operation.
+            clause_hows.extend(crate::analysis::tasks::clause_tasks(
+                r.iter().map(|(r, _)| r),
+            ));
             runs.extend(r);
             clause_started.extend(st);
             clause_at.extend(c_at.into_iter().map(|x| (c, x)));
@@ -2848,6 +2874,14 @@ fn closure_summary(
         &handlers::clause_perform_run_at(p, &table, &hx, &clause_at),
     );
     crate::analysis::tasks::add_with(&mut closure_hows, &closure_task_runs, &more);
+    closure_hows.extend(crate::analysis::tasks::maker_hows(
+        &facts,
+        &closure_maker_runs,
+        &closure_run_at,
+        &hx.join_nodes,
+    ));
+    crate::analysis::tasks::add_inner(&mut closure_hows, &closure_inner_hows);
+    closure_hows.append(&mut clause_hows);
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)> = closure_run_at
         .into_iter()
         .chain(closure_clause_run_at)
@@ -2937,7 +2971,7 @@ fn closure_summary(
     // The values of the interface that a task of the part `tasks` runs
     // (`TaskHow::tasks`, stage R0f): the task can run them after the node
     // that runs the closure.
-    for &(site, param, capture) in &closure_maker_runs {
+    for &(site, param, capture, _) in &closure_maker_runs {
         if !started.contains(&site) {
             continue;
         }
@@ -3218,8 +3252,11 @@ fn emit_closure(
         value_lends: Vec::new(),
         task_runs: Vec::new(),
         task_with: Vec::new(),
+        inner_hows: Vec::new(),
+        ifaces: None,
         maker_site: None,
         maker_runs: Vec::new(),
+        maker_at: std::collections::BTreeSet::new(),
         run_at: Vec::new(),
         then_runs: Vec::new(),
         run_during: Vec::new(),
@@ -3434,6 +3471,16 @@ type ClauseOut = (
     (Vec<u32>, ClauseDuring),
 );
 
+/// The runs `run_at` that no task of the body does (`Em::maker_at`).
+fn plain_at(
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+    maker_at: &std::collections::BTreeSet<(u32, bool, weft_facts::NodeId)>,
+) -> Vec<(u32, bool, weft_facts::NodeId)> {
+    let mut out = run_at.to_vec();
+    out.retain(|x| !maker_at.contains(x));
+    out
+}
+
 /// The runs of values of the interface in a clause (`Em::run_at`, by its
 /// nodes) and the places of the tasks of callees that run while the clause
 /// runs a value (`Em::run_during`), stage R0e fix 4.
@@ -3599,8 +3646,11 @@ fn emit_clause(
         value_lends: Vec::new(),
         task_runs: Vec::new(),
         task_with: Vec::new(),
+        inner_hows: Vec::new(),
+        ifaces: None,
         maker_site: None,
         maker_runs: Vec::new(),
+        maker_at: std::collections::BTreeSet::new(),
         run_at: Vec::new(),
         then_runs: Vec::new(),
         run_during: Vec::new(),

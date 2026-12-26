@@ -1,0 +1,198 @@
+fn f0 clause_task(fn() -> ()) -> () / Async: b0
+fn f1 main() -> () / Async: b6
+closure c0: body b4, maker b2, cap_env e1, captures [Kept _4, Cap _1]
+closure c1: body b5, maker b3, cap_env e0, captures [Kept _4]
+closure c2: body b7, maker b6, cap_env e0, captures [ByRef _1]
+handler h0 main.Op: handled b2, site b1, clauses [op: b3]
+scope s0: body b1, site b0
+spawn sp0: scope s0
+spawn sp1: scope s0
+cap_env e0
+cap_env e1: parent e0, main.Op _1
+cap_env e2: parent e1, main.Op _1.1
+
+body b0: fn clause_task; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `p`)
+  bb0:
+    _0 = scope s0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b1: scope s0; parent b0; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp0))
+  _3: () (TaskResult(sp1))
+  _4: fn() -> () (Upvar(_1) `p`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _0 = handle h0 -> [bb1, unwind: bb7]
+  bb1:
+    scope_wait _1, orphans [_2, _3] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_3)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb10)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b2: handled h0; parent b1; cap_env e1; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<main.Op> (Cap(main.Op) `Op`)
+  _2: Scope (Upvar(_1) `s`)
+  _3: fn() -> () (Temp(Operand))
+  _4: fn() -> () (Upvar(_4) `p`)
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = closure c0(copy _4, copy _1)
+    spawn sp1(copy _2, move _3) -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_5)
+    _5 = perform Local(_1).op() -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_5)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b3: clause h0 op; parent b1; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: Scope (Upvar(_1) `s`)
+  _3: fn() -> () (Temp(Operand))
+  _4: fn() -> () (Upvar(_4) `p`)
+  bb0:
+    Live(_3)
+    _3 = closure c1(copy _4)
+    spawn sp0(copy _2, move _3) -> [bb1]
+  bb1:
+    Dead(_3)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b4: closure c0; parent b2; cap_env e2; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call (copy _1.0)() / e2 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b5: closure c1; parent b3; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call (copy _1.0)() / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b6: fn main; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Vec<i64> (User `v`)
+  _2: fn() -> () (Temp(Operand))
+  _3: &Vec<i64> (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1i64]
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    _2 = closure c2(move _3)
+    _0 = call clause_task(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b7: closure c2; parent b6; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: usize (Temp(Operand))
+  _3: i64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = const 0usize
+    Bounds((*_1.0), copy _2)
+    Live(_3)
+    _3 = Add<i64>(copy (*_1.0)[_2], const 1i64)
+    (*_1.0)[_2] = move _3
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
