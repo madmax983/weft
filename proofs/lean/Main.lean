@@ -153,19 +153,35 @@ def initOne (path : String) : IO (Nat × Nat × Nat) := do
         IO.eprintln s!"{path}: body b{b}: a read of a local with no value"
     return (d.program.bodies.size, frag, bad)
 
-/-- The largest set of bodies that `Weft.Safety.progFragB` accepts: start with the
-bodies of the scalar fragment, then remove each body with a call that the check
-refuses, until no body goes. -/
-def progSet (env : Weft.Sem.Env) : List Nat := Id.run do
-  let n := env.prog.bodies.size
-  let mut bs := (List.range n).filter fun b => match env.prog.bodies[b]? with
-    | some bd => Weft.Safety.bodyFrag env.tys bd && Weft.Safety.noRegionB env b
-    | none => false
-  for _ in [0:n + 1] do
+/-- Remove from `bs` each body that `Weft.Safety.bodyProgB` refuses for the set `bs`, until
+no body goes. -/
+def shrinkSet (env : Weft.Sem.Env) (bs0 : List Nat) : List Nat := Id.run do
+  let mut bs := bs0
+  for _ in [0:env.prog.bodies.size + 1] do
     let next := bs.filter (Weft.Safety.bodyProgB env env.tys bs)
     if next.length == bs.length then break
     bs := next
   return bs
+
+/-- A large set of bodies that `Weft.Safety.progFragB` accepts. Start with the bodies of
+the scalar fragment, then remove each body with a call that the check refuses, until no
+body goes. The check of a body reads the set: `allAbortB` asks each body of the set to
+abort, and `innerOkB` asks the same of the whole set. Thus a smaller set can accept a body
+that a larger set refuses. So, for some rounds, start again from the bodies of the scalar
+fragment that the last set accepts, and keep the largest set that the check accepts. -/
+def progSet (env : Weft.Sem.Env) : List Nat := Id.run do
+  let n := env.prog.bodies.size
+  let all := (List.range n).filter fun b => match env.prog.bodies[b]? with
+    | some bd => Weft.Safety.bodyFrag env.tys bd && Weft.Safety.noRegionB env b
+    | none => false
+  let mut bs := shrinkSet env all
+  let mut best := bs
+  for _ in [0:8] do
+    let cs := shrinkSet env (all.filter (Weft.Safety.bodyProgB env env.tys bs))
+    if cs.length > best.length && Weft.Safety.progFragB env env.tys cs then best := cs
+    if cs == bs then break
+    bs := cs
+  return best
 
 /-- The bodies of one file in the fragment of stage M5. Returns the bodies, the
 bodies that `Weft.Safety.bodyFrag` accepts (where `step_at` holds), the bodies of
@@ -371,7 +387,9 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
             | .Assign p (.Ref q) =>
               s!" {(repr q.proj).pretty} dst {tyName tys bd p.local} rk {(repr (Weft.Safety.refKindOf tys bd p.local)).pretty} vr {(repr (Weft.Safety.vrefOf tys bd p.local)).pretty} src {tyName tys bd q.local} k {(repr (Weft.Safety.kindOf tys bd q.local)).pretty} has {i.has q.local} tgt {((Weft.Safety.targets tys bd).getD p.local []).contains q.local}"
             | .Assign _ (.Iter (.Range _ _)) => " range"
-            | .Assign _ (.Iter (.Elems q)) => s!" elems {(repr q.proj).pretty} of {tyName tys bd q.local}"
+            | .Assign p (.Iter (.Elems q)) =>
+              let x := (Weft.Safety.elemsPlace q).local
+              s!" itr {(repr (Weft.Safety.itrOf tys bd p.local)).pretty} heavy {(repr (Weft.Safety.heavyPlace tys bd i (Weft.Safety.elemsPlace q))).pretty} vref {(repr (Weft.Safety.vrefOf tys bd x)).pretty} refk {(repr (Weft.Safety.refKindOf tys bd x)).pretty} base {tyName tys bd x}"
             | .Bounds p o =>
               s!" {(repr p.proj).pretty} of {tyName tys bd p.local} vec {(repr (Weft.Safety.vecOf tys bd p.local)).pretty} vref {(repr (Weft.Safety.vrefOf tys bd p.local)).pretty} has {i.has p.local} idx {(repr (Weft.Safety.opKindM tys bd i o)).pretty}"
             | _ => ""
@@ -530,6 +548,8 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
   if !Weft.Safety.noRegionB env b then return "region body"
   if !Weft.Safety.cloB env tys bd then return "closure"
   if !Weft.Safety.vecEntryB env tys bd then return "vec entry"
+  if !Weft.Safety.kontRuleB tys bd then return "kont rule"
+  if !Weft.Safety.fragB tys bd (Weft.Safety.cellA bd) (Weft.Safety.initA bd) then return "not frag"
   for k in List.range bd.blocks.size do
     match bd.blocks[k]?, (Weft.Safety.cellA bd)[k]?, (Weft.Safety.initA bd)[k]? with
     | some blk, some (some _), some (some i0) =>
@@ -572,7 +592,17 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
         | some e, some vk, some ks =>
           let some d := env.tys.effects[e]? | return "perform: no effect"
           let some od := d.ops[op]? | return "perform: no op"
-          if od.multi then return "perform: multi op"
+          if od.multi then
+            let S := Weft.Safety.flatSet env tys (Weft.Safety.anno env)
+            for hd in env.prog.handlers.toList do
+              if hd.clauses.toList.any (fun p => p.1 == op && Weft.Safety.multiClauseB env e op p.2) then
+                if !S.contains hd.handled then return "perform multi: handled body not flat"
+                if !hd.clauses.toList.all (fun p => Weft.Safety.noUpB env p.2) then
+                  return "perform multi: clause with upvar"
+            for b in List.range env.prog.bodies.size do
+              if Weft.Safety.multiClauseB env e op b && !Weft.Safety.resumeAllB env tys b vk then
+                return "perform multi: resume kind"
+            return "perform multi: other"
           if Weft.Sem.isStd env e then
             if d.name != "Fail" then
               if env.prog.handlers.toList.any (·.effect == e) then
@@ -685,6 +715,70 @@ def pwhyOne (path : String) : IO (List String) := do
       round := round + 1
       if next.length == bs.length then break
       bs := next
+    return out
+
+/-- A survey only: the callee of the first call that keeps a body out (`callee out`). -/
+def calleeOut (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : Option Nat := Id.run do
+  let some bd := env.prog.bodies[b]? | return none
+  for k in List.range bd.blocks.size do
+    match bd.blocks[k]?, (Weft.Safety.cellA bd)[k]?, (Weft.Safety.initA bd)[k]? with
+    | some blk, some (some _), some (some i0) =>
+      let i := i0.run (Weft.Safety.stmtsInit blk blk.stmts.size)
+      if Weft.Safety.callB env tys bs bd i (k == bd.entry) blk.term.kind then continue
+      match blk.term.kind with
+      | .Call (.Fn fn _) .. => match env.prog.fns[fn]? with
+        | some d => match d.body with
+          | some cb => return if bs.contains cb then none else some cb
+          | none => return none
+        | none => return none
+      | .Handle h _ _ _ => match env.prog.handlers[h]? with
+        | some hd => return if bs.contains hd.handled then none else some hd.handled
+        | none => return none
+      | .Scope sc _ _ _ => match env.prog.scopes[sc]? with
+        | some sd => return if bs.contains sd.body then none else some sd.body
+        | none => return none
+      | .Spawn _ _ (.Move ⟨x, _⟩) _ _ =>
+        for src in Weft.Safety.srcsOf tys bd x do
+          match src with
+          | .clo c => match env.prog.closures[c]? with
+            | some d => if !bs.contains d.body then return some d.body
+            | none => pure ()
+          | _ => pure ()
+        return none
+      | _ => return none
+    | _, _, _ => pure ()
+  return none
+
+/-- A survey only: for each body out of the program fragment, the reason at the end of
+its chain of `callee out` callees. -/
+def rwhyOne (path : String) : IO (List String) := do
+  let text ← IO.FS.readFile path
+  match Json.parseDoc text with
+  | .error _ => return []
+  | .ok d =>
+    let env0 : Weft.Sem.Env := { prog := d.program, tys := d.tys }
+    let tys := Weft.Safety.withPars env0 d.tys
+    let env : Weft.Sem.Env := { prog := d.program, tys := tys }
+    let n := env.prog.bodies.size
+    let scalar := (List.range n).filter fun b => match env.prog.bodies[b]? with
+      | some bd => Weft.Safety.bodyFrag env.tys bd
+      | none => false
+    let fin := progSet env
+    let rootOf : Nat → String := fun b0 => Id.run do
+      let mut b := b0
+      for _ in [0:n + 1] do
+        if !scalar.contains b then
+          return match env.prog.bodies[b]? with
+            | some bd => "scalar: " ++ ((whyBody env.tys bd).head?.getD "?")
+            | none => "no body"
+        match calleeOut env tys fin b with
+        | some cb => b := cb
+        | none => return "prog: " ++ pwhyBody env tys fin b
+      return "loop"
+    let mut out : List String := []
+    for b in List.range n do
+      if !fin.contains b then
+        out := rootOf b :: out
     return out
 
 /-- A trial check of the cleanup blocks of a body (step D part 1, a measure only): the
@@ -982,6 +1076,14 @@ def main (args : List String) : IO UInt32 := do
                   | _ => pure ()
               | _ => pure ()
     IO.println s!"capm: {all.length} closure operands of an upvar local"
+    for (n, k) in histogram all do
+      IO.println s!"  {n}  {k}"
+    return 0
+  | "rwhy" :: files@(_ :: _) =>
+    let mut all : List String := []
+    for f in files do
+      all := all ++ (← rwhyOne f)
+    IO.println s!"rwhy: {all.length} bodies out of the program fragment; the reason at the end of the callee chain:"
     for (n, k) in histogram all do
       IO.println s!"  {n}  {k}"
     return 0
