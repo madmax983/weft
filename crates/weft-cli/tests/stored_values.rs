@@ -344,7 +344,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// positives. Their functions now pass the checker, and 8 of their bodies
 /// have no proof for the reasons above that were there before.
 /// The merge of `known_fn_slot` with the count above adds 6: 336.
-const GAP_BODIES: usize = 336;
+/// The bindings of the copy of the frame that holds a reference, and the
+/// new starts of the copied locals before a choice at a `Copy` node
+/// (`embed::frame_copy_binds`, program 377), close 33 more: 303.
+const GAP_BODIES: usize = 303;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

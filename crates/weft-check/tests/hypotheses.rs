@@ -91,9 +91,15 @@ fn lints_with_vars(program: &Program, f: &FnFacts) -> Vec<(String, String, Strin
 /// `rebound_at` at each node where they are not current, with no write
 /// (`docs/ir.md` 6.3), so they can be unbound at a node that the old
 /// lowering would not give them, and rebound where the part is
-/// invalidated.
+/// invalidated. The copy of the frame that holds such a version
+/// (`handlers::replaced_refs`, program 377) gets the `rebound_at` facts of
+/// the version before the `multi` operation, so the same is true of it.
 fn allowed_in_ir(var: &str) -> bool {
     var.starts_with("value in `")
+        || var.starts_with(&format!(
+            "{} the value in `",
+            weft_sema::factgen::handlers::FRAME_COPY
+        ))
 }
 
 /// The lints that stay open in the `ir` pipeline (plan follow-up F19.1):

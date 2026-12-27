@@ -1,0 +1,815 @@
+fn f0 changed_before(&Vec<u64>, &u64) -> () / main.Choice: b0
+fn f1 field_before(&Vec<u64>, &u64) -> () / main.Choice: b1
+fn f2 own_list(&u64) -> () / main.Choice: b2
+fn f3 shared_list(&Vec<u64>, &u64) -> () / main.Choice: b3
+fn f4 after_the_handle(&Vec<u64>, &u64) -> () / (): b4
+fn f5 closure_list(&u64) -> (): b7
+fn f6 main() -> (): b11
+fn f7 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+closure c0: body b10, maker b8, cap_env e2, captures [Kept _3, Cap _1]
+handler h0 main.Choice: handled b5, site b4, clauses [pick: b6], multi
+handler h1 main.Choice: handled b8, site b7, clauses [pick: b9], multi
+handler h2 main.Choice: handled b12, site b11, clauses [pick: b13], multi
+handler h3 main.Choice: handled b14, site b11, clauses [pick: b15], multi
+cap_env e0
+cap_env e1: parent e0, main.Choice _1
+cap_env e2: parent e0, main.Choice _1
+cap_env e3: parent e2, main.Choice _1.1
+cap_env e4: parent e0, main.Choice _1
+cap_env e5: parent e0, main.Choice _1
+
+body b0: fn changed_before; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &u64 (Param(1) `q`)
+  _3: &u64 (User `h`)
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: () (Temp(Discarded))
+  _7: &Vec<u64> (Temp(Receiver))
+  _8: &u64 (Temp(Operand))
+  _9: usize (Temp(Operand))
+  _10: bool (Temp(Operand))
+  _11: &u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1), copy _4)
+    _3 = &(*_1)[_4]
+    Dead(_4)
+    Live(_5)
+    Print(copy _3)
+    _5 = const ()
+    Dead(_5)
+    Live(_6)
+    Live(_7)
+    _7 = &(*_1)
+    _6 = call Vec.push<u64>(move _7, const 1u64) / e0 -> [bb1]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    Live(_9)
+    _9 = const 0usize
+    Bounds((*_1), copy _9)
+    _8 = &(*_1)[_9]
+    _3 = move _8
+    Dead(_9)
+    Dead(_8)
+    Live(_10)
+    _10 = perform Row(main.Choice).pick() -> [bb2, unwind: bb6]
+  bb2:
+    switch move _10 -> [1: bb3, otherwise: bb4]
+  bb3:
+    Live(_11)
+    _11 = copy _2
+    _3 = move _11
+    Dead(_11)
+    Print(copy _3)
+    _0 = const ()
+    Goto(bb5)
+  bb4:
+    Print(copy _3)
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_3)
+    Dead(_10)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_10)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b1: fn field_before; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &u64 (Param(1) `q`)
+  _3: Holder<&u64> (User `h`)
+  _4: () (Temp(Discarded))
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: &u64 (Temp(Operand))
+  _7: usize (Temp(Operand))
+  _8: bool (Temp(Operand))
+  _9: &u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Holder<&u64> { copy _2, const 1u64 }
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1)
+    _4 = call Vec.push<u64>(move _5, const 1u64) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Dead(_4)
+    Live(_6)
+    Live(_7)
+    _7 = const 0usize
+    Bounds((*_1), copy _7)
+    _6 = &(*_1)[_7]
+    _3.0 = move _6
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    _8 = perform Row(main.Choice).pick() -> [bb2, unwind: bb6]
+  bb2:
+    switch move _8 -> [1: bb3, otherwise: bb4]
+  bb3:
+    Live(_9)
+    _9 = copy _2
+    _3.0 = move _9
+    Dead(_9)
+    Print(copy _3.0)
+    _0 = const ()
+    Goto(bb5)
+  bb4:
+    Print(copy _3.0)
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_3)
+    Dead(_8)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_8)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b2: fn own_list; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: &u64 (Param(0) `q`)
+  _2: Vec<u64> (User `v`)
+  _3: &u64 (User `h`)
+  _4: usize (Temp(Operand))
+  _5: bool (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: &Vec<u64> (Temp(Receiver))
+  _8: &u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = vec[const 4u64]
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_2, copy _4)
+    _3 = &_2[_4]
+    Dead(_4)
+    Live(_5)
+    _5 = perform Row(main.Choice).pick() -> [bb1, unwind: bb6]
+  bb1:
+    switch move _5 -> [1: bb2, otherwise: bb4]
+  bb2:
+    Live(_6)
+    Live(_7)
+    _7 = &_2
+    _6 = call Vec.push<u64>(move _7, const 1u64) / e0 -> [bb3]
+  bb3:
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    _8 = copy _1
+    _3 = move _8
+    Dead(_8)
+    Print(copy _3)
+    _0 = const ()
+    Goto(bb5)
+  bb4:
+    Print(copy _3)
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_3)
+    Dead(_2)
+    Dead(_5)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b3: fn shared_list; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &u64 (Param(1) `q`)
+  _3: &u64 (User `h`)
+  _4: usize (Temp(Operand))
+  _5: bool (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: &Vec<u64> (Temp(Receiver))
+  _8: &u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1), copy _4)
+    _3 = &(*_1)[_4]
+    Dead(_4)
+    Live(_5)
+    _5 = perform Row(main.Choice).pick() -> [bb1, unwind: bb6]
+  bb1:
+    switch move _5 -> [1: bb2, otherwise: bb4]
+  bb2:
+    Live(_6)
+    Live(_7)
+    _7 = &(*_1)
+    _6 = call Vec.push<u64>(move _7, const 1u64) / e0 -> [bb3]
+  bb3:
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    _8 = copy _2
+    _3 = move _8
+    Dead(_8)
+    Print(copy _3)
+    _0 = const ()
+    Goto(bb5)
+  bb4:
+    Print(copy _3)
+    _0 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_3)
+    Dead(_5)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b4: fn after_the_handle; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &u64 (Param(1) `q`)
+  _3: Iter<i64> (Iterator)
+  _4: i64 (Temp(Scrutinee))
+  _5: i64 (User `i`)
+  _6: () (Temp(Discarded))
+  _7: () (Temp(Discarded))
+  _8: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = Iter(const 0i64..const 2i64)
+    Goto(bb1)
+  bb1:
+    Live(_4)
+    _4 = next _3 -> [bb2, done: bb11]
+  bb2:
+    Live(_5)
+    _5 = copy _4
+    Live(_6)
+    _6 = handle h0 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_6)
+    Live(_7)
+    Live(_8)
+    _8 = &(*_1)
+    _7 = call Vec.push<u64>(move _8, const 1u64) / e0 -> [bb4]
+  bb4:
+    Dead(_8)
+    Dead(_7)
+    Dead(_5)
+    Dead(_4)
+    Goto(bb1)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_5)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+  bb11:
+    Dead(_4)
+    Goto(bb12)
+  bb12:
+    Dead(_3)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+
+body b5: handled h0; parent b4; cap_env e1; unwind_exit bb8
+  _0: () (Return)
+  _1: Cap<main.Choice> (Cap(main.Choice) `Choice`)
+  _2: &u64 (User `h`)
+  _3: &Vec<u64> (Upvar(_1) `v`)
+  _4: usize (Temp(Operand))
+  _5: bool (Temp(Operand))
+  _6: &u64 (Temp(Operand))
+  _7: &u64 (Upvar(_2) `q`)
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_3), copy _4)
+    _2 = &(*_3)[_4]
+    Dead(_4)
+    Live(_5)
+    _5 = perform Local(_1).pick() -> [bb1, unwind: bb5]
+  bb1:
+    switch move _5 -> [1: bb2, otherwise: bb3]
+  bb2:
+    Live(_6)
+    _6 = copy _7
+    _2 = move _6
+    Dead(_6)
+    Print(copy _2)
+    _0 = const ()
+    Goto(bb4)
+  bb3:
+    Print(copy _2)
+    _0 = const ()
+    Goto(bb4)
+  bb4:
+    Dead(_2)
+    Dead(_5)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b6: clause h0 pick; parent b4; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = resume _1(const true) -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    _0 = resume _1(const false) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b7: fn closure_list; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: &u64 (Param(0) `z`)
+  bb0:
+    _0 = handle h1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b8: handled h1; parent b7; cap_env e2; unwind_exit bb4
+  _0: () (Return)
+  _1: Cap<main.Choice> (Cap(main.Choice) `Choice`)
+  _2: fn() -> () (User `f`)
+  _3: &u64 (Upvar(_1) `z`)
+  bb0:
+    Live(_2)
+    _2 = closure c0(copy _3, copy _1)
+    _0 = call (copy _2)() / e2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b9: clause h1 pick; parent b7; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = resume _1(const true) -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    _0 = resume _1(const false) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b10: closure c0; parent b8; cap_env e3; unwind_exit bb11
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Vec<u64> (User `v`)
+  _3: &u64 (User `r`)
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: bool (Temp(Operand))
+  _7: () (Temp(Discarded))
+  _8: &Vec<u64> (Temp(Receiver))
+  _9: &u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = vec[const 4u64]
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_2, copy _4)
+    _3 = &_2[_4]
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = perform Local(_1.1).pick() -> [bb1, unwind: bb6]
+  bb1:
+    switch move _6 -> [1: bb2, otherwise: bb4]
+  bb2:
+    Live(_7)
+    Live(_8)
+    _8 = &_2
+    _7 = call Vec.push<u64>(move _8, const 1u64) / e3 -> [bb3]
+  bb3:
+    Dead(_8)
+    Dead(_7)
+    Live(_9)
+    _9 = copy _1.0
+    _3 = move _9
+    Dead(_9)
+    _5 = const ()
+    Goto(bb5)
+  bb4:
+    _5 = const ()
+    Goto(bb5)
+  bb5:
+    Dead(_6)
+    Dead(_5)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb6 (cleanup):
+    Dead(_6)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_5)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_3)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b11: fn main; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: Vec<u64> (User `u`)
+  _2: Vec<u64> (User `v`)
+  _3: () (Temp(Discarded))
+  _4: &Vec<u64> (Temp(Operand))
+  _5: &u64 (Temp(Operand))
+  _6: usize (Temp(Operand))
+  _7: () (Temp(Discarded))
+  _8: &u64 (Temp(Operand))
+  _9: usize (Temp(Operand))
+  _10: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = vec[const 8u64]
+    Live(_2)
+    _2 = vec[const 6u64]
+    Live(_3)
+    Live(_4)
+    _4 = &_2
+    Live(_5)
+    Live(_6)
+    _6 = const 0usize
+    Bounds(_1, copy _6)
+    _5 = &_1[_6]
+    _3 = call after_the_handle(move _4, move _5) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_7)
+    Live(_8)
+    Live(_9)
+    _9 = const 0usize
+    Bounds(_1, copy _9)
+    _8 = &_1[_9]
+    _7 = call closure_list(move _8) / e0 -> [bb2, unwind: bb6]
+  bb2:
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Live(_10)
+    _10 = handle h2 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_10)
+    _0 = handle h3 -> [bb4, unwind: bb13]
+  bb4:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb6 (cleanup):
+    Dead(_9)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_8)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_7)
+    Goto(bb13)
+  bb9 (cleanup):
+    Dead(_6)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_5)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_4)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_3)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b12: handled h2; parent b11; cap_env e4; unwind_exit bb10
+  _0: () (Return)
+  _1: Cap<main.Choice> (Cap(main.Choice) `Choice`)
+  _2: () (Temp(Discarded))
+  _3: &u64 (Temp(Operand))
+  _4: Vec<u64> (Upvar(_1) `u`)
+  _5: usize (Temp(Operand))
+  _6: &Vec<u64> (Temp(Operand))
+  _7: Vec<u64> (Upvar(_2) `v`)
+  _8: &u64 (Temp(Operand))
+  _9: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_5)
+    _5 = const 0usize
+    Bounds(_4, copy _5)
+    _3 = &_4[_5]
+    _2 = call own_list(move _3) / e4 -> [bb1, unwind: bb6]
+  bb1:
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Live(_6)
+    _6 = &_7
+    Live(_8)
+    Live(_9)
+    _9 = const 0usize
+    Bounds(_4, copy _9)
+    _8 = &_4[_9]
+    _0 = call changed_before(move _6, move _8) / e4 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_9)
+    Dead(_8)
+    Dead(_6)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_9)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_8)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb9)
+  bb6 (cleanup):
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b13: clause h2 pick; parent b11; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = resume _1(const true) -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    _0 = resume _1(const false) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b14: handled h3; parent b11; cap_env e5; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<main.Choice> (Cap(main.Choice) `Choice`)
+  _2: &Vec<u64> (Temp(Operand))
+  _3: Vec<u64> (Upvar(_2) `v`)
+  _4: &u64 (Temp(Operand))
+  _5: Vec<u64> (Upvar(_1) `u`)
+  _6: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = &_3
+    Live(_4)
+    Live(_6)
+    _6 = const 0usize
+    Bounds(_5, copy _6)
+    _4 = &_5[_6]
+    _0 = call field_before(move _2, move _4) / e5 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_4)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b15: clause h3 pick; parent b11; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: resume(bool) -> () (Kont(multi) `resume`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = resume _1(const true) -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_2)
+    _0 = resume _1(const false) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
