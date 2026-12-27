@@ -1539,6 +1539,10 @@ pub fn emit_parts(
     // call nodes (follow-up F20.2).
     let held = holders.held().to_vec();
     let (parts, slots) = holders.finish(facts);
+    hx.versions = parts
+        .iter()
+        .filter_map(|x| x.vars.first().map(|&v| (v, x.vars.clone())))
+        .collect();
     let handled_entries = handled_entries(p, &comp, &table);
     let mut diags = stored_behind(p, &tys, facts, &roots, body, &stored);
     diags.extend(kept_escapes(p, &tys, facts, &roots, entry, &returns));
@@ -1598,6 +1602,15 @@ pub fn emit_parts(
     // The uses of the clauses after the moves of their run nodes (follow-up
     // F20.3, F20.4).
     handlers::late_uses(facts, &hx, &late);
+    let tables = handlers::Tables {
+        p,
+        tys: &tys,
+        roots: &roots,
+        vars: &vars,
+        table: &table,
+    };
+    handlers::replaced_refs(&tables, facts, &hx);
+    handlers::frame_vars(&tables, facts, &hx);
     // The places that the body accesses after it runs a value of its
     // interface (`Run::rest`), with the effects of the clauses.
     let fn_after: Vec<(u32, bool, weft_facts::NodeId)> = fn_run_at
@@ -3811,6 +3824,14 @@ fn emit_closure(
     }
     fhx.scope_waits.append(&mut hx.scope_waits);
     fhx.scope_unwinds.append(&mut hx.scope_unwinds);
+    // The references that the copies of the frames of this body hold at its
+    // `Copy` nodes: `handlers::project`, `handlers::frame_vars` and
+    // `handlers::replaced_refs` of the component check them.
+    fhx.copy_groups.append(&mut hx.copy_groups);
+    fhx.rc_splits.append(&mut hx.rc_splits);
+    fhx.clause_copies.append(&mut hx.clause_copies);
+    fhx.frame_refs.append(&mut hx.frame_refs);
+    fhx.frame_vars.append(&mut hx.frame_vars);
     // The parameter seeds that the runs in this body give (stage RCODE-P1).
     for (key, seed) in std::mem::take(&mut hx.param_seeds) {
         fhx.param_seeds.entry(key).or_default().join(&seed);

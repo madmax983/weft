@@ -404,6 +404,11 @@ fn own_row_multi(p: &Program, tys: &TyTable, sums: &Summaries, body: BodyId, t: 
             .get(e.index())
             .and_then(|d| d.ops.get(op.index()))
             .is_some_and(|o| o.multi),
+        TermKind::Perform {
+            cap: CapOperand::Local(place),
+            op,
+            ..
+        } => captured_multi(p, tys, body, (place, *op)),
 
         TermKind::Call {
             callee: Callee::Fn(f, _),
@@ -469,6 +474,26 @@ fn own_row_multi(p: &Program, tys: &TyTable, sums: &Summaries, body: BodyId, t: 
     }
 }
 
+/// True if a perform of operation `op` in body `body` through the captured
+/// capability in `place` runs a clause of a handler outside the closure that
+/// can resume more than once.
+fn captured_multi(
+    p: &Program,
+    tys: &TyTable,
+    body: BodyId,
+    (place, op): (&weft_ir::Place, weft_ir::OpIdx),
+) -> bool {
+    let Some((c, _)) = super::alpha::unit_closure(p, body).and_then(|cb| p.closure_of(cb)) else {
+        return false;
+    };
+    clause::captured_cap(p, tys, body, place)
+        .map(|(k, _)| k)
+        .or_else(|| clause::passes_to_capture(p, body, place, op).map(|(k, _)| k))
+        .and_then(|k| clause::capture_handler(p, c, k))
+        .and_then(|h| clause::serving(p, h, op))
+        .is_some_and(|h| clause::multi_twice(p, h))
+}
+
 /// The blocks of closure body `body` whose terminator performs through a
 /// captured capability whose handler can resume more than once (hole
 /// C1-H4, follow-up C1.3).
@@ -496,12 +521,7 @@ pub fn captured_multi_nodes(p: &Program, tys: &TyTable, body: BodyId) -> Vec<Blo
                 cap: CapOperand::Local(place),
                 op,
                 ..
-            } => clause::captured_cap(p, tys, body, place)
-                .map(|(k, _)| k)
-                .or_else(|| clause::passes_to_capture(p, body, place, *op).map(|(k, _)| k))
-                .and_then(|k| clause::capture_handler(p, c, k))
-                .and_then(|h| clause::serving(p, h, *op))
-                .is_some_and(|h| clause::multi_twice(p, h)),
+            } => captured_multi(p, tys, body, (place, *op)),
             // A run of a function value, if a closure that the closure body
             // made captures a capability of a `multi` handler of the closure
             // again (stage R0d): the value can be that closure.
@@ -517,6 +537,18 @@ pub fn captured_multi_nodes(p: &Program, tys: &TyTable, body: BodyId) -> Vec<Blo
         })
         .map(|(i, _)| BlockId(u32::try_from(i).unwrap_or(u32::MAX)))
         .collect()
+}
+
+/// True if a run of a value in body `body` can perform a `multi` operation of
+/// a handler outside the closure of the body, through a captured capability.
+///
+/// The value is a closure that captures the capability again, or the run is in
+/// the handled body of a handler of the closure that passes the operation on
+/// ([`captured_multi_nodes`]).
+pub fn captures_multi_again(p: &Program, tys: &TyTable, body: BodyId) -> bool {
+    super::alpha::unit_closure(p, body)
+        .and_then(|cb| p.closure_of(cb))
+        .is_some_and(|(c, _)| recaptures_multi(p, tys, c) || passes_out_multi(p, tys, c, body))
 }
 
 /// True if body `body` of closure `c` is inside the handled body of a

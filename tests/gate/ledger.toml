@@ -11590,3 +11590,13 @@ files = [
 codes = ["W0708"]
 reason = "A task of a function value that the facts of a callee do not describe refuses only the functions that reach it (`transfer::note_task_run`). The checker now gives the errors of the program next to or in place of the refusal W0708. The program stays rejected"
 stage = "Soundness hunt, round 3"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0e/m5_join_twice.wf",
+    "tests/gate/probes/fixes/r0e/m6_task_result_multi.wf",
+]
+codes = ["W0302"]
+reason = "A closure that performs a `multi` operation of a handler outside it now has the edge of the second run of its body (`handlers::copy_node`, D-COPY-REFS in `docs/ir.md`). The second run joins the handle `h` again, so W0302 stands next to W0503. The program stays rejected"
+stage = "Soundness hunt, round 7"

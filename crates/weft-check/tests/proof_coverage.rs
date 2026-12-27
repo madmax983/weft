@@ -202,7 +202,8 @@ use weft_sema::Options;
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 95.
 /// The program 349 (places that are gone at a later run) adds 29.
-const BORROWING_BODIES: usize = 6621;
+/// The programs 373 and 374 (references of a copied frame) add 31.
+const BORROWING_BODIES: usize = 6652;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -283,7 +284,8 @@ const BORROWING_BODIES: usize = 6621;
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 104.
 /// The program 349 (places that are gone at a later run) adds 33.
-const EFFECTS_BODIES: usize = 6767;
+/// The programs 373 and 374 (references of a copied frame) add 47.
+const EFFECTS_BODIES: usize = 6814;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -432,7 +434,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 95.
 /// The program 349 (places that are gone at a later run) adds 29.
-const PROVED_BODIES: usize = 6207;
+/// The programs 373 and 374 (references of a copied frame) add 31.
+const PROVED_BODIES: usize = 6238;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -527,7 +530,8 @@ const PROVED_BODIES: usize = 6207;
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 42.
 /// The program 349 (places that are gone at a later run) adds 13.
-const PROVED_FUNCTIONS: usize = 3015;
+/// The programs 373 and 374 (references of a copied frame) add 11.
+const PROVED_FUNCTIONS: usize = 3026;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

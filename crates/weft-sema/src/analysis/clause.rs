@@ -285,6 +285,17 @@ pub struct Handlers {
     /// `crate::factgen::handlers::project` gives each one a shadow variable
     /// that keeps the state of the group part.
     pub rc_splits: Vec<(weft_facts::VarId, weft_facts::NodeId)>,
+    /// The references of the copied frames of each `Copy` node into places
+    /// that the copies share: `crate::factgen::handlers::project` checks the
+    /// ones that the previous run of the frame replaces.
+    pub frame_refs: Vec<crate::factgen::handlers::FrameRefs>,
+    /// The variables "the copy of the frame that `f` runs" of the calls:
+    /// `crate::factgen::handlers::frame_vars` gives the nodes where each one
+    /// gets a new value.
+    pub frame_vars: Vec<crate::factgen::handlers::FrameVar>,
+    /// The variables of the versions of each part, by the variable that the
+    /// templates use (`crate::factgen::holders::Holders::finish`).
+    pub versions: std::collections::HashMap<weft_facts::VarId, Vec<weft_facts::VarId>>,
     /// The `rc` groups that the frames hold a reference into at the nodes
     /// that wait at a `multi` operation of a handler of a caller (part
     /// `row_refs` of the summary, plan stage R0z Z2, fix 1).
@@ -4729,8 +4740,9 @@ pub fn given(
     // A function value that the callee runs and that performs through a
     // captured capability gives the places that it reads, and a place of
     // its frame (plan stage F16).
-    let (app_gives, app_places) = cap_given(cx, (body, block), st)?;
-    let gives = app_gives || cx.sums.get(*f).map_or(true, |x| x.gives_frame);
+    let app = cap_given(cx, (body, block), st)?;
+    let app_places = app.places;
+    let gives = app.frame || cx.sums.get(*f).map_or(true, |x| x.gives_frame);
     let frame = gives.then(|| cx.roots.frame(cx.facts, inst, &decl.name));
     // The `rc` objects that the arguments reach: a place in one is a place
     // of the group root of its type, not a place below the argument.
@@ -4788,6 +4800,7 @@ pub fn given(
         places,
         deps,
         roots,
+        plain: BTreeSet::new(),
         frame,
     })
 }
@@ -4810,10 +4823,58 @@ fn given_value(
 ) -> Result<Given, AlphaError> {
     let inst = transfer::run_inst(body, block);
     let mut roots: Vec<(weft_facts::PlaceId, u32)> = Vec::new();
+    // The places that the environments of the arguments reach.
+    let mut known: BTreeSet<weft_facts::PlaceId> = BTreeSet::new();
+    let app = cap_given(cx, (body, block), st)?;
     for (i, a) in args.iter().enumerate() {
         let root = crate::roots::param(i);
         for q in transfer::reach_refs(cx, body, st, a)? {
-            roots.push((cx.facts.wildcard(q), root));
+            let w = cx.facts.wildcard(q);
+            known.insert(w);
+            roots.push((w, root));
+        }
+    }
+    // The closure can give the operation its own parameter: the places below
+    // the argument that its summary names (part `gives`). If it gives a place
+    // of its frame, a local there can hold the references of each parameter:
+    // the places that the references of each argument point into, and the
+    // places that the references there point into, as for a call of a
+    // function ([`given`]).
+    let params = transfer::value_params(cx, body, f);
+    let n = params.len().min(args.len());
+    let s = super::apply::sigma_with(
+        cx,
+        body,
+        st,
+        params.get(..n).unwrap_or_default(),
+        args.get(..n).unwrap_or_default(),
+        inst,
+    )?;
+    let mut plain = BTreeSet::new();
+    let mut groups = Vec::new();
+    for (q, root) in app.args {
+        roots.push((q, root));
+        if !known.contains(&q) {
+            plain.insert(q);
+        }
+    }
+    for i in (0..n).filter(|_| app.frame) {
+        let root = crate::roots::param(i);
+        for inner in s
+            .tys
+            .get(i)
+            .map(|&t| transfer::rc_inners(cx.tys, t))
+            .unwrap_or_default()
+        {
+            groups.push(cx.roots.group(cx.tys, cx.facts, inner));
+        }
+        let of = |v: &Vec<Vec<weft_facts::PlaceId>>| v.get(i).cloned().unwrap_or_default();
+        for q in of(&s.values).into_iter().chain(of(&s.helds)) {
+            let w = cx.facts.wildcard(q);
+            roots.push((w, root));
+            if !known.contains(&w) {
+                plain.insert(w);
+            }
         }
     }
     for q in transfer::reach_refs(cx, body, st, f)? {
@@ -4821,40 +4882,63 @@ fn given_value(
     }
     // The places of a perform of the closure are exact places: the perform
     // lends them (plan stage F16).
-    for q in cap_given(cx, (body, block), st)?.1 {
+    for q in app.places {
+        plain.remove(&q);
         roots.push((q, crate::roots::STORED));
     }
     roots.sort();
     roots.dedup();
-    let frame = cx.roots.frame(cx.facts, inst, "the closure");
-    let frame = cx.facts.wildcard(frame);
+    // The frame of the closure, if the closure can give a place of it.
+    let frame = app.frame.then(|| {
+        let frame = cx.roots.frame(cx.facts, inst, "the closure");
+        cx.facts.wildcard(frame)
+    });
     let mut places: Vec<weft_facts::PlaceId> = roots.iter().map(|&(q, _)| q).collect();
-    places.push(frame);
+    places.extend(groups.into_iter().map(|q| cx.facts.wildcard(q)));
+    places.extend(frame);
     places.sort();
     places.dedup();
+    let mut deps: Vec<weft_facts::PlaceId> = s.deps.into_iter().flatten().collect();
+    deps.sort();
+    deps.dedup();
     Ok(Given {
         places,
-        deps: Vec::new(),
+        deps,
         roots,
-        frame: Some(frame),
+        plain,
+        frame,
     })
+}
+
+/// What the function values of a run node give to the clauses of the handlers
+/// of their captured capabilities ([`cap_given`]).
+#[derive(Debug, Default)]
+struct CapGiven {
+    /// A value can give a place of its frame, or of the frame of the callee
+    /// that runs it.
+    frame: bool,
+    /// The places that the values read or change (a perform gives a place
+    /// that it reads).
+    places: Vec<weft_facts::PlaceId>,
+    /// The places below the arguments that a value can give
+    /// (`Summary::gives`), each with the callee root of its parameter.
+    args: Vec<(weft_facts::PlaceId, u32)>,
 }
 
 /// What the function values that the run node of block `block` applies
 /// give to the clauses of the handlers of their captured capabilities (plan
-/// stage F16): true if one can give a place of its frame, and the places
-/// that they read or change (a perform gives a place that it reads).
+/// stage F16).
 fn cap_given(
     cx: &mut Cx<'_>,
     (body, block): (BodyId, BlockId),
     st: &State,
-) -> Result<(bool, Vec<weft_facts::PlaceId>), AlphaError> {
+) -> Result<CapGiven, AlphaError> {
     let Some(t) =
         cx.p.body(body)
             .and_then(|b| b.blocks.get(block.index()))
             .map(|b| b.term.kind.clone())
     else {
-        return Ok((false, Vec::new()));
+        return Ok(CapGiven::default());
     };
     let apps = match &t {
         TermKind::Call {
@@ -4869,11 +4953,14 @@ fn cap_given(
             dest,
             ..
         } => transfer::call_out(cx, body, block, st, *f, targs, args, dest)?.apps,
-        _ => return Ok((false, Vec::new())),
+        _ => return Ok(CapGiven::default()),
     };
     let mut gives = false;
     let mut out = Vec::new();
+    let mut given = Vec::new();
     for a in &apps {
+        // Code of a caller can give each place that it has.
+        gives |= a.code;
         let cap = a
             .summary
             .performs
@@ -4883,6 +4970,22 @@ fn cap_given(
             continue;
         }
         gives |= a.summary.gives_frame;
+        for r in &a.summary.gives {
+            let (super::summary::IRoot::Param(i) | super::summary::IRoot::Held(i)) = r.root else {
+                continue;
+            };
+            let root = crate::roots::param(usize::try_from(i).unwrap_or(usize::MAX));
+            let ps = super::apply::iplaces(cx, &a.sigma, r)?;
+            // The callee can run the value with a place of its own frame:
+            // the value can give its parameter to the operation.
+            gives |= ps.iter().any(|&q| {
+                matches!(
+                    cx.roots.role(cx.facts.place(q).root),
+                    Some(crate::factgen::alpha::Role::Frame(_))
+                )
+            });
+            given.extend(ps.into_iter().map(|q| (q, root)));
+        }
         // A place of a parameter is a place of an argument: the call gives
         // it with the root of its parameter.
         let env = |r: &&super::summary::IPlace| {
@@ -4908,7 +5011,11 @@ fn cap_given(
     }
     out.sort();
     out.dedup();
-    Ok((gives, out))
+    Ok(CapGiven {
+        frame: gives,
+        places: out,
+        args: given,
+    })
 }
 
 /// The places that a call gives to the clauses that it runs ([`given`]).
@@ -4922,6 +5029,9 @@ pub struct Given {
     /// The given places of the arguments, each with the callee root of its
     /// parameter.
     pub roots: Vec<(weft_facts::PlaceId, u32)>,
+    /// The places in `roots` that only the references of the arguments of a
+    /// call of a function value give (not the environment of a value).
+    pub plain: BTreeSet<weft_facts::PlaceId>,
     /// The wildcard place of the callee frame root, if the callee can give
     /// a place of its frame.
     pub frame: Option<weft_facts::PlaceId>,

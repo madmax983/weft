@@ -1,0 +1,179 @@
+// A closure performs an operation of a handler outside it. The rest of its
+// body runs again for each later `resume`, and the clause can keep a
+// reference that the closure gives to the operation.
+
+effect Choice { multi fn pick() -> bool }
+
+effect Turn { multi fn turn() -> bool }
+
+effect Keep { fn put(x: &u64) }
+
+struct Holder<T> { r: T, n: u64 }
+
+struct Shared { v: Vec<u64> }
+
+fn apply(f: fn(&u64)) {
+    let b = [7]
+    f(&b[0])
+}
+
+fn thru(f: fn(&u64), x: &u64) { f(x) }
+
+fn put_of(x: &u64) / Keep { put(x) }
+
+// The second run of the call starts after the `push`.
+fn reads_late(x: &u64) / Choice, Turn {
+    if turn() { print(1) }
+    if pick() { print(2) }
+    print(x)
+}
+
+fn change_after_the_handle(v: &Vec<u64>) / mut(v), Choice {
+    handle Turn { fn turn() {
+        resume(true)
+        resume(false)
+    } } in {
+        reads_late(&v[0])   //~ W0301
+    }
+    v.push(1)
+}
+
+fn holds(b: Rc<Shared>) / Choice {
+    let r = &b.v[0]
+    if pick() { print(1) }
+    print(r)
+}
+
+fn call_in_a_loop(b: Rc<Shared>) / mut(Shared.v), Choice {
+    for i in 0..2 {
+        b.v.clear()
+        b.v.push(5)
+        holds(b.clone())   //~ W0301
+    }
+}
+
+fn in_a_closure(b: Rc<Shared>) {
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let f = || {
+            let r = &b.v[0]
+            if pick() { b.v.push(1) } else { print(r) }   //~ W0301
+        }
+        f()
+    }
+}
+
+fn call_in_a_closure(b: Rc<Shared>) {
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let f = || {
+            holds(b.clone())   //~ W0301
+            b.v.push(1)
+        }
+        f()
+    }
+}
+
+// The clause keeps the argument of the closure.
+fn kept(z: &u64) {
+    let u = [8]
+    let o = z
+    handle Keep { fn put(x) {
+        o = x
+        resume(())
+    } } in {
+        let f = |p: &u64| { put(p) }
+        f(&u[0])
+    }
+    u.push(1)
+    print(o)   //~ W0301
+}
+
+fn kept_from_a_local(z: &u64) {
+    let u = [8]
+    let o = z
+    handle Keep { fn put(x) {
+        o = x
+        resume(())
+    } } in {
+        let f = |p: &u64| {
+            let h = Holder { r: p, n: 1 }
+            put_of(h.r)
+        }
+        f(&u[0])
+    }
+    u.push(1)
+    print(o)   //~ W0301
+}
+
+fn kept_by_an_inner_closure(z: &u64) {
+    let u = [8]
+    let o = z
+    handle Keep { fn put(x) {
+        o = x
+        resume(())
+    } } in {
+        let f = |p: &u64| {
+            let g = |s: &u64| { put(s) }
+            thru(g, p)
+        }
+        f(&u[0])
+    }
+    u.push(1)
+    print(o)   //~ W0301
+}
+
+fn kept_from_a_callee(z: &u64) {
+    let o = z
+    handle Keep { fn put(x) {
+        o = x
+        resume(())
+    } } in {
+        apply(|p: &u64| { put(p) })
+    }
+    print(o)   //~ W0301
+}
+
+// Clean: no change after the clause keeps the argument.
+fn kept_and_live(z: &u64) {
+    let v = [8]
+    let u = [8]
+    u.push(1)
+    let o = z
+    handle Keep { fn put(x) {
+        o = x
+        resume(())
+    } } in {
+        let f = |p: &u64| { put(p) }
+        f(&u[0])
+        let g = |w: &Vec<u64>| { put(&w[0]) }
+        g(&v)
+    }
+    print(o)
+}
+
+// Clean: the closure does not give its parameter to the operation.
+fn not_kept(z: &u64) {
+    let u = [8]
+    let o = z
+    handle Keep { fn put(x) {
+        o = x
+        resume(())
+    } } in {
+        let f = |p: &u64| { print(p) }
+        f(&u[0])
+        put(z)
+    }
+    u.push(1)
+    print(o)
+}
+
+fn main() {
+    let z = [5]
+    kept_and_live(&z[0])
+    not_kept(&z[0])
+}
