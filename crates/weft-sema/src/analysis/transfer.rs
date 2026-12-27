@@ -8160,6 +8160,7 @@ fn apply_runs(
             ),
             None => None,
         };
+        let twins = super::apply::twins(cx, sigma, run)?;
         // The places behind each position of the run, at the caller (issue
         // #157): `Held(i)` of the value.
         let held_by: Option<Vec<Vec<PlaceId>>> = match &run.held_by_arg {
@@ -8333,6 +8334,7 @@ fn apply_runs(
                 } else {
                     a.sigma.results.retain(|q| results.contains(q));
                 }
+                a.sigma.twins.extend(twins.iter().copied());
                 let slot = match a.run.as_mut() {
                     Some(x) => &mut x.by_arg,
                     None => &mut a.sigma.by_arg,

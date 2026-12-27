@@ -726,6 +726,33 @@ impl OpOrder {
     }
 }
 
+/// How the two places of a pair of [`Summary::self_kept`] can conflict. The
+/// first place of the pair is always a place that code changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Clash {
+    /// A live reference points into the second place: the change can make
+    /// the reference invalid (W0301 in one body).
+    Ref,
+    /// A task and other code have the two places at the same time: a data
+    /// race if the places overlap (W0405 in one body).
+    Task,
+    /// A call in the body gets the two places as separate arguments: the
+    /// rule of the arguments of a call (W0312 in one body).
+    Call,
+}
+
+impl Clash {
+    /// The root of the second place in `call_arg`.
+    #[must_use]
+    pub const fn root(self) -> u32 {
+        match self {
+            Self::Ref => crate::roots::KEPT,
+            Self::Task => crate::roots::KEPT_TASK,
+            Self::Call => crate::roots::KEPT_CALL,
+        }
+    }
+}
+
 /// The parts of a summary (`docs/ir.md` 6.7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -939,14 +966,17 @@ pub struct Summary {
     /// closure a parameter that aliases its capture: then the change can
     /// make the reference invalid. A node that runs the closure checks each
     /// pair with its σ (W0312).
-    pub self_kept: Vec<(IPlace, IPlace)>,
+    ///
+    /// With [`Clash::Task`], a task of the body has one place of the pair
+    /// and code that can run at the same time has the other one.
+    pub self_kept: Vec<(IPlace, IPlace, Clash)>,
     /// As [`Summary::self_kept`], for a change through one capture and a
     /// live reference in another capture. The node that makes the closure
     /// knows the values of the captures. If one of them comes from a
     /// parameter of the maker, only the caller of the maker knows that the
     /// two places are one (`|q| || { v.push(1); print(q) }`): the pair goes
     /// to the part `self_kept` of the maker.
-    pub cap_kept: Vec<(IPlace, IPlace)>,
+    pub cap_kept: Vec<(IPlace, IPlace, Clash)>,
     /// The parameters whose function value the body can use more than one
     /// time, where one use at least is a copy that it gives back or stores:
     /// a later run of the copy is a use too (`fn f(g: fn()) -> (fn(), fn())

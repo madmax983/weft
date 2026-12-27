@@ -235,7 +235,9 @@ use weft_sema::Options;
 /// The program 382 (a clause moves a part of a value) adds 30.
 /// The program 390 (a clause reads a local of an ended frame) adds 26.
 /// The program 391 (functions as values that give a local) adds 22.
-const BORROWING_BODIES: usize = 6921;
+/// The program 392 (structs with a reference into themselves) adds 18.
+/// The program 393 (two places of a function that are one place) adds 43.
+const BORROWING_BODIES: usize = 6982;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -340,7 +342,9 @@ const BORROWING_BODIES: usize = 6921;
 /// The program 382 (a clause moves a part of a value) adds 30.
 /// The program 390 (a clause reads a local of an ended frame) adds 31.
 /// The program 391 (functions as values that give a local) adds 29.
-const EFFECTS_BODIES: usize = 7110;
+/// The program 392 (structs with a reference into themselves) adds 29.
+/// The program 393 (two places of a function that are one place) adds 43.
+const EFFECTS_BODIES: usize = 7182;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -516,7 +520,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 382 (a clause moves a part of a value) adds 30.
 /// The program 390 (a clause reads a local of an ended frame) adds 26.
 /// The program 391 (functions as values that give a local) adds 22.
-const PROVED_BODIES: usize = 6505;
+/// The program 392 (structs with a reference into themselves) adds 18.
+/// The program 393 (two places of a function that are one place) adds 43.
+const PROVED_BODIES: usize = 6566;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -636,7 +642,9 @@ const PROVED_BODIES: usize = 6505;
 /// The program 382 (a clause moves a part of a value) adds 19.
 /// The program 390 (a clause reads a local of an ended frame) adds 5.
 /// The program 391 (functions as values that give a local) adds 9.
-const PROVED_FUNCTIONS: usize = 3158;
+/// The program 392 (structs with a reference into themselves) adds 15.
+/// The program 393 (two places of a function that are one place) adds 22.
+const PROVED_FUNCTIONS: usize = 3195;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

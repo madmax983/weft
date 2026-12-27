@@ -151,7 +151,7 @@ pub struct Em<'a> {
     pub task_with: Vec<(weft_facts::TaskId, u32, bool)>,
     /// The pairs of `Summary::cap_kept` of the closures that the body makes,
     /// in the places of the body (`made_kept`).
-    pub made_kept: Vec<(PlaceId, PlaceId)>,
+    pub made_kept: Vec<crate::analysis::apply::Pair>,
     /// How the code of a task of the body runs the values of the interface
     /// in tasks of its own (`analysis::tasks::add_inner`).
     pub inner_hows: Vec<crate::analysis::tasks::RawHow>,
@@ -1338,7 +1338,7 @@ fn made_kept(em: &mut Em<'_>, n: NodeId, st: &State, c: weft_ir::ClosureId) -> R
     let clause =
         em.p.body(body)
             .is_some_and(|b| matches!(b.kind, weft_ir::BodyKind::Clause(..)));
-    for (m, k) in &pairs {
+    for &(ref m, ref k, how) in &pairs {
         let ms = apply::iplaces(&mut em.cx(), &sigma, m)?;
         let ks = apply::iplaces(&mut em.cx(), &sigma, k)?;
         // A place with no parameter of the clause is a place of the site: the
@@ -1355,9 +1355,9 @@ fn made_kept(em: &mut Em<'_>, n: NodeId, st: &State, c: weft_ir::ClosureId) -> R
             });
         for &x in &ks {
             for &q in &ms {
-                em.made_kept.push((q, x));
-                if given && apply::may_invalidate(em.facts, q, x) {
-                    em.facts.call_arg.push((n, x, crate::roots::KEPT));
+                em.made_kept.push((q, x, how));
+                if given && apply::clashes(em.facts, (q, x, how)) {
+                    em.facts.call_arg.push((n, x, how.root()));
                     em.facts.call_mut.push((n, q, crate::roots::KEPT_CHANGE));
                 }
             }

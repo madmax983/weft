@@ -485,14 +485,14 @@ fn place_vars(
     vars: &BTreeMap<PlaceField, VarId>,
 ) {
     let mut slots = Vec::new();
-    let mut inner: HashMap<TyId, ()> = HashMap::new();
+    let mut inner: HashSet<TyId> = HashSet::new();
     for &b in comp {
         let Some(body) = cx.p.bodies.get(b.index()) else {
             continue;
         };
         for (i, d) in body.locals.iter().enumerate() {
             for t in alpha::rc_targets(cx.tys, cx.roots, d.ty) {
-                if inner.insert(t, ()).is_none() {
+                if inner.insert(t) {
                     slots.extend(alpha::group_fields(cx.tys, cx.facts, cx.roots, t));
                 }
             }

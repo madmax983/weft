@@ -72,6 +72,7 @@ use std::fmt;
 use weft_facts::{FnFacts, PlaceId};
 use weft_syntax::diag::Diagnostic;
 
+use crate::analysis::summary::Clash;
 use crate::irbuild::scope::{self, Group, Groups};
 use crate::irbuild::{self, Built, Outcome};
 use crate::{Analysis, BodyFacts};
@@ -1162,7 +1163,14 @@ pub fn emit_parts(
     dispatch_checks(p, &spliced, &hx, &known, &table, facts);
     let mut uniq: BTreeMap<weft_facts::VarId, bool> = BTreeMap::new();
     let mut holders = holders::Holders::new(vars.holder_parts());
-    entry_fields(p, &mut tys, facts, &mut roots, &mut holders, entry);
+    entry_fields(
+        p,
+        &mut tys,
+        facts,
+        &mut roots,
+        &mut holders,
+        (entry, entry_node),
+    );
     let unset = unset::Unset::new(
         &mut unset::Parts {
             p,
@@ -2600,7 +2608,7 @@ fn changed_first(
 fn self_kept(
     facts: &FnFacts,
     run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
-) -> Vec<(PlaceId, PlaceId)> {
+) -> Vec<crate::analysis::apply::Pair> {
     use std::collections::BTreeSet;
     let mut writes: Vec<(weft_facts::NodeId, PlaceId)> = facts.mutates_at.clone();
     writes.extend(facts.lends_mut.iter().filter(|r| !run_lends.contains(r)));
@@ -2609,12 +2617,85 @@ fn self_kept(
     let mut out = Vec::new();
     for (n, m) in writes {
         for &k in live.get(&n).into_iter().flatten() {
-            out.push((m, k));
+            out.push((m, k, Clash::Ref));
         }
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// The pairs of `Summary::self_kept` for the tasks of a body: a place that a
+/// task has and a place that a node has while the task can run, if one of
+/// the two is a change (the premises of `task_conflict` of the spec with no
+/// `overlaps`).
+///
+/// The first place of a pair is the change.
+fn task_pairs(facts: &FnFacts) -> Vec<crate::analysis::apply::Pair> {
+    use std::collections::{BTreeMap, BTreeSet};
+    type Sets = (BTreeSet<PlaceId>, BTreeSet<PlaceId>);
+    let tasks: BTreeSet<weft_facts::TaskId> = facts.spawned_at.iter().map(|r| r.0).collect();
+    if tasks.is_empty() {
+        return Vec::new();
+    }
+    let mut out = BTreeSet::new();
+    let succ = gret::successors(facts);
+    // The changes and the reads of each node.
+    let mut at: BTreeMap<usize, Sets> = BTreeMap::new();
+    for rows in [&facts.mutates_at, &facts.releases_at, &facts.lends_mut] {
+        for &(n, q) in rows {
+            at.entry(n.index()).or_default().0.insert(q);
+        }
+    }
+    for &(q, n) in &facts.moved_part {
+        at.entry(n.index()).or_default().0.insert(q);
+    }
+    for &(n, q) in &facts.reads_at {
+        at.entry(n.index()).or_default().1.insert(q);
+    }
+    let of = |rows: &[(weft_facts::TaskId, PlaceId)], t| -> BTreeSet<PlaceId> {
+        rows.iter().filter(|r| r.0 == t).map(|r| r.1).collect()
+    };
+    for t in tasks {
+        let (writes, reads) = (of(&facts.task_writes, t), of(&facts.task_reads, t));
+        let (mut w, mut r): Sets = Default::default();
+        for n in gret::active(facts, &succ, t) {
+            if let Some((nw, nr)) = at.get(&n) {
+                w.extend(nw);
+                r.extend(nr);
+            }
+        }
+        let pairs = |ms: &BTreeSet<PlaceId>, xs: &BTreeSet<PlaceId>| -> Vec<_> {
+            ms.iter()
+                .flat_map(|&m| xs.iter().map(move |&x| (m, x, Clash::Task)))
+                .collect()
+        };
+        out.extend(pairs(&writes, &w));
+        out.extend(pairs(&writes, &r));
+        out.extend(pairs(&w, &reads));
+    }
+    out.into_iter().collect()
+}
+
+/// The pairs of `Summary::self_kept` for the calls of a body: a place that a
+/// call changes and a place of another argument (the premises of
+/// `alias_conflict` of the spec with no `overlaps`).
+fn call_pairs(facts: &FnFacts) -> Vec<crate::analysis::apply::Pair> {
+    let mut args: std::collections::BTreeMap<weft_facts::NodeId, Vec<(PlaceId, u32)>> =
+        std::collections::BTreeMap::new();
+    for &(n, q, i) in &facts.call_arg {
+        args.entry(n).or_default().push((q, i));
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for &(n, m, i) in &facts.call_mut {
+        let others = args.get(&n).into_iter().flatten();
+        out.extend(
+            others
+                .filter(|(q, j)| i != *j && *q != m)
+                .map(|&(q, _)| (m, q, Clash::Call)),
+        );
+    }
+    out.into_iter().collect()
 }
 
 /// The `CaptureHeld` root of each capture of closure body `cb` that has one:
@@ -2676,7 +2757,7 @@ fn env_kept(
         &mut Vec<(weft_facts::NodeId, String, PlaceId)>,
     ),
     runs: &mut [(crate::analysis::transfer::RunOf, bool)],
-) -> Vec<(PlaceId, PlaceId)> {
+) -> Vec<crate::analysis::apply::Pair> {
     use std::collections::{BTreeMap, BTreeSet};
     if held.is_empty() {
         return Vec::new();
@@ -2728,7 +2809,13 @@ fn env_kept(
             }
         }
         for n in &before {
-            out.extend(writes.get(n).into_iter().flatten().map(|&m| (m, root)));
+            out.extend(
+                writes
+                    .get(n)
+                    .into_iter()
+                    .flatten()
+                    .map(|&m| (m, root, Clash::Ref)),
+            );
         }
         for ((r, _), ns) in runs.iter_mut().zip(&run_nodes) {
             if ns.iter().any(|n| before.contains(n)) && !r.kept.contains(&root) {
@@ -3314,7 +3401,7 @@ fn closure_summary(
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inherited: Vec<crate::analysis::tasks::Inherited>;
     let closure_opaque: Vec<weft_facts::TaskId>;
-    let closure_made_kept: Vec<(PlaceId, PlaceId)>;
+    let closure_made_kept: Vec<crate::analysis::apply::Pair>;
     let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let closure_unknown: bool;
     let (returns, aborts, runs, made, (run_nodes, own_lends, started, closure_task_effects)) = {
@@ -3529,6 +3616,8 @@ fn closure_summary(
         &mut runs,
     );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
+    self_kept.extend(task_pairs(&facts));
+    self_kept.extend(call_pairs(&facts));
     let waiting = Waiting {
         p,
         tys: &tys,
@@ -3614,6 +3703,10 @@ fn closure_summary(
         gret::held_over(&facts, &roots, (&closure_after, &returns), &hx.gret_puts),
     );
     let ret_linear = crate::analysis::summarize::ret_linear(p, &tys, &returns, cb);
+    let made_kept: Vec<crate::analysis::apply::Pair> = closure_made_kept
+        .into_iter()
+        .chain(hx.inner_kept.iter().copied())
+        .collect();
     let mut sum = crate::analysis::summarize::closure(
         p,
         &tys,
@@ -3624,7 +3717,7 @@ fn closure_summary(
         &aborts,
         &crate::analysis::summarize::FnParts {
             self_kept: &self_kept,
-            made_kept: &closure_made_kept,
+            made_kept: &made_kept,
             runs: &runs,
             returns: &returns,
             code_multi: false,
@@ -3866,7 +3959,7 @@ fn emit_closure(
         out.table, p, out.tys, cx.sums, out.facts, &frames, cb, &spliced,
     );
     let mut params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
-    entry_fields(p, out.tys, out.facts, out.roots, out.holders, cb);
+    entry_fields(p, out.tys, out.facts, out.roots, out.holders, (cb, en));
     // The parameter seeds (stage RCODE-P1, issue #101): a parameter of
     // function type starts with the values that the run sites of the
     // closure give it, as a capture starts with the value of its source.
@@ -4206,14 +4299,14 @@ type ClauseDuring = (
 
 /// The place fields of the structs behind the parameters of body `body` have
 /// a value from the entry on: each gets a heap slot
-/// ([`holders::Holders::entry_slot`]).
+/// ([`holders::Holders::entry_slot`]) that node `at`, the entry, binds.
 fn entry_fields(
     p: &weft_ir::Program,
     tys: &mut weft_ir::TyTable,
     facts: &mut FnFacts,
     roots: &mut alpha::Roots,
     holders: &mut holders::Holders,
-    body: weft_ir::BodyId,
+    (body, at): (weft_ir::BodyId, weft_facts::NodeId),
 ) {
     let Some(b) = p.bodies.get(body.index()) else {
         return;
@@ -4224,7 +4317,7 @@ fn entry_fields(
     };
     for i in 0..u32::try_from(b.params.len()).unwrap_or(u32::MAX) {
         for s in alpha::param_fields(p, tys, facts, roots, body, i) {
-            holders.entry_slot(facts, s.at, &s.refs, sp);
+            holders.entry_slot(facts, (s.at, &s.refs), (at, sp));
         }
         // The objects of an `Rc` that the parameter reaches.
         let Some(t) = b
@@ -4237,7 +4330,7 @@ fn entry_fields(
         };
         for x in alpha::rc_targets(tys, roots, t) {
             for s in alpha::group_fields(tys, facts, roots, x) {
-                holders.entry_slot(facts, s.at, &s.refs, sp);
+                holders.entry_slot(facts, (s.at, &s.refs), (at, sp));
             }
         }
     }
@@ -4311,7 +4404,7 @@ fn emit_clause(
         out.facts.cfg_edge.push((en, first));
     }
     let params = decls::clause_params(p, out.tys, out.facts, out.roots, cb)?;
-    entry_fields(p, out.tys, out.facts, out.roots, out.holders, cb);
+    entry_fields(p, out.tys, out.facts, out.roots, out.holders, (cb, en));
     let mut entry = params.entry.clone();
     let states = {
         let seed = hx
@@ -7969,6 +8062,7 @@ fn perform_sites(
 mod kept_tests {
     #![allow(clippy::unwrap_used)]
     use super::{live_points, only_run_lends, self_kept};
+    use crate::analysis::summary::Clash;
     use std::collections::BTreeSet;
     use weft_facts::{FnFacts, NodeId, RootKind, VarId};
 
@@ -8007,7 +8101,7 @@ mod kept_tests {
     #[test]
     fn a_change_pairs_with_the_live_references() {
         let (f, w) = facts();
-        assert_eq!(self_kept(&f, &BTreeSet::new()), vec![(w, w)]);
+        assert_eq!(self_kept(&f, &BTreeSet::new()), vec![(w, w, Clash::Ref)]);
     }
 
     /// A lend of a run of a value of a caller gives no pair. A lend that the
@@ -8024,7 +8118,7 @@ mod kept_tests {
         f.lends_mut.push(lend);
         let runs = only_run_lends(&f, &[lend]);
         assert!(runs.is_empty());
-        assert_eq!(self_kept(&f, &runs), vec![(w, w)]);
+        assert_eq!(self_kept(&f, &runs), vec![(w, w, Clash::Ref)]);
     }
 }
 

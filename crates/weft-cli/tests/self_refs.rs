@@ -251,13 +251,13 @@ impl Writer<'_> {
         };
         let mut out = format!("let {v} = {init}");
         if self.rng.chance(85) {
-            out += &format!("\n{place}.r = &{place}.b[0]");
+            out = format!("{out}\n{place}.r = &{place}.b[0]");
         }
         sc.structs.push(place);
         let mut arg = format!("&{v}");
         if kind == 6 {
             arg = self.name("h");
-            out += &format!("\nlet {arg} = Rc.clone(&{v})");
+            out = format!("{out}\nlet {arg} = Rc.clone(&{v})");
         }
         if let Some((ty, inner)) = param {
             let f = self.name("f");

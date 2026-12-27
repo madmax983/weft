@@ -77,6 +77,8 @@ struct Slot {
     /// The places that the slot can hold at each node: the value of a place
     /// field that the caller gives ([`Holders::entry_slot`]).
     entry: BTreeSet<PlaceId>,
+    /// The entry nodes of the bodies where a caller gives that value.
+    entry_at: Vec<NodeId>,
 }
 
 /// The most versions of a whole local (track P stage P1). A local with more
@@ -228,6 +230,9 @@ pub struct SlotVersions {
     pub key: PlaceId,
     /// The variables of the versions of the slot.
     pub vars: Vec<VarId>,
+    /// The versions that a caller gives a value ([`Holders::entry_slot`]):
+    /// the entry of the body binds them, as a parameter.
+    pub entry: Vec<VarId>,
 }
 
 /// True if `a` is a prefix of `b` (or equal to it).
@@ -313,6 +318,7 @@ impl Holders {
                 key: *q,
                 var,
                 entry: BTreeSet::new(),
+                entry_at: Vec::new(),
             });
         }
         let cur = self
@@ -330,9 +336,21 @@ impl Holders {
     /// Adds the heap slot of place field `q` of a struct behind a parameter
     /// (`docs/ir.md` 6.3): it can hold `refs` at each node, from the entry
     /// on. So a change of the struct that ends the referent makes the value
-    /// that the caller put there invalid (W0301 at a later read).
-    pub fn entry_slot(&mut self, facts: &mut FnFacts, q: PlaceId, refs: &[PlaceId], span: Span) {
-        if self.slot_of.contains_key(&q) || refs.is_empty() {
+    /// that the caller put there invalid (W0301 at a later read). Node `at`
+    /// is the entry of the body.
+    pub fn entry_slot(
+        &mut self,
+        facts: &mut FnFacts,
+        (q, refs): (PlaceId, &[PlaceId]),
+        (at, span): (NodeId, Span),
+    ) {
+        if refs.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.slot_of.get(&q).and_then(|&i| self.slots.get_mut(i)) {
+            if !slot.entry.is_empty() && !slot.entry_at.contains(&at) {
+                slot.entry_at.push(at);
+            }
             return;
         }
         let name = format!("value in `{}`", facts.place(q).display);
@@ -342,6 +360,7 @@ impl Holders {
             key: q,
             var,
             entry: refs.iter().copied().collect(),
+            entry_at: vec![at],
         });
     }
 
@@ -900,6 +919,14 @@ impl Holders {
                     }
                 }
             }
+            let entry: Vec<VarId> = versions
+                .iter()
+                .filter(|(all, _)| !all.is_disjoint(&slot.entry))
+                .map(|(_, v)| *v)
+                .collect();
+            for &at in &slot.entry_at {
+                facts.rebound_at.extend(entry.iter().map(|&v| (v, at)));
+            }
             let mut vars: Vec<VarId> = versions.iter().map(|(_, v)| *v).collect();
             if vars.is_empty() {
                 vars.push(slot.var);
@@ -907,6 +934,7 @@ impl Holders {
             out.push(SlotVersions {
                 key: slot.key,
                 vars,
+                entry,
             });
         }
         out

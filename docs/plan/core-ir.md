@@ -19121,6 +19121,32 @@ Known limits of round 12:
 - A store to a field of an `Rc` parameter does not replace the value that the caller gave: after a
   change of the buffer, each read of the field is W0301.
 
+Round 13 looked at two places that a function or a closure sees as separate and that are one place
+at a caller. The checker accepted these programs, with a dangling reference or a data race:
+
+- `let f = |q| two(q, &v[0]); f(&v)`, where `two` empties its first parameter and then reads the
+  second one: the closure gives its parameter and a capture to one call. The same with a closure
+  that the closure runs or gets from a function (`let g = |z| { let r = &v[0]; z.clear();
+  print(r) }; g(q)`);
+- `let f = |q| scope { s => s.spawn(|| print(v)); q += 1 }; f(&v)`: a task has the capture while
+  the closure changes its parameter, and the reverse;
+- `give(two, &v, &v[0])` with `fn give(f, x, y) { f(x, y) }`: a helper gives two of its
+  parameters to a function value;
+- `in_turn(f, g, &v, &v[0])` with `fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B)`: a generic
+  helper keeps the second value across the run of `f`.
+
+Now the summaries carry these pairs to the caller, which gives W0312 (`docs/ir.md`, the parts
+`self_kept` and `twins`). The test `shared_places.rs` (8000 programs) and the program 393 have the
+cases. In the repository, only the probe `f4_alias.wf` got another result: a W0312 that its
+comment asks for.
+
+Known limits of round 13:
+
+- The rule is the rule of the arguments of a call: the two places must not overlap if the callee
+  changes one of them, also if the callee does not use the other one after the change.
+- For a type parameter, and for a run with an unknown number of positions, a callee that gives the
+  two values to two separate runs gets the error too.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

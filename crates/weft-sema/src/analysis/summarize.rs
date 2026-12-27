@@ -705,10 +705,10 @@ fn given_params(
 pub struct FnParts<'a> {
     /// In a closure body: each change and each place that a live reference
     /// points into across it (`Summary::self_kept`, stage ALIASRUN).
-    pub self_kept: &'a [(PlaceId, PlaceId)],
+    pub self_kept: &'a [super::apply::Pair],
     /// The pairs of the closures that the body makes (`Summary::cap_kept`),
     /// in the places of the body.
-    pub made_kept: &'a [(PlaceId, PlaceId)],
+    pub made_kept: &'a [super::apply::Pair],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
@@ -2802,7 +2802,7 @@ pub fn closure(
         _ => None,
     };
     let pairs = fv.self_kept.iter().map(|&x| (x, false));
-    for ((m, k), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
+    for ((m, k, how), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
         let (Some((im, _)), Some((ik, _))) = (
             closure_place(ir, facts, roots, body, m, true),
             closure_place(ir, facts, roots, body, k, true),
@@ -2810,14 +2810,14 @@ pub fn closure(
             continue;
         };
         if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
-            out.self_kept.push((im, ik));
+            out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
             // The closure that the body makes changes one parameter and
             // reads the other one: the body itself changes nothing, so its
             // call has no check of the arguments for it.
-            out.self_kept.push((im, ik));
+            out.self_kept.push((im, ik, how));
         } else if capture(&im.root) && capture(&ik.root) && capture_of(&im) != capture_of(&ik) {
-            out.cap_kept.push((im, ik));
+            out.cap_kept.push((im, ik, how));
         }
     }
     for x in [&mut out.self_kept, &mut out.cap_kept] {

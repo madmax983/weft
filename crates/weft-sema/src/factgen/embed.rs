@@ -5765,6 +5765,12 @@ fn one_body_with(
         })
     };
     let is_clo = |i: usize| vars.get(i).is_some_and(|v| clo_vars.contains(v));
+    // A place field of a struct behind a parameter: the caller gives its
+    // value (`Holders::entry_slot`).
+    let is_slot = |i: usize| {
+        vars.get(i)
+            .is_some_and(|v| e.slots.iter().any(|s| s.entry.contains(v)))
+    };
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
     for i in 0..vars.len() {
         if let Some(l) = local_of(i) {
@@ -5962,7 +5968,7 @@ fn one_body_with(
                                 .and_then(|x| part_of.get(x))
                                 .is_some_and(|(pk, _)| param(*pk))
                     };
-                    if !local_of(v).is_some_and(param) && !part() {
+                    if !local_of(v).is_some_and(param) && !part() && !is_slot(v) {
                         return Err(ENTRY_KILL);
                     }
                 }
@@ -6089,7 +6095,10 @@ fn one_body_with(
             };
             let part_dsts = |b: BodyId, q: &Place| -> Vec<usize> {
                 let Ok(Some((key, path))) = crate::analysis::transfer::move_path(p, b, q) else {
-                    return Vec::new();
+                    // A store to a place field of a struct behind a parameter
+                    // (`p.r = &p.b[0]`): the node gives a new value to the one
+                    // slot that it kills (`Holders::entry_var`).
+                    return k.iter().copied().filter(|&i| is_slot(i)).collect();
                 };
                 // A write of a whole local with no variable of its own
                 // binds a version of a part of it: the value of the local

@@ -3997,6 +3997,26 @@ change before the task starts; a closure of the callee that spawns on a scope of
 callee and joins the task before it runs the value (`or7_maker_scope_ok.wf`): the
 summary of the closure does not order the spawn, the join and the run.
 
+As built (hole hunt round 13, separate places of a body that are one place at a caller).
+The facts of a body see two places of its interface as separate: a parameter and a
+capture of a closure (`f(&v)`, where `f` captures `v`), or two parameters. A caller can
+give them one place. The check of the arguments of a call (`call_mut`, `call_arg`) finds
+that for the two arguments of one call only. Two parts carry the other cases to the
+caller, and both give W0312 at the node that has the two places:
+
+- `Summary::self_kept` of a closure has pairs of a change and another place
+  (`summary::Clash`): a change and a live reference (`Ref`, stage ALIASRUN), a place of a
+  task and a place of code that runs at the same time (`Task`, the premises of
+  `task_conflict`), and two arguments of one call in the body (`Call`, the premises of
+  `alias_conflict`). A node that runs a closure in another closure gives its pairs, in the
+  places of the body, to the summary of that body (`Handlers::inner_kept`).
+- `Sigma::twins` of a run that a callee does has the places that the callee gives to two
+  positions of the run (`Run::by_arg`) from two parts of its interface, if they overlap at
+  the caller. A value that changes one of them gets the pair. A value of a type parameter
+  (`fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B) { f(x); g(y) }`) has no place in the
+  summary, so each such argument counts as a place that the callee gives to the run or
+  keeps across it. The two places of `f(x, x)` are the check of the callee.
+
 As built (plan stage R0f: task runs, a value of a caller that a callee runs as a task):
 
 - A foreign function and code of a caller run a function value in the worst way

@@ -546,6 +546,9 @@ pub struct Handlers {
     /// The parameters whose function value the body gives to a callee that
     /// can use it more than one time (`Summary::dups`).
     pub dup_args: BTreeSet<u32>,
+    /// The pairs of `Summary::self_kept` of the closures that the body runs,
+    /// in the places of the body.
+    pub inner_kept: BTreeSet<super::apply::Pair>,
     /// The places that the body gives to operations of handlers of a caller.
     pub op_places: OpNodes,
     /// What the values that the clauses of the local handlers of a call give
