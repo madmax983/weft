@@ -65,6 +65,18 @@ pub type BodyCheck<'a> = &'a (dyn Fn(&FnFacts) -> Result<Report, IllFormedFacts>
 /// production checker. The rest of the pipeline (the views, the refusals and
 /// the diagnostics) does not change.
 pub fn check_analysis_with(
+    analysis: Analysis,
+    files: &[SourceFile],
+    check: BodyCheck<'_>,
+) -> Checked {
+    let mut c = check_scope(analysis, files, check);
+    weft_sema::chain::tidy(&mut c.diags, &c.analysis.chains);
+    c
+}
+
+/// [`check_analysis_with`], with the diagnostics of the code that
+/// `weft_sema::chain` makes for a parallel chain.
+fn check_scope(
     mut analysis: Analysis,
     files: &[SourceFile],
     check: BodyCheck<'_>,
@@ -669,6 +681,7 @@ fn check_source_here(name: &str, src: &str, opts: Options) -> Checked {
             analysis: Analysis {
                 program: weft_sema::Program::default(),
                 sigs: Vec::new(),
+                chains: Vec::new(),
                 bodies: Vec::new(),
                 decls: Vec::new(),
                 diags: Vec::new(),

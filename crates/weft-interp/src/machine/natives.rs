@@ -35,7 +35,7 @@ impl super::Machine<'_, '_> {
 
     /// Returns the buffer and range of a `Vec` receiver (a reference to a `Vec`
     /// or a slice).
-    fn vec_of(&self, recv: &Value) -> R<(CellId, u32, u32, bool)> {
+    pub(crate) fn vec_of(&self, recv: &Value) -> R<(CellId, u32, u32, bool)> {
         let p = match recv {
             Value::Ref(p) | Value::Loc(p, _) => {
                 if let Value::Ref(p) = recv {
@@ -89,7 +89,7 @@ impl super::Machine<'_, '_> {
         Ok(())
     }
 
-    fn list_mut(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
+    pub(crate) fn list_mut(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
         self.heap
             .list_mut(buf)
             .map_err(|e| crate::error::RuntimeError::new(crate::error::ErrorKind::Fault, e, None))
@@ -155,6 +155,26 @@ impl super::Machine<'_, '_> {
                 }
                 self.list_mut(buf)?.push(x);
                 Value::Unit
+            }
+            Native::VecAppend => {
+                let recv = next();
+                let other = next();
+                self.oracle_move_buffer(&recv)?;
+                let (buf, _, _, _) = self.vec_of(&recv)?;
+                let (from, _, _, _) = self.vec_of(&other)?;
+                let mut xs = std::mem::take(self.list_mut(from)?);
+                self.list_mut(buf)?.append(&mut xs);
+                Value::Unit
+            }
+            // The slice of all elements: a chain starts one task for each item
+            // of it (`Op::Fork`, ADR 0029).
+            Native::ParIter | Native::ParChunks => {
+                let recv = next();
+                if n == Native::ParChunks && self.int_of(next())? < 1 {
+                    return Err(self.fault("a chunk needs at least 1 element"));
+                }
+                let (buf, lo, hi, _) = self.vec_of(&recv)?;
+                Value::Slice { buf, lo, hi }
             }
             Native::VecPop => {
                 let recv = next();

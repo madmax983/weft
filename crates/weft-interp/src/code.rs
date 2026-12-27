@@ -242,6 +242,8 @@ pub enum Op {
         n: u32,
         /// The span of each branch.
         spans: Vec<Span>,
+        /// The branches stand for the items of a parallel chain.
+        fan: Option<weft_ir::Fan>,
     },
     /// Prints `n` values.
     Print(u32),

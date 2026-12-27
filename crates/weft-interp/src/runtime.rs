@@ -18,6 +18,12 @@ pub enum Native {
     VecNew,
     /// `v.push(x)`.
     VecPush,
+    /// `v.append(other)`.
+    VecAppend,
+    /// `v.par_iter()`.
+    ParIter,
+    /// `v.par_chunks(size)`.
+    ParChunks,
     /// `v.pop()`.
     VecPop,
     /// `v.clear()`.
@@ -213,6 +219,9 @@ fn native_of(prog: &Program, sigs: &[FnSig], f: FnId) -> Option<Native> {
         "Vec.get" | "Slice.get" => Native::VecGet,
         "Vec.split_at" | "Slice.split_at" => Native::VecSplitAt,
         "Vec.split_mut" | "Slice.split_mut" => Native::VecSplitMut,
+        "Vec.append" => Native::VecAppend,
+        "Vec.par_iter" | "Slice.par_iter" => Native::ParIter,
+        "Vec.par_chunks" | "Slice.par_chunks" => Native::ParChunks,
         "Box.new" => Native::BoxNew,
         "Rc.new" => Native::RcNew,
         "Rc.clone" => Native::RcClone,

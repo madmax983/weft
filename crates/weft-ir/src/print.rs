@@ -132,7 +132,17 @@ impl<'a> Printer<'a> {
         for (i, s) in self.p.spawns.iter().enumerate() {
             match (s.scope, s.fork) {
                 (_, true) => {
-                    let _ = writeln!(out, "spawn sp{i}: fork");
+                    let _ = write!(out, "spawn sp{i}: fork");
+                    if let Some(f) = s.fan {
+                        let _ = write!(out, ", fan env.{}", f.part);
+                        if let Some(n) = f.size {
+                            let _ = write!(out, " by env.{n}");
+                        }
+                        if f.collect {
+                            out.push_str(", collect");
+                        }
+                    }
+                    out.push('\n');
                 }
                 (Some(sc), false) => {
                     let _ = writeln!(out, "spawn sp{i}: scope s{}", sc.0);

@@ -143,6 +143,8 @@ pub enum Frame {
     },
     /// A `fork` that waits for its branches.
     Fork {
+        /// The tasks are the items of a parallel chain.
+        fan: Option<weft_ir::Fan>,
         /// The implicit scope.
         scope: ScopeId,
         /// The branches, in order.

@@ -861,7 +861,15 @@ impl<'a> BodyCx<'a> {
                 }
             }
             StmtKind::Assign(p, rv) => {
-                self.rvalue(rv)?;
+                match rv {
+                    // `&*s` of a slice `s` is the slice, not a reference to
+                    // the local that holds it.
+                    Rvalue::Ref(q) if self.is_slice_local(p) => {
+                        self.place(&elems_base(q).unwrap_or_else(|| q.clone()))?;
+                        self.emit(Op::BorrowAll);
+                    }
+                    _ => self.rvalue(rv)?,
+                }
                 self.place(p)?;
                 self.emit(Op::Store);
             }
@@ -1459,11 +1467,13 @@ impl<'a> BodyCx<'a> {
                 ..
             } => {
                 let mut spans = Vec::with_capacity(sites.len());
+                let mut fan = None;
                 for s in sites {
                     let Some(decl) = self.p.spawns.get(s.index()) else {
                         return bad(format!("the spawn site s{} has no declaration", s.0));
                     };
                     spans.push(span_of(decl.origin));
+                    fan = decl.fan;
                 }
                 if spans.len() != branches.len() {
                     return bad("a `fork` has a wrong number of spawn sites");
@@ -1472,11 +1482,25 @@ impl<'a> BodyCx<'a> {
                 self.emit(Op::Fork {
                     n: u32_of(branches.len()),
                     spans,
+                    fan,
                 });
                 self.result(b, dest, Some(*to), next)?;
             }
         }
         Ok(())
+    }
+
+    /// True if `p` is a local with the type `&[T]`.
+    fn is_slice_local(&self, p: &Place) -> bool {
+        let Some(Ty::Ref(t)) = self
+            .body
+            .locals
+            .get(p.local.index())
+            .and_then(|d| self.tys.try_get(d.ty))
+        else {
+            return false;
+        };
+        p.proj.is_empty() && matches!(self.tys.try_get(*t), Some(Ty::Slice(_)))
     }
 
     /// Pushes the place of the receiver of a native method of a task: the

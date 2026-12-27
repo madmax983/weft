@@ -15,6 +15,7 @@ use crate::oracle::facts::IrStep;
 use crate::runtime::Native;
 use crate::trace::{SuspendReason, TraceEvent};
 use crate::value::{Cap, CellId, ClosureVal, EnumVal, HEnv, IterState, Obj, Place, ScopeId, Value};
+use weft_ir::Fan;
 use weft_verified::lifecycle::Linear;
 
 /// Returns true for values that `for` and `match` bind by value.
@@ -757,7 +758,7 @@ impl super::Machine<'_, '_> {
                 self.task().frames.push(Frame::Code(f));
             }
             Op::ScopeWait(s) => return self.scope_wait(*s),
-            Op::Fork { n, spans } => return self.fork(*n as usize, spans),
+            Op::Fork { n, spans, fan } => return self.fork(*n as usize, spans, *fan),
             Op::Print(n) => {
                 let vs = self.pop_n(*n as usize)?;
                 let parts: Vec<String> = vs.iter().map(|v| self.show(v)).collect();
@@ -1615,8 +1616,16 @@ impl super::Machine<'_, '_> {
         self.fail(msg, &henv)
     }
 
-    fn fork(&mut self, n: usize, spans: &[Span]) -> R<Flow> {
-        let fs = self.pop_n(n)?;
+    /// Starts the tasks of a `fork`, or one task for each item of a parallel
+    /// chain (`fan`), and waits for them (`fork_step`).
+    fn fork(&mut self, n: usize, spans: &[Span], fan: Option<Fan>) -> R<Flow> {
+        let mut fs = self.pop_n(n)?;
+        let last = spans.last().copied().unwrap_or_default();
+        let mut spans = spans.to_vec();
+        if let Some(fan) = fan {
+            fs = self.fan_tasks(fs.pop(), fan)?;
+            spans = vec![last; fs.len()];
+        }
         let henv = self.fr()?.henv.clone();
         let sid = self.new_scope(henv.clone());
         let mut tasks = Vec::new();
@@ -1628,10 +1637,67 @@ impl super::Machine<'_, '_> {
         }
         self.task().frames.push(Frame::Fork {
             scope: sid,
+            fan,
             tasks,
             henv,
         });
         Ok(Flow::Continue)
+    }
+
+    /// Returns one closure for each item of a parallel chain: a copy of `branch`
+    /// whose captured slice is the slice of the item (`docs/ir.md` 5.29).
+    fn fan_tasks(&mut self, branch: Option<Value>, fan: Fan) -> R<Vec<Value>> {
+        let Some(Value::Closure(c)) = branch else {
+            return Err(self.fault("internal: a chain has no closure"));
+        };
+        let cell = |i: u32| c.cells.get(i as usize).copied().map(Place::root);
+        let size = match fan.size.map(cell) {
+            None => 1,
+            Some(Some(p)) => {
+                let p = self.follow_refs(p)?;
+                let n = self.hget(&p)?.clone();
+                u32::try_from(self.int_of(n)?).unwrap_or(u32::MAX)
+            }
+            Some(None) => return Err(self.fault("internal: a chain has no size")),
+        };
+        let Some(part) = cell(fan.part) else {
+            return Err(self.fault("internal: a chain has no slice"));
+        };
+        let by_ref = matches!(self.hget(&part)?, Value::Ref(_));
+        let (buf, lo, hi, _) = self.vec_of(&Value::Loc(part, false))?;
+        let mut out = Vec::new();
+        let mut at = lo;
+        while at < hi {
+            let end = at.saturating_add(size.max(1)).min(hi);
+            let mut item = ClosureVal::clone(&c);
+            let mut cell = self
+                .heap
+                .alloc(SlotKind::Capture, Value::Slice { buf, lo: at, hi: end });
+            if by_ref {
+                let to = Value::Ref(Place::root(cell));
+                cell = self.heap.alloc(SlotKind::Capture, to);
+            }
+            // Each task has its own copy of the plain data that the closure
+            // holds. The checker allows no other capture that moves.
+            for own in &mut item.owned {
+                let v = self.hget(&Place::root(*own))?.clone();
+                if !self.heap.is_copy(&v) {
+                    continue;
+                }
+                let copy = self.heap.alloc(SlotKind::Local, v);
+                for c in item.cells.iter_mut().filter(|c| *c == own) {
+                    *c = copy;
+                }
+                *own = copy;
+            }
+            if let Some(c) = item.cells.get_mut(fan.part as usize) {
+                let old = std::mem::replace(c, cell);
+                item.owned.retain(|o| *o != old);
+            }
+            out.push(Value::Closure(Rc::new(item)));
+            at = end;
+        }
+        Ok(out)
     }
 
     fn fork_step(&mut self) -> R<Flow> {
@@ -1646,7 +1712,7 @@ impl super::Machine<'_, '_> {
             }
             return Ok(self.block(Wait::Scope(sid), SuspendReason::Fork));
         }
-        let Some(Frame::Fork { henv, .. }) = self.tasks[cur].frames.pop() else {
+        let Some(Frame::Fork { henv, fan, .. }) = self.tasks[cur].frames.pop() else {
             return Err(self.fault("internal: no fork"));
         };
         for &k in &tasks {
@@ -1673,6 +1739,21 @@ impl super::Machine<'_, '_> {
                 Some(TaskResult::Ok(v)) => vals.push(v),
                 _ => vals.push(Value::Unit),
             }
+        }
+        if let Some(fan) = fan {
+            // The items of a chain stand for the second branch: the first one
+            // gives an empty list.
+            if !fan.collect {
+                return self.deliver(Value::Tuple(vec![Value::Unit, Value::Unit]));
+            }
+            let mut all = Vec::with_capacity(vals.len());
+            for v in vals {
+                let (buf, ..) = self.vec_of(&v)?;
+                all.append(self.list_mut(buf)?);
+            }
+            let lists = [Vec::new(), all]
+                .map(|vs| Value::Vec(self.heap.alloc(SlotKind::Buf, Value::List(vs))));
+            return self.deliver(Value::Tuple(lists.to_vec()));
         }
         // A `fork` gives a tuple of the branch values, also when each one is
         // `()`: a generic caller takes the tuple apart (ADR 0010).
