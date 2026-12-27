@@ -1510,7 +1510,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // A clause can read a reference into a place that a function value
         // changes at `Ret`, before the clause runs (`handlers::late_uses`).
         "call frame end" => (&["cfg_edge", "scope_end", "lends_mut", "uses"], &[]),
-        "call frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at"], &[]),
+        // The same use goes to the abort successor of the run node too
+        // (`handlers::late_uses`, program 372 `part_stores_cleared`).
+        "call frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at", "uses"], &[]),
         // Handlers (plan stage F14, `docs/ir.md` 6.4). `Exit`: the value of
         // the handled body is used and the value of the `handle` binds, as
         // the destination of an `Assign`.
