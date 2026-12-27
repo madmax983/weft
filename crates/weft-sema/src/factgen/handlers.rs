@@ -7636,6 +7636,13 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     for (k, r) in t.roots.local_roots().chain(t.roots.cell_roots()) {
         roots_of.entry(k.0).or_default().push(r);
     }
+    // The frames of the callees that a body runs: a clause can give a clause
+    // of an outer handler a place of such a frame (`fn op() { h() }`).
+    let mut frames_of: HashMap<BodyId, Vec<PlaceId>> = HashMap::new();
+    for (inst, r) in t.roots.frame_roots() {
+        let b = crate::analysis::transfer::inst_body(inst);
+        frames_of.entry(b).or_default().push(r);
+    }
     for &(h, post) in &ends {
         let clauses: Vec<BodyId> = p
             .handlers
@@ -7646,6 +7653,7 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
         for &c in &clauses {
             for b in ix.subtree(c) {
                 rs.extend(roots_of.get(&b).into_iter().flatten().copied());
+                rs.extend(frames_of.get(&b).into_iter().flatten().copied());
             }
         }
         rs.sort();

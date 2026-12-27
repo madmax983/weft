@@ -1811,6 +1811,12 @@ pub const fn run_inst(body: BodyId, block: weft_ir::BlockId) -> u32 {
     body.0.saturating_mul(1 << 16).saturating_add(block.0)
 }
 
+/// The body of the run node with the instance number `inst` ([`run_inst`]).
+#[must_use]
+pub const fn inst_body(inst: u32) -> BodyId {
+    BodyId(inst >> 16)
+}
+
 /// What a `Call` of the function item `f` with the type arguments `targs`
 /// gives: σ, the value of the result, the places that it changes, and the
 /// values that go behind its reference arguments.
@@ -4268,6 +4274,13 @@ fn add_served(cx: &Cx<'_>, (body, block): (BodyId, weft_ir::BlockId), apps: &mut
     for a in apps.iter_mut() {
         if !lexical_app(a) {
             continue;
+        }
+        // The node runs the clauses of a function item itself, as a call of the
+        // item does: the item lends only the places of `code_lends`.
+        if a.kind == super::apply::RunKind::Item && !a.summary.performs.is_empty() {
+            a.sigma.local_ops = a.summary.performs.iter().all(|pf| {
+                matches!(pf.cap, super::summary::CapIface::Row) && served.contains(&pf.effect)
+            });
         }
         if let Some(x) = a.run.as_mut() {
             x.handled.extend(served.iter().cloned());

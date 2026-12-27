@@ -341,10 +341,10 @@ pub struct Handlers {
     /// a caller through the handlers on the way (stage R0d): a `multi_at`
     /// row there stays a row of the summary of the closure.
     pub cap_callers: Vec<weft_facts::NodeId>,
-    /// The places that a closure that runs at a node gives to an operation of
-    /// a captured capability (`Summary::gives`). `None` is a place of the
-    /// frame of the closure (`Summary::gives_frame`), which ends before the
-    /// node does.
+    /// The places that a value that runs at a node gives to an operation
+    /// (`Summary::gives`, or the arguments of a function item). `None` is a
+    /// place of the frame of the callee or the value (`Summary::gives_frame`),
+    /// which ends before the node does.
     pub cap_given: BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Summary::row_only`): a local handler of the effect runs no clause
@@ -4870,7 +4870,7 @@ fn given_value(
             plain.insert(q);
         }
     }
-    for i in (0..n).filter(|_| app.frame) {
+    for i in (0..n).filter(|_| app.frame || app.row) {
         let root = crate::roots::param(i);
         for inner in s
             .tys
@@ -4929,6 +4929,9 @@ struct CapGiven {
     /// A value can give a place of its frame, or of the frame of the callee
     /// that runs it.
     frame: bool,
+    /// A value performs through its row (a function item): it can give each
+    /// argument.
+    row: bool,
     /// The places that the values read or change (a perform gives a place
     /// that it reads).
     places: Vec<weft_facts::PlaceId>,
@@ -4976,6 +4979,7 @@ fn cap_given(
         _ => return Ok(CapGiven::default()),
     };
     let mut gives = false;
+    let mut by_row = false;
     let mut out = Vec::new();
     let mut given = Vec::new();
     for a in &apps {
@@ -4988,13 +4992,15 @@ fn cap_given(
             .any(|pf| matches!(pf.cap, super::summary::CapIface::Cap(_)));
         // A value that performs through its row is a function item (`run(h)`),
         // or a closure of a function whose row has the effect.
-        let row = !a.summary.performs.is_empty();
-        gives |= row && a.summary.gives_frame;
+        if a.summary.performs.is_empty() {
+            continue;
+        }
+        gives |= a.summary.gives_frame;
         if !cap {
+            by_row |= a.kind == super::apply::RunKind::Item;
             // The callee can run the value with a place of its own frame.
             let args = a.sigma.args.iter().chain(&a.sigma.helds).flatten();
-            gives |= row && args.copied().any(|q| in_frame(cx, q));
-            continue;
+            gives |= args.copied().any(|q| in_frame(cx, q));
         }
         for r in &a.summary.gives {
             let (super::summary::IRoot::Param(i) | super::summary::IRoot::Held(i)) = r.root else {
@@ -5006,6 +5012,9 @@ fn cap_given(
             // the value can give its parameter to the operation.
             gives |= ps.iter().any(|&q| in_frame(cx, q));
             given.extend(ps.into_iter().map(|q| (q, root)));
+        }
+        if !cap {
+            continue;
         }
         // A place of a parameter is a place of an argument: the call gives
         // it with the root of its parameter.
@@ -5034,6 +5043,7 @@ fn cap_given(
     out.dedup();
     Ok(CapGiven {
         frame: gives,
+        row: by_row,
         places: out,
         args: given,
     })

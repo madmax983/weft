@@ -650,18 +650,15 @@ fn gives_frame(
         })
 }
 
-/// The places below the parameters and the captures of a closure that the nodes `performs`
-/// (each one performs through a captured capability) can give to the
-/// operation (`Summary::gives`): the places that a variable of the node points
+/// The places below the parameters and the captures of a closure that `nodes`
+/// (each one performs an operation of a caller) can give to the operation (`Summary::gives`): the places that a variable of the node points
 /// into. A value that the node gives, or a closure that it gives, holds its
 /// references in such a variable.
 fn given_params(
     facts: &FnFacts,
-    performs: &[(weft_facts::NodeId, u32, String)],
+    nodes: &std::collections::HashSet<weft_facts::NodeId>,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> Vec<IPlace> {
-    let nodes: std::collections::HashSet<weft_facts::NodeId> =
-        performs.iter().map(|&(n, _, _)| n).collect();
     if nodes.is_empty() {
         return Vec::new();
     }
@@ -2655,16 +2652,19 @@ pub fn closure(
     // (`let f = || op(&y[0]); f()`): the run gives the places of the
     // environment that `Summary::gives` names (`cap_given`). A closure that
     // gives a place of its own frame gives it at the node that runs it too.
-    let cap_nodes: std::collections::HashSet<weft_facts::NodeId> =
-        fv.cap_performs.iter().map(|&(n, _, _)| n).collect();
-    let cap_gives = facts
+    let escapes = facts.escapes_at.iter().map(|x| x.0);
+    // A node can also run a value of the interface, whose code is not known.
+    let runs_code = escapes.clone().any(|n| fv.run_nodes.contains(&n));
+    let performs = fv.cap_performs.iter().map(|x| x.0).chain(escapes);
+    let performs: std::collections::HashSet<weft_facts::NodeId> = performs.collect();
+    let gives = facts
         .call_arg
         .iter()
         .map(|&(n, q, _)| (n, Some(q)))
         .chain(fv.cap_given.iter().copied())
-        .any(|(n, q)| cap_nodes.contains(&n) && q.and_then(place).is_none());
-    out.gives_frame = !facts.escapes_at.is_empty() || cap_gives;
-    out.gives = given_params(facts, fv.cap_performs, &|q| place(q).map(|x| x.0));
+        .any(|(n, q)| performs.contains(&n) && q.and_then(place).is_none());
+    out.gives_frame = runs_code || gives;
+    out.gives = given_params(facts, &performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;

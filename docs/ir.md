@@ -6516,6 +6516,14 @@ in the default set):
   - The node runs another closure, whose environment is no argument of the call. The places that
     this closure gives are in `Summary::gives`, also those of its captures.
   - The node runs a closure or a function that gives a place of its own frame.
+  A function item is a value too, and it performs through its row (program 391):
+  - A callee runs it (`run(h)`): the item can give a place of its frame, or a place of the frame
+    of the callee that it gets as an argument (`clause::cap_given`).
+  - The body runs it (`let f = h; f(&y[0])`): the item can give each argument, and it lends only
+    `code_lends`, as a call of the item does (`Sigma::local_ops`).
+  - A function whose node runs such a value gives a place of a frame too (`gives_frame`).
+  The end of a handler ends the frames of the callees of its clauses, as it ends the locals of
+  the clauses (`Roots::frame_roots`).
 - Code of a caller that a callee runs also gets the places behind its arguments (`Held`), but not
   if each parameter of the function value is a reference to plain data
   (`transfer::ref_to_plain`): such an argument leads to no other place.

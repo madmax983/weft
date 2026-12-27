@@ -7451,6 +7451,13 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
                 &ty.params,
                 (args, dest, origin),
             )?;
+            // The code of the clause that is not known is not code of this
+            // body: its frame is no frame of a value that the body gives.
+            let unknown = crate::analysis::apply::RunKind::Unknown;
+            let gives = |a: &transfer::Applied| a.kind != unknown && a.summary.gives_frame;
+            if !v.apps.iter().any(gives) {
+                em.hx.cap_given.retain(|&(x, q)| x != n || q.is_some());
+            }
         }
         None => {
             if let Some(r) = nodes.ret {

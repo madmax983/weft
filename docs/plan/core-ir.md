@@ -19086,15 +19086,18 @@ round 10). A clause that reads its parameter after its `resume` got no error if 
 into a local of a closure and the operation was not directly in that closure:
 
 - in a closure of the closure: `run(|| { let v = [1]; let f = || look(&v[0]); f() })`;
-- in a function that the closure calls and that has the local itself.
+- in a function that the closure calls and that has the local itself;
+- in a function that code runs as a value (round 11): `run(h)`, `let f = h; f(&v[0])`;
+- in a function that a clause of an inner handler calls: `fn op(y) { h() }`.
 
 `Summary::gives_frame` of the closure looked only at the arguments of its nodes. Now it also looks
-at what the closures and functions that a node runs give (`Handlers::cap_given`).
+at what the closures and functions that a node runs give (`Handlers::cap_given`). A value that
+performs through its row counts as a value that performs through a captured capability
+(`clause::cap_given`).
 
 No rule of the spec changed. The test `frame_refs.rs` (8000 programs) makes random programs with
-closures in closures, functions and loops. The checker before this change accepted 91 of them
-that read a value of an ended frame. The program 390 has the cases. No program of the repository
-got another result.
+closures in closures, functions, functions as values and loops. The programs 390 and 391 have the
+cases. No program of the repository got another result.
 
 Known limits:
 

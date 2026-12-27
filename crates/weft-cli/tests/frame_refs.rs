@@ -4,8 +4,9 @@
 //! A clause can read its parameter after its `resume`. Then the handled body
 //! is at its end, and the locals of each closure and function that it ran are
 //! gone. The operation can be in a closure in the closure that has the local,
-//! or in a function that the closure calls. A read of such a local that the
-//! oracle finds must be an error of the checker.
+//! in a function that the closure calls, or in a function that code runs as a
+//! value. A read of such a local that the oracle finds must be an error of the
+//! checker.
 //!
 //! `FRAME_REFS_FROM` and `FRAME_REFS_COUNT` select other seeds
 //! (`differential/seeded.rs`).
@@ -27,6 +28,8 @@ fn run_late(g: fn()) { let q = [1]
 g()
 print(q[0]) }
 fn deep(g: fn()) { run(|| { g() }) }
+fn back(g: fn()) -> fn() { g }
+fn run_some(o: Option<fn()>) { match o { Some(g) => g(), None => () } }
 fn give(g: fn(&u64)) { let q = [3]
 g(&q[0]) }
 fn pass(g: fn(&u64), x: &u64) { g(x) }
@@ -168,18 +171,41 @@ impl Writer<'_> {
         }
     }
 
-    /// A call of a new function that performs through its row.
+    /// A call of a new function that performs through its row, or a run of it
+    /// as a value.
     fn function(&mut self, depth: usize, sc: &Scope) -> String {
-        let h = self.name("h");
-        let body = self.block(depth + 1, &Scope::new(&sc.effects));
+        let (h, given) = (self.name("h"), self.rng.chance(40));
+        let mut inner = Scope::new(&sc.effects);
+        if given {
+            inner.nums.extend(["a".to_string(), "a".to_string()]);
+        }
+        let body = self.block(depth + 1, &inner);
         let mut row: Vec<String> = sc.effects.iter().map(ToString::to_string).collect();
         row.sort();
         row.dedup();
-        let row = row.join(", ");
+        let (row, param) = (row.join(", "), if given { "a: &u64" } else { "" });
         self.fns.push(format!(
-            "fn {h}() / {row} {{ let z = [5]\nlet zs = ms(6)\n{body}\n}}\n"
+            "fn {h}({param}) / {row} {{ let z = [5]\nlet zs = ms(6)\n{body}\n}}\n"
         ));
-        format!("{h}()")
+        if given {
+            let x = self.near(&sc.nums);
+            return match self.rng.below(5) {
+                0 => format!("{h}({x})"),
+                1 => format!("give({h})"),
+                2 => format!("pass({h}, {x})"),
+                3 => format!("let i{h} = {h}\ni{h}({x})"),
+                _ => format!("give(|q: &u64| {{ pass({h}, q) }})"),
+            };
+        }
+        match self.rng.below(8) {
+            0 | 1 => format!("{h}()"),
+            2 => format!("run({h})"),
+            3 => format!("deep({h})"),
+            4 => format!("let i{h} = {h}\nrun_late(i{h})"),
+            5 => format!("let i{h} = [{h}]\nlet j{h} = i{h}[0]\nj{h}()"),
+            6 => format!("run(back({h}))"),
+            _ => format!("run_some(Some({h}))"),
+        }
     }
 
     /// A handler with a handled body. Most clauses read the parameter after
@@ -246,16 +272,16 @@ impl Writer<'_> {
                 let callee = self.rng.pick(&["run", "run_late", "deep"]);
                 format!("{callee}(|| {{\n{}\n}})", self.block(depth + 1, sc))
             }
-            80..=89 if depth < 5 => self.give(depth, sc),
-            90..=93 if depth < 5 => {
+            80..=87 if depth < 5 => self.give(depth, sc),
+            88..=90 if depth < 5 => {
                 let (x, l) = (self.name("x"), self.name("l"));
                 let mut inner = sc.clone();
                 inner.add_part(&x);
                 let body = self.block(depth + 1, &inner);
                 format!("let {l} = [ms(1), ms(2)]\nfor {x} in {l}[] {{\n{body}\n}}")
             }
-            94..=96 if depth < 5 && !sc.effects.is_empty() => self.function(depth, sc),
-            97..=99 if depth < 3 => self.handle(depth, sc),
+            91..=97 if depth < 5 && !sc.effects.is_empty() => self.function(depth, sc),
+            98..=99 if depth < 3 => self.handle(depth, sc),
             _ => self.operation(sc),
         }
     }

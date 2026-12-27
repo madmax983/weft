@@ -544,6 +544,11 @@ impl Roots {
         r
     }
 
+    /// The callee frame roots that this table made, with their run nodes.
+    pub fn frame_roots(&self) -> impl Iterator<Item = (u32, PlaceId)> + '_ {
+        self.frames.iter().map(|(i, p)| (*i, *p))
+    }
+
     /// The root of the variable `var` (its name is `name`) that the closures
     /// that run node `inst` gives back share ([`Role::State`]).
     pub(crate) fn state(
