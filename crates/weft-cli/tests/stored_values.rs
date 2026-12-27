@@ -326,7 +326,11 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The retries of the enum payloads (unread versions, operands with no
 /// place, closure values with references, wider copies, values with no
 /// reference, and the check of B1rc in each retry) close 591 more: 730.
-const GAP_BODIES: usize = 730;
+/// The closures that put only plain function values into a field of a
+/// function type (`known_fn_slot`, corpus program 375) remove 28 false
+/// positives. Their functions now pass the checker, and 8 of their bodies
+/// have no proof for the reasons above that were there before: 738.
+const GAP_BODIES: usize = 738;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

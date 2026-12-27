@@ -1,0 +1,68 @@
+// A closure that stores a function value into a field of a captured struct.
+// The struct `J` is not linear, and the stored closure owns no linear value.
+// Before, the run of the closure gave the field a linear value of its type:
+// the checker said that `j` is a linear value and that it is dropped (W0601).
+
+linear struct Token { id: u64 }
+fn spend(t: Token) { let Token(i) = t }
+fn mint() -> Token { Token { id: 1 } }
+
+struct J { f: fn() }
+
+fn noop() { () }
+
+// Clean: the stored closure captures `v` by reference.
+fn stores_a_closure() {
+    let v = [1, 2]
+    let j = J { f: noop }
+    let f = || { j.f = || v.clear(); () }
+    f()
+    print(v.len())
+}
+
+// Clean: the stored value is a function item.
+fn stores_an_item() {
+    let j = J { f: noop }
+    let f = || { j.f = noop; () }
+    f()
+    let g = j.f
+    g()
+}
+
+// Clean: the caller runs the stored closure.
+fn runs_the_stored_closure() {
+    let v = [1, 2]
+    let j = J { f: noop }
+    let f = || { j.f = || v.clear(); () }
+    f()
+    let g = j.f
+    g()
+    print(v.len())
+}
+
+// The stored closure owns a linear token, and no code runs it: the token
+// is dropped.
+fn stores_a_linear_closure() {
+    let t = mint()
+    let j = J { f: noop }
+    let f = || { j.f = || spend(t); () }
+    f()
+}   //~ W0601
+
+// The stored closure changes `v` while a reference into `v` is live.
+fn stored_closure_frees() {
+    let v = [1, 2]
+    let j = J { f: noop }
+    let f = || { j.f = || v.clear(); () }
+    f()
+    let first = &v[0]
+    let g = j.f
+    g()
+    print(first)   //~ W0301
+}
+
+fn main() {
+    stores_a_closure()
+    stores_an_item()
+    runs_the_stored_closure()
+}
