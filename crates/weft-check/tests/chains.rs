@@ -1,6 +1,6 @@
-//! Parallel chains (stages F1 and F2 of ADR 0029). The corpus programs
-//! 391 and 392 have the clean cases and the races. Here are the messages, the cases with no proof
-//! yet, and the chains that have no join.
+//! Parallel chains (stages F1 and F2 of ADR 0029). The corpus programs 391 and
+//! 392 have the clean cases and the races. Here are the messages, the cases
+//! with no proof yet, and the chains that have no join.
 
 use weft_check::check_source;
 use weft_sema::Options;

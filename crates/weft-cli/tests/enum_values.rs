@@ -525,7 +525,19 @@ fn each_fault_of_an_enum_payload_is_an_error() {
 /// The retries of the enum payloads (unread versions, operands with no
 /// place, closure values with references, wider copies, values with no
 /// reference, and the check of B1rc in each retry) close 1089 more: 908.
-const GAP_BODIES: usize = 908;
+/// Wide closure values (a closure list that holds itself, closure values
+/// of one family with other joins or other captures) close 117 more: 791.
+/// Results with a wildcard group of the object of an `Rc` handle (a borrow
+/// through the handle at each depth) close 77 more: 714.
+/// Versions of enum values with other places (program 371: copies of a
+/// payload and borrows through a reference with more groups with the
+/// places of the source, wide closure families with makers, values with no
+/// reference, the retries of `NO_REF` after other reasons) close 344 more:
+/// 370.
+/// The values that a clause or a closure stores (program 372: a function
+/// item is a value with no reference, and a kill at a node that runs no
+/// code is not an end) close 2 more: 368.
+const GAP_BODIES: usize = 368;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

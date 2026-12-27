@@ -1,0 +1,101 @@
+// Values that a clause or a closure stores in a captured local, and that a
+// later node reads. Before, the proof of each clean case was out of the
+// fragment (the checker accepted them): "a result with no argument above
+// it, with groups that the entry does not give" or "a kill that is not a
+// binding or the end of a version".
+//
+// - A function item (`g = noop`) holds no reference: a value with no
+//   reference, so a borrow of the groups of `g` stands for it.
+// - The facts kill the variable of `j.f` at each node, because a clause
+//   can write it. A node that runs no code does not change the value, so
+//   the kill is not the end of the variable.
+
+struct J { f: fn() }
+effect T { fn ta(), fn tb() }
+
+fn show(x: &u64) { print(x) }
+fn noop() { }
+fn apply(f: fn()) { f() }
+
+// Clean: a closure gives `g` a closure that captures `r`.
+fn closure_stores() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = noop
+    let f = || { g = || show(r); () }
+    f()
+    g()
+}
+
+// Bad: a change of `v` while `g` captures `r`.
+fn closure_stores_cleared() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = noop
+    let f = || { g = || show(r); () }
+    f()
+    v.clear()
+    g()   //~ W0301
+}
+
+// Clean: a clause gives `g` a closure that captures `r`.
+fn clause_stores() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = noop
+    handle T { fn ta() { g = || show(r); () } fn tb() { resume(()) } } in { ta() }
+    g()
+}
+
+// Bad: a change of `v` while `g` captures `r`.
+fn clause_stores_cleared() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = noop
+    handle T { fn ta() { g = || show(r); () } fn tb() { resume(()) } } in { ta() }
+    v.clear()
+    g()   //~ W0301
+}
+
+// Clean: a clause stores a closure in `j.f`, and the code of another
+// clause after its `resume` runs `j.f`. A closure performs the operation.
+fn part_stores() {
+    let v: Vec<u64> = [1, 2]
+    let j = J { f: noop }
+    handle T { fn ta() { resume(()); apply(j.f); () } fn tb() { resume(()); j.f = || v.clear(); () } } in {
+        let f = || { ta(); () }
+        f()
+        ()
+    }
+}
+
+// Bad: the stored closure captures `r`, and `v` changes before the run.
+fn part_stores_cleared() {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let r = &v[0]
+    let j = J { f: noop }
+    handle T { fn ta() { resume(()); apply(j.f); () } fn tb() { j.f = || show(r); resume(()) } } in {   //~ W0301 W0301
+        let f = || { tb(); v.clear(); ta(); () }
+        f()
+        ()
+    }
+}
+
+// Clean: the handle gives a reference, and a clause stores a copy of
+// `j.f` in `g` after its `resume`.
+fn copy_stores() {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let g = noop
+    let j = J { f: noop }
+    let z = handle T { fn ta() { let x = resume(()); j.f = || v.clear(); g = j.f; x } fn tb() { resume(()); &w[0] } } in { ta(); &w[0] }
+    show(z)
+}
+
+fn main() {
+    closure_stores()
+    clause_stores()
+    part_stores()
+    copy_stores()
+}

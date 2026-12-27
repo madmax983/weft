@@ -6489,7 +6489,11 @@ in the default set):
   a place of the caller, because a function value behind a reference stays with the old
   pipeline. A closure and code of a caller can make a linear closure, so their runs keep
   the rule of the type (false positive FP1 of the review of the ABC preview, F12-fix:
-  `ffs.push(fs)` of a `Vec<fn()>` with plain closures was W0601).
+  `ffs.push(fs)` of a `Vec<fn()>` with plain closures was W0601). A run of a known closure
+  with no unknown runs is an exception for a part of a function type: if the part `put_fns`
+  of the closure gives the part only items and closures that own no linear value, the part
+  gets only these values (`transfer::known_fn_slot`; corpus program 375: `j.f = || v.clear()`
+  in a closure that captures `j` was W0601 for `j`).
 - The places of a closure that a body gives back: its `Kept` captures, and the `Kept`
   captures of each closure that they hold, with the last value of each variable (the
   states before each `Dead`, `Em::last`).

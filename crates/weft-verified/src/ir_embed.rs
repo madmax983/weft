@@ -264,6 +264,12 @@ pub struct EmbedBody {
     /// groups of the reference variables of `caps`, with their `is_mut`
     /// flags. The group of a closure value in `groups` is not used.
     pub clos: Vec<Option<Vec<(usize, bool)>>>,
+    /// The wide closure values (B2+): `wide[c]` for a closure value whose
+    /// captured references cover the captured references of each value
+    /// that it binds (a closure value that holds itself, `fs = Next(c,
+    /// fs)`). Each captured reference of a value is in the list, with the
+    /// same flag or a mutable one. A variable past the end is not wide.
+    pub wide: Vec<bool>,
 }
 
 /// One broken rule.
@@ -697,10 +703,35 @@ pub open spec fn spec_refs(cl: Seq<Option<Vec<(usize, bool)>>>, args: Seq<(usize
     forall|k: int| 0 <= k < args.len() ==> !spec_is_clo(cl, #[trigger] args[k].0)
 }
 
+/// B2+: the closure value `c` is wide (`EmbedBody::wide`).
+pub open spec fn spec_is_wide(wd: Seq<bool>, c: usize) -> bool {
+    (c as int) < wd.len() && wd[c as int]
+}
+
+/// B2+: the captured reference `x` is in the list `a`, with the same flag
+/// or a mutable one.
+pub open spec fn spec_cap_in(a: Seq<(usize, bool)>, x: (usize, bool)) -> bool {
+    exists|j: int| 0 <= j < a.len() && #[trigger] a[j].0 == x.0 && (x.1 ==> a[j].1)
+}
+
+/// B2+: the list `a` of a closure value is the list `b` that an instruction
+/// gives it, or covers it if the closure value is wide.
+pub open spec fn spec_cap_sub(a: Seq<(usize, bool)>, b: Seq<(usize, bool)>, wide: bool) -> bool {
+    if wide {
+        forall|k: int| 0 <= k < b.len() ==> #[trigger] spec_cap_in(a, b[k])
+    } else {
+        a == b
+    }
+}
+
 /// B2+: the reference operands of the instruction are references, its
-/// closure operands are closure values, and a `MkClosure` and a `CopyClo`
-/// give the captured references of the closure value that they bind.
-pub open spec fn spec_kinds_ok(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>>) -> bool {
+/// closure operands are closure values, and a `MkClosure`, a `CopyClo` and a
+/// `JoinClo` give the captured references of the closure value that they
+/// bind: the same list, or a list that it covers if the closure value is
+/// wide (`wd`). A closure value that is not wide gets no wide source, and an
+/// `InvokeRet` runs no wide closure value (its result needs the item of its
+/// captured reference).
+pub open spec fn spec_kinds_ok(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>>, wd: Seq<bool>) -> bool {
     match i {
         EmbedInstr::Borrow { dst, .. } => !spec_is_clo(cl, dst),
         EmbedInstr::BorrowPath { dst, .. } => !spec_is_clo(cl, dst),
@@ -712,17 +743,26 @@ pub open spec fn spec_kinds_ok(i: EmbedInstr, cl: Seq<Option<Vec<(usize, bool)>>
         EmbedInstr::Call { args } => spec_refs(cl, args@),
         EmbedInstr::CallRet { args, .. } => spec_refs(cl, args@),
         EmbedInstr::Ret { dst, .. } => !spec_is_clo(cl, dst),
-        EmbedInstr::MkClosure { clo, caps } => spec_is_clo(cl, clo) && spec_caps(cl, clo) == caps@,
-        EmbedInstr::CopyClo { dst, src } => spec_is_clo(cl, dst) && spec_is_clo(cl, src) && spec_caps(cl, dst)
-            == spec_caps(cl, src),
+        EmbedInstr::MkClosure { clo, caps } => {
+            &&& spec_is_clo(cl, clo)
+            &&& spec_refs(cl, caps@)
+            &&& spec_cap_sub(spec_caps(cl, clo), caps@, spec_is_wide(wd, clo))
+        },
+        EmbedInstr::CopyClo { dst, src } => {
+            &&& spec_is_clo(cl, dst)
+            &&& spec_is_clo(cl, src)
+            &&& spec_cap_sub(spec_caps(cl, dst), spec_caps(cl, src), spec_is_wide(wd, dst))
+            &&& (!spec_is_wide(wd, dst) ==> !spec_is_wide(wd, src))
+        },
         EmbedInstr::Invoke { clo, args } => spec_is_clo(cl, clo) && spec_refs(cl, args@),
-        EmbedInstr::InvokeRet { clo, .. } => spec_is_clo(cl, clo),
+        EmbedInstr::InvokeRet { clo, .. } => spec_is_clo(cl, clo) && !spec_is_wide(wd, clo),
         EmbedInstr::CallClo { args, clos } => spec_refs(cl, args@) && forall|k: int|
             0 <= k < clos@.len() ==> spec_is_clo(cl, #[trigger] clos@[k]),
         EmbedInstr::JoinClo { dst, srcs } => {
             &&& spec_is_clo(cl, dst)
             &&& forall|k: int| 0 <= k < srcs@.len() ==> spec_is_clo(cl, #[trigger] srcs@[k])
-            &&& spec_caps(cl, dst) == spec_cat_caps(cl, srcs@)
+            &&& spec_cap_sub(spec_caps(cl, dst), spec_cat_caps(cl, srcs@), spec_is_wide(wd, dst))
+            &&& (!spec_is_wide(wd, dst) ==> forall|k: int| 0 <= k < srcs@.len() ==> !spec_is_wide(wd, #[trigger] srcs@[k]))
         },
         _ => true,
     }
@@ -794,7 +834,7 @@ pub open spec fn spec_embed_ok(b: EmbedBody) -> bool {
     &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_ret_node_ok(b, n)
     &&& spec_locals_ok(b)
     &&& spec_clos_shape(b)
-    &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_kinds_ok(b.nodes@[n].instr, b.clos@)
+    &&& forall|n: int| 0 <= n < nn ==> #[trigger] spec_kinds_ok(b.nodes@[n].instr, b.clos@, b.wide@)
 }
 
 /// `unb(v, n)`: variable `v` can be unbound at node `n`. It holds at the
@@ -1564,24 +1604,82 @@ fn same_args(a: &[(usize, bool)], b: &[(usize, bool)]) -> (r: bool)
     true
 }
 
-/// B2+: the captured references of `c` equal `caps`.
-fn caps_are(cl: &[Option<Vec<(usize, bool)>>], c: usize, caps: &[(usize, bool)]) -> (r: bool)
+/// B2+: `spec_is_wide`.
+fn is_wide(wd: &[bool], c: usize) -> (r: bool)
+    ensures
+        r == spec_is_wide(wd@, c),
+{
+    c < wd.len() && wd[c]
+}
+
+/// B2+: `spec_cap_in`.
+fn cap_in(a: &[(usize, bool)], x: (usize, bool)) -> (r: bool)
+    ensures
+        r == spec_cap_in(a@, x),
+{
+    let mut j: usize = 0;
+    while j < a.len()
+        invariant
+            j <= a@.len(),
+            forall|i: int| 0 <= i < j ==> !(#[trigger] a@[i].0 == x.0 && (x.1 ==> a@[i].1)),
+        decreases a.len() - j,
+    {
+        if a[j].0 == x.0 && (!x.1 || a[j].1) {
+            proof {
+                assert(0 <= j < a@.len() && a@[j as int].0 == x.0 && (x.1 ==> a@[j as int].1));
+            }
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// B2+: `spec_cap_sub`.
+fn cap_sub(a: &[(usize, bool)], b: &[(usize, bool)], wide: bool) -> (r: bool)
+    ensures
+        r == spec_cap_sub(a@, b@, wide),
+{
+    if !wide {
+        return same_args(a, b);
+    }
+    let mut k: usize = 0;
+    while k < b.len()
+        invariant
+            wide,
+            k <= b@.len(),
+            forall|i: int| 0 <= i < k ==> #[trigger] spec_cap_in(a@, b@[i]),
+        decreases b.len() - k,
+    {
+        if !cap_in(a, b[k]) {
+            proof {
+                assert(!spec_cap_in(a@, b@[k as int]));
+            }
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// B2+: the captured references of the closure value `c`.
+fn cap_list(cl: &[Option<Vec<(usize, bool)>>], c: usize) -> (r: &[(usize, bool)])
     requires
         spec_is_clo(cl@, c),
     ensures
-        r == (spec_caps(cl@, c) == caps@),
+        r@ == spec_caps(cl@, c),
 {
     match &cl[c] {
-        Some(cs) => same_args(cs.as_slice(), caps),
-        None => false,
+        Some(cs) => cs.as_slice(),
+        None => &[],
     }
 }
 
 /// B2+: `spec_kinds_ok` of one instruction.
 #[verifier::loop_isolation(false)]
-fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: bool)
+fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>], wd: &[bool]) -> (r: bool)
     ensures
-        r == spec_kinds_ok(*i, cl@),
+        r == spec_kinds_ok(*i, cl@, wd@),
 {
     match i {
         EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } | EmbedInstr::Ret { dst, .. } => !is_clo(
@@ -1592,18 +1690,23 @@ fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: bool)
         EmbedInstr::Load { dst, src, held } => !is_clo(cl, *dst) && !is_clo(cl, *src) && !is_clo(cl, *held),
         EmbedInstr::Read { src } | EmbedInstr::Write { src } => !is_clo(cl, *src),
         EmbedInstr::Call { args } | EmbedInstr::CallRet { args, .. } => refs_ok(cl, args.as_slice()),
-        EmbedInstr::MkClosure { clo, caps } => is_clo(cl, *clo) && caps_are(cl, *clo, caps.as_slice()),
+        EmbedInstr::MkClosure { clo, caps } => {
+            if !(is_clo(cl, *clo) && refs_ok(cl, caps.as_slice())) {
+                return false;
+            }
+            cap_sub(cap_list(cl, *clo), caps.as_slice(), is_wide(wd, *clo))
+        },
         EmbedInstr::CopyClo { dst, src } => {
             if !(is_clo(cl, *dst) && is_clo(cl, *src)) {
                 return false;
             }
-            match &cl[*src] {
-                Some(cs) => caps_are(cl, *dst, cs.as_slice()),
-                None => false,
+            if !is_wide(wd, *dst) && is_wide(wd, *src) {
+                return false;
             }
+            cap_sub(cap_list(cl, *dst), cap_list(cl, *src), is_wide(wd, *dst))
         },
         EmbedInstr::Invoke { clo, args } => is_clo(cl, *clo) && refs_ok(cl, args.as_slice()),
-        EmbedInstr::InvokeRet { clo, .. } => is_clo(cl, *clo),
+        EmbedInstr::InvokeRet { clo, .. } => is_clo(cl, *clo) && !is_wide(wd, *clo),
         EmbedInstr::CallClo { args, clos } => {
             if !refs_ok(cl, args.as_slice()) {
                 return false;
@@ -1644,8 +1747,25 @@ fn kinds_ok(i: &EmbedInstr, cl: &[Option<Vec<(usize, bool)>>]) -> (r: bool)
                 }
                 k += 1;
             }
+            if !is_wide(wd, *dst) {
+                let mut k: usize = 0;
+                while k < srcs.len()
+                    invariant
+                        k <= srcs@.len(),
+                        forall|j: int| 0 <= j < k ==> !spec_is_wide(wd@, #[trigger] srcs@[j]),
+                    decreases srcs.len() - k,
+                {
+                    if is_wide(wd, srcs[k]) {
+                        proof {
+                            assert(spec_is_wide(wd@, srcs@[k as int]));
+                        }
+                        return false;
+                    }
+                    k += 1;
+                }
+            }
             let all = cat_caps(cl, srcs.as_slice());
-            caps_are(cl, *dst, all.as_slice())
+            cap_sub(cap_list(cl, *dst), all.as_slice(), is_wide(wd, *dst))
         },
         _ => true,
     }
@@ -2854,7 +2974,7 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
             forall|k: int| 0 <= k < nn ==> #[trigger] spec_node_shape(b.nodes@[k], nn as nat, nv as nat),
             out@.len() == 0 ==> forall|k: int| 0 <= k < n ==> #[trigger] spec_group_ok(b.nodes@[k].instr, b.groups@),
             out@.len() == 0 ==> forall|k: int| 0 <= k < n ==> #[trigger] spec_facts_ok(b.nodes@[k], b.groups@, b.clos@),
-            out@.len() == 0 ==> forall|k: int| 0 <= k < n ==> #[trigger] spec_kinds_ok(b.nodes@[k].instr, b.clos@),
+            out@.len() == 0 ==> forall|k: int| 0 <= k < n ==> #[trigger] spec_kinds_ok(b.nodes@[k].instr, b.clos@, b.wide@),
         decreases nn - n,
     {
         let d = &b.nodes[n];
@@ -2865,7 +2985,7 @@ pub fn embed_errors(b: &EmbedBody) -> (r: Vec<EmbedError>)
         if !gok {
             out.push(EmbedError::Group { node: n });
         }
-        let kok = kinds_ok(&d.instr, b.clos.as_slice());
+        let kok = kinds_ok(&d.instr, b.clos.as_slice(), b.wide.as_slice());
         if !kok {
             out.push(EmbedError::Group { node: n });
         }
@@ -3119,6 +3239,7 @@ mod tests {
             nl: 8,
             live: vec![vec![true; 8]; 4],
             clos: vec![None, None],
+            wide: Vec::new(),
         }
     }
 
@@ -3187,6 +3308,7 @@ mod tests {
             nl: 8,
             live: vec![vec![true; 8]; 3],
             clos: vec![None, None, None],
+            wide: Vec::new(),
         }
     }
 
@@ -3240,6 +3362,7 @@ mod tests {
             nl: 8,
             live: vec![vec![true; 8]; 5],
             clos: vec![None, None, None],
+            wide: Vec::new(),
         }
     }
 
@@ -3287,6 +3410,7 @@ mod tests {
                 vec![true, false],
             ],
             clos: vec![None],
+            wide: Vec::new(),
         }
     }
 
@@ -3352,7 +3476,94 @@ mod tests {
             nl: 8,
             live: vec![vec![true; 8]; 7],
             clos: vec![None, None, Some(vec![(0, true)]), Some(vec![(0, true)])],
+            wide: Vec::new(),
         }
+    }
+
+    /// `r = &w; fs = Stop; loop { c = || read(r); fs = Next(c, fs) }; run
+    /// fs`: the list holds itself, so it is a wide closure value whose list
+    /// `[r]` covers the captured references of each value.
+    fn closure_list() -> EmbedBody {
+        EmbedBody {
+            nodes: vec![
+                node(EmbedInstr::Borrow { dst: 0, x: 7 }, &[1], &[0], &[], &[]),
+                node(
+                    EmbedInstr::MkClosure {
+                        clo: 2,
+                        caps: Vec::new(),
+                    },
+                    &[2],
+                    &[2],
+                    &[],
+                    &[],
+                ),
+                node(
+                    EmbedInstr::MkClosure {
+                        clo: 1,
+                        caps: vec![(0, false)],
+                    },
+                    &[3],
+                    &[1],
+                    &[0],
+                    &[],
+                ),
+                node(
+                    EmbedInstr::JoinClo {
+                        dst: 2,
+                        srcs: vec![1, 2],
+                    },
+                    &[2, 4],
+                    &[2],
+                    &[1, 2],
+                    &[],
+                ),
+                node(
+                    EmbedInstr::Invoke {
+                        clo: 2,
+                        args: Vec::new(),
+                    },
+                    &[],
+                    &[],
+                    &[2],
+                    &[],
+                ),
+            ],
+            groups: vec![group(7, &[]), group(7, &[]), group(7, &[])],
+            params: Vec::new(),
+            nl: 8,
+            live: vec![vec![true; 8]; 5],
+            clos: vec![None, Some(vec![(0, false)]), Some(vec![(0, false)])],
+            wide: vec![false, false, true],
+        }
+    }
+
+    #[test]
+    fn a_closure_list_that_holds_itself_is_wide() {
+        assert_eq!(embed_errors(&closure_list()), Vec::new());
+        // The list is not wide: its list is not the list of the join, and
+        // not the list of the maker of `Stop`.
+        let mut b = closure_list();
+        b.wide.clear();
+        assert_eq!(
+            embed_errors(&b),
+            vec![EmbedError::Group { node: 1 }, EmbedError::Group { node: 3 }]
+        );
+        // A wide list must cover each captured reference.
+        let mut b = closure_list();
+        b.clos[2] = Some(Vec::new());
+        assert!(!embed_errors(&b).is_empty());
+        // ... with a flag that is at least as strong.
+        let mut b = closure_list();
+        b.clos[1] = Some(vec![(0, true)]);
+        b.nodes[2].instr = EmbedInstr::MkClosure {
+            clo: 1,
+            caps: vec![(0, true)],
+        };
+        assert_eq!(embed_errors(&b), vec![EmbedError::Group { node: 3 }]);
+        // A join into a closure value that is not wide has no wide source.
+        let mut b = closure_list();
+        b.wide = vec![false, true, false];
+        assert!(!embed_errors(&b).is_empty());
     }
 
     #[test]
@@ -3491,6 +3702,7 @@ mod tests {
             nl: 1,
             live: vec![vec![true]; 5],
             clos: vec![None; 3],
+            wide: Vec::new(),
         }
     }
 
@@ -3564,6 +3776,7 @@ mod tests {
             nl: 3,
             live: vec![vec![true; 3]; 4],
             clos: vec![None; 2],
+            wide: Vec::new(),
         }
     }
 
@@ -3654,6 +3867,7 @@ mod tests {
             nl: 2,
             live: vec![vec![true; 2]; 5],
             clos: vec![None, None],
+            wide: Vec::new(),
         }
     }
 

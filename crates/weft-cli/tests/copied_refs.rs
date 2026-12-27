@@ -6,15 +6,17 @@
 //! reference into it. The copy starts with the old value. A read of a freed
 //! cell that the oracle finds must be an error of the checker.
 //!
-//! `COPIED_REFS_FROM` and `COPIED_REFS_COUNT` select other seeds
+//! `COPIED_REFS_FROM` and `COPIED_REFS_COUNT` select other seeds, and
+//! `COPIED_REFS_GAP=1` prints each body of the proof gap
 //! (`differential/seeded.rs`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod differential;
 
-use differential::seeded::{assert_faults, outcomes, Rng};
+use differential::seeded::{self, assert_faults, Case, Outcome, Rng};
 use std::fmt::Write as _;
+use std::sync::OnceLock;
 
 /// The effect and the fixed functions of each program.
 const HEAD: &str = r"effect C { multi fn pick() -> bool
@@ -282,14 +284,51 @@ fn program(seed: u64) -> (String, String) {
     (src, format!("{count} functions"))
 }
 
-#[test]
-fn a_fault_in_a_copy_of_the_frames_is_an_error() {
-    let results = outcomes("COPIED_REFS", 8000, program);
-    assert_faults("COPIED_REFS", &results);
+/// The cases and their outcomes, computed one time for the tests.
+fn outcomes() -> &'static [(Case, Outcome)] {
+    static ALL: OnceLock<Vec<(Case, Outcome)>> = OnceLock::new();
+    ALL.get_or_init(|| seeded::outcomes("COPIED_REFS", 8000, program))
 }
 
-/// Correct functions that the proof side does not state yet: a corpus program
-/// with them has a proof gap (`proof_coverage.rs`).
+#[test]
+fn a_fault_in_a_copy_of_the_frames_is_an_error() {
+    assert_faults("COPIED_REFS", outcomes());
+}
+
+/// The most bodies of the cases that have no proof while the checker accepts
+/// their function (the soundness gap of track P), at the last count. When a
+/// change closes a part of the gap, decrease the count. The first count is
+/// 3234, most of them "a kill that is not a binding or the end of a
+/// version" (2771). The mirror binds the copy of the frame that holds a
+/// reference where the reference gets its value before the operation, and
+/// a `Copy` node of a join of versions is a choice of borrows after the new
+/// starts of the copied locals (`embed::frame_copy_binds`,
+/// `embed::reentry_starts`): 2761. Most of the rest (2295) have the same
+/// reason. In a sample, it is the variable "the copy of the frame that `f`
+/// runs" of a re-entry through a handler of a caller
+/// (`handlers::frame_vars`). The mirror binds that variable at each kill
+/// that a later node reads, also at a node that runs no code, and for a
+/// root that a node starts it is a choice of borrows at each depth
+/// (`embed::foreign_ref_binds`): 1667, 1219 of them with the same reason.
+/// In about 850 of these it is the same variable. In 476 of them, the new
+/// `CallRet` node of a re-entry of a call with a result
+/// (`embed::reentered_rets`) reads the arguments of the call again, where
+/// they are invalid or not bound.
+const GAP_BODIES: usize = 1667;
+
+/// The proof coverage of the cases: the count of the bodies in the gap must
+/// not grow.
+#[test]
+fn the_proof_gap_of_the_copied_frames_does_not_grow() {
+    let gap = seeded::gap("COPIED_REFS", outcomes());
+    assert_eq!(
+        gap, GAP_BODIES,
+        "the soundness gap of the copied frames changes: {gap}, at most {GAP_BODIES}"
+    );
+}
+
+/// Correct functions with a new value of a reference of a copied frame. Each
+/// body has a proof (`embed::frame_copy_binds`, program 377).
 const CORRECT: &str = r"
 effect Choice { multi fn pick() -> bool }
 
@@ -381,4 +420,5 @@ fn a_correct_program_has_no_error() {
     let (pkg, checked) = differential::check(&path);
     assert_eq!(differential::check_text(&pkg, &checked), "");
     assert!(!differential::faults(&pkg, &checked));
+    assert_eq!(differential::gap_of(&checked), Vec::<String>::new());
 }
