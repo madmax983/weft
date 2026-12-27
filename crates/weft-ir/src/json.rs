@@ -16,7 +16,7 @@ use crate::{
 
 /// The version of the JSON form. A change of the IR types that changes the
 /// form must increase it, and `proofs/lean/Weft/IR/Syntax.lean` must follow.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// The type table of the JSON form: the type of each [`TyId`], in order.
 #[derive(Serialize)]

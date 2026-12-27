@@ -144,7 +144,7 @@ fn facts_frame_prints_the_ir_the_facts_and_the_frame() {
     let out = cmd(&["facts", "--frame", "tests/programs/02_bad.wf"]);
     assert_eq!(out.code, 0, "{}", out.stderr);
     let (ir, rest) = out.text.split_once('\n').expect("the IR line");
-    assert!(ir.starts_with("{\"version\":4,"), "{ir}");
+    assert!(ir.starts_with("{\"version\":5,"), "{ir}");
     assert!(rest.contains("// facts of `bad`"), "{rest}");
     assert!(rest.contains("cfg_edge(n"), "{rest}");
     // The tables of the frame.
@@ -170,7 +170,7 @@ fn ir_json_prints_the_whole_program() {
     assert_eq!(all.code, 0, "{}", all.stderr);
     assert!(
         all.text.starts_with(
-            "{\"version\":4,\"no_runtime\":false,\"user_externs\":[],\"tys\":{\"tys\":[\"Unit\""
+            "{\"version\":5,\"no_runtime\":false,\"user_externs\":[],\"tys\":{\"tys\":[\"Unit\""
         ),
         "{}",
         all.text
