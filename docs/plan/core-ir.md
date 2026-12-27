@@ -19091,6 +19091,38 @@ Known limits:
 - The proof does not cover a result node that does not follow its call. This is the case of a
   held result in a handled body (`clause_changes_under_result.wf`).
 
+### The copy of the frame that holds a reference as built (track P)
+
+A later `resume` of a `multi` operation runs a copy of the frames of the time of the
+operation. If the first run gives the reference `h` a new value, the copy has the old value.
+The facts keep the old value in a second variable `w`, "the copy of the frame that holds `h`"
+(`handlers::replaced_refs`). The nodes that bind `h` before the operation kill `w`, and the
+`Copy` node uses `w`. Before, no instruction of the mirror bound `w`, so the `Copy` node read it
+unbound, and each correct body was out ("a kill that is not a binding or the end of a version").
+
+The glue (`embed::frame_copy_binds`):
+
+- A new node right after each node that binds `h` (and kills `w`) binds `w` to the same value:
+  the borrow of the node with `w` as its destination, a `Copy` of `h` if the groups of `w`
+  cover the groups of `h`, else the `Child` or the `Copy` of the node with `w` as its
+  destination. The node no longer kills `w`; the new node kills it.
+- A version `h` of a part (`h.r`) ends at each node where the part does not hold it. A node
+  after the `Copy` node reads it, and the copy holds the version of the time of the operation.
+  A new node right before the `Copy` node copies `w` into `h`, if that binds `h` for each such
+  read.
+- A `Copy` node of a join of versions with more groups (`let v = [4]` in the frame, and `h = q`
+  in the first run) is a new result with each group (`Retry::values`, a retry of "a join of
+  versions of a local that the checker facts of the joined variable do not accept"). Its
+  choice of borrows (`branch_borrows`) has the edges of the `Copy` node. The copied locals now
+  start again before each node of the choice (`reentry_starts`), not only before the `Copy`
+  node.
+
+The body is in only if `embed_errors` and `accepts` hold for the mirror; a retry must also
+refine the facts. Program 377 has the correct shapes. The differential test `copied_refs` has a
+ratchet of its proof gap now: 3234 bodies before, 2761 after. Most of the rest have the same
+reason for the variable "the copy of the frame that `f` runs" of a re-entry through a handler
+of a caller (`handlers::frame_vars`).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

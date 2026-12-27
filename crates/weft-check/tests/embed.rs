@@ -7682,3 +7682,84 @@ fn main() { closure_stores(); clause_stores(); part_stores() }
         assert_proved(src, f);
     }
 }
+
+/// The copy of a frame that holds a reference (program 377). A later
+/// `resume` runs a copy of the frames of the time of a `multi` operation,
+/// and the copy has the old value of `h`. The facts state it with a second
+/// variable, "the copy of the frame that holds `h`" (`replaced_refs`): the
+/// nodes that bind `h` before the operation kill it, and the `Copy` node
+/// uses it. A new node right after each such binding binds it to the same
+/// value (`frame_copy_binds`), and for a version of a part, a new node
+/// before the `Copy` node gives the version that value. A `Copy` node of a
+/// join of versions with more groups is a choice of borrows: the copied
+/// locals start again before each of them (`reentry_starts`). Before, each
+/// body was out ("a kill that is not a binding or the end of a version",
+/// "a join of versions of a local that the checker facts of the joined
+/// variable do not accept"). Mutation: with no binding of the copy of the
+/// frame, the `Copy` node reads it unbound.
+#[test]
+fn the_copy_of_a_frame_is_bound_with_its_reference() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/377_bindings_of_a_copied_frame.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case: `shared_list` has an error.
+    let (head, rest) = all
+        .split_once("// The list is shared")
+        .expect("the bad case");
+    let (_, tail) = rest
+        .split_once("// Clean: the change is after")
+        .expect("the next case");
+    let src = format!("{head}// Clean: the change is after{tail}");
+    for f in [
+        "changed_before",
+        "field_before",
+        "own_list",
+        "after_the_handle",
+        "closure_list",
+    ] {
+        assert_proved(&src, f);
+    }
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == "changed_before")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.into_iter().next().expect("a body");
+    let w = comp
+        .facts
+        .vars
+        .iter()
+        .enumerate()
+        .find(|(_, x)| x.name.starts_with(weft_sema::factgen::handlers::FRAME_COPY))
+        .and_then(|(i, _)| one.vars.get(&VarId(u32::try_from(i).unwrap())))
+        .copied()
+        .expect("the copy of the frame has a mirror variable");
+    let m = one.mirror.expect("in");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let binds: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| match m.nodes[n].instr {
+            EmbedInstr::Child { dst, .. } | EmbedInstr::Copy { dst, .. } => dst == w,
+            _ => false,
+        })
+        .collect();
+    // `let h = &v[0]` and `h = &v[0]` before the operation.
+    assert_eq!(binds.len(), 2);
+    let mut bad = m;
+    for &n in &binds {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+        bad.nodes[n].uses.clear();
+    }
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == w)),
+        "no binding of the copy of the frame: {:?}",
+        embed_errors(&bad)
+    );
+}
