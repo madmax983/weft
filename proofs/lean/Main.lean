@@ -691,7 +691,8 @@ def pwhyBody (env : Weft.Sem.Env) (tys : Tys) (bs : List Nat) (b : Nat) : String
   return "other"
 
 /-- The reasons of `pwhyBody` for the bodies of the scalar fragment of one file that are
-not in the program fragment, each at the round of `progSet` that drops it. -/
+not in the program fragment (the set of `progSet`), each at the round of the first search
+that drops it. -/
 def pwhyOne (path : String) : IO (List String) := do
   let text ← IO.FS.readFile path
   match Json.parseDoc text with
@@ -705,12 +706,13 @@ def pwhyOne (path : String) : IO (List String) := do
     let mut bs := (List.range n).filter fun b => match env.prog.bodies[b]? with
       | some bd => Weft.Safety.bodyFrag env.tys bd
       | none => false
+    let fin := progSet env
     let mut round := 0
     for _ in [0:n + 2] do
       let next := bs.filter fun b =>
         Weft.Safety.noRegionB env b && Weft.Safety.bodyProgB env env.tys bs b
       for b in bs do
-        if !next.contains b then
+        if !next.contains b && !fin.contains b then
           out := ((if round == 0 then "" else "(later) ") ++ pwhyBody env tys bs b) :: out
       round := round + 1
       if next.length == bs.length then break
