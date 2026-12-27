@@ -1088,16 +1088,17 @@ fn local_ty(p: &Program, body: BodyId, l: LocalId) -> Result<TyId, AlphaError> {
 
 /// The element step of a buffer type `t`, and the element type: `None` for a
 /// slice (it names its elements), and an error for a type with no elements.
-fn elem(tys: &TyTable, t: TyId) -> Result<(Option<bool>, TyId), AlphaError> {
+fn elem(tys: &TyTable, t: TyId) -> Result<(bool, TyId), AlphaError> {
     let bad = || AlphaError::BadPlace(format!("`{}` has no elements", tys.show(t)));
     match tys.try_get(t).ok_or_else(bad)? {
-        Ty::Array(x, _) => Ok((Some(false), *x)),
-        Ty::Slice(x) => Ok((None, *x)),
+        Ty::Array(x, _) => Ok((false, *x)),
+        // The parent can name the elements: then `child` adds no step.
+        Ty::Slice(x) => Ok((false, *x)),
         Ty::Adt(a, args) => match tys.adts().get(a.index()).map(|d| &d.kind) {
             Some(AdtKind::Extern {
                 elem_unstable: Some(u),
                 ..
-            }) => Ok((Some(*u), args.first().copied().ok_or_else(bad)?)),
+            }) => Ok((*u, args.first().copied().ok_or_else(bad)?)),
             _ => Err(bad()),
         },
         _ => Err(bad()),
@@ -1170,32 +1171,20 @@ fn next(tys: &mut TyTable, at: At, pr: &Proj, last: Option<Step>) -> Result<Next
         }
         (At::Ty(t), Proj::Index(_)) => {
             let (unstable, x) = elem(tys, t)?;
-            Ok(match unstable {
-                Some(u) => Next::Step(
-                    Step {
-                        kind: StepKind::Elem,
-                        unstable: u,
-                    },
-                    "[]".to_string(),
-                    At::Ty(x),
-                ),
-                None => Next::Same(At::Ty(x)),
-            })
+            let step = Step {
+                kind: StepKind::Elem,
+                unstable,
+            };
+            Ok(Next::Step(step, "[]".to_string(), At::Ty(x)))
         }
         (At::Ty(t), Proj::Elems) => {
             let (unstable, x) = elem(tys, t)?;
             let slice = tys.intern(Ty::Slice(x));
-            Ok(match unstable {
-                Some(u) => Next::Step(
-                    Step {
-                        kind: StepKind::Elem,
-                        unstable: u,
-                    },
-                    "[]".to_string(),
-                    At::Ty(slice),
-                ),
-                None => Next::Same(At::Ty(slice)),
-            })
+            let step = Step {
+                kind: StepKind::Elem,
+                unstable,
+            };
+            Ok(Next::Step(step, "[]".to_string(), At::Ty(slice)))
         }
         (At::Ty(t), Proj::Split(s, side)) => {
             if !matches!(tys.try_get(t), Some(Ty::Slice(_))) {

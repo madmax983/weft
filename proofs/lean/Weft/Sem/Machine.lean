@@ -1083,13 +1083,13 @@ def native (env : Env) (name : String) (args : List Val) (dest : Place) : M Val 
     | .list t vs => store ⟨a, []⟩ (.list t []); for x in vs do dropVal x
     | _ => ub "a Vec buffer that is not a list"
     return .unit
-  | "Vec.len" => let (_, lo, hi) ← elemsOf (arg 0); return .int (hi - lo)
-  | "Vec.get" =>
+  | "Vec.len" | "Slice.len" => let (_, lo, hi) ← elemsOf (arg 0); return .int (hi - lo)
+  | "Vec.get" | "Slice.get" =>
     let i ← intOf (arg 1)
     let (a, lo, hi) ← elemsOf (arg 0)
     if i < 0 || lo + i.toNat ≥ hi then fault s!"index {i} is out of bounds"
     return .ref ⟨a, [lo + i.toNat]⟩
-  | "Vec.split_at" | "Vec.split_mut" =>
+  | "Vec.split_at" | "Vec.split_mut" | "Slice.split_at" | "Slice.split_mut" =>
     let m ← intOf (arg 1)
     let (a, lo, hi) ← elemsOf (arg 0)
     if m < 0 || lo + m.toNat > hi then fault "the split point is out of bounds"

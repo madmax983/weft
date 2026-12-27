@@ -431,6 +431,15 @@ pub struct FnSig {
     pub declared: bool,
 }
 
+/// The type that owns a method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Owner {
+    /// A named type.
+    Adt(AdtId),
+    /// The slice type `[T]`. Only the prelude gives it methods.
+    Slice,
+}
+
 /// A function or method.
 #[derive(Clone, Debug)]
 pub struct FnDef {
@@ -439,7 +448,7 @@ pub struct FnDef {
     /// The qualified name, for diagnostics.
     pub path: String,
     /// The type that owns the method.
-    pub owner: Option<AdtId>,
+    pub owner: Option<Owner>,
     /// The declaration.
     pub decl: FnDecl,
     /// The signature.
@@ -526,7 +535,7 @@ pub struct Program {
     /// Tests.
     pub tests: Vec<TestDef>,
     /// Methods by owner and name.
-    pub methods: HashMap<(AdtId, String), FnId>,
+    pub methods: HashMap<(Owner, String), FnId>,
     /// Enum variants by name, for unqualified constructors.
     pub variants: HashMap<String, Vec<(AdtId, usize)>>,
     /// The user root module.
@@ -697,6 +706,14 @@ impl Program {
     /// Looks up a name inside one module only.
     pub fn lookup_in(&self, module: ModId, name: &str) -> Option<ItemRef> {
         self.mods[module].items.get(name).copied()
+    }
+
+    /// Returns the name of the owner of a method. The slice type is `Slice`.
+    pub fn owner_name(&self, o: Owner) -> &str {
+        match o {
+            Owner::Adt(a) => &self.adts[a].name,
+            Owner::Slice => "Slice",
+        }
     }
 
     /// Returns true if module `from` is module `owner` or is inside it.
@@ -1011,7 +1028,7 @@ pub struct Collector {
     pub prog: Program,
     /// Diagnostics.
     pub diags: Vec<Diagnostic>,
-    pending_fns: Vec<(FnId, Option<AdtId>, Vec<String>)>,
+    pending_fns: Vec<(FnId, Option<Owner>, Vec<String>)>,
     /// The operations whose `in` places resolve after the signatures: the
     /// effect, the index of the operation, the module and the parameters.
     pending_ops: Vec<(EffectId, usize, ModId, Vec<ast::Param>)>,
@@ -1498,7 +1515,7 @@ impl Collector {
                                         uniq: false,
                                         span: f.span,
                                     }];
-                                    let sp = self.resolve_sig_place(p, &params, &BTreeMap::new(), m);
+                                    let sp = self.resolve_sig_place(p, false, &params, &BTreeMap::new(), m);
                                     fields[i].place = sp;
                                 }
                                 _ => self.diags.push(Diagnostic::error(
@@ -1596,13 +1613,17 @@ impl Collector {
                     report_duplicates(&mut self.diags, "type parameter", &imp.generics);
                     self.no_ptr(&imp.self_ty);
                     let self_ty = self.resolve_ty(&imp.self_ty, m, &gens, None);
-                    let Ty::Adt(owner, _) = self_ty else {
-                        self.diags.push(Diagnostic::error(
-                            Code::W0109,
-                            "`impl` needs a named type",
-                            imp.self_ty.span,
-                        ));
-                        continue;
+                    let owner = match self_ty {
+                        Ty::Adt(a, _) => Owner::Adt(a),
+                        Ty::Slice(_) if self.prog.mods[m].is_std => Owner::Slice,
+                        _ => {
+                            self.diags.push(Diagnostic::error(
+                                Code::W0109,
+                                "`impl` needs a named type",
+                                imp.self_ty.span,
+                            ));
+                            continue;
+                        }
                     };
                     for mi in &imp.items {
                         if let ItemKind::Fn(f) = &mi.kind {
@@ -1640,9 +1661,9 @@ impl Collector {
         }
     }
 
-    fn new_fn(&mut self, f: &FnDecl, it: &Item, m: ModId, owner: Option<AdtId>) -> FnId {
+    fn new_fn(&mut self, f: &FnDecl, it: &Item, m: ModId, owner: Option<Owner>) -> FnId {
         let path = match owner {
-            Some(o) => format!("{}.{}", self.prog.adts[o].name, f.name.name),
+            Some(o) => format!("{}.{}", self.prog.owner_name(o), f.name.name),
             None => f.name.name.clone(),
         };
         self.prog.fns.push(FnDef {
@@ -1702,13 +1723,14 @@ impl Collector {
                 if let Some(TypeExpr {
                     kind:
                         TypeExprKind::Ref {
-                            place: Some(pl), ..
+                            inner,
+                            place: Some(pl),
                         },
                     ..
                 }) = &p.ty
                 {
                     if let Some(slot) = places.get_mut(i) {
-                        *slot = self.resolve_sig_place(pl, &params, &names, m);
+                        *slot = self.resolve_sig_place(pl, is_slice(inner), &params, &names, m);
                     }
                 }
             }
@@ -1741,7 +1763,7 @@ impl Collector {
         self.marked = self.diags.len();
     }
 
-    fn resolve_one(&mut self, id: FnId, owner: Option<AdtId>, impl_gens: &[String]) {
+    fn resolve_one(&mut self, id: FnId, owner: Option<Owner>, impl_gens: &[String]) {
         let def = &self.prog.fns[id];
         self.audience = (def.is_pub && !def.is_std).then(|| self.prog.audience(def.module));
         {
@@ -1767,13 +1789,14 @@ impl Collector {
                 "parameter",
                 f.params.iter().map(|p| &p.name),
             );
-            let self_ty = owner.map(|o| {
-                Ty::Adt(
-                    o,
+            let self_ty = owner.map(|o| match o {
+                Owner::Adt(a) => Ty::Adt(
+                    a,
                     (0..impl_gens.len())
                         .map(|i| Ty::Param(u32::try_from(i).unwrap_or(0)))
                         .collect(),
-                )
+                ),
+                Owner::Slice => Ty::Slice(Box::new(Ty::Param(0))),
             });
             if !f.is_extern {
                 for t in f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret) {
@@ -1815,12 +1838,14 @@ impl Collector {
                 if let Some(TypeExpr {
                     kind:
                         TypeExprKind::Ref {
-                            place: Some(pl), ..
+                            inner,
+                            place: Some(pl),
                         },
                     ..
                 }) = &p.ty
                 {
-                    params[i].place = self.resolve_sig_place(pl, &params, &fn_params, m);
+                    params[i].place =
+                        self.resolve_sig_place(pl, is_slice(inner), &params, &fn_params, m);
                 }
             }
             self.check_in_cycles(&params);
@@ -1846,7 +1871,7 @@ impl Collector {
                         EffectItem::Mut(ps) => {
                             for pl in ps {
                                 if let Some(mut sp) =
-                                    self.resolve_sig_place(pl, &params, &fn_params, m)
+                                    self.resolve_sig_place(pl, true, &params, &fn_params, m)
                                 {
                                     // `mut(p..)` is equal to `mut(p)`. It also
                                     // covers what the references in `p` point into.
@@ -1881,7 +1906,7 @@ impl Collector {
             }
             // A prelude function can drop values of a type parameter too.
             if self.prog.mods[m].is_std {
-                let owner_name = owner.map(|o| self.prog.adts[o].name.as_str());
+                let owner_name = owner.map(|o| self.prog.owner_name(o));
                 effects.drops.extend(std_drops(owner_name, &f.name.name));
                 effects.raises = std_raises(owner_name, &f.name.name);
             } else if f.is_extern {
@@ -1933,9 +1958,10 @@ impl Collector {
         out: &mut Vec<RetPlace>,
     ) {
         match &t.kind {
-            TypeExprKind::Ref { place, .. } => match place {
+            TypeExprKind::Ref { inner, place } => match place {
                 Some(pl) => {
-                    if let Some(sp) = self.resolve_sig_place(pl, params, names, m) {
+                    if let Some(sp) = self.resolve_sig_place(pl, is_slice(inner), params, names, m)
+                    {
                         if let SigRoot::Param(i) = sp.root {
                             if !params[i].ty.is_ref() {
                                 self.diags.push(Diagnostic::error(
@@ -2038,9 +2064,14 @@ impl Collector {
 
     /// Resolves a written place against parameter types. An `rc` type root is
     /// looked up from module `m`, the module of the signature.
+    ///
+    /// With `whole`, the elements of a slice parameter (`v[]`) are the slice
+    /// itself, as `v`: a `mut` or a reference to a slice names all of them. A
+    /// reference to one element needs the step.
     pub fn resolve_sig_place(
         &mut self,
         pl: &PlaceExpr,
+        whole: bool,
         params: &[ParamSig],
         names: &BTreeMap<String, usize>,
         m: ModId,
@@ -2074,7 +2105,7 @@ impl Collector {
         // The first part that the callers of a `pub` function cannot name.
         let mut hidden = None;
         let before = self.diags.len();
-        for st in &pl.steps {
+        for (k, st) in pl.steps.iter().enumerate() {
             match st {
                 PlaceStep::Wildcard => {
                     text.push_str("..");
@@ -2127,8 +2158,12 @@ impl Collector {
                 }
                 PlaceStep::Elem => {
                     if let Some((step, next)) = elem_step(&self.prog, &ty) {
-                        if let Some(s) = step {
-                            steps.push(SigStep::Step(s, "[]".into()));
+                        // A side of a split already names its elements, and so does a
+                        // full slice.
+                        let same = matches!(steps.last(), Some(SigStep::Seg { .. }))
+                            || whole && k + 1 == pl.steps.len() && matches!(ty, Ty::Slice(_));
+                        if !same {
+                            steps.push(SigStep::Step(step, "[]".into()));
                         }
                         text.push_str("[]");
                         ty = next;
@@ -2159,7 +2194,7 @@ impl Collector {
                         ));
                         return None;
                     };
-                    let unstable = step.is_some_and(|s| s.unstable);
+                    let unstable = step.unstable;
                     steps.push(SigStep::Seg {
                         label,
                         hi,
@@ -2265,7 +2300,7 @@ impl Collector {
         for (i, x) in decl.exports.iter().enumerate() {
             let before = self.diags.len();
             let steps = self
-                .resolve_sig_place(&x.place, &this, &BTreeMap::new(), m)
+                .resolve_sig_place(&x.place, false, &this, &BTreeMap::new(), m)
                 .map(|p| {
                     p.steps
                         .into_iter()
@@ -2927,7 +2962,7 @@ pub fn export_step(prog: &Program, ty: &Ty, name: &str) -> Option<FieldStep> {
                 }
                 PlaceStep::Elem => {
                     let (step, next) = elem_step(prog, &ty)?;
-                    out.extend(step.map(|s| (s, "[]".to_string())));
+                    out.push((step, "[]".to_string()));
                     ty = next;
                 }
                 _ => return None,
@@ -3079,20 +3114,25 @@ pub fn public_place(
     Some(out)
 }
 
+/// Returns true if type expression `t` is a slice `[T]`.
+const fn is_slice(t: &TypeExpr) -> bool {
+    matches!(t.kind, TypeExprKind::Slice(_))
+}
+
 /// Returns the step for `x[]` on a value of type `ty` and the element type.
 ///
-/// A slice place already names its elements, so `x[]` on a slice adds no step.
-pub fn elem_step(prog: &Program, ty: &Ty) -> Option<(Option<weft_facts::Step>, Ty)> {
+/// The elements of a slice have a step too: a reference to a slice points to the
+/// place that holds them. `FnFacts::child` joins it with the step of the buffer.
+pub fn elem_step(prog: &Program, ty: &Ty) -> Option<(weft_facts::Step, Ty)> {
     use weft_facts::{Step, StepKind};
     match ty {
-        Ty::Array(t, _) => Some((
-            Some(Step {
+        Ty::Array(t, _) | Ty::Slice(t) => Some((
+            Step {
                 kind: StepKind::Elem,
                 unstable: false,
-            }),
+            },
             (**t).clone(),
         )),
-        Ty::Slice(t) => Some((None, (**t).clone())),
         Ty::Adt(a, args) => match &prog.adts[*a].kind {
             AdtKind::Extern {
                 elem_unstable: Some(u),
@@ -3100,10 +3140,10 @@ pub fn elem_step(prog: &Program, ty: &Ty) -> Option<(Option<weft_facts::Step>, T
             } => {
                 let t = args.first().cloned().unwrap_or(Ty::Int(IntTy::U8));
                 Some((
-                    Some(Step {
+                    Step {
                         kind: StepKind::Elem,
                         unstable: *u,
-                    }),
+                    },
                     t,
                 ))
             }
