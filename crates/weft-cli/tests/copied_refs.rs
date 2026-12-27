@@ -307,7 +307,11 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// reason. In a sample, it is the variable "the copy of the frame that `f`
 /// runs" of a re-entry through a handler of a caller
 /// (`handlers::frame_vars`).
-const GAP_BODIES: usize = 2761;
+/// A closure that gives a captured reference to an operation gives the clause
+/// only the place of the reference (`Given::exact`, corpus program 376): the
+/// checker accepts one more function, and one body of it has no borrowing
+/// proof ("a kill that is not a binding or the end of a version"): 2762.
+const GAP_BODIES: usize = 2762;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
