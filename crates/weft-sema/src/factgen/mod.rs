@@ -1161,6 +1161,7 @@ pub fn emit_parts(
     dispatch_checks(p, &spliced, &hx, &known, &table, facts);
     let mut uniq: BTreeMap<weft_facts::VarId, bool> = BTreeMap::new();
     let mut holders = holders::Holders::new(vars.holder_parts());
+    entry_fields(p, &mut tys, facts, &mut roots, &mut holders, entry);
     let has_tasks = !task_ids.is_empty();
     hx.task_ids = task_ids;
     hx.no_runtime = a.decls.iter().any(|b| b.no_runtime);
@@ -3852,6 +3853,7 @@ fn emit_closure(
         out.table, p, out.tys, cx.sums, out.facts, &frames, cb, &spliced,
     );
     let mut params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
+    entry_fields(p, out.tys, out.facts, out.roots, out.holders, cb);
     // The parameter seeds (stage RCODE-P1, issue #101): a parameter of
     // function type starts with the values that the run sites of the
     // closure give it, as a capture starts with the value of its source.
@@ -4189,6 +4191,31 @@ type ClauseDuring = (
     Vec<crate::analysis::tasks::Inherited>,
 );
 
+/// The place fields of the structs behind the parameters of body `body` have
+/// a value from the entry on: each gets a heap slot
+/// ([`holders::Holders::entry_slot`]).
+fn entry_fields(
+    p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
+    facts: &mut FnFacts,
+    roots: &mut alpha::Roots,
+    holders: &mut holders::Holders,
+    body: weft_ir::BodyId,
+) {
+    let Some(b) = p.bodies.get(body.index()) else {
+        return;
+    };
+    let sp = weft_facts::Span {
+        lo: b.origin.span.lo,
+        hi: b.origin.span.hi,
+    };
+    for i in 0..u32::try_from(b.params.len()).unwrap_or(u32::MAX) {
+        for (q, refs) in alpha::param_fields(p, tys, facts, roots, body, i) {
+            holders.entry_slot(facts, q, &refs, sp);
+        }
+    }
+}
+
 /// The facts of clause body `cb` (plan stage F14): its nodes (with the
 /// handled bodies that splice into it), from a node `clause entry` where its
 /// parameters and its continuation bind, in the tables of the component.
@@ -4257,6 +4284,7 @@ fn emit_clause(
         out.facts.cfg_edge.push((en, first));
     }
     let params = decls::clause_params(p, out.tys, out.facts, out.roots, cb)?;
+    entry_fields(p, out.tys, out.facts, out.roots, out.holders, cb);
     let mut entry = params.entry.clone();
     let states = {
         let seed = hx

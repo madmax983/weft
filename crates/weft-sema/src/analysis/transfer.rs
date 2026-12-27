@@ -375,7 +375,7 @@ fn store_heap(
 /// The places of the stated place `sp` of a place field (in terms of
 /// `self`), for the struct at fact place `base`. `None` for a stated place
 /// that is not in terms of `self` alone.
-fn field_places(
+pub fn field_places(
     facts: &mut FnFacts,
     base: PlaceId,
     sp: &crate::program::SigPlace,

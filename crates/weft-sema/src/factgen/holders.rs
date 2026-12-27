@@ -44,7 +44,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use weft_facts::{FnFacts, NodeId, PlaceId, VarId, VarInfo, VarKind};
+use weft_facts::{FnFacts, NodeId, PlaceId, Span, StepKind, VarId, VarInfo, VarKind};
 
 use crate::analysis::{Key, PathStep, State};
 
@@ -74,6 +74,9 @@ struct Slot {
     key: PlaceId,
     /// The placeholder: the variable that the templates use.
     var: VarId,
+    /// The places that the slot can hold at each node: the value of a place
+    /// field that the caller gives ([`Holders::entry_slot`]).
+    entry: BTreeSet<PlaceId>,
 }
 
 /// The most versions of a whole local (track P stage P1). A local with more
@@ -282,14 +285,54 @@ impl Holders {
             let span = facts.node(n).span;
             let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
             self.slot_of.insert(*q, self.slots.len());
-            self.slots.push(Slot { key: *q, var });
+            self.slots.push(Slot {
+                key: *q,
+                var,
+                entry: BTreeSet::new(),
+            });
         }
         let cur = self
             .slots
             .iter()
-            .map(|s| st.behind().get(&s.key).cloned().unwrap_or_default())
+            .map(|s| {
+                let mut held = st.behind().get(&s.key).cloned().unwrap_or_default();
+                held.extend(&s.entry);
+                held
+            })
             .collect();
         self.slot_before.insert(n, cur);
+    }
+
+    /// Adds the heap slot of place field `q` of a struct behind a parameter
+    /// (`docs/ir.md` 6.3): it can hold `refs` at each node, from the entry
+    /// on. So a change of the struct that ends the referent makes the value
+    /// that the caller put there invalid (W0301 at a later read).
+    pub fn entry_slot(&mut self, facts: &mut FnFacts, q: PlaceId, refs: &[PlaceId], span: Span) {
+        if self.slot_of.contains_key(&q) || refs.is_empty() {
+            return;
+        }
+        let name = format!("value in `{}`", facts.place(q).display);
+        let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
+        self.slot_of.insert(q, self.slots.len());
+        self.slots.push(Slot {
+            key: q,
+            var,
+            entry: refs.iter().copied().collect(),
+        });
+    }
+
+    /// The variable of the slot of place field `q`, if the slot is one place
+    /// with a value from the entry on ([`Holders::entry_slot`]): a store to
+    /// `q` replaces its value.
+    pub fn entry_var(&self, facts: &FnFacts, q: PlaceId) -> Option<VarId> {
+        let slot = self.slots.get(*self.slot_of.get(&q)?)?;
+        let one = facts.wild_base(q).is_none()
+            && facts
+                .place(q)
+                .steps
+                .iter()
+                .all(|s| s.kind != StepKind::Elem);
+        (one && !slot.entry.is_empty()).then_some(slot.var)
     }
 
     /// The placeholders of the heap slots whose places overlap fact place
@@ -753,6 +796,7 @@ impl Holders {
                 .values()
                 .filter_map(|c| c.get(i))
                 .flatten()
+                .chain(&slot.entry)
                 .copied()
                 .collect();
             // The versions: a place goes to each version that it overlaps,
@@ -785,7 +829,10 @@ impl Holders {
                 match self.slot_before.get(&n) {
                     Some(c) => versions
                         .iter()
-                        .filter(|(all, _)| c.get(i).is_some_and(|c| !all.is_disjoint(c)))
+                        .filter(|(all, _)| {
+                            !all.is_disjoint(&slot.entry)
+                                || c.get(i).is_some_and(|c| !all.is_disjoint(c))
+                        })
                         .map(|(_, v)| *v)
                         .collect(),
                     None => versions.iter().map(|(_, v)| *v).collect(),
@@ -802,7 +849,9 @@ impl Holders {
             facts.uses = uses;
             for (n, c) in &self.slot_before {
                 for (all, var) in &versions {
-                    if c.get(i).is_none_or(|c| all.is_disjoint(c)) {
+                    if all.is_disjoint(&slot.entry)
+                        && c.get(i).is_none_or(|c| all.is_disjoint(c))
+                    {
                         facts.rebound_at.push((*var, *n));
                     }
                 }

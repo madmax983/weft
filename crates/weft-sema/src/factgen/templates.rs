@@ -2564,10 +2564,19 @@ pub(super) fn named_refs(em: &Em<'_>, refs: impl IntoIterator<Item = PlaceId>) -
 /// W0605: a reference into place field `place` of a `!Move` struct must be
 /// inside the stated place of the field (`ref_at`, `ref_in`, on a node with
 /// no edges that only `ref_outside` reads).
+///
+/// A store to a place field of a struct behind a parameter also replaces the
+/// value that the field has from the entry on (`Holders::entry_slot`), if the
+/// place is one place.
 fn place_field(em: &mut Em<'_>, st: &State, n: NodeId, place: &Place, v: &Tree) -> R {
     let Some((allowed, text)) = field_place(em, st, place)? else {
         return Ok(());
     };
+    if let [q] = em.alpha(st, place)?.places[..] {
+        if let Some(var) = em.holders.entry_var(em.facts, q) {
+            em.facts.rebound_at.push((var, n));
+        }
+    }
     let refs = named_refs(em, v.flat().refs);
     if refs.is_empty() {
         return Ok(());
