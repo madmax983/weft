@@ -386,7 +386,8 @@ pub struct HandlerDecl {
     pub multi: bool,
 }
 pub struct ScopeDecl { pub body: BodyId, pub site: BodyId }
-pub struct SpawnDecl { pub scope: Option<ScopeId>, pub fork: bool, pub origin: Origin } // scope: None for a fork branch, or a capability that is not a scope binder; origin: the task argument or the fork branch
+pub struct SpawnDecl { pub scope: Option<ScopeId>, pub fork: bool, pub fan: Option<Fan>, pub origin: Origin } // scope: None for a fork branch, or a capability that is not a scope binder; origin: the task argument or the fork branch
+pub struct Fan { pub part: u32, pub size: Option<u32>, pub collect: bool } // a fork branch of a parallel chain (5.29): the captures with the slice of the items and with the chunk size
 /// A static capability environment: handlers are lexical.
 pub struct CapEnv {
     pub parent: Option<CapEnvId>,      // None at the entry of a function or a test
@@ -2082,6 +2083,34 @@ As built (`irbuild/task.rs`, plan stage B11):
   mark of the task by it (8.1). **Goes away:** `start_task`, `task_captures`, `task_ret`, `end_tasks`,
 `finish_task_values`, `finish_task_ends`, `finish_task_marks`, "task end" nodes,
 `restart_after`.
+
+#### Parallel chains (ADR 0029)
+
+`v.par_iter().map(f).for_each(g)` is one expression. Before the collector runs,
+`weft_sema::chain::expand` replaces it with a block of the constructs above:
+
+```text
+{ let part = v.par_iter()
+  let (low, high) = part.split_mut(0)
+  let (out, rest) = fan(|| { .. the steps, with an item of low .. },
+                        || { .. the steps, with an item of high .. })
+  out.append(rest); out }                                  // collect only
+```
+
+- The hidden names have a `'`, so no program can name them, and `chain::tidy` takes them
+  out of each message. Each branch gets its own copy of a step that is a closure
+  literal. Another step is a name, or a hidden local before the split.
+- `fan` is a `Fork` whose `SpawnDecl`s have a `Fan`. **The facts do not read the `Fan`**: they
+  are the facts of a `fork` over the two sides of a split. Any two items are on two
+  sides of some split, so these facts have each race of two items. No rule is new.
+- **The machine does not run the two branches.** `Op::Fork` with a `Fan` takes the closure of
+  the last branch and starts one task for each item, in order: a copy of the closure
+  whose capture `part` is the slice of this item (one element, or `size` elements). No item
+  gives no task. The split is at 0, so the last branch has each item. The value is
+  the pair of an empty list and the list of the results (`collect`), or a pair of units.
+- A chain with no join, or with a step that the pass does not know, stays a call of
+  `par_iter`. The type pass reports it (W0115). A chain can be inside three others: each
+  level makes two copies of the steps below it.
 
 ### 5.30 `sim.run` [2.29]
 

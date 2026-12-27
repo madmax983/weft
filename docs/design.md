@@ -139,6 +139,25 @@ fn heal_all(world: &World) / mut(world.entities[]), par {
 }
 ```
 
+### Parallel iterators
+
+`fork` runs a fixed number of tasks. A parallel chain gives each item of a buffer its own task, and the last method waits for all of them (ADR 0029):
+
+```weft
+fn heal_all(world: &World) / mut(world.entities[].hp), par {
+    world.entities.par_iter().for_each(|e| { e.hp += e.regen })
+}
+
+fn sums(v: &[u64]) -> Vec<u64> / par {
+    v.par_chunks(1024).map(|c| sum(c)).collect()    // in the order of the chunks
+}
+```
+
+- The items are the elements (`par_iter`) or slices of `n` elements (`par_chunks(n)`; the last one can be shorter). `map(f)` is a step. `for_each(f)` and `collect()` end the chain.
+- A step can change its own item. It can read what no item changes. The checker takes any two items as the two branches of a `fork` over the two sides of a split.
+- The runtime chooses how many threads run the tasks. The program cannot see it.
+- A step that is a parameter of the function, `f: fn(&T)`, cannot get the items yet (W0405).
+
 ## Linear and immovable types
 
 Values are affine by default: usable at most once, dropped automatically. Types that hold resources can be `linear`, which means they must be consumed, and each must say what happens if an effect aborts its scope.

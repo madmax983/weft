@@ -22,6 +22,8 @@ pub enum Native {
     VecAppend,
     /// `v.par_iter()`.
     ParIter,
+    /// `v.par_item()`: the only element of a slice.
+    ParItem,
     /// `v.par_chunks(size)`.
     ParChunks,
     /// `v.pop()`.
@@ -221,6 +223,7 @@ fn native_of(prog: &Program, sigs: &[FnSig], f: FnId) -> Option<Native> {
         "Vec.split_mut" | "Slice.split_mut" => Native::VecSplitMut,
         "Vec.append" => Native::VecAppend,
         "Vec.par_iter" | "Slice.par_iter" => Native::ParIter,
+        "Vec.par_item" | "Slice.par_item" => Native::ParItem,
         "Vec.par_chunks" | "Slice.par_chunks" => Native::ParChunks,
         "Box.new" => Native::BoxNew,
         "Rc.new" => Native::RcNew,

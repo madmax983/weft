@@ -176,6 +176,13 @@ impl super::Machine<'_, '_> {
                 let (buf, lo, hi, _) = self.vec_of(&recv)?;
                 Value::Slice { buf, lo, hi }
             }
+            Native::ParItem => {
+                let (buf, lo, hi, _) = self.vec_of(&next())?;
+                if lo >= hi {
+                    return Err(self.fault("internal: a task of a chain has no item"));
+                }
+                Value::Ref(Place::root(buf).child(lo))
+            }
             Native::VecPop => {
                 let recv = next();
                 self.oracle_move_buffer(&recv)?;

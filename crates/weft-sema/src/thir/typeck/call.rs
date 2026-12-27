@@ -233,8 +233,13 @@ impl Tc<'_> {
         else {
             return self.no_method(&rty, method, args);
         };
-        if source != chain::Name::Source && chain::is_source(name) && self.prog.fns[f].is_std {
-            return self.open_chain(source, method.span, args);
+        if source != chain::Name::Source && self.prog.fns[f].is_std {
+            if chain::is_source(name) {
+                return self.open_chain(source, method.span, args);
+            }
+            if name == chain::ITEM {
+                return self.no_method(&rty, method, args);
+            }
         }
         self.check_visible(ItemRef::Fn(f), &self.prog.fns[f].path, method.span);
         self.call_fn_as(f, Some(rv), None, args, trailing, span)

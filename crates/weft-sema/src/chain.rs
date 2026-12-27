@@ -12,7 +12,7 @@
 //!   let step'0.1 = f                     // a step that is not a closure or a name
 //!   let (low'0, high'0) = part'0.split_mut(0)
 //!   let (out'0, rest'0) = fan'(|| {
-//!     let arg'0.0 = low'0.get(0)         // low'0.par_chunks'(size'0) for a chunk
+//!     let arg'0.0 = low'0.par_item'()     // low'0.par_chunks'(size'0) for a chunk
 //!     let step'0.0 = |x| ..              // a closure literal: each branch has a copy
 //!     let arg'0.1 = step'0.0(arg'0.0)
 //!     [arg'0.1] },
@@ -29,7 +29,8 @@
 //! **What runs.** `fan'` is a `fork` with a mark ([`weft_ir::Fan`]). The
 //! interpreter does not run the two branches. It starts one task for each item:
 //! a copy of the second branch, whose captured `high'` is the slice of this one
-//! item. So `get(0)` gives the item, and `par_chunks'(size)` gives the chunk.
+//! item. So `par_item'()` gives its element, and
+//! `par_chunks'(size)` gives the chunk.
 //!
 //! The type pass gives the parameters of `step'X` the type of the local
 //! `arg'X` ([`arg_of_step`]).
@@ -51,6 +52,10 @@ pub const FAN: &str = "fan'";
 
 /// The hidden name of the `fork` of a chain that gives a list.
 pub const FAN_LIST: &str = "list'";
+
+/// The method that gives the element of a `par_iter` item. Only a chain can
+/// call it.
+pub(crate) const ITEM: &str = "par_item";
 
 /// The number of chains that can be one inside the closure of the other. Each
 /// level makes two copies of the closures below it.
@@ -786,8 +791,7 @@ impl Expand {
                 let n = self.name(&size, from_at);
                 self.method(from, "par_chunks'", Some(n), from_at)
             } else {
-                let zero = self.new(ExprKind::Lit(Lit::Int(0)), from_at);
-                self.method(from, "get", Some(zero), from_at)
+                self.method(from, "par_item'", None, from_at)
             };
             stmts.push(self.bind(&[&format!("arg'{n}.0")], item));
             for (i, s) in steps.iter().enumerate() {
