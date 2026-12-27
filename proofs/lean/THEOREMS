@@ -742,3 +742,5 @@ Weft.Safety.eqD_of_valOk
 Weft.Safety.run_derefVal_eqD
 Weft.Safety.safe_eqLoop
 Weft.Safety.valEq_go_safe
+Weft.Safety.capEnv_at
+Weft.Safety.keptOk_capEnv

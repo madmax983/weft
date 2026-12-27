@@ -311,6 +311,15 @@ theorem vecEnv_of {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
   simp only [vecEnv, List.any_eq_true, List.mem_range]
   exact ⟨j, hj, by rw [h]⟩
 
+/-- Each field of the environment of closure `c` is a capability (a `Cap` capture, stage
+SK). A closure with no field has this property too. -/
+def capEnv (tys : Tys) (c : ClosureId) : Bool :=
+  (List.range (envSize tys c)).all fun j => fieldCap (envField tys c j)
+
+theorem capEnv_at {tys : Tys} {c : ClosureId} {j : Nat} (h : capEnv tys c = true)
+    (hj : j < envSize tys c) : ∃ e, envField tys c j = some (.val (.cap e)) :=
+  (fieldCap_iff _).mp (List.all_eq_true.mp h j (List.mem_range.mpr hj))
+
 /-- No closure of the sources `S` has a `Vec` field: a closure value of `S` owns no cell. -/
 def noVecSrcs (tys : Tys) (S : List FnSrc) : Bool :=
   S.all fun src => match src with
@@ -331,13 +340,15 @@ macro "lent_eq" : tactic => `(tactic| first | rfl | assumption | (simp_all; done
 /-- The cells of a closure value in frame `f` with init state `i` (M7 parts 2 and 3): one
 cell for each field of the environment. Cell `j` is the cell of a local `x` with a value
 that a closure aggregate of the body captures, and `x` has the shape of field `j` (a kept
-capture); or cell `j` satisfies `C c j` (a `ByRef` capture cell, `CapOk`). The handler
+capture), and field `j` is not a capability (a copy of a capability gets a capture cell,
+stage SK); or cell `j` satisfies `C c j` (a `ByRef` capture cell, `CapOk`). The handler
 list of the closure is the handler list of `f` (M9). -/
 def KeptOk (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (C : ClosureId → Nat → Addr → Prop) :
     Val → Prop
   | .closure c cs os h => cs.length = envSize tys c ∧ (∀ (j : Nat) (hj : j < cs.length),
       (∃ (x : LocalId) (e : EnvF), capL bd c x = true ∧ f.cells[x]? = some (some cs[j]) ∧
-        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e) ∨ C c j cs[j]) ∧
+        i.has x = true ∧ LocalFits tys bd x e ∧ envField tys c j = some e ∧
+        fieldCap (envField tys c j) = false) ∨ C c j cs[j]) ∧
       (vecEnv tys c = false → os = []) ∧ h = f.henv
   | _ => True
 
@@ -355,9 +366,9 @@ theorem KeptOk.mono {tys : Tys} {bd : Body} {f f' : Frame} {i i' : Cells}
   | closure c cs os e =>
     obtain ⟨hl, hj, ho, he⟩ := h
     refine ⟨hl, fun j hjl => ?_, ho, he.trans hh.symm⟩
-    rcases hj j hjl with ⟨x, k, hc, ha, hi, hx, he⟩ | hc
+    rcases hj j hjl with ⟨x, k, hc, ha, hi, hx, he, hnc⟩ | hc
     · obtain ⟨ha', hi'⟩ := hk c x _ ⟨cs, os, e, rfl⟩ hc ⟨k, hx⟩ hi ha
-      exact .inl ⟨x, k, hc, ha', hi', hx, he⟩
+      exact .inl ⟨x, k, hc, ha', hi', hx, he, hnc⟩
     · exact .inr (hC _ _ _ hc)
   | _ => trivial
 
