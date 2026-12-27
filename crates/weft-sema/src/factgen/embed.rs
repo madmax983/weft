@@ -7037,6 +7037,8 @@ fn one_body_with(
     );
     // A reference variable that a run of another body gives a new value:
     // a new borrow of its group right after the run (`foreign_ref_binds`).
+    // The copy of the frame that a callee runs gets a new value at each
+    // kill of the facts.
     let clo_frame_bound = foreign_ref_binds(
         &mut out,
         &ends,
@@ -7044,6 +7046,13 @@ fn one_body_with(
         &|i| is_clo(i),
         &foreign_groups,
         retry.foreign_rets.then_some((&mut fresh, &mut untracked)),
+        &|i| {
+            !is_clo(i)
+                && vars.get(i).is_some_and(|v| {
+                    let name = &f.var(*v).name;
+                    name.starts_with(super::handlers::FRAME_RUNS) && name.ends_with("` runs")
+                })
+        },
     ) || clo_frame_bound;
     // A variable "the copy of the frame that holds `h`" of the facts
     // (`handlers::replaced_refs`): the node that binds `h` before the
@@ -10411,6 +10420,21 @@ fn runs_other_body(
 /// parameter must be valid from the entry to the node: that is stricter
 /// than the facts.
 ///
+/// The variable "the copy of the frame that `f` runs" (`is_frame_var`,
+/// `handlers::frame_vars`) is the copy of the frame of a callee that a later
+/// `resume` runs. Its places are the places below the references that the
+/// callee got (wildcard places). The facts kill it where its value is new:
+/// at the `Ret` node of the call, at the last node before the call, at a
+/// start of the `handle`, and at the `Return` nodes for a re-entry through
+/// a handler of a caller. The `Copy` node uses it. With `rets`, each such
+/// kill that a later node reads gets the new node, also at a node that
+/// runs no code. The callee made the references of the frame from its
+/// arguments, as the callee of a result does: so the new node is not in
+/// `untracked`, and for a group with a root that a node starts it is a
+/// choice of borrows at each depth below the group (`fresh_results`,
+/// `descend`). Before, these kills stayed ends, and the `Copy` node read
+/// the variable unbound.
+///
 /// Returns true if a node is new.
 fn foreign_ref_binds(
     out: &mut Vec<EmbedNode>,
@@ -10419,6 +10443,7 @@ fn foreign_ref_binds(
     is_clo: &dyn Fn(usize) -> bool,
     groups_of: &dyn Fn(usize) -> Option<Vec<EmbedGroup>>,
     mut rets: Option<(&mut Vec<usize>, &mut Vec<usize>)>,
+    is_frame_var: &dyn Fn(usize) -> bool,
 ) -> bool {
     let read: Vec<(usize, usize)> = ends
         .iter()
@@ -10442,7 +10467,11 @@ fn foreign_ref_binds(
         if ended.contains(&(next, v)) && !reads {
             continue;
         }
-        if inval || !after_run(out, n, v, &ended, (keys, nodes)) {
+        // The copy of the frame that a callee runs gets its new value at
+        // each node where the facts kill it, also at a node that runs no
+        // code (`rets` only).
+        let frame = is_frame_var(v) && rets.is_some();
+        if inval || !(frame || after_run(out, n, v, &ended, (keys, nodes))) {
             continue;
         }
         let gs = groups_of(v).filter(|gs| !gs.is_empty() && gs.iter().all(|g| !g.wild));
@@ -10464,7 +10493,13 @@ fn foreign_ref_binds(
                     x.uses = Vec::new();
                 }
                 fresh.push(k);
-                untracked.push(k);
+                // The copy of a frame holds references that the callee
+                // made from its arguments, as a result of a call does: with
+                // a root that a node starts, the new value is a choice of
+                // borrows at each depth (`descend`), not a new parameter.
+                if !is_frame_var(v) {
+                    untracked.push(k);
+                }
                 any = true;
             }
             continue;
