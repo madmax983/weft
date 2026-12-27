@@ -313,8 +313,11 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// In about 850 of these it is the same variable. In 476 of them, the new
 /// `CallRet` node of a re-entry of a call with a result
 /// (`embed::reentered_rets`) reads the arguments of the call again, where
-/// they are invalid or not bound.
-const GAP_BODIES: usize = 1667;
+/// they are invalid or not bound. The callee does not read them again on
+/// the re-entry: the new node reads a new variable that the re-entry
+/// gives the value of the copy of the frame (`embed::reentry_value`,
+/// program 384): 1324, 886 of them with the same reason.
+const GAP_BODIES: usize = 1324;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

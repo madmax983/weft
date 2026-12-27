@@ -7840,3 +7840,87 @@ fn the_copy_of_the_frame_of_a_callee_is_bound() {
         embed_errors(&bad)
     );
 }
+
+/// The arguments of a call that a `multi` resume runs again (program 384).
+/// A re-entry edge from a `Copy` node goes into the `Ret` node of the call,
+/// and the mirror runs the call again in a new `CallRet` node
+/// (`reentered_rets`). On the re-entry the callee does not read the
+/// arguments again: the copy of its frame holds a copy of them. So an
+/// argument that is invalid on the re-entry (a temporary that ended) gets a
+/// new variable: the path from the `Main` node copies the argument into
+/// it, and the re-entry path gives it the value of the copy of the frame
+/// (`reentry_value`, `frame_arg_binds`). Before, the new node read the
+/// invalid argument, and each body was out ("a kill that is not a binding
+/// or the end of a version"). Mutation: with the old argument at the new
+/// node, `accepts` fails.
+#[test]
+fn a_reentered_call_reads_the_copy_of_its_frame() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/programs/384_reentered_calls.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case: `changed_after` has an error.
+    let (head, rest) = all
+        .split_once("// The list changes after the call")
+        .expect("the bad case");
+    let (_, tail) = rest.split_once("fn main()").expect("the next case");
+    let src = format!("{head}fn main(){tail}");
+    for f in ["through_a_handle", "with_a_list", "generic_callee"] {
+        assert_proved(&src, f);
+    }
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == "through_a_handle")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.into_iter().next().expect("a body");
+    let m = one.mirror.expect("in");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The new `CallRet` node: its argument is a new variable that two
+    // copies bind, one from the old argument.
+    let mapped: Vec<usize> = one.vars.values().copied().collect();
+    let (k, t) = (0..m.nodes.len())
+        .find_map(|n| match &m.nodes[n].instr {
+            EmbedInstr::CallRet { args, .. } => args
+                .first()
+                .filter(|a| !mapped.contains(&a.0))
+                .map(|a| (n, a.0)),
+            _ => None,
+        })
+        .expect("a `CallRet` node with a new variable");
+    let srcs: Vec<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match d.instr {
+            EmbedInstr::Copy { dst, src } if dst == t => Some(src),
+            _ => None,
+        })
+        .collect();
+    let old = srcs
+        .iter()
+        .copied()
+        .find(|s| mapped.contains(s))
+        .expect("a copy of the old argument");
+    assert!(
+        srcs.len() >= 2
+            || m.nodes.iter().any(|d| matches!(
+                d.instr,
+                EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } if dst == t
+            )),
+        "the re-entry gives the new variable a value"
+    );
+    let mut bad = m;
+    if let EmbedInstr::CallRet { args, .. } = &mut bad.nodes[k].instr {
+        args[0].0 = old;
+    }
+    bad.nodes[k].uses = vec![old];
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "the old argument is invalid on the re-entry"
+    );
+}

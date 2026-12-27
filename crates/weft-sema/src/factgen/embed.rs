@@ -251,7 +251,11 @@
 //! "The `Ret` node of a call that a `multi` resume runs again"): a re-entry
 //! edge from a `Copy` node goes into the `Ret` node of the call too. A new
 //! `CallRet` node before the `Ret` node runs the call again, and the `Main`
-//! node is a `Call` (`reentered_rets`). The body is in only if
+//! node is a `Call` (`reentered_rets`). An argument that is invalid or
+//! unbound on the re-entry gets a new variable: the path from the `Main`
+//! node copies the argument into it, and the re-entry gives it the value
+//! of the copy of the callee frame (`reentry_value`, "The arguments of a
+//! call that a `multi` resume runs again"). The body is in only if
 //! `embed_errors` and `accepts` hold.
 //!
 //! The copy of the frame that holds a reference (`docs/plan/core-ir.md` 6,
@@ -7435,7 +7439,27 @@ fn one_body_with(
             temp_gens(&mut out, &groups, &clos, first_param);
         }
     }
-    let rerun = reentered_rets(&mut out, &rets);
+    let first_arg = groups.len();
+    let mut frame_args: Vec<FrameArgs> = Vec::new();
+    let rerun = reentered_rets(
+        &mut out,
+        &rets,
+        (&mut groups, &mut clos, &mut params),
+        (
+            &|i| {
+                !is_clo(i)
+                    && vars.get(i).is_some_and(|v| {
+                        let name = &f.var(*v).name;
+                        name.starts_with(super::handlers::FRAME_RUNS) && name.ends_with("` runs")
+                    })
+            },
+            &rc_place as &RcPlace<'_>,
+        ),
+        &mut frame_args,
+    );
+    if groups.len() > first_arg {
+        temp_gens(&mut out, &groups, &clos, first_arg);
+    }
     for &(n, x, sb) in &scope_starts {
         let into_body = |m: usize| {
             nodes
@@ -7486,6 +7510,11 @@ fn one_body_with(
     if !ends_unread(&out, &unbound) {
         return Err(KILL_NOT_BOUND);
     }
+    // A borrow through a handle: the handle must exist at the borrow
+    // (`handle_nodes`).
+    let mut frame_rc = frame_arg_binds(&mut out, &frame_args);
+    handle_nodes.extend(frame_rc.iter().copied());
+    rc_borrows.append(&mut frame_rc);
     // The new borrows of the captured references, right before the `Copy`
     // node (after the new starts of the copied locals).
     for (c, instr) in copy_caps {
@@ -7747,7 +7776,8 @@ fn one_body_with(
     if loose_load.get() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(LOAD_OTHERS);
     }
-    if fresh_end > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
+    // The new variables of `reentered_rets` are not results.
+    if first_arg > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
         for (r, dst, x, path) in probe {
             if let Some(d) = m.nodes.get_mut(r) {
@@ -7787,8 +7817,29 @@ const RET_PREDS: Out = "a result node with more than one edge into it";
 /// invalidations of the facts. The caller uses the mirror only if the
 /// check of the embedding and `accepts` hold for it.
 ///
+/// On the re-entry the callee does not read the arguments of the call
+/// again: the copy of its frame holds a copy of them. So an argument that
+/// can be invalid or unbound after a `Copy` node (a temporary that ended,
+/// a version that the `Copy` node kills) gets a new variable for the new
+/// node. The node from the `Main` node copies the argument into it, and
+/// the re-entry path gives it its value on the re-entry
+/// ([`reentry_value`], [`frame_arg_binds`]). This needs one such argument
+/// and one variable "the copy of the frame that `f` runs" (`is_frame_var`)
+/// at each `Copy` node: the facts use it there, so they check the copy of
+/// the frame at the re-entry. Each other case stays as before.
+///
 /// Returns true if a node is new.
-fn reentered_rets(out: &mut Vec<EmbedNode>, rets: &BTreeMap<usize, (usize, usize)>) -> bool {
+fn reentered_rets(
+    out: &mut Vec<EmbedNode>,
+    rets: &BTreeMap<usize, (usize, usize)>,
+    (groups, clos, params): (
+        &mut Vec<Vec<EmbedGroup>>,
+        &mut Vec<VarKind>,
+        &mut Vec<usize>,
+    ),
+    (is_frame_var, rc_place): (&dyn Fn(usize) -> bool, &RcPlace<'_>),
+    frame_args: &mut Vec<FrameArgs>,
+) -> bool {
     let mut any = false;
     for (&n, &(main, _)) in rets {
         let into: Vec<usize> = (0..out.len())
@@ -7813,20 +7864,116 @@ fn reentered_rets(out: &mut Vec<EmbedNode>, rets: &BTreeMap<usize, (usize, usize
         ) {
             continue;
         }
-        let instr = EmbedInstr::CallRet {
-            args: args.clone(),
-            arg: *arg,
-            up: *up,
-            path: path.clone(),
-        };
-        let uses: Vec<usize> = args.iter().map(|a| a.0).collect();
-        let gen = call.gen.clone();
         let plain = EmbedInstr::Call { args: args.clone() };
+        let gen = call.gen.clone();
+        let (arg, up, path) = (*arg, *up, path.clone());
+        let mut new_args = args.clone();
+        // The frame variables that each `Copy` node into the `Ret` node
+        // uses: the copy of the frame of the call.
+        let copies: Vec<(usize, Vec<usize>)> = into
+            .iter()
+            .filter(|&&m| m != main)
+            .map(|&m| {
+                let fvs = out.get(m).map_or_else(Vec::new, |d| {
+                    d.uses
+                        .iter()
+                        .copied()
+                        .filter(|&v| is_frame_var(v))
+                        .collect()
+                });
+                (m, fvs)
+            })
+            .collect();
+        // One frame variable, the same at each `Copy` node.
+        let fv = copies
+            .first()
+            .and_then(|(_, fvs)| fvs.first().copied())
+            .filter(|&fv| copies.iter().all(|(_, fvs)| fvs.as_slice() == [fv]));
+        // The arguments that can be invalid or unbound after a `Copy` node.
+        let bad: Vec<usize> = (0..new_args.len())
+            .filter(|&i| {
+                new_args.get(i).is_some_and(|&(a, _)| {
+                    copies
+                        .iter()
+                        .any(|(m, _)| invalid_after(out, *m, a) || unbound_after(out, *m, a))
+                })
+            })
+            .collect();
+        // The groups of the result of the call (the `Ret` node).
+        let dst_groups = match out.get(n).map(|d| &d.instr) {
+            Some(EmbedInstr::Ret { dst, .. }) => groups.get(*dst).map(|g| copy_groups(g)),
+            _ => None,
+        }
+        .unwrap_or_default();
+        // The roots that a node starts or ends: a local of the body.
+        let started: BTreeSet<usize> = out
+            .iter()
+            .filter_map(|d| match d.instr {
+                EmbedInstr::Alloc { x } | EmbedInstr::Free { x } => Some(x),
+                _ => None,
+            })
+            .collect();
+        // Each such argument gets a new variable and a value on the
+        // re-entry (`reentry_value`). The other arguments stay.
+        let mut binds: Vec<(usize, usize)> = Vec::new();
+        let mut frame: Option<Reentry> = None;
+        if let (Some(fv), [i]) = (fv, bad.as_slice()) {
+            let a = new_args.get(*i).map(|x| x.0);
+            let got = a.and_then(|a| {
+                let ags = groups.get(a).map(|g| copy_groups(g))?;
+                let fgs = groups.get(fv).map(|g| copy_groups(g))?;
+                reentry_value(
+                    out,
+                    (groups, clos, params),
+                    (&copies, fv),
+                    (&ags, &fgs, &dst_groups, &path),
+                    (&started, rc_place),
+                )
+                .map(|(gs, r)| (a, gs, r))
+            });
+            if let (Some((a, gs, r)), Some(x)) = (got, new_args.get_mut(*i)) {
+                let t = groups.len();
+                groups.push(gs);
+                clos.push(None);
+                binds.push((t, a));
+                x.0 = t;
+                frame = Some(r);
+            }
+        }
+        let instr = EmbedInstr::CallRet {
+            args: new_args.clone(),
+            arg,
+            up,
+            path,
+        };
+        let uses: Vec<usize> = new_args.iter().map(|a| a.0).collect();
         let k = out.len();
         insert_before(out, n, instr);
         if let Some(d) = out.get_mut(k) {
             d.uses = uses;
             d.gen = gen;
+        }
+        // The path from the `Main` node copies each argument into its new
+        // variable here. The path from the `Copy` nodes copies the frame
+        // variable into it after the new starts of the copied locals
+        // (`frame_arg_binds`).
+        let mut from = Some(vec![main]);
+        for &(t, a) in &binds {
+            let c = out.len();
+            insert_from(out, &mut from, k, EmbedInstr::Copy { dst: t, src: a });
+            if let Some(d) = out.get_mut(c) {
+                d.kill = vec![t];
+                d.uses = vec![a];
+            }
+        }
+        let last = from.and_then(|f| f.first().copied());
+        if let (Some(value), Some(last), [(var, _)]) = (frame, last, binds.as_slice()) {
+            frame_args.push(FrameArgs {
+                call: k,
+                main: last,
+                var: *var,
+                value,
+            });
         }
         if let Some(d) = out.get_mut(main) {
             d.instr = plain;
@@ -7841,6 +7988,224 @@ fn reentered_rets(out: &mut Vec<EmbedNode>, rets: &BTreeMap<usize, (usize, usize
         any = true;
     }
     any
+}
+
+/// The value of an argument of a call on the re-entry ([`reentered_rets`]).
+enum Reentry {
+    /// A copy of a variable: the frame variable, or a new parameter.
+    Copy(usize),
+    /// A choice: a copy of a new parameter (if any), or a borrow of one of
+    /// the groups (through the `Rc` handle, if any).
+    Choice(Option<usize>, Vec<(EmbedGroup, Option<usize>)>),
+}
+
+/// The groups `d` of a result cover each group of `src`, then `path` (the
+/// `spec_result_ok` of `ir_embed`).
+fn result_fits(d: &[EmbedGroup], src: &[EmbedGroup], path: &[u32]) -> bool {
+    src.iter().all(|s| {
+        let p: Vec<u32> = if s.wild {
+            s.path.clone()
+        } else {
+            s.path.iter().chain(path).copied().collect()
+        };
+        d.iter().any(|g| {
+            g.root == s.root
+                && if g.wild {
+                    p.starts_with(&g.path)
+                } else {
+                    !s.wild && g.path == p
+                }
+        })
+    })
+}
+
+/// The value of the argument with the groups `ags` of a call on the
+/// re-entry from the `Copy` nodes `copies`, and the groups of its new
+/// variable ([`reentered_rets`]). The argument can be invalid there: the
+/// callee frame of the re-entry does not read it again, it holds a copy
+/// of it (the frame variable `fv`, with the groups `fgs`).
+///
+/// - If `fv` is valid after each `Copy` node and the result (with the
+///   groups `dst`) covers the groups of `fv` too: a copy of `fv`, and the
+///   new variable has the groups of the argument and of `fv`.
+/// - Else a choice over the groups of the argument: a borrow of each group
+///   whose root a node starts (the re-entry starts the copied locals
+///   again), and a new parameter with the other groups. The copy in the
+///   callee frame holds the value of the argument at the call, so it is in
+///   these groups. The facts bind the result again at the `Ret` node, and
+///   the caller checks the copy of its frames, as for a result with no
+///   argument above it (`fresh_results`). The new parameter must be valid
+///   from the entry to the re-entry, and the borrowed local must exist
+///   there, so this is stricter than the facts.
+///
+/// `None` if neither fits (a wildcard group with a root in `started`).
+fn reentry_value(
+    out: &mut [EmbedNode],
+    (groups, clos, params): (
+        &mut Vec<Vec<EmbedGroup>>,
+        &mut Vec<VarKind>,
+        &mut Vec<usize>,
+    ),
+    (copies, fv): (&[(usize, Vec<usize>)], usize),
+    (ags, fgs, dst, path): (&[EmbedGroup], &[EmbedGroup], &[EmbedGroup], &[u32]),
+    (started, rc_place): (&BTreeSet<usize>, &RcPlace<'_>),
+) -> Option<(Vec<EmbedGroup>, Reentry)> {
+    let mut both = copy_groups(ags);
+    for g in copy_groups(fgs) {
+        if !both
+            .iter()
+            .any(|x| x.root == g.root && x.path == g.path && x.wild == g.wild)
+        {
+            both.push(g);
+        }
+    }
+    if copies.iter().all(|(m, _)| !invalid_after(out, *m, fv)) && result_fits(dst, &both, path) {
+        return Some((both, Reentry::Copy(fv)));
+    }
+    let (own, other): (Vec<EmbedGroup>, Vec<EmbedGroup>) = copy_groups(ags)
+        .into_iter()
+        .partition(|g| started.contains(&g.root));
+    if ags.is_empty() || own.iter().any(|g| g.wild) {
+        return None;
+    }
+    let param = (!other.is_empty()).then(|| {
+        let t = groups.len();
+        groups.push(other);
+        clos.push(None);
+        params.push(t);
+        if let Some(e) = out.first_mut() {
+            e.kill.push(t);
+        }
+        t
+    });
+    // A group of the `rc` group root of a handle whose handle place is a
+    // group of the argument: the borrow goes through the handle (B1rc).
+    let own = own
+        .into_iter()
+        .map(|g| {
+            let h = rc_place(ags, &g).map(|(h, _)| h);
+            (g, h)
+        })
+        .collect();
+    Some((copy_groups(ags), Reentry::Choice(param, own)))
+}
+
+/// True if variable `v` of the mirror `out` can be invalid right after node
+/// `m`: the node invalidates it, or it can be invalid at the node and the
+/// node does not rebind it (the least fixpoint of the checker facts of the
+/// mirror, as `accepts` computes it).
+fn invalid_after(out: &[EmbedNode], m: usize, v: usize) -> bool {
+    let succ: Vec<Vec<usize>> = out.iter().map(|d| d.succs.clone()).collect();
+    let gen: Vec<bool> = out.iter().map(|d| d.gen.contains(&v)).collect();
+    let kill: Vec<bool> = out.iter().map(|d| d.kill.contains(&v)).collect();
+    if succ.iter().flatten().any(|&q| q >= out.len()) {
+        return true;
+    }
+    let at = weft_verified::dataflow::propagate(&succ, &gen, &kill);
+    out.get(m).is_none_or(|d| {
+        d.gen.contains(&v) || (at.get(m).copied().unwrap_or(true) && !d.kill.contains(&v))
+    })
+}
+
+/// True if variable `v` of the mirror `out` can be unbound right after node
+/// `m`: a node kills it with no binding (an end), and a path from there to
+/// `m` (and `m` itself) has no binding of `v`.
+fn unbound_after(out: &[EmbedNode], m: usize, v: usize) -> bool {
+    let succ: Vec<Vec<usize>> = out.iter().map(|d| d.succs.clone()).collect();
+    if succ.iter().flatten().any(|&q| q >= out.len()) {
+        return true;
+    }
+    let ends: Vec<bool> = out
+        .iter()
+        .map(|d| d.kill.contains(&v) && !binds(&d.instr, v))
+        .collect();
+    let bound: Vec<bool> = out.iter().map(|d| binds(&d.instr, v)).collect();
+    let at = weft_verified::dataflow::propagate(&succ, &ends, &bound);
+    out.get(m).is_none_or(|d| {
+        (d.kill.contains(&v) && !binds(&d.instr, v))
+            || (at.get(m).copied().unwrap_or(true) && !binds(&d.instr, v))
+    })
+}
+
+/// The new variable of an argument of a call that a `multi` resume runs
+/// again ([`reentered_rets`]).
+struct FrameArgs {
+    /// The new `CallRet` node.
+    call: usize,
+    /// The last node from the `Main` node before `call`.
+    main: usize,
+    /// The new variable of the argument.
+    var: usize,
+    /// Its value on the re-entry.
+    value: Reentry,
+}
+
+/// The re-entry path into the new `CallRet` node of [`reentered_rets`]
+/// gives the new variable of the argument its value on the re-entry
+/// ([`Reentry`]), right before the node (after the new starts of the
+/// copied locals, `reentry_starts`). Each edge into the node from a node
+/// other than the last node from the `Main` node is a re-entry edge.
+fn frame_arg_binds(out: &mut Vec<EmbedNode>, frame_args: &[FrameArgs]) -> Vec<(usize, usize)> {
+    let mut through = Vec::new();
+    for fa in frame_args {
+        let preds: Vec<usize> = (0..out.len())
+            .filter(|&q| q != fa.main && out.get(q).is_some_and(|d| d.succs.contains(&fa.call)))
+            .collect();
+        if preds.is_empty() {
+            continue;
+        }
+        let t = fa.var;
+        // Each instruction of the choice, with the handle of a borrow
+        // through a handle.
+        let mut all: Vec<(EmbedInstr, Option<usize>)> = match &fa.value {
+            Reentry::Copy(src) => vec![(EmbedInstr::Copy { dst: t, src: *src }, None)],
+            Reentry::Choice(param, own) => param
+                .iter()
+                .map(|&src| (EmbedInstr::Copy { dst: t, src }, None))
+                .chain(own.iter().map(|(g, h)| {
+                    let instr = match h {
+                        Some(_) => EmbedInstr::BorrowPath {
+                            dst: t,
+                            x: g.root,
+                            path: g.path.clone(),
+                        },
+                        None => borrow_of(t, g.root, g.path.clone()),
+                    };
+                    (instr, *h)
+                }))
+                .collect(),
+        };
+        if all.is_empty() {
+            continue;
+        }
+        let (first, first_h) = all.remove(0);
+        let uses_of = |i: &EmbedInstr| match *i {
+            EmbedInstr::Copy { src, .. } => vec![src],
+            _ => Vec::new(),
+        };
+        let c = out.len();
+        let first_uses = uses_of(&first);
+        insert_from(out, &mut Some(preds), fa.call, first);
+        if let Some(d) = out.get_mut(c) {
+            d.kill = vec![t];
+            d.uses = first_uses;
+        }
+        if let Some(h) = first_h {
+            through.push((c, h));
+        }
+        for (instr, h) in all {
+            let u = uses_of(&instr);
+            let b = out.len();
+            branch_borrows(out, c, instr);
+            if let Some(d) = out.get_mut(b) {
+                d.uses = u;
+            }
+            if let Some(h) = h {
+                through.push((b, h));
+            }
+        }
+    }
+    through
 }
 
 /// The probe of a new parameter: the `Ret` node, the result, and the root
