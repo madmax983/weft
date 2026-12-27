@@ -31,6 +31,7 @@ use weft_ir::{
 };
 
 use super::alpha::{Alpha, AlphaError, Roots};
+use super::holders::Reader;
 use super::kernel::{self, Access, Frag};
 use super::vars::{PartKind, VarKey, Vars};
 use crate::analysis::transfer::{self, Cx};
@@ -628,17 +629,20 @@ impl Em<'_> {
     /// local owns gives the variables of the heap slots that overlap it
     /// (`super::holders`, stage F10.1).
     fn owner_vars(&self, q: PlaceId, base: Option<Key>) -> Vec<VarId> {
+        let mut out = self.holders.unset_vars(self.facts, q, Reader::Body);
         let Some((k, path)) = self.roots.path_of(self.facts, q) else {
-            return self.holders.slot_vars(self.facts, q);
+            out.extend(self.holders.slot_vars(self.facts, q, Reader::Body));
+            return out;
         };
         if Some(k) == base {
-            return Vec::new();
+            return out;
         }
-        let mut out: Vec<VarId> = if self.skip_s == Some(k) {
+        let s: Vec<VarId> = if self.skip_s == Some(k) {
             Vec::new()
         } else {
             self.s_var(k).into_iter().collect()
         };
+        out.extend(s);
         for (_, proj, v) in self.vars.parts_of(k.0, k.1) {
             if let Some(s) = steps(proj) {
                 if is_prefix(&s, &path) || is_prefix(&path, &s) {
@@ -973,6 +977,10 @@ pub(super) fn operand_moves(
         Operand::Copy(q) => {
             let (mut a, al) = em.access(st, q, true)?;
             copied_refs(em, q, &al, &mut a)?;
+            for &x in &al.places {
+                a.vars
+                    .extend(em.holders.unset_vars(em.facts, x, Reader::Body));
+            }
             em.apply(n, kernel::read(&a));
             // A read of a value that can be a `once` closure moves it: a
             // copy would let two calls run the closure (the decision of
@@ -2573,7 +2581,9 @@ fn place_field(em: &mut Em<'_>, st: &State, n: NodeId, place: &Place, v: &Tree) 
         return Ok(());
     };
     if let [q] = em.alpha(st, place)?.places[..] {
-        if let Some(var) = em.holders.entry_var(em.facts, q) {
+        // A place of an `Rc` group stands for each object of the type.
+        let one = em.roots.role(em.facts.place(q).root) != Some(super::alpha::Role::Group);
+        if let Some(var) = em.holders.entry_var(em.facts, q).filter(|_| one) {
             em.facts.rebound_at.push((var, n));
         }
     }
@@ -3620,7 +3630,14 @@ pub fn call(
         &site,
         crate::analysis::apply::RunKind::Item,
     )?;
-    slot_reads(em, main, read);
+    // Foreign code (`v.len()`) does not know the place fields of a struct.
+    let foreign = decl.body.is_none() && decl.intrinsic.is_none();
+    let by = if foreign {
+        Reader::Body
+    } else {
+        Reader::Callee
+    };
+    slot_reads(em, main, read, by);
     // The tasks of the callee that run while it waits at an operation of a
     // handler (part `waits`, follow-up F19.5).
     waits_at(em, main, &sum.waits, &out.sigma)?;
@@ -6461,7 +6478,7 @@ fn emit_apps(
                     em.facts.multi_at.truncate(multi);
                 }
             }
-            slot_reads(em, n, read);
+            slot_reads(em, n, read, Reader::Callee);
             // Code of a caller reads the places behind the parameters of the
             // body and the `rc` groups that they reach (no slot use: the
             // caller applies the value that it gives).
@@ -6993,7 +7010,7 @@ fn sigma_handles(s: &crate::analysis::apply::Sigma, q: PlaceId) -> Vec<PlaceId> 
 /// (`super::holders`). A callee that reads `c.refs[0]` of an `rc` object
 /// after a change of the referent is W0301, as the same read in the body
 /// (class AB-RC3 of the review of stage F13).
-fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize) {
+fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize, by: Reader) {
     let reads: Vec<PlaceId> = em
         .facts
         .reads_at
@@ -7005,8 +7022,9 @@ fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize) {
         .collect();
     let mut uses = Vec::new();
     for q in reads {
+        uses.extend(em.holders.unset_vars(em.facts, q, by));
         if em.roots.path_of(em.facts, q).is_none() {
-            uses.extend(em.holders.slot_vars(em.facts, q));
+            uses.extend(em.holders.slot_vars(em.facts, q, by));
         }
     }
     uses.sort();

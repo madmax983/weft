@@ -19099,6 +19099,28 @@ No rule of the spec changed. The test `frame_refs.rs` (8000 programs) makes rand
 closures in closures, functions, functions as values and loops. The programs 390 and 391 have the
 cases. No program of the repository got another result.
 
+Round 12 looked at structs with a reference into themselves (`r: &u64 in self.b[]`), which no
+generator used before. The checker accepted these programs:
+
+- a function with a parameter `p` of such a struct: `p.b.clear(); print(p.r)`. The caller put
+  the value into `p.r`, so the facts of the body had no variable for it. The same is true for
+  a method, for a parameter of a closure or a clause, and for a struct in a parameter;
+- a read of `l[0].r` or of `q.r` in an `Rc` object when no code gave the field a value.
+
+Now the place field of a parameter is a heap slot with a value from the entry on, and a variable
+of its own follows a field with no value in lists and in objects (`docs/ir.md` 6.6). The test
+`self_refs.rs` (8000 programs) and the program 392 have the cases. In the repository, only two
+probes got another result: a W0304 at a read of a field with no value.
+
+Known limits of round 12:
+
+- A callee reads the places of its arguments (`docs/ir.md` 6.7). So `f(&l[0])` is W0304 for
+  an element with no value in a place field, also if `f` does not read it, or gives it the value.
+- With two structs of one definition in lists or in `Rc` objects, no store counts as the value
+  of the field: a later read is W0304.
+- A store to a field of an `Rc` parameter does not replace the value that the caller gave: after a
+  change of the buffer, each read of the field is W0301.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

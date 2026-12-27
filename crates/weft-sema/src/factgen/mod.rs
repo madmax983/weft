@@ -64,6 +64,7 @@ pub mod rels;
 pub mod seeds;
 pub mod stores;
 pub mod templates;
+mod unset;
 pub mod vars;
 
 use std::fmt;
@@ -1162,6 +1163,17 @@ pub fn emit_parts(
     let mut uniq: BTreeMap<weft_facts::VarId, bool> = BTreeMap::new();
     let mut holders = holders::Holders::new(vars.holder_parts());
     entry_fields(p, &mut tys, facts, &mut roots, &mut holders, entry);
+    let unset = unset::Unset::new(
+        &mut unset::Parts {
+            p,
+            tys: &mut tys,
+            facts,
+            roots: &mut roots,
+            vars: &vars,
+        },
+        &comp,
+        &mut holders,
+    );
     let has_tasks = !task_ids.is_empty();
     hx.task_ids = task_ids;
     hx.no_runtime = a.decls.iter().any(|b| b.no_runtime);
@@ -1542,6 +1554,7 @@ pub fn emit_parts(
     // The values that callees hold get the abort and the `multi` of their
     // call nodes (follow-up F20.2).
     let held = holders.held().to_vec();
+    unset.finish(facts, &table);
     let (parts, slots) = holders.finish(facts);
     hx.versions = parts
         .iter()
@@ -4210,8 +4223,22 @@ fn entry_fields(
         hi: b.origin.span.hi,
     };
     for i in 0..u32::try_from(b.params.len()).unwrap_or(u32::MAX) {
-        for (q, refs) in alpha::param_fields(p, tys, facts, roots, body, i) {
-            holders.entry_slot(facts, q, &refs, sp);
+        for s in alpha::param_fields(p, tys, facts, roots, body, i) {
+            holders.entry_slot(facts, s.at, &s.refs, sp);
+        }
+        // The objects of an `Rc` that the parameter reaches.
+        let Some(t) = b
+            .params
+            .get(i as usize)
+            .and_then(|l| b.locals.get(l.index()))
+            .map(|d| d.ty)
+        else {
+            continue;
+        };
+        for x in alpha::rc_targets(tys, roots, t) {
+            for s in alpha::group_fields(tys, facts, roots, x) {
+                holders.entry_slot(facts, s.at, &s.refs, sp);
+            }
         }
     }
 }

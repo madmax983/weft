@@ -126,6 +126,12 @@ impl TypeProps {
         self.cycles.get(a.index()).copied().flatten()
     }
 
+    /// Returns true if a value of definition `a` can hold a place field, with
+    /// no count of its type arguments.
+    pub fn holds_place_field(&self, a: AdtId) -> bool {
+        self.places.get(a.index()).copied().unwrap_or(false)
+    }
+
     /// Returns true if a value of type `t` can hold a place field: in the
     /// value, in its parts, or behind a `Box`. The answer can be true for a
     /// type that holds none, but it is never false for a type that holds one.

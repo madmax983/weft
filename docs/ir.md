@@ -3415,6 +3415,7 @@ the path of `q`: for each `Deref`, the place before it. An access of `q` reads t
 | `S(l)` of each local `l` | moves, linear values, ends, owners, unset locals, the references of the whole value | `rebound_at` at each whole assignment and at the entry of a parameter, and, for a captured local that no path assigned, at the `AbortValue` node of an abort to a local handler (after the prune on a chain of nodes that the aborts share, 6.2, stage C1.4b); `uses` at each operand at or below `l`; `moved_at`; `scope_end` at `Dead(l)`; `unwound_at` on cleanup paths; `overwrites`; `empty_at`; `unset_at`; `owner(root(l), S(l))`; `points_into` of the values of the parts of `l` that have no `H` variable |
 | `H(l.q)` of each move path `l.q` that the body assigns on its own and whose type can hold a reference, a function value, a capability or a task | the references of a part (the part holders of today) | `rebound_at` at a new value of `l.q` or of `l`; `points_into` of the value; `uses` at each use of an overlapping place |
 | `U(l.q)` of each place field path that can have no value | W0304 for place fields | `unset_at` where the value is built in place; `rebound_at` at a store into it; `uses` at each read at or below it |
+| one variable of each place field of a definition, if the component puts a struct with no value in the field into a list or an `rc` object | W0304 for a place field that no local owns | `unset_at` at the node that puts it there; `rebound_at` at a store, if there is one such struct; `uses` at each read, and where the list or the object goes to code of a caller (6.6) |
 | `C(x)` | the cell of a `ByRef` capture | see the roots |
 | `F(n)`, `K(h)`, `R(n)` | frames that the body cannot see | see the roots |
 | a heap slot variable | a function value or a capability stored behind a reference, in a `Box`, a `Vec` or an `rc` object | `points_into` of the places that its values hold; `uses` at each node that runs a value from the slot; a store is a weak update: no `rebound_at` |
@@ -5928,6 +5929,24 @@ that no local owns uses the slots that overlap it (`owner_vars`: an access throu
 place, a copy of a reference out of it, a read through a chain of references, and so each
 argument of a call that reaches the slot). As in the old pipeline, a use of `out` that
 reaches the slot after the change (`out.len()`, a call with `out`) is W0301 too.
+
+As built (hole hunt round 12, place fields that no local owns): the caller of a body gives
+each struct behind a parameter with a value in its place fields (`cur: &u8 in self.buf[]`).
+So the place field is a heap slot that holds its stated place at each node from the entry
+on (`alpha::param_fields`, `Holders::entry_slot`; also for the parameters of a closure and
+of a clause, and for the `rc` groups that a parameter reaches). A change of the buffer in the
+body then makes a later read of the field W0301. A store to the field is a strong update if
+the place is one place: not an element, and not a place of a group. A read of a struct
+above the field in the body, or by foreign code (`l.len()`), does not read the field.
+
+A place field with no value can also be in an element of a list or in an `rc` object, where
+no `U` variable follows it. One variable for each place field of each definition stands for
+the field in all lists and all objects of the component (`factgen::unset`). It is unset after
+a node that puts a struct with an empty field there (`[mk()]`, `Rc.new(mk())`). Each read uses
+it (W0304), and so does each node that gives the list or the object to code of a caller, which
+takes the field to have a value: a `Return`, a perform, a `resume`, a call of a function value.
+A store gives it a value only if the component has one such node, not in a loop, and no
+other source of a struct of the definition. Else the store can go to another struct.
 
 A vector of closures is a vector of references for this rule (group C, F12-fix H4): a
 closure that a loop pushes and that borrows a local of the iteration (a `ByRef` capture,

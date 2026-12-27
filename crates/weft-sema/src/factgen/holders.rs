@@ -104,6 +104,27 @@ fn overlap(facts: &FnFacts, a: PlaceId, b: PlaceId) -> bool {
     at_or_below(facts, a, b) || at_or_below(facts, b, a)
 }
 
+/// What reads a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// An instruction of the body: it reads the place, and not a part of it. A
+    /// `!Move` struct has no copy, so a read of the struct (the length of a
+    /// list, a borrow) does not read its place fields.
+    Body,
+    /// A callee: its summary can name the struct for a read of a field.
+    Callee,
+}
+
+/// True if a read of `q` by `by` can read place field `f`: `q` is at or below
+/// the field, or `q` stands for more than one place and the field can be one
+/// of them.
+fn reads_field(facts: &FnFacts, f: PlaceId, q: PlaceId, by: Reader) -> bool {
+    match (by, facts.wild_base(q)) {
+        (Reader::Callee, _) | (_, Some(_)) => overlap(facts, f, q),
+        (Reader::Body, None) => at_or_below(facts, q, facts.wild_base(f).unwrap_or(f)),
+    }
+}
+
 /// A version of a part.
 #[derive(Clone, Debug)]
 struct Version {
@@ -176,6 +197,9 @@ pub struct Holders {
     /// [`Holders::finish`] sees all places of the local. `finish` takes them
     /// out again.
     echo: Vec<(VarId, PlaceId)>,
+    /// The place fields in lists and in `Rc` objects, with their variables
+    /// ([`Holders::unset_field`]).
+    unset: Vec<(PlaceId, VarId)>,
 }
 
 /// The versions of one part, as [`Holders::finish`] makes them: what the
@@ -335,12 +359,34 @@ impl Holders {
         (one && !slot.entry.is_empty()).then_some(slot.var)
     }
 
+    /// Gives `var` as the variable of place field `f` in a list or in an `Rc`
+    /// object (`super::unset`).
+    pub fn unset_field(&mut self, f: PlaceId, var: VarId) {
+        self.unset.push((f, var));
+    }
+
+    /// The variables of the place fields in lists and in `Rc` objects that a
+    /// read of `q` reads ([`Holders::unset_field`]).
+    pub fn unset_vars(&self, facts: &FnFacts, q: PlaceId, by: Reader) -> Vec<VarId> {
+        self.unset
+            .iter()
+            .filter(|(f, _)| reads_field(facts, *f, q, by))
+            .map(|(_, v)| *v)
+            .collect()
+    }
+
     /// The placeholders of the heap slots whose places overlap fact place
     /// `q`: a read of `q` reads what the slot holds.
-    pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId) -> Vec<VarId> {
+    pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId, by: Reader) -> Vec<VarId> {
         self.slots
             .iter()
-            .filter(|s| overlap(facts, s.key, q))
+            .filter(|s| {
+                if s.entry.is_empty() {
+                    overlap(facts, s.key, q)
+                } else {
+                    reads_field(facts, s.key, q, by)
+                }
+            })
             .map(|s| s.var)
             .collect()
     }
@@ -849,9 +895,7 @@ impl Holders {
             facts.uses = uses;
             for (n, c) in &self.slot_before {
                 for (all, var) in &versions {
-                    if all.is_disjoint(&slot.entry)
-                        && c.get(i).is_none_or(|c| all.is_disjoint(c))
-                    {
+                    if all.is_disjoint(&slot.entry) && c.get(i).is_none_or(|c| all.is_disjoint(c)) {
                         facts.rebound_at.push((*var, *n));
                     }
                 }
