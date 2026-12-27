@@ -94,7 +94,8 @@ pub fn interface_place(
     Some((IPlace::cut(root, steps_of(facts, p)), idx))
 }
 
-/// The pairs of `Summary::self_kept` of a function: a place that a
+/// The pairs of `Summary::self_kept` of a function: two places that one
+/// parameter gives (`f((&v, &v[0]))`, `apply::many_refs`), or a place that a
 /// parameter gives and a place in an `Rc` object. The body sees them as
 /// separate places, but a caller can give a reference into the object and a
 /// handle of it (`f(&w.v, w)`). The call checks two places of parameters
@@ -104,11 +105,18 @@ fn group_pairs(
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> std::collections::BTreeSet<(IPlace, IPlace, super::summary::Clash)> {
     let group = |p: &IPlace| matches!(p.root, IRoot::Group(_));
-    let param = |p: &IPlace| matches!(p.root, IRoot::Param(_) | IRoot::Held(_));
+    let param = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
     pairs
         .iter()
         .filter_map(|&(m, k, how)| Some((place(m)?, place(k)?, how)))
-        .filter(|(m, k, _)| (group(m) && param(k)) || (param(m) && group(k)))
+        .filter(|(m, k, _)| match (param(m), param(k)) {
+            (Some(i), Some(j)) => i == j,
+            (None, None) => false,
+            _ => group(m) || group(k),
+        })
         .collect()
 }
 
@@ -2821,6 +2829,15 @@ pub fn closure(
         IRoot::Capture(k) | IRoot::CaptureHeld(k) | IRoot::CaptureDeep(k) => Some(k),
         _ => None,
     };
+    let param_of = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    // Two places that one parameter or one capture gives.
+    let one_value = |a: &IPlace, b: &IPlace| {
+        (param_of(a).is_some() && param_of(a) == param_of(b))
+            || (capture_of(a).is_some() && capture_of(a) == capture_of(b))
+    };
     let pairs = fv.self_kept.iter().map(|&x| (x, false));
     for ((m, k, how), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
         let (Some((im, _)), Some((ik, _))) = (
@@ -2836,6 +2853,7 @@ pub fn closure(
             || (param(&im.root) && capture(&ik.root))
             || (group(&im.root) && outer(&ik.root))
             || (outer(&im.root) && group(&ik.root))
+            || one_value(&im, &ik)
         {
             out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {

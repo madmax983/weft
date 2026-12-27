@@ -701,6 +701,13 @@ impl Roots {
         self.capture_helds.get(&(body, k)).copied()
     }
 
+    /// The `CaptureDeep` root of capture `k` of closure body `body`, if the
+    /// table made it.
+    #[must_use]
+    pub fn capture_deep_at(&self, body: BodyId, k: u32) -> Option<PlaceId> {
+        self.capture_deeps.get(&(body, k)).copied()
+    }
+
     /// The capture of closure body `body` whose value has fact place `q`, and
     /// true if `q` is the whole value: a part of the environment, or a place
     /// of the variable of a `ByRef` capture.
@@ -1877,6 +1884,14 @@ pub fn alpha_with(
                 for &r in &out.places {
                     out.ptrs.push(r);
                     to.extend(pointees(facts, roots, r, field)?);
+                }
+                // A reference in an `rc` object: the value of the handle
+                // knows more places (as `transfer::handles_held`).
+                for h in &out.handles {
+                    let holder = facts.places.get(h.index()).and_then(|i| i.parent);
+                    if let Some(r) = holder {
+                        to.extend(pointees(facts, roots, r, None)?);
+                    }
                 }
                 to.sort();
                 to.dedup();

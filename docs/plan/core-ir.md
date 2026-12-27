@@ -19152,6 +19152,23 @@ Known limits of round 13:
 - Two objects of one type count as one object. So `f(&v.items, w)` gets the error too if `w` is a
   handle of another object of that type.
 
+Round 14 looked at one value that holds two references into one place. The checker accepted these
+programs, with a dangling reference or a data race:
+
+- `f((&v, &v[0]))`, where `f` empties the list through the first reference and then uses the
+  second one. The same with a payload of an enum, a list of references, a `Box`, an `Rc`, a
+  reference to the value, a closure, and a generic function that splits the value;
+- `let p = Rc.new((&a, 1)); p.0.items = [2]`: the change did not count as a change of `a`, so a
+  reference into `a.items` stayed valid, and a task could read `a` at the same time.
+
+The first form is W0312 at the call now, and the second one is W0301 or W0405. The program 394 has
+the cases, and the test `shared_objects.rs` makes such values too.
+
+Known limits of round 14:
+
+- The caller does not know which of the references the callee uses. So `f((&v, &v[0]))` is W0312
+  if `f` changes the value through one reference and then uses any reference of the parameter.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

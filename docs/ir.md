@@ -4024,6 +4024,24 @@ caller, and both give W0312 at the node that has the two places:
   the parts of its object. The summary of a closure has such a pair with a parameter or a
   capture. Two parameters of a function are the check of the arguments of its call.
 
+As built (hole hunt round 14, one value with two references into one place).
+
+- A body has one root for all references of a parameter (`Param` of a by-value parameter,
+  `Held` behind a reference parameter). So it does not see that a change through one of them
+  can end the other one (`fn f(a: (&Vec<u64>, &u64)) { a.0.clear(); print(a.1) }`). If the type
+  can hold two references (`apply::many_refs`), the part `self_kept` has the pair of the change
+  and the root, and the caller checks it with the places of its argument: `f((&v, &v[0]))` is
+  W0312. The same for one capture of a closure (`one_value_pairs`).
+- The references behind a parameter or behind a captured reference are in no variable. Each
+  node that uses a place of their root is a use (`kept_by_reads`, `param_reads`): a read, a
+  change or a move.
+- `Sigma::twins` compares a value of two type parameters with itself
+  (`fn f<A, B>(g: fn(A, B), t: (A, B))`). The place itself counts only if two parts of the
+  argument can point into it (`Sigma::twice`).
+- α of a place through a reference in an `rc` object (`p.0.items` with `p: Rc<(&Node, u64)>`)
+  has the places that the value of the handle knows too, as the value of `p.0` has
+  (`transfer::handles_held`). Before, a change there changed only the group.
+
 As built (plan stage R0f: task runs, a value of a caller that a callee runs as a task):
 
 - A foreign function and code of a caller run a function value in the worst way

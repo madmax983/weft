@@ -1,10 +1,12 @@
-//! A differential test of the checker for a reference into an `Rc` object and
-//! a handle of the same object that go to one function or one closure.
+//! A differential test of the checker for two references into one value that
+//! go to one function or one closure in two forms:
 //!
-//! The function sees the two as separate values (`f(&w.v, w)`). It changes
-//! the object through one of them while a reference through the other one is
-//! live, or while a task has it. The functions of each program are random
-//! too. Such a program must have an error of the checker if the oracle finds
+//! - a reference into an `Rc` object and a handle of it (`f(&w.v, w)`);
+//! - one parameter that holds two references (`f((&v, &v[0]))`).
+//!
+//! The function sees the two as separate values. It changes the value through
+//! one of them while a reference through the other one is live, or while a
+//! task has it. The functions of each program are random too. Such a program must have an error of the checker if the oracle finds
 //! the fault.
 //!
 //! `SHARED_OBJECTS_FROM` and `SHARED_OBJECTS_COUNT` select other seeds
@@ -19,6 +21,7 @@ use differential::seeded::{assert_faults, outcomes, Rng};
 /// The types, the effect and the fixed functions of each program.
 const HEAD: &str = r"struct B { v: Vec<u64>, n: u64 }
 struct K { h: Rc<B> }
+enum E { Two(&Vec<u64>, &u64), Nil }
 effect G { fn give(q: &Vec<u64>) }
 fn run(f: fn() / async) / async { f() }
 fn list(f: fn(&Vec<u64>) / async, x: &Vec<u64>) / async { f(x) }
@@ -56,6 +59,22 @@ enum Kind {
     Handles,
     /// `fn(&Vec<u64>)`.
     ListFn,
+    /// `(&Vec<u64>, &u64)`.
+    Pair,
+    /// `&(&Vec<u64>, &u64)`.
+    PairRef,
+    /// `Box<(&Vec<u64>, &u64)>`.
+    BoxedPair,
+    /// `&Rc<(&Vec<u64>, &u64)>`.
+    CountedPair,
+    /// `Option<(&Vec<u64>, &u64)>`.
+    MaybePair,
+    /// `E`, an enum with two references.
+    Variant,
+    /// `Vec<&Vec<u64>>`.
+    Lists,
+    /// `(Vec<&u64>, &Vec<u64>)`.
+    Nums,
 }
 
 impl Kind {
@@ -70,6 +89,14 @@ impl Kind {
             Self::Holder => "K",
             Self::Handles => "Vec<Rc<B>>",
             Self::ListFn => "fn(&Vec<u64>) / async",
+            Self::Pair => "(&Vec<u64>, &u64)",
+            Self::PairRef => "&(&Vec<u64>, &u64)",
+            Self::BoxedPair => "Box<(&Vec<u64>, &u64)>",
+            Self::CountedPair => "&Rc<(&Vec<u64>, &u64)>",
+            Self::MaybePair => "Option<(&Vec<u64>, &u64)>",
+            Self::Variant => "E",
+            Self::Lists => "Vec<&Vec<u64>>",
+            Self::Nums => "(Vec<&u64>, &Vec<u64>)",
         }
     }
 }
@@ -107,11 +134,25 @@ struct Writer<'a> {
     fns: Vec<(String, Vec<Kind>)>,
     /// Most changes of a list go through a reference, not through a handle.
     through_refs: bool,
+    /// The first parameter of each function holds two references.
+    packed: bool,
 }
 
-/// A reference to the place `place`: a name that starts with `q` is one.
+/// The mark of a place that has a reference (`*p.0`). The text of the program
+/// does not have it.
+const REF: char = '*';
+
+/// True if the list `place` is behind a reference.
+fn is_ref(place: &str) -> bool {
+    place.starts_with(['q', REF])
+}
+
+/// A reference to the place `place`: a name that starts with `q` is one, and
+/// so is a place with the mark [`REF`].
 fn reference(place: &str) -> String {
-    if place.starts_with('q') && !place.contains(['.', '[']) {
+    if let Some(p) = place.strip_prefix(REF) {
+        p.to_string()
+    } else if place.starts_with('q') && !place.contains(['.', '[']) {
         place.to_string()
     } else {
         format!("&{place}")
@@ -132,12 +173,7 @@ impl Writer<'_> {
 
     /// A list that a statement changes.
     fn target(&mut self, sc: &Scope) -> String {
-        let refs: Vec<String> = sc
-            .lists
-            .iter()
-            .filter(|v| v.starts_with('q'))
-            .cloned()
-            .collect();
+        let refs: Vec<String> = sc.lists.iter().filter(|v| is_ref(v)).cloned().collect();
         if self.through_refs && !refs.is_empty() && self.rng.chance(90) {
             self.rng.pick(&refs)
         } else {
@@ -148,7 +184,8 @@ impl Writer<'_> {
     /// A place of a number.
     fn num(&mut self, sc: &Scope) -> String {
         if sc.nums.is_empty() || self.rng.chance(40) {
-            format!("{}[0]", self.rng.pick(&sc.lists))
+            let v = self.rng.pick(&sc.lists);
+            format!("{}[0]", v.trim_start_matches(REF))
         } else {
             self.rng.pick(&sc.nums)
         }
@@ -161,6 +198,17 @@ impl Writer<'_> {
         } else {
             format!("Rc.clone({})", self.rng.pick(&sc.handles))
         }
+    }
+
+    /// The values of a list and of a number, often of the same list.
+    fn two(&mut self, sc: &Scope) -> String {
+        let v = self.rng.pick(&sc.lists);
+        let n = if self.rng.chance(60) {
+            format!("&{v}[0]")
+        } else {
+            reference(&self.num(sc))
+        };
+        format!("{}, {n}", reference(&v))
     }
 
     /// An argument of kind `kind`.
@@ -178,6 +226,17 @@ impl Writer<'_> {
                 self.rng.pick(&sc.list_fns)
             }
             Kind::ListFn => self.closure(depth, sc),
+            Kind::Pair => format!("({})", self.two(sc)),
+            Kind::PairRef => format!("&({})", self.two(sc)),
+            Kind::BoxedPair => format!("Box.new(({}))", self.two(sc)),
+            Kind::CountedPair => format!("&Rc.new(({}))", self.two(sc)),
+            Kind::MaybePair => format!("Some(({}))", self.two(sc)),
+            Kind::Variant => format!("E.Two({})", self.two(sc)),
+            Kind::Lists => format!("[{}, {}]", self.list_ref(sc), self.list_ref(sc)),
+            Kind::Nums => {
+                let (n, v) = (reference(&self.num(sc)), self.list_ref(sc));
+                format!("([{n}], {v})")
+            }
         }
     }
 
@@ -258,7 +317,17 @@ impl Writer<'_> {
     /// One statement at `depth`.
     fn stmt(&mut self, depth: usize, sc: &mut Scope) -> String {
         match self.rng.below(100) {
-            0..=11 => format!("print({})", self.num(sc)),
+            0..=6 => format!("print({})", self.num(sc)),
+            7..=11 => {
+                let (p, two) = (self.name("p"), self.two(sc));
+                let kind = self
+                    .rng
+                    .pick(&["Rc.new((@))", "Box.new((@))", "(@)", "[(@)]"]);
+                let at = if kind.starts_with('[') { "[0]" } else { "" };
+                sc.lists.push(format!("{REF}{p}{at}.0"));
+                sc.nums.push(format!("{REF}{p}{at}.1"));
+                format!("let {p} = {}", kind.replace('@', &two))
+            }
             12..=31 => {
                 let q = self.name("q");
                 let from = match self.rng.below(5) {
@@ -290,7 +359,7 @@ impl Writer<'_> {
             }
             55..=57 => {
                 let v = self.target(sc);
-                if v.starts_with('q') {
+                if is_ref(&v) {
                     format!("{v}.push(3)")
                 } else {
                     format!("{v} = [4]")
@@ -309,6 +378,16 @@ impl Writer<'_> {
 
     /// A function of the program, with random parameters.
     fn function(&mut self, tasks: bool) -> String {
+        let packed = [
+            Kind::Pair,
+            Kind::PairRef,
+            Kind::BoxedPair,
+            Kind::CountedPair,
+            Kind::MaybePair,
+            Kind::Variant,
+            Kind::Lists,
+            Kind::Nums,
+        ];
         let kinds = [
             Kind::List,
             Kind::List,
@@ -321,10 +400,17 @@ impl Writer<'_> {
             Kind::Handles,
             Kind::ListFn,
         ];
-        let mut mine = vec![self
-            .rng
-            .pick(&[Kind::Handle, Kind::HandleRef, Kind::Holder])];
-        for _ in 0..=self.rng.below(2) {
+        let mut mine = Vec::new();
+        if self.packed {
+            mine.push(self.rng.pick(&packed));
+        } else {
+            mine.push(
+                self.rng
+                    .pick(&[Kind::Handle, Kind::HandleRef, Kind::Holder]),
+            );
+            mine.push(self.rng.pick(&kinds));
+        }
+        if self.rng.chance(50) {
             mine.push(self.rng.pick(&kinds));
         }
         let mut sc = Scope {
@@ -343,7 +429,27 @@ impl Writer<'_> {
                 Kind::Num => sc.nums.push(p),
                 Kind::MaybeList => {
                     let q = self.name("q");
-                    start.push((format!("match {p} {{ Some({q}) => {{"), q));
+                    start.push((format!("match {p} {{ Some({q}) => {{"), q, None));
+                }
+                Kind::MaybePair | Kind::Variant => {
+                    let (q, n) = (self.name("q"), self.name("q"));
+                    let pattern = if k == Kind::Variant {
+                        format!("Two({q}, {n})")
+                    } else {
+                        format!("Some(({q}, {n}))")
+                    };
+                    start.push((format!("match {p} {{ {pattern} => {{"), q, Some(n)));
+                }
+                Kind::Pair | Kind::PairRef | Kind::BoxedPair | Kind::CountedPair => {
+                    sc.lists.push(format!("{REF}{p}.0"));
+                    sc.nums.push(format!("{REF}{p}.1"));
+                }
+                Kind::Lists => sc
+                    .lists
+                    .extend([format!("{REF}{p}[0]"), format!("{REF}{p}[1]")]),
+                Kind::Nums => {
+                    sc.nums.push(format!("{REF}{p}.0[0]"));
+                    sc.lists.push(format!("{REF}{p}.1"));
                 }
                 Kind::Handle => sc.add_handle(&p, format!("&{p}")),
                 Kind::HandleRef => sc.add_handle(&p, p.clone()),
@@ -352,13 +458,19 @@ impl Writer<'_> {
                 Kind::ListFn => sc.list_fns.push(p),
             }
         }
-        let first = self.stmt(0, &mut sc);
+        let first = if sc.lists.is_empty() {
+            String::new()
+        } else {
+            self.stmt(0, &mut sc)
+        };
         let mut open = String::new();
         let mut close = String::new();
-        for (text, q) in start {
+        for (text, q, n) in start {
             sc.lists.push(q);
+            sc.nums.extend(n);
             open.push_str(&text);
-            close.push_str(" }, None => () }");
+            let rest = if text.contains("Two(") { "Nil" } else { "None" };
+            close.insert_str(0, &format!(" }}, {rest} => () }}"));
         }
         let body = self.block(0, &sc);
         let name = self.name("h");
@@ -376,11 +488,13 @@ fn program(seed: u64) -> (String, String) {
     let tasks = rng.chance(25);
     let count = 1 + rng.below(2);
     let through_refs = rng.chance(60);
+    let packed = rng.chance(50);
     let mut writer = Writer {
         rng: &mut rng,
         made: 0,
         fns: Vec::new(),
         through_refs,
+        packed,
     };
     let fns: Vec<String> = (0..count).map(|_| writer.function(tasks)).collect();
     let mut sc = Scope {
@@ -411,11 +525,12 @@ fn program(seed: u64) -> (String, String) {
         fns.join("\n"),
         body.join("\n")
     );
-    (src, kind.to_string())
+    let kind = format!("{}{kind}", if packed { "packed, " } else { "" });
+    (src.replace(REF, ""), kind)
 }
 
 #[test]
-fn a_reference_into_an_object_and_its_handle_in_one_function_are_an_error() {
+fn two_references_into_one_value_in_one_function_are_an_error() {
     let results = outcomes("SHARED_OBJECTS", 8000, program);
     assert_faults("SHARED_OBJECTS", &results);
 }

@@ -1702,6 +1702,24 @@ pub fn emit_parts(
     fn_kept.extend(task_pairs(facts));
     fn_kept.extend(call_pairs(facts));
     fn_kept.extend(hx.inner_kept.iter().copied());
+    let late_reads = param_reads(p, &mut tys, (facts, &roots, entry));
+    let waiting = Waiting {
+        p,
+        tys: &tys,
+        at: &hx.runs,
+    };
+    fn_kept.extend(kept_by_reads(
+        facts,
+        &late_reads,
+        &fn_run_lends,
+        &waiting,
+        (
+            &waiting.ops(&hx.op_places.acts, &table),
+            &mut hx.op_places.kept,
+        ),
+        &mut runs,
+    ));
+    one_value_pairs(p, &mut tys, (facts, &roots), &mut fn_kept);
     changed_first(facts, &table, &mut hx.op_places, &runs);
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
@@ -2705,6 +2723,56 @@ fn call_pairs(facts: &FnFacts) -> Vec<crate::analysis::apply::Pair> {
     out.into_iter().collect()
 }
 
+/// Drops each pair of `pairs` (`Summary::self_kept`) of two places that one
+/// parameter or one capture gives, if its type cannot hold two references
+/// (`apply::many_refs`): then the two places are one reference.
+fn one_value_pairs(
+    p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
+    (facts, roots): (&FnFacts, &alpha::Roots),
+    pairs: &mut Vec<crate::analysis::apply::Pair>,
+) {
+    use crate::analysis::apply::many_refs;
+    use alpha::Role;
+    let role = |q: PlaceId| roots.role(facts.places.get(q.index())?.root);
+    // The parameter or the capture (`true`).
+    let of = |q: PlaceId| match role(q)? {
+        Role::Param(b, i) | Role::Held(b, i) => Some((b, i, false)),
+        Role::Capture(b, k) | Role::CaptureHeld(b, k) | Role::CaptureDeep(b, k) => {
+            Some((b, k, true))
+        }
+        _ => None,
+    };
+    let behind = |q: PlaceId| !matches!(role(q), Some(Role::Param(..) | Role::Capture(..)));
+    let mut known = std::collections::BTreeMap::new();
+    pairs.retain(|&(m, k, _)| {
+        let Some(key) = of(m).filter(|x| of(k) == Some(*x)) else {
+            return true;
+        };
+        // The type of the value, and if it is a reference or the variable of
+        // a capture: then only the places behind it are of two references.
+        let (many, one) = *known.entry(key).or_insert_with(|| {
+            let (b, i, capture) = key;
+            let ty = if capture {
+                p.closure_of(b)
+                    .and_then(|(c, _)| alpha::capture_ty(p, tys, c, i))
+            } else {
+                p.body(b).and_then(|x| {
+                    let l = x.params.get(i as usize)?;
+                    Some(x.locals.get(l.index())?.ty)
+                })
+            };
+            let inner = ty.and_then(|t| match tys.try_get(t) {
+                Some(weft_ir::Ty::Ref(x)) => Some(*x),
+                _ => None,
+            });
+            let many = inner.or(ty).is_some_and(|t| many_refs(tys, t, false));
+            (many, capture || inner.is_some())
+        });
+        many && (!one || (behind(m) && behind(k)))
+    });
+}
+
 /// The `CaptureHeld` root of each capture of closure body `cb` that has one:
 /// what the references in the value of the capture point into.
 fn capture_roots(
@@ -2742,21 +2810,119 @@ fn only_run_lends(
     out
 }
 
-/// The pairs of [`self_kept`] for the references in the captures `held` of
-/// closure body `cb`: each place that a node changes, with the places that a
-/// capture points into which a later node reads.
+/// The nodes that read references that no variable has ([`kept_by_reads`]).
+struct LateReads {
+    /// What the references point into.
+    root: PlaceId,
+    /// The nodes that read a place of the references.
+    reads: std::collections::BTreeSet<weft_facts::NodeId>,
+    /// The nodes that end them: a new value of the place that has them.
+    ends: std::collections::BTreeSet<weft_facts::NodeId>,
+}
+
+/// The nodes that use a place of the root of `root`: a read, a change or a
+/// move. A change through a reference uses the reference too.
+fn uses_of(facts: &FnFacts, root: PlaceId) -> std::collections::BTreeSet<weft_facts::NodeId> {
+    let at = |q: PlaceId| facts.places.get(q.index()).map(|x| x.root);
+    [
+        &facts.reads_at,
+        &facts.mutates_at,
+        &facts.lends_mut,
+        &facts.releases_at,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+    .chain(facts.moved_part.iter().map(|&(q, n)| (n, q)))
+    .filter(|&(_, q)| at(q) == at(root))
+    .map(|(n, _)| n)
+    .collect()
+}
+
+/// The reads of the references in the captures of closure body `cb`. A new
+/// value of the capture ends the reference that it had at the entry. The
+/// references behind a captured reference have a root of their own.
+fn capture_reads(
+    p: &weft_ir::Program,
+    (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
+) -> Vec<LateReads> {
+    let part = |q: PlaceId| roots.env_part(facts, cb, q);
+    let held = capture_roots(p, roots, cb);
+    let deep = held
+        .iter()
+        .filter_map(|&(k, _)| roots.capture_deep_at(cb, k))
+        .map(|root| LateReads {
+            root,
+            reads: uses_of(facts, root),
+            ends: std::collections::BTreeSet::new(),
+        });
+    held.iter()
+        .map(|&(k, root)| LateReads {
+            root,
+            reads: facts
+                .reads_at
+                .iter()
+                .filter(|(_, q)| part(*q).is_some_and(|(j, _)| j == k))
+                .map(|&(n, _)| n)
+                .collect(),
+            ends: facts
+                .mutates_at
+                .iter()
+                .filter(|(_, q)| part(*q) == Some((k, true)))
+                .map(|&(n, _)| n)
+                .collect(),
+        })
+        .chain(deep)
+        .collect()
+}
+
+/// The reads through the references behind each reference parameter of body
+/// `b`, if it can have two of them (`fn f(a: &(&T, &U)) { change(a.0);
+/// read(a.1) }`): the value behind the parameter has them, not a variable.
+fn param_reads(
+    p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
+    (facts, roots, b): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
+) -> Vec<LateReads> {
+    let Some(body) = p.body(b) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, l) in (0_u32..).zip(&body.params) {
+        let Some(root) = roots.held_of(b, i) else {
+            continue;
+        };
+        let ty = body.locals.get(l.index()).map(|x| x.ty);
+        let Some(&weft_ir::Ty::Ref(inner)) = ty.and_then(|t| tys.try_get(t)) else {
+            continue;
+        };
+        if !crate::analysis::apply::many_refs(tys, inner, false) {
+            continue;
+        }
+        out.push(LateReads {
+            root,
+            reads: uses_of(facts, root),
+            ends: std::collections::BTreeSet::new(),
+        });
+    }
+    out
+}
+
+/// The pairs of [`self_kept`] for the references `held` ([`capture_reads`],
+/// [`param_reads`]): each place that a node changes, with the places that the
+/// references point into which a later node reads.
 ///
-/// A capture is a part of the environment, not a variable, so it has no
-/// `uses` rows. A read of its place (`reads_at`) is the use. A new value of
-/// the capture on the way ends the reference that it had at the entry.
+/// The references are in a part of the environment or in a value behind a
+/// parameter, not in a variable, so they have no `uses` rows. A read of
+/// their place (`reads_at`) is the use.
 ///
 /// A run of a value of the interface keeps the same references (part `kept`
 /// of `runs`, [`kept_runs`]), and so does an operation of `ops` (they go to
 /// `kept_ops`). The rows `run_lends` of these runs give no
 /// pair: the caller knows what its value changes.
-fn env_kept(
-    (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
-    held: &[(u32, PlaceId)],
+fn kept_by_reads(
+    facts: &FnFacts,
+    held: &[LateReads],
     run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
     waiting: &Waiting<'_>,
     (ops, kept_ops): (
@@ -2791,23 +2957,11 @@ fn env_kept(
         preds.entry(b).or_default().push(a);
     }
     let mut out = Vec::new();
-    for &(k, root) in held {
-        let part = |q: PlaceId| roots.env_part(facts, cb, q);
-        let start: BTreeSet<weft_facts::NodeId> = facts
-            .reads_at
-            .iter()
-            .filter(|(_, q)| part(*q).is_some_and(|(j, _)| j == k))
-            .map(|&(n, _)| n)
-            .collect();
-        let ends: BTreeSet<weft_facts::NodeId> = facts
-            .mutates_at
-            .iter()
-            .filter(|(_, q)| part(*q) == Some((k, true)))
-            .map(|&(n, _)| n)
-            .collect();
+    for LateReads { root, reads, ends } in held {
+        let root = *root;
         // The nodes with a read on a path after them.
         let mut before: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
-        let mut work: Vec<weft_facts::NodeId> = start.into_iter().collect();
+        let mut work: Vec<weft_facts::NodeId> = reads.iter().copied().collect();
         while let Some(q) = work.pop() {
             for &x in preds.get(&q).into_iter().flatten() {
                 if !ends.contains(&x) && before.insert(x) {
@@ -3625,14 +3779,16 @@ fn closure_summary(
     let mut self_kept = self_kept(&facts, &closure_run_lends);
     self_kept.extend(task_pairs(&facts));
     self_kept.extend(call_pairs(&facts));
+    let mut late_reads = capture_reads(p, (&facts, &roots, cb));
+    late_reads.extend(param_reads(p, &mut tys, (&facts, &roots, cb)));
     let waiting = Waiting {
         p,
         tys: &tys,
         at: &hx.runs,
     };
-    self_kept.extend(env_kept(
-        (&facts, &roots, cb),
-        &capture_roots(p, &roots, cb),
+    self_kept.extend(kept_by_reads(
+        &facts,
+        &late_reads,
         &closure_run_lends,
         &waiting,
         (
@@ -3641,6 +3797,7 @@ fn closure_summary(
         ),
         &mut runs,
     ));
+    one_value_pairs(p, &mut tys, (&facts, &roots), &mut self_kept);
     let rebind_nodes = rebind_nodes(p, &table, cb);
     let joins = crate::analysis::tasks::must_joins(
         &facts.cfg_edge,
@@ -3710,10 +3867,11 @@ fn closure_summary(
         gret::held_over(&facts, &roots, (&closure_after, &returns), &hx.gret_puts),
     );
     let ret_linear = crate::analysis::summarize::ret_linear(p, &tys, &returns, cb);
-    let made_kept: Vec<crate::analysis::apply::Pair> = closure_made_kept
+    let mut made_kept: Vec<crate::analysis::apply::Pair> = closure_made_kept
         .into_iter()
         .chain(hx.inner_kept.iter().copied())
         .collect();
+    one_value_pairs(p, &mut tys, (&facts, &roots), &mut made_kept);
     let mut sum = crate::analysis::summarize::closure(
         p,
         &tys,

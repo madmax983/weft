@@ -92,6 +92,9 @@ pub struct Sigma {
     /// σ(`Held(i)`): the places that the references behind a reference
     /// argument point into, if its pointee can hold a reference.
     pub helds: Vec<Vec<PlaceId>>,
+    /// The places that two references in one argument can point into
+    /// (`shared_places`), for a call.
+    pub twice: Vec<BTreeSet<PlaceId>>,
     /// Each argument is `@ uniq`.
     pub uniq: Vec<bool>,
     /// σ(`Frame`): the root of the callee frame of the run node.
@@ -269,6 +272,7 @@ pub fn twins(
     // knows its references. The callee can give it to the run, and it can
     // keep it across the run (`fn two<A, B>(f: fn(A), g: fn(B), a: A, b: B) {
     // f(a); g(b) }`).
+    let mut generic = Vec::new();
     for (i, &d) in s.declared.iter().enumerate() {
         let k = u32::try_from(i).unwrap_or(u32::MAX);
         let mut names = BTreeSet::new();
@@ -283,18 +287,41 @@ pub fn twins(
             .take(if is_ref(cx.tys, d) { 2 } else { 1 });
         let ps = parts.filter_map(|p| p.get(i)).flatten().copied().collect();
         at.push((None, IRoot::Param(k), ps));
+        generic.push(k);
     }
     // A place of a caller can be each place that code of a caller gives: it
     // is separate from no place.
     at.retain(|x| x.1 != IRoot::Caller);
+    // One value of two type parameters (`fn f<A, B>(g: fn(A, B), t: (A, B))`)
+    // can have two references into one place.
+    let many: BTreeSet<u32> = generic
+        .into_iter()
+        .filter(|&k| {
+            let ty = |of: &[TyId]| of.get(k as usize).copied();
+            ty(&s.declared).is_some_and(|t| many_refs(cx.tys, t, true))
+                && ty(&s.tys).is_none_or(|t| many_refs(cx.tys, t, false))
+        })
+        .collect();
+    let many = |r: &IRoot| matches!(r, IRoot::Param(k) if many.contains(k));
     let mut out = Vec::new();
     for (i, a, ps) in &at {
         for (j, b, qs) in &at {
-            if one_value(a, b) || (i.is_some() && i == j) {
+            if (one_value(a, b) && !(i.is_none() && j.is_none() && many(a)))
+                || (i.is_some() && i == j)
+            {
                 continue;
             }
+            // Two references of one value: the place itself counts only if
+            // two references can point into it.
+            let twice = match (a, one_value(a, b)) {
+                (IRoot::Param(k), true) => s.twice.get(*k as usize),
+                _ => None,
+            };
             for &p in ps {
-                let over = |q: &&PlaceId| clashes(cx.facts, (p, **q, Clash::Call));
+                let over = |q: &&PlaceId| {
+                    clashes(cx.facts, (p, **q, Clash::Call))
+                        && (**q != p || twice.is_none_or(|t| t.contains(&p)))
+                };
                 out.extend(qs.iter().filter(over).map(|&q| (*i, p, q)));
             }
         }
@@ -351,7 +378,13 @@ pub fn clashes(facts: &weft_facts::FnFacts, (q, x, how): Pair) -> bool {
 /// parameter (`fn call<A, B>(f: fn(A) -> B, a: A) -> B { f(a) }`): a
 /// parameter with no place can have each place of the other arguments of the
 /// call (`Sigma::others`).
-fn self_kept(cx: &mut Cx<'_>, n: NodeId, sum: &Summary, s: &Sigma) -> Result<(), AlphaError> {
+fn self_kept(
+    cx: &mut Cx<'_>,
+    n: NodeId,
+    sum: &Summary,
+    s: &Sigma,
+    item: bool,
+) -> Result<(), AlphaError> {
     let given = |cx: &mut Cx<'_>, ip: &IPlace| -> Result<Vec<PlaceId>, AlphaError> {
         let own = own_places(cx, s, ip)?;
         if own.is_empty() && matches!(ip.root, IRoot::Param(_)) {
@@ -377,7 +410,9 @@ fn self_kept(cx: &mut Cx<'_>, n: NodeId, sum: &Summary, s: &Sigma) -> Result<(),
             if bad.is_empty() {
                 continue;
             }
-            if *how == Clash::Ref && through_op_result(sum) {
+            // A function changes the place itself or gives it to code: the
+            // pair has no place of the result of an operation.
+            if !item && *how == Clash::Ref && through_op_result(sum) {
                 kept_refusal();
                 continue;
             }
@@ -551,6 +586,67 @@ fn inner_types(tys: &mut TyTable, t: TyId) -> Vec<TyId> {
         }
         _ => Vec::new(),
     }
+}
+
+/// True if a value of type `t` can hold two references at one time, at any
+/// level: `(&T, &U)`, `Vec<&T>`, `Option<&&T>`. A type parameter counts as one
+/// reference with `open`, else as none.
+///
+/// A body has one place for all references of such a parameter, and a caller
+/// can give it two references into one value (`f((&v, &v[0]))`).
+pub fn many_refs(tys: &mut TyTable, t: TyId, open: bool) -> bool {
+    refs_held(tys, t, open, &mut Vec::new()) > 1
+}
+
+/// How many references a value of type `t` can hold: 0, 1, or 2 for more
+/// ([`many_refs`]). `on` has the types on the way: a type that has itself as
+/// a part has no end.
+fn refs_held(tys: &mut TyTable, t: TyId, open: bool, on: &mut Vec<TyId>) -> usize {
+    let Some(ty) = tys.try_get(t).cloned() else {
+        return 0;
+    };
+    if on.contains(&t) || on.len() > 32 {
+        return 0;
+    }
+    on.push(t);
+    let mut sum = |tys: &mut TyTable, ts: &[TyId]| -> usize {
+        ts.iter().map(|&x| refs_held(tys, x, open, on)).sum()
+    };
+    // Each element of a list has references of its own.
+    let elems = |n: usize| if n > 0 { 2 } else { 0 };
+    let n = match ty {
+        Ty::Ref(x) => 1 + sum(tys, &[x]),
+        Ty::Tuple(ts) => sum(tys, &ts),
+        Ty::Array(x, _) | Ty::Slice(x) | Ty::Iter(x) => elems(sum(tys, &[x])),
+        Ty::Param(_) => usize::from(open),
+        // The runs of a function value that gives references can give more
+        // than one.
+        Ty::Fn(f) => elems(sum(tys, &[f.ret])),
+        Ty::Adt(a, args) => {
+            let decl = tys.adts().get(a.index()).map(|d| (d.kind.clone(), d.lang));
+            match decl {
+                Some((AdtKind::Struct(fs), _)) => {
+                    let fs: Vec<TyId> = fs.iter().map(|f| subst(tys, f.ty, &args)).collect();
+                    sum(tys, &fs)
+                }
+                // One variant at a time.
+                Some((AdtKind::Enum(vs), _)) => {
+                    let mut most = 0;
+                    for v in &vs {
+                        let fs: Vec<TyId> =
+                            v.fields.iter().map(|&x| subst(tys, x, &args)).collect();
+                        most = most.max(sum(tys, &fs));
+                    }
+                    most
+                }
+                Some((_, Some(weft_ir::ty::Lang::Vec))) => elems(sum(tys, &args)),
+                _ => sum(tys, &args),
+            }
+        }
+        _ => 0,
+    };
+    on.pop();
+    n.min(2)
 }
 
 /// True if a value of type `t` can own a function value: a part of it that
@@ -969,6 +1065,32 @@ fn no_refs_behind(cx: &Cx<'_>, q: PlaceId) -> bool {
 /// The most places that [`held_closure`] visits.
 const HELD_STEPS: usize = 4096;
 
+/// Adds to `out` the places that two references in the value `v` of type `ty`
+/// can point into: a place of two parts, and each place of a part that can
+/// hold two references and that has no parts of its own. An unknown type
+/// (`None`) counts as such a part.
+fn shared_places(tys: &mut TyTable, v: &Tree, ty: Option<TyId>, out: &mut BTreeSet<PlaceId>) {
+    if v.kids.is_empty() {
+        if ty.is_none_or(|t| many_refs(tys, t, true)) {
+            out.extend(&v.top.refs);
+        }
+        return;
+    }
+    let mut seen: BTreeSet<PlaceId> = v.top.refs.iter().copied().collect();
+    for (step, kid) in &v.kids {
+        let part = match (ty.and_then(|t| tys.try_get(t)), step) {
+            (Some(Ty::Tuple(ts)), PathStep::Field(i)) => ts.get(*i as usize).copied(),
+            _ => None,
+        };
+        shared_places(tys, kid, part, out);
+        for q in kid.flat().refs {
+            if !seen.insert(q) {
+                out.insert(q);
+            }
+        }
+    }
+}
+
 /// σ of a run that a callee does with arguments that the run node does not know.
 ///
 /// The run is a part `runs` of the callee: each parameter of the types `params` gets the places `places`, and the places that the
@@ -1020,7 +1142,11 @@ fn sigma_of(
         let &(declared, ty) = params
             .get(i)
             .ok_or_else(|| AlphaError::BadPlace(format!("an argument {i} with no parameter")))?;
-        let v = transfer::operand(cx, body, st, op)?.flat();
+        let tree = transfer::operand(cx, body, st, op)?;
+        let mut twice = BTreeSet::new();
+        shared_places(cx.tys, &tree, Some(ty), &mut twice);
+        s.twice.push(twice);
+        let v = tree.flat();
         let (named, deps): (Vec<PlaceId>, Vec<PlaceId>) = v
             .refs
             .iter()
@@ -2787,7 +2913,7 @@ pub fn main(
             }
         }
     }
-    self_kept(cx, n, sum, s)?;
+    self_kept(cx, n, sum, s, item)?;
     if !acts {
         // The root handlers serve the effects of an `on abort` function:
         // no effect leaves the code that aborts, and no clause resumes it.
