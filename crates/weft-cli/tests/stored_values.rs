@@ -334,7 +334,12 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The merge with main (rounds 5 and 6 of the hole hunt) and a binding at
 /// the last end of a variable of a made closure (`foreign_ref_binds`)
 /// close 11 more: 702.
-const GAP_BODIES: usize = 702;
+/// The values that a clause or a closure stores (program 372: a function
+/// item is a value with no reference, and a kill at a node that runs no
+/// code is not an end) close 412 more: 301.
+/// The merge of the two counts above (main with its made closures, and
+/// program 372): 330.
+const GAP_BODIES: usize = 330;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

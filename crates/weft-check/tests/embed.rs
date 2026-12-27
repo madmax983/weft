@@ -7636,3 +7636,49 @@ fn main() { swapped_twice(); swapped_element() }
         assert_proved(src, f);
     }
 }
+
+/// Borrowing glue: values that a clause or a closure stores in a captured
+/// local (program 372). A function item (`g = noop`) holds no reference, so
+/// a borrow of the groups of `g` stands for it (`Retry::empties`). The
+/// facts kill the variable of `j.f` at each node, because a clause can
+/// write it: a kill at a node that runs no code is not the end of the
+/// variable (`Retry::idle`). Before, each body was out ("a result with no
+/// argument above it" or "a kill that is not a binding or the end of a
+/// version").
+#[test]
+fn values_that_a_clause_or_a_closure_stores_are_in() {
+    let src = "struct J { f: fn() }
+effect T { fn ta(), fn tb() }
+fn show(x: &u64) { print(x) }
+fn noop() { }
+fn apply(f: fn()) { f() }
+fn closure_stores() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = noop
+    let f = || { g = || show(r); () }
+    f()
+    g()
+}
+fn clause_stores() {
+    let v: Vec<u64> = [1, 2]
+    let r = &v[0]
+    let g = noop
+    handle T { fn ta() { g = || show(r); () } fn tb() { resume(()) } } in { ta() }
+    g()
+}
+fn part_stores() {
+    let v: Vec<u64> = [1, 2]
+    let j = J { f: noop }
+    handle T { fn ta() { resume(()); apply(j.f); () } fn tb() { resume(()); j.f = || v.clear(); () } } in {
+        let f = || { ta(); () }
+        f()
+        ()
+    }
+}
+fn main() { closure_stores(); clause_stores(); part_stores() }
+";
+    for f in ["closure_stores", "clause_stores", "part_stores"] {
+        assert_proved(src, f);
+    }
+}

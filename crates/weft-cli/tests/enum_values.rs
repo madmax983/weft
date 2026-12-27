@@ -534,7 +534,10 @@ fn each_fault_of_an_enum_payload_is_an_error() {
 /// places of the source, wide closure families with makers, values with no
 /// reference, the retries of `NO_REF` after other reasons) close 344 more:
 /// 370.
-const GAP_BODIES: usize = 370;
+/// The values that a clause or a closure stores (program 372: a function
+/// item is a value with no reference, and a kill at a node that runs no
+/// code is not an end) close 2 more: 368.
+const GAP_BODIES: usize = 368;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
