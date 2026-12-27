@@ -341,6 +341,11 @@ pub struct Handlers {
     /// a caller through the handlers on the way (stage R0d): a `multi_at`
     /// row there stays a row of the summary of the closure.
     pub cap_callers: Vec<weft_facts::NodeId>,
+    /// The places that a closure that runs at a node gives to an operation of
+    /// a captured capability (`Summary::gives`). `None` is a place of the
+    /// frame of the closure (`Summary::gives_frame`), which ends before the
+    /// node does.
+    pub cap_given: BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Summary::row_only`): a local handler of the effect runs no clause
     /// there, and the summary of the body does not perform it.

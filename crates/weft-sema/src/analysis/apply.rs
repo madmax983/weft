@@ -2372,6 +2372,11 @@ pub fn main(
     // verified rule `kernel::call_main` gives them from the parts of the
     // summary after σ.
     let mut eff = CallEff::default();
+    // A callee can perform through the row, and the row of a closure body can
+    // be a captured capability (`handlers::captured_calls`).
+    if sum.gives_frame {
+        cx.hx.cap_given.insert((n, None));
+    }
     for r in &sum.reads {
         eff.reads.extend(places(cx, s, r, Base::Args)?);
     }
@@ -2710,6 +2715,12 @@ pub fn main(
                 }
                 own.sort_unstable();
                 own.dedup();
+                if !own.is_empty() {
+                    for r in &sum.gives {
+                        let ps = places(cx, s, r, Base::Args)?;
+                        cx.hx.cap_given.extend(ps.into_iter().map(|q| (n, Some(q))));
+                    }
+                }
                 for j in own {
                     cx.hx.cap_performs.push((n, j, pf.effect.clone()));
                 }

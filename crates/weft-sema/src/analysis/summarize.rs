@@ -639,7 +639,7 @@ fn gives_frame(
         })
 }
 
-/// The places below the parameters of a closure that the nodes `performs`
+/// The places below the parameters and the captures of a closure that the nodes `performs`
 /// (each one performs through a captured capability) can give to the
 /// operation (`Summary::gives`): the places that a variable of the node points
 /// into. A value that the node gives, or a closure that it gives, holds its
@@ -676,7 +676,12 @@ fn given_params(
         .filter(|x| {
             matches!(
                 x.root,
-                super::summary::IRoot::Param(_) | super::summary::IRoot::Held(_)
+                super::summary::IRoot::Param(_)
+                    | super::summary::IRoot::Held(_)
+                    | super::summary::IRoot::Capture(_)
+                    | super::summary::IRoot::CaptureHeld(_)
+                    | super::summary::IRoot::CaptureDeep(_)
+                    | super::summary::IRoot::CaptureCell(_)
             )
         })
         .collect();
@@ -745,6 +750,9 @@ pub struct FnParts<'a> {
     /// The nodes of `cap_performs` where an operation can pass on to a
     /// caller (stage R0d, `clause::Handlers::cap_callers`).
     pub cap_callers: &'a [weft_facts::NodeId],
+    /// What the closures that a node runs give to the operations of captured
+    /// capabilities (`clause::Handlers::cap_given`).
+    pub cap_given: &'a std::collections::BTreeSet<(weft_facts::NodeId, Option<PlaceId>)>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -2633,12 +2641,18 @@ pub fn closure(
     // A perform through a captured capability gives a place of the frame
     // if a place that it gives is not a place of the interface (a local of
     // the closure).
-    let cap_gives = fv.cap_performs.iter().any(|&(n, _, _)| {
-        facts
-            .call_arg
-            .iter()
-            .any(|&(m, q, _)| m == n && place(q).is_none())
-    });
+    // The node can run another closure, whose environment is no argument
+    // (`let f = || op(&y[0]); f()`): the run gives the places of the
+    // environment that `Summary::gives` names (`cap_given`). A closure that
+    // gives a place of its own frame gives it at the node that runs it too.
+    let cap_nodes: std::collections::HashSet<weft_facts::NodeId> =
+        fv.cap_performs.iter().map(|&(n, _, _)| n).collect();
+    let cap_gives = facts
+        .call_arg
+        .iter()
+        .map(|&(n, q, _)| (n, Some(q)))
+        .chain(fv.cap_given.iter().copied())
+        .any(|(n, q)| cap_nodes.contains(&n) && q.and_then(place).is_none());
     out.gives_frame = !facts.escapes_at.is_empty() || cap_gives;
     out.gives = given_params(facts, fv.cap_performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);

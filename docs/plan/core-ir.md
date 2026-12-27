@@ -18942,6 +18942,21 @@ No rule of the spec changed. The test `enum_payload_refs.rs` (8000 programs) mak
 with enums, callbacks and clauses. The program 382 has the cases. No program of the repository got
 another result. A limit: a callee that gets the whole value counts as a reader of each part.
 
+References into the locals of an ended frame are the next area of the generated tests (hole hunt,
+round 10). A clause that reads its parameter after its `resume` got no error if the reference was
+into a local of a closure and the operation was not directly in that closure:
+
+- in a closure of the closure: `run(|| { let v = [1]; let f = || look(&v[0]); f() })`;
+- in a function that the closure calls and that has the local itself.
+
+`Summary::gives_frame` of the closure looked only at the arguments of its nodes. Now it also looks
+at what the closures and functions that a node runs give (`Handlers::cap_given`).
+
+No rule of the spec changed. The test `frame_refs.rs` (8000 programs) makes random programs with
+closures in closures, functions and loops. The checker before this change accepted 91 of them
+that read a value of an ended frame. The program 390 has the cases. No program of the repository
+got another result.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

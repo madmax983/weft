@@ -1,0 +1,118 @@
+// A clause reads its parameter after its `resume`. Then the locals of each
+// closure and function that the handled body ran are gone. The operation can
+// be in a closure of the closure that has the local, or in a function that the
+// closure calls.
+
+effect Look { fn look(x: &u64) }
+
+fn run(f: fn()) { f() }
+
+fn looks_at_local() / Look {
+    let v = [1]
+    look(&v[0])
+}
+
+fn closure_in_closure() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        run(|| {
+            let v = [1]
+            let f = || look(&v[0])
+            f()
+        })
+    }
+}
+
+fn closure_as_argument() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        run(|| {
+            let v = [1]
+            run(|| look(&v[0]))
+        })
+    }
+}
+
+// The closure `outer` has no reference of its own to give. The closure that
+// it runs has the local.
+fn two_closures_out() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        let outer = || {
+            let inner = || {
+                let v = [1]
+                let f = || look(&v[0])
+                f()
+            }
+            inner()
+        }
+        outer()
+    }
+}
+
+fn loop_variable() {
+    let w = [4, 6]
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        run(|| {
+            for n in w[] {
+                let f = || look(&n)
+                f()
+            }
+        })
+    }
+}
+
+fn function_in_closure() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        run(|| looks_at_local())
+    }
+}
+
+// Clean: the clause reads the parameter before the `resume`.
+fn reads_first() {
+    handle Look { fn look(x) {
+        print(x)
+        resume(())
+    } } in {
+        run(|| {
+            let v = [1]
+            let f = || look(&v[0])
+            f()
+            looks_at_local()
+        })
+    }
+}
+
+// Clean: the reference is into a local of the function with the handler. The
+// closures have locals too, but they do not give them to the operation.
+fn outer_local() {
+    let w = [4, 6]
+    handle Look { fn look(x) {
+        resume(())
+        print(x)
+    } } in {
+        run(|| {
+            let v = [1]
+            let f = || print(v[0])
+            f()
+            look(&w[0])
+        })
+    }
+}
+
+fn main() {
+    reads_first()
+    outer_local()
+}

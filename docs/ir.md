@@ -6505,6 +6505,13 @@ in the default set):
   - A function that waits at the operation reads the part after the operation, before it gives the
     part a new value (`OpPlaces::read`, `factgen::read_after`), and a path from the move reaches a
     `resume` with no new value of the part: W0312 at the call.
+- A closure can give an operation of a captured capability a reference into its own frame
+  (`Summary::gives_frame`). The frame is gone when the clause continues after its `resume`, so a
+  read of the parameter there is W0301. A node of the closure gives such a place in two more ways
+  (`Handlers::cap_given`; program 390, test `frame_refs.rs`):
+  - The node runs another closure, whose environment is no argument of the call. The places that
+    this closure gives are in `Summary::gives`, also those of its captures.
+  - The node runs a closure or a function that gives a place of its own frame.
 - Code of a caller that a callee runs also gets the places behind its arguments (`Held`), but not
   if each parameter of the function value is a reference to plain data
   (`transfer::ref_to_plain`): such an argument leads to no other place.

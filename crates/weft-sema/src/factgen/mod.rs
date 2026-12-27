@@ -3623,6 +3623,7 @@ fn closure_summary(
             rebind_nodes: &rebind_nodes,
             cap_performs: &hx.cap_performs,
             cap_callers: &hx.cap_callers,
+            cap_given: &hx.cap_given,
             row_only_at: &hx.row_only_at,
             perform_sites: &perform_sites(&hx, &table),
             joins: &joins,
@@ -4111,6 +4112,7 @@ fn merge_handlers(
     into.w0314_bodies.append(&mut from.w0314_bodies);
     into.cap_performs.append(&mut from.cap_performs);
     into.cap_callers.append(&mut from.cap_callers);
+    into.cap_given.append(&mut from.cap_given);
     into.row_only_at.append(&mut from.row_only_at);
     into.perform_counts.append(&mut from.perform_counts);
     into.maybe_runs.append(&mut from.maybe_runs);

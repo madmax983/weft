@@ -590,6 +590,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 lends: &e.own_lends,
                                 cap_performs: &[],
                                 cap_callers: &[],
+                                cap_given: &std::collections::BTreeSet::new(),
                                 row_only_at: &e.row_only_at,
                                 perform_sites: &e.perform_sites,
                                 joins: &e.joins,
