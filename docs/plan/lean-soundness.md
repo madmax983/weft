@@ -2534,6 +2534,18 @@ has no UB and keeps the state (`valEq_go_safe`, by induction on the fuel; `safe_
 for the loop over the parts). Mutations mq1-mq3. 741 theorems. Yield on the corpus of
 `ir-corpus`: 1020 scalar / 765 program (292 with a call), from 1011 / 765.
 
+**As built (stage SK, 2026-12-26).** A `spawn` of a closure whose captures are all copies
+of capabilities (`capEnv`, in `spawnSrcB` and `ProgFrag.spawn`). The machine gives a copied
+capability a new capture cell (`mkClosure`), and no step writes a capture cell
+(`BgKeepG`), so the new task can read it while its parent runs. `KeptOk` now says that the
+field of a kept capture is not a capability, and `KeptBelow`, `ArgCap` and `ArgCapH` say
+the same for a cell of a frame below. So each capture cell of such a closure is a capture
+cell with a capability (`keptOk_capEnv`). The first frame of the new task views these cells
+(`entryFrame` with `caps`, `push_inv` and `start_inv` with `caps`; `run_valueFrame_clo`,
+`spawn_child`). Mutations msk1-msk3; m10t is retargeted to `capEnv`. 743 theorems. Yield: +6
+program bodies on the 187 programs of stage Q (1020 / 771); `ir-corpus` now has 188
+programs: 1026 scalar / 772 program (294 with a call).
+
 Trials (checks only, 2026-12-25): a `spawn` of a closure whose captures are all `Cap`
 captures gives +6 program bodies. It needs the capture mode in `KeptOk`: a field of a kept
 capture is a cell of a frame of the parent, and a `Cap` field is a capture cell, but

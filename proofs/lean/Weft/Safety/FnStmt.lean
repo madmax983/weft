@@ -1517,7 +1517,12 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
               · exact hc
               · obtain ⟨e', he'⟩ := (fieldCap_iff _).mp hc
                 have := hcj'.mpr ⟨e', he'⟩; rw [hk] at this; cases this
-            refine .inl ⟨x, e, hc, hxa, ?_, hfit, hf⟩
+            have hnc : fieldCap (envField tys cl j) = false := by
+              cases hfc : fieldCap (envField tys cl j)
+              · rfl
+              · obtain ⟨e', he'⟩ := (fieldCap_iff _).mp hfc
+                have := hcj'.mpr ⟨e', he'⟩; rw [hk] at this; cases this
+            refine .inl ⟨x, e, hc, hxa, ?_, hfit, hf, hnc⟩
             rw [← hinit]
             exact has_initOps x ops.toList i (fun y hy e' => by
               subst e'

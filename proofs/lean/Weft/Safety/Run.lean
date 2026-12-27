@@ -375,18 +375,19 @@ theorem candidates_ne (qs : Array (List Nat)) (w : Nat) (q : List Nat) (hq : qs[
   rw [he] at this; cases this
 
 /-- The state after the push of the frame of `main` (body `b`, no arguments). -/
-def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) : State :=
+def mainState (b : BodyId) (cb : Body) (henv : HEnv) (s : State) (caps : Array Addr := #[]) :
+    State :=
   { allocState (argCells cb [] s).2 .moved with
-    frames := .code (entryFrame b cb henv (argCells cb [] s)) ::
+    frames := .code (entryFrame b cb henv (argCells cb [] s) caps) ::
       (allocState (argCells cb [] s).2 .moved).frames }
 
 /-- The frame of `main` at its entry keeps the frame invariant (`entry_inv` with no
 caller). -/
 theorem start_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv) (s : State)
     (he : EntryOk env b cb) (hks : s.kept.size ≤ s.heap.size) (hlen : (parsOf cb).length = 0)
-    (hown : OwnInv s) :
-    FrameInv tys cb (mainState b cb henv s) (entryFrame b cb henv (argCells cb [] s))
+    (hown : OwnInv s) (caps : Array Addr := #[]) :
+    FrameInv tys cb (mainState b cb henv s caps) (entryFrame b cb henv (argCells cb [] s) caps)
       (entryC cb) (entryI cb) :=
-  (push_inv env tys b cb henv [] s he hks hlen (fun x hx => by simp at hx) hown).1
+  (push_inv env tys b cb henv [] s he hks hlen (fun x hx => by simp at hx) hown caps).1
 
 end Weft.Safety

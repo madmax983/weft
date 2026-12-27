@@ -789,14 +789,14 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       ScopeBodyOk env tys sd cb scL ∧ RetOk tys cb bd dest.local ∧
       UpSite tys bd cb (i0.run (stmtsInit blk blk.stmts.size))
   /-- Each `spawn` of a body of `B` (M10 part 3) moves a function local whose sources are
-  closures with no capture and no parameter, whose bodies are of `B`. No reference holds
-  the function local. -/
+  closures with no parameter, whose bodies are of `B`. Each capture of the closure is a
+  copy of a capability (stage SK). No reference holds the function local. -/
   spawn : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
     ∀ site y x dest n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n →
     (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
-      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ envSize tys c = 0 ∧
+      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
       vecEnv tys c = false ∧ RetAll env tys B cb) ∧
     freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧ upvarL bd x = false
   /-- The annotations of a body of `B` give no cell and no value to an environment local
@@ -5996,7 +5996,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hfr] at hwc hrf
         simp only [List.tail_cons] at hwc hrf
         have hka : Keeps s s' vcaps[j] := by
-          rcases hwc with ⟨w, hw, y, hy⟩ | hcf
+          rcases hwc with ⟨⟨w, hw, y, hy⟩, -⟩ | hcf
           · exact (hbelow w hw y _ hy).1
           · exact (hcapk _ hcf).1
         obtain ⟨v0, hv0⟩ := hfv.has hnv
@@ -6108,7 +6108,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           List.mem_cons_self .., y, (cellOf_code _ y _).mpr hya⟩⟩
       · obtain ⟨-, hwc, -⟩ := hK
         rw [hfr] at hwc
-        rcases hwc with ⟨w, hw, y, hy⟩ | hcf
+        rcases hwc with ⟨⟨w, hw, y, hy⟩, -⟩ | hcf
         · exact ⟨hnf, .inl ⟨w, List.mem_cons_of_mem _ hw, y, hy⟩⟩
         · exact ⟨hnf, .inr (hcapk _ hcf).2⟩
       · exact ⟨hnf, .inr (hcapk _ hC.1).2⟩

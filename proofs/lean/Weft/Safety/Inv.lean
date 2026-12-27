@@ -232,11 +232,13 @@ theorem FieldVal.congr {s s' : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
 
 /-- Cell `a` is a capture cell of field `j` of closure `c` that a frame below `f` keeps
 (M7 part 4): a closure value that a caller gives as an argument. The cell is not a cell
-of `f`; it is a cell of a frame below `f`, or a capture cell; it holds a value of the
+of `f`; it is a cell of a frame below `f` (not for a capability field, stage SK), or a
+capture cell; it holds a value of the
 shape of the field, and a reference field points to a cell of a frame below `f`. -/
 def KeptBelow (tys : Tys) (s : State) (f : Frame) (c : ClosureId) (j : Nat) (a : Addr) : Prop :=
   (∀ x : LocalId, f.cells[x]? ≠ some (some a)) ∧
-  ((∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some a) ∨ s.capture.getD a false = true) ∧
+  (((∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some a) ∧
+    fieldCap (envField tys c j) = false) ∨ s.capture.getD a false = true) ∧
   ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
@@ -1545,15 +1547,15 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
   have hav := hfv.has hnv
   have ha : a < s.heap.size := by obtain ⟨v, hv⟩ := hav; exact lt_of_getElem? hv
   have hka : Keeps s s' a := by
-    rcases hwc with hw | hcf
+    rcases hwc with ⟨hw, -⟩ | hcf
     · exact hout a hnf hw hav
     · exact (hcap hcf).1
   refine ⟨fun x hx => ?_, ?_, e, he, hnv, ?_, fun b ps hr hb => ?_⟩
   · rcases hc x a hx with h1 | h1
     · exact hnf x h1
     · exact absurd ha (Nat.not_lt.mpr h1)
-  · rcases hwc with hw | hcf
-    · exact .inl (htl _ hw)
+  · rcases hwc with ⟨hw, hnc⟩ | hcf
+    · exact .inl ⟨htl _ hw, hnc⟩
     · exact .inr (hcap hcf).2
   · cases e with
     | val k => obtain ⟨v, hv, hvk⟩ := hfv; exact keeps_valOk hka hv hvk

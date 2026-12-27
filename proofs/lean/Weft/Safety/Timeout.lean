@@ -466,7 +466,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact ⟨_, List.mem_cons_self .., y, by rw [cellOf_code] at hy ⊢; exact hy⟩
       · exact ⟨g, List.mem_cons_of_mem _ hg, y, hy⟩
     have hal : cs[j] < s1.heap.size := by
-      rcases h1 with h1 | h1
+      rcases h1 with ⟨h1, -⟩ | h1
       · exact (hmap _ h1).1
       · exact lt_of_capture hinv1.own h1
     have hTj : ∀ b, b < s1.heap.size → T.heap[b]? = s1.heap[b]? := fun b hb => by
@@ -474,7 +474,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨hal, e, by simp [envFieldB, hkind, he], hnv',
       hfv.keepBy (keeps_of_eq (hTj _ hal)) (fun b ps hi hb => keeps_of_eq (hTj _ (hmap b (hr b ps hi hb).1).1)),
       ?_, fun b ps hi hb => ?_⟩
-    · rcases h1 with h1 | h1
+    · rcases h1 with ⟨h1, -⟩ | h1
       · exact .inl (hmap _ h1).2
       · refine .inr ?_
         rw [hTc, (hold _ hal).2.2]; exact h1
