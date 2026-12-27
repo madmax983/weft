@@ -15336,6 +15336,45 @@ After the merge with #300 (main d1be91e1): borrowing 4950 to 4954, both
 After the merge with #301: borrowing 4955 to 4959, both 4696 to 4700,
 functions 2306 to 2310, the soundness gap 53 to 50.
 
+### Results through an `Rc` handle at each depth (track P)
+
+The bucket "a borrow through an `Rc` handle that B1rc does not cover" had 17
+bodies in the proof gap of `enum_values.rs` (branch clofam, gap 791). In each,
+a call result through an `Rc` handle `h` has the handle place `h.*` and a
+wildcard group of the object (`r = first(&h.v)` with `-> &u64 in v..`). The
+object root starts in the body (`Rc.new`), so `fresh_results` binds the result
+with `descend`: a borrow of the base of the group, then a loop that goes down
+one child group at a time. The borrow of the base named the `rc` group root
+directly, and `ir_rc::rc_ok` refused the mirror (`spec_plain`).
+
+The fix is glue (`fresh_results`, `descend` and `rc_place` in
+`factgen/embed.rs`). No model change and no new theorem.
+
+- A group of the `rc` group root of a handle `h` whose handle place is a group
+  of the result too (`rc_place`, as `rc_result` finds it) is a `BorrowPath`
+  through the handle, in `through` and in `handle_nodes` (the handle must be
+  live there). This is for each path of the choice: the base of a wildcard
+  group and a group that is not a wildcard group.
+- `rc_ok` wants a group of `h` with a path that is not empty in the
+  destination of the borrow. Each `Child` of the loop grows each group that is
+  not a wildcard group, so the handle place of the result becomes a wildcard
+  group in each variable of the mirror. A wildcard group stands for each group
+  at or below it: the mirror is only stricter, and no borrow goes away. The
+  new references `u` and `u2` of the loop have the object group and the
+  wildcard handle place.
+
+Test: `a_result_with_a_wildcard_group_of_an_rc_object_is_a_borrow_through_the_handle`
+(`crates/weft-check/tests/embed.rs`) on `tests/programs/370_rc_wildcard.wf`.
+Mutations: with no entry in the `rc` table, `rc_ok` fails; with a handle place
+that is not a wildcard group, the check of the embedding fails. The bad cases
+(a new value of the handle, a change of the part) are W0301.
+
+The `enum_values.rs` gap goes from 791 to 714: the 17 bodies of the bucket,
+and 60 bodies of other buckets whose retries now get to a mirror that holds.
+No body comes into the gap. `cli.rs` `OUTSIDE` was a body of this bucket. It
+is now a change of a part of an `Rc` object before a result through the
+handle with a wildcard group ("a change of a place with no reference to it").
+
 ### Reads of a linear value in another body (track P)
 
 The bucket "a linear value that another body shares" had 5 bodies in the
@@ -18100,6 +18139,106 @@ of the handled body. To close them, the model needs handlers whose
 clauses resume first, with no cancellation at a `perform` to such a
 handler. That is a change of the semantics of the model, not glue.
 
+### A captured reference that a closure reads and rebinds to its parameter, as built (track P)
+
+Two more glue gaps of `ref_values.rs`-like shapes. The glue fix is in
+`factgen/embed.rs`. No model change, no new theorem, no Verus change.
+
+- A closure body reads a captured reference, gives it the value of its
+  parameter and gives back the old value (`|x| { let o = r; r = x; o }`).
+  The facts have one variable for `r`, so its places also have the `Arg`
+  root of `x`. The read at the entry reads the value from before the
+  run, which cannot point into what the caller of this run gives. A
+  caller states that value with the places of its arguments
+  (`call_arg`), and the facts give `o` no place of the `Arg` root. So no
+  version fitted the binding. Now, with `Retry::rebinds`, a version that
+  a node reads before each binding is a parameter, with the groups of
+  the variable but no group of an `Arg` root of a parameter of this body
+  (`entry_version`). The mirror must still pass `embed_errors`,
+  `accepts` and `refines`.
+- The function reads `r` after the run. The `Ret` node of the call binds
+  the result, so it was not a run of another body for
+  `foreign_ref_binds`, and the end of `r` there was "a kill that is not a
+  binding or the end of a version". Now a `Ret` node with a result is
+  such a run too: a new node right after it borrows each group of `r`.
+
+A checker hole is next to these shapes (W0301): a closure that a callee
+made and gave back (`FnVal::Made`) holds its environment, and each copy
+of the value shares it. A run that puts a new value into a capture
+(`|x| { print(s); s = x }`) gives the new places only to the copy of the
+run (the callee temporary). So the checker accepted
+`f(&b[0]); b.clear(); f(&a[0])`, whose second run reads a reference into
+the cleared `b`. The fix of the hole hunt (round 5, in main) closes it. Program
+366 has the clean cases and the bad cases `kept_then_cleared` and
+`kept_then_freed` (W0301).
+
+Open: a function parameter that the caller gives a closure that keeps
+its argument (`fn t(f: fn(&u64)) { f(&b[0]); b.clear(); f(&c[0]) }`)
+has the same hole. The callee does not know that the value keeps its
+argument, and the summary of the caller does not see the change between
+the two runs. That needs a decision on the language (Mark): a closure
+that keeps its parameter as a `fn(&T)` argument, or a callee that takes
+each run of a function parameter as a run that can keep its arguments.
+A closure body that gives a captured reference a new value and then
+reads it (`|x| { s = x; s.len() }`) was out of the fragment too. The next
+section closes it.
+
+### A captured reference that a closure rebinds and then reads as built (track P)
+
+The gap. A closure body gives a captured reference the value of its
+parameter and then reads it: `|x: &u64| { s = x; print(s) }`,
+`|x| { s = x; s + 0 }` and `|x| { s = x; s.len() }`, run directly or
+given to a function that runs it once. The checker accepted these, and
+the interpreter runs them with no fault. The proofs were out of the
+fragment. The glue fix is in `factgen/embed.rs`. No model change, no new
+theorem, no Verus change. The checker verdicts do not change.
+
+- The capture of `s` is `Kept`: the cell of the variable `s` of the
+  maker. The IR of `s = x` is a write of the whole cell, `env.0 = t`. The
+  facts kill the variable of `s` there, but the mirror found no variable
+  for the place `env.0`, so the node bound nothing. The kill was an end
+  of the variable, and the read after it was "a kill that is not a
+  binding or the end of a version". Now, in the retry
+  `Retry::kept_stores`, the write binds the killed variables of the local
+  `s` of the maker, as an assignment to the whole local does
+  (`kept_store`): a `Copy` from `t`. The retry is in the stage of a kill
+  that is not a binding, and with `Retry::rebinds` in the stage of a
+  binding that no version fits.
+- The maker reads `s` after the run through a borrow of its referent
+  (`&(*s)` of `s.len()`), which the mirror states as a copy of `s`. The
+  facts give the destination only the places of the new value, and the
+  version of `s` after the run (`foreign_ref_binds`) has each group of
+  `s`, so no version fitted the copy. Now `widen_copies` also widens such
+  a borrow, and a retry has `rebinds` and `widen` together. More groups
+  make the destination valid at fewer nodes, so the mirror is only
+  stricter.
+
+A closure that reads the old value first (`let o = s; s = x; o`, program
+366) keeps the mirror of before (`entry_version`): the retries of
+`kept_stores` come after the retries that held for it. Each mirror must
+still pass `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 369
+has the clean cases and a bad twin (W0301: the run gives `s` a reference
+into `v`, and `v.clear()` comes before the read). Test:
+`a_captured_reference_that_a_closure_rebinds_and_then_reads_is_in_the_fragment`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no binding at the
+write, the read is `Unbound`; with no group of the parameter in `s`, the
+copy breaks the group check.
+
+The shapes of program 369 have no checker hole: the bad twins (a read
+of `s` after a change of the new referent, also through a second closure
+that captures `s`, and after a callee that gives the closure its own
+local) are W0301. A hole was next to them, in the facts, not in the glue:
+a closure that a callee made (`FnVal::Made`) and that gives back the old
+value of a capture (`swapper` of program 366). After `f(&v[0])`, the
+second run `let q = f(&a)` gives back a reference into `v`. Before, the
+facts gave `q` only the places of `a`, so the checker accepted
+`v.clear(); print(q)`, and the interpreter read a dangling reference.
+The fact oracle found the same miss on the clean case `swapped_twice` of
+program 366 (C1: `q` holds a reference to `b`). The fix of the hole hunt
+(round 5, in main) closes it. Program 366 has the bad case `hole` (W0301)
+and the clean case `swapped_element`. The function-parameter hole above (a callee
+that runs a closure that keeps its argument) stays open.
+
 ### The late timeout at a local resume, as built, and the next step (track P)
 
 The hole. On main, `resume` timed out the outermost expired `with_timeout`
@@ -18930,6 +19069,69 @@ Known limits:
   it a new value (`value_reads_then_rebinds.wf`). `main` has this too.
 - The proof does not cover a result node that does not follow its call. This is the case of a
   held result in a handled body (`clause_changes_under_result.wf`).
+
+### The copy of the frame that holds a reference as built (track P)
+
+A later `resume` of a `multi` operation runs a copy of the frames of the time of the
+operation. If the first run gives the reference `h` a new value, the copy has the old value.
+The facts keep the old value in a second variable `w`, "the copy of the frame that holds `h`"
+(`handlers::replaced_refs`). The nodes that bind `h` before the operation kill `w`, and the
+`Copy` node uses `w`. Before, no instruction of the mirror bound `w`, so the `Copy` node read it
+unbound, and each correct body was out ("a kill that is not a binding or the end of a version").
+
+The glue (`embed::frame_copy_binds`):
+
+- A new node right after each node that binds `h` (and kills `w`) binds `w` to the same value:
+  the borrow of the node with `w` as its destination, a `Copy` of `h` if the groups of `w`
+  cover the groups of `h`, else the `Child` or the `Copy` of the node with `w` as its
+  destination. The node no longer kills `w`; the new node kills it.
+- A version `h` of a part (`h.r`) ends at each node where the part does not hold it. A node
+  after the `Copy` node reads it, and the copy holds the version of the time of the operation.
+  A new node right before the `Copy` node copies `w` into `h`, if that binds `h` for each such
+  read.
+- A `Copy` node of a join of versions with more groups (`let v = [4]` in the frame, and `h = q`
+  in the first run) is a new result with each group (`Retry::values`, a retry of "a join of
+  versions of a local that the checker facts of the joined variable do not accept"). Its
+  choice of borrows (`branch_borrows`) has the edges of the `Copy` node. The copied locals now
+  start again before each node of the choice (`reentry_starts`), not only before the `Copy`
+  node.
+
+The body is in only if `embed_errors` and `accepts` hold for the mirror; a retry must also
+refine the facts. Program 377 has the correct shapes. The differential test `copied_refs` has a
+ratchet of its proof gap now: 3234 bodies before, 2761 after. Most of the rest have the same
+reason for the variable "the copy of the frame that `f` runs" of a re-entry through a handler
+of a caller (`handlers::frame_vars`).
+
+### The copy of the frame that a callee runs as built (track P)
+
+A later `resume` runs a copy of the frames of the time of a `multi` operation, also the frame
+of a callee that waits at the operation. The facts state the references of that frame with the
+variable `w`, "the copy of the frame that `f` runs" (`handlers::frame_vars`). Its places are the
+places below the references that the callee gets (wildcard places). The facts kill `w` where its
+value is new: at the `Ret` node of the call, at the last node before the call, at a start of the
+`handle`, and at the `Return` nodes for a re-entry through a handler of a caller. The `Copy` node
+uses `w`. Before, no instruction of the mirror bound `w` at most of these kills, so the `Copy`
+node read it unbound ("a kill that is not a binding or the end of a version").
+
+The glue (`embed::foreign_ref_binds`, with `Retry::foreign_rets`):
+
+- Each kill of `w` that a later node reads gets a new node right after it that binds `w`, also
+  at a node that runs no code (before, only after a run of another body).
+- The callee made the references of the frame from its arguments, as the callee of a result
+  does. So the new node is a result, not a copy of a value that the mirror does not follow
+  (`untracked`): for a group with a root that a node starts, it is a choice of borrows at each
+  depth below the group (`fresh_results`, `descend`). Else it is a new parameter with the groups
+  of `w`, which must be valid from the entry: that is stricter than the facts.
+
+The body is in only if `embed_errors`, `accepts` and `rc_ok` hold for the mirror, and if it
+refines the facts. Program 383 has the correct shapes and a bad case. The differential test
+`copied_refs` has 1667 bodies in its proof gap now (2761 before; "a kill that is not a binding
+or the end of a version": 2295 before, 1219 after). In about 850 of these 1219 bodies it is
+still the variable of the callee frame. In 476 of them, the new `CallRet` node of a re-entry of a
+call with a result (`reentered_rets`) reads the arguments of the call again: the restart of a
+copied local (an `Rc` handle) invalidates them, or they are not bound on that path. Most of the
+other bodies of this variable have a version of it that ends on the path of a re-entry through a
+handler of a caller (`split_rebinds`), or a new parameter with a root that a node starts.
 
 ## 7. Estimates and risks
 

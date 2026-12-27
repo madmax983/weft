@@ -326,7 +326,28 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The retries of the enum payloads (unread versions, operands with no
 /// place, closure values with references, wider copies, values with no
 /// reference, and the check of B1rc in each retry) close 591 more: 730.
-const GAP_BODIES: usize = 730;
+/// The merge of the track P branches (wide closure values, results
+/// through an `Rc` handle at each depth, new values of captured references)
+/// closes 5 more: 725.
+/// The versions of enum values with other places (program 371) close
+/// 12 more: 713.
+/// The merge with main (rounds 5 and 6 of the hole hunt) and a binding at
+/// the last end of a variable of a made closure (`foreign_ref_binds`)
+/// close 11 more: 702.
+/// The values that a clause or a closure stores (program 372: a function
+/// item is a value with no reference, and a kill at a node that runs no
+/// code is not an end) close 412 more: 301.
+/// The merge of the two counts above (main with its made closures, and
+/// program 372): 330.
+/// The closures that put only plain function values into a field of a
+/// function type (`known_fn_slot`, corpus program 375) remove 28 false
+/// positives. Their functions now pass the checker, and 8 of their bodies
+/// have no proof for the reasons above that were there before.
+/// The merge of `known_fn_slot` with the count above adds 6: 336.
+/// The bindings of the copy of the frame that holds a reference, and the
+/// new starts of the copied locals before a choice at a `Copy` node
+/// (`embed::frame_copy_binds`, program 377), close 33 more: 303.
+const GAP_BODIES: usize = 303;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

@@ -1,0 +1,146 @@
+// Values of enums with references whose versions have other places. Before,
+// the proof of each clean case was out of the fragment (the checker
+// accepted them): "no version fits the binding" or "a binding that is not
+// in the fragment".
+//
+// - A payload of one variant has fewer places than the whole value: the
+//   mirror gives the copy of the payload the places of the value.
+// - A list of closures that holds itself, with a maker of another family
+//   in the same family: the family is wide.
+// - The tail of a list that holds no reference: a value with no reference.
+// - A change of the object of an `Rc` handle in a clause.
+// - A copy with more places than the facts give it, before a change
+//   through a clone of a handle.
+// - A borrow of an element through a reference into the object of an `Rc`
+//   handle: a copy of the reference.
+
+struct C { n: N, k: u64 }
+enum N { One(u64), Many(Vec<u64>), Nop }
+enum E { Ref(&u64), All(&Vec<u64>), Non }
+enum Refs { More(&u64, Refs), End }
+enum Fns { Next(fn(), Fns), Stop }
+effect T { fn t(n: u64) }
+
+fn show(x: &u64) { print(x) }
+fn set(h: &Rc<C>) / mut(C.n) { h.n = One(9) }
+fn pick(n: &N) -> Option<&u64 in n..> {
+    match n {
+        Many(x) => Some(&x[0])
+        _ => None
+    }
+}
+fn or<T>(o: Option<T>, d: T) -> T { match o { Some(q) => q, None => d } }
+fn run_all(l: Fns) { match l { Next(f, r) => { f(); run_all(r) }, Stop => () } }
+
+// Clean: the payload of `Ref` points only into `v`, the value into `v`
+// and `w`.
+fn payload(c: bool) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Ref(&v[0])
+    if c { e = All(&w) }
+    match e { Ref(x) => show(x), _ => () }
+}
+
+// Bad: a change of `v` while the payload points into it.
+fn payload_cleared(c: bool) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let e = Ref(&v[0])
+    if c { e = All(&w) }
+    match e { Ref(x) => { v.clear(); show(x) }, _ => () }   //~ W0301
+}
+
+// Clean: `fs` holds itself, and `g` gets a closure of `fs`.
+fn wide_list() {
+    let v: Vec<u64> = [1, 2]
+    let m = Many([4, 5])
+    let g = || v.clear()
+    let fs = Next(|| v.clear(), Stop)
+    fs = Next(|| { m = One(1) }, fs)
+    match fs { Next(f, q) => { g = f; run_all(q) }, Stop => () }
+    g()
+}
+
+// Bad: a run of `g` changes `v` while `r` points into it.
+fn wide_list_run() {
+    let v: Vec<u64> = [1, 2]
+    let m = Many([4, 5])
+    let r = &v[0]
+    let g = || v.clear()
+    let fs = Next(|| v.clear(), Stop)
+    fs = Next(|| { m = One(1) }, fs)
+    match fs { Next(f, q) => { g = f; run_all(q) }, Stop => () }
+    g()
+    show(r)   //~ W0301
+}
+
+// Clean: the tail `q` of `rs` holds no reference.
+fn tail() {
+    let v: Vec<u64> = [1, 2]
+    let rs = More(&v[0], End)
+    match rs { More(x, q) => { show(x); rs = q }, End => () }
+    v.clear()
+}
+
+// Bad: `x` points into `v` after the change.
+fn tail_cleared() {
+    let v: Vec<u64> = [1, 2]
+    let rs = More(&v[0], End)
+    match rs { More(x, q) => { v.clear(); show(x); rs = q }, End => () }   //~ W0301
+}
+
+// Clean: the clause changes the object of `h`, and `r` points into it
+// only after the clause. No use of `r` follows.
+fn clause_set() / mut(C.n) {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    let n = Many([4, 5])
+    let h = Rc.new(C { n: Nop, k: 0 })
+    let r = or(pick(&n), &w[0])
+    let fs = Next(|| v.clear(), Stop)
+    handle T { fn t(k) { set(&h); () } } in { v = [4]; t(1); () }
+    r = or(pick(&h.n), r)
+}
+
+// Clean: `e` gets the places of `r`, and no use of `e` follows the change
+// through `h2`.
+fn clone_set(c: bool) / mut(C.n) {
+    let w: Vec<u64> = [3]
+    let h = Rc.new(C { n: One(3), k: 0 })
+    let r = &w[0]
+    let e = Ref(r)
+    r = or(pick(&h.n), r)
+    if c { let h2 = h.clone(); set(&h2) }
+    match e { Ref(x) => (), _ => () }
+}
+
+// Bad: `r` can point into the object, and the change through `h2` comes
+// before the use.
+fn clone_set_used(c: bool) / mut(C.n) {
+    let w: Vec<u64> = [3]
+    let h = Rc.new(C { n: Many([1, 2]), k: 0 })
+    let r = &w[0]
+    r = or(pick(&h.n), r)
+    if c { let h2 = h.clone(); set(&h2) }
+    show(r)   //~ W0301
+}
+
+// Clean: a borrow of an element of the payload through `z`, a reference
+// into the object of `h`.
+fn through_handle() {
+    let h = Rc.new(C { n: Many([6, 7]), k: 0 })
+    let z = &h.n
+    match z { Many(x) => show(&x[0]), _ => () }
+}
+
+fn main() {
+    payload(true)
+    payload(false)
+    wide_list()
+    tail()
+    handle T { fn t(k) { resume(()) } } in { clause_set() }
+    clone_set(true)
+    clone_set(false)
+    through_handle()
+}

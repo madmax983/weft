@@ -2255,7 +2255,7 @@ pub fn copy_node(
         }
         if !places.is_empty() {
             let node = em.facts.node(main).clone();
-            let name = format!("copy of the frame that `{}` runs", node.label);
+            let name = format!("{FRAME_RUNS}{}` runs", node.label);
             let var = em.facts.add_var(weft_facts::VarInfo::plain(
                 name,
                 weft_facts::VarKind::Temp,
@@ -3062,7 +3062,7 @@ fn copy_group_vars(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, rows: &Cl
             .map(|&(k, q)| (cg.main, k, q))
             .collect();
         let span = facts.node(cg.main).span;
-        let copy = format!("copy of the frame that `{}` runs", cg.label);
+        let copy = format!("{FRAME_RUNS}{}` runs", cg.label);
         let v = group_var(facts, (&cg.groups, &copy_rows), (copy, span));
         // The copies share the groups: for a re-entry through a handler of a
         // caller, the value is not new at the `Return` nodes, and a loop can
@@ -3446,6 +3446,10 @@ fn outside_the_function(t: &Tables<'_>, facts: &FnFacts, q: PlaceId) -> bool {
 
 /// The first words of the name of a variable of [`replaced_refs`].
 pub const FRAME_COPY: &str = "copy of the frame that holds";
+
+/// The start of the name of the variable "the copy of the frame that `f`
+/// runs" ([`frame_vars`]).
+pub const FRAME_RUNS: &str = "copy of the frame that `";
 
 /// The `Main` nodes of the `handle` whose handled body is `root` (none for
 /// another body).

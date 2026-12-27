@@ -195,8 +195,9 @@ These designs are proposed and not started: contracts and proofs for your own pr
 ([ADR 0021](docs/adr/0021-built-in-verification.md)), Rust interop with `rust!` blocks
 ([ADR 0023](docs/adr/0023-rust-interop.md)), the package manager `basket`
 ([ADR 0024](docs/adr/0024-basket-package-manager.md)), a datetime library that works
-with the simulator ([ADR 0025](docs/adr/0025-datetime-library.md)) and SIMD vectors for CPUs,
-and later GPUs ([ADR 0028](docs/adr/0028-portable-simd.md)).
+with the simulator ([ADR 0025](docs/adr/0025-datetime-library.md)), SIMD vectors for CPUs and later GPUs
+([ADR 0028](docs/adr/0028-portable-simd.md)) and parallel iterators
+([ADR 0029](docs/adr/0029-parallel-iterators.md)).
 
 ## Layout
 

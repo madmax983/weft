@@ -1,6 +1,6 @@
 //! Slices: the parts of a split and the whole slice (stage F0 of ADR 0029).
 //!
-//! The corpus program 375 has the errors. The programs here are clean but have no
+//! The corpus program 390 has the errors. The programs here are clean but have no
 //! proof yet, for a `Vec` also (a change of a part above a reference into
 //! another part), so they are not in the corpus.
 

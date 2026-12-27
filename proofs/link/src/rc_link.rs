@@ -42,12 +42,12 @@ use crate::ir_rc::{
 };
 use crate::model::{Instr, SState, Group, Var, CVar, Local, Label, ub, root_group};
 use crate::cfg::Cfg;
-use crate::multi::{MState, cfg_check_m, instr_ok_m, arg_sets};
+use crate::multi::{MState, cfg_check_w, instr_ok_m, arg_sets};
 use crate::multi_link::{lfp_ann_m, thm_lfp_annotation_checks_m, sarg_sets};
 use crate::dataflow_link::fits;
 use crate::embed_link::{
     embed, embed_instr, embed_args, embed_path, embed_groups, embed_cgroups, embed_gset, embed_ms0, embed_ls,
-    embed_unb, embed_cunb, live_set, is_ref, den, den_at, lemma_gset, lemma_doms, lemma_fits_path,
+    embed_unb, embed_cunb, embed_wide, live_set, is_ref, den, den_at, lemma_gset, lemma_doms, lemma_fits_path,
     lemma_embed_facts_ok, lemma_embed_bound, lemma_embed_w0301, lemma_accepts, mirror_accepts,
 };
 use crate::rc::{
@@ -207,7 +207,7 @@ pub proof fn lemma_rc_cfg_ok(b: EmbedBody, rc: EmbedRc, ms0: MState, ann: Seq<MS
     requires
         spec_embed_ok(b),
         spec_rc_ok(b, rc),
-        cfg_check_m(embed(b), ms0, ann),
+        cfg_check_w(embed(b), ms0, ann, embed_wide(b)),
         ann_groups(b, ann),
     ensures
         rc_cfg_ok(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), ann),
@@ -276,7 +276,7 @@ pub proof fn lemma_rc_cfg_ok(b: EmbedBody, rc: EmbedRc, ms0: MState, ann: Seq<MS
                     EmbedInstr::InvokeRet { clo, .. } => {
                         let i = cfg[n].instr;
                         assert(instr_ok_m(ann[n], i));
-                        assert(spec_kinds_ok(b.nodes@[n].instr, b.clos@));
+                        assert(spec_kinds_ok(b.nodes@[n].instr, b.clos@, b.wide@));
                         let caps = spec_caps(b.clos@, clo);
                         let ea = embed_args(caps);
                         lemma_doms(b);
@@ -357,11 +357,12 @@ pub proof fn thm_ir_rc_no_ub(
         embed_cgroups(b),
         embed_unb(b, unb),
         embed_cunb(b, unb),
+        embed_wide(b),
     );
     lemma_lfp_ann_groups(b, unb);
     lemma_rc_cfg_ok(b, rc, ms0, ann);
     lemma_rc_params(b, rc);
-    cfg_soundness_rc(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), ss0, ms0, ann, path, trace);
+    cfg_soundness_rc(b.nl as nat, rc_rr(b, rc), rc_hg(b, rc), embed(b), embed_rb(b, rc), ss0, ms0, ann, embed_wide(b), path, trace);
 }
 
 /// The set of a reference to handle `h` itself (`spec_cell_arg`) has only
@@ -446,6 +447,7 @@ pub proof fn thm_ir_rc_no_ub_checked(
         embed_cgroups(b),
         embed_unb(b, unb),
         embed_cunb(b, unb),
+        embed_wide(b),
     );
     lemma_lfp_ann_groups(b, unb);
     lemma_rc_cfg_ok(b, rc, ms0, ann);
@@ -470,7 +472,7 @@ pub proof fn thm_ir_rc_no_ub_checked(
                     lemma_ref_set(b, w);
                 }
                 assert(hg.contains_key(h as nat));
-                thm_cell_moves_rc(k, rr, hg, embed(b), embed_rb(b, rc), ss0, ms0, ann, path, trace, j, h as nat, a);
+                thm_cell_moves_rc(k, rr, hg, embed(b), embed_rb(b, rc), ss0, ms0, ann, embed_wide(b), path, trace, j, h as nat, a);
             },
             _ => {},
         }
@@ -496,7 +498,7 @@ fn ex_cell_body(i: EmbedInstr) -> (r: EmbedBody)
     g.push(EmbedGroup { root: 0, path: Vec::new(), wild: false });
     let mut groups: Vec<Vec<EmbedGroup>> = Vec::new();
     groups.push(g);
-    EmbedBody { nodes, groups, params: Vec::new(), nl: 1, live: Vec::new(), clos: Vec::new() }
+    EmbedBody { nodes, groups, params: Vec::new(), nl: 1, live: Vec::new(), clos: Vec::new(), wide: Vec::new() }
 }
 
 /// Vacuity guard of `rc_moves_ok`: node 1 of the body moves variable 1,

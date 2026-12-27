@@ -287,7 +287,10 @@ fn each_fault_of_a_result_that_a_callee_gives_back_is_an_error() {
 /// The retries of the enum payloads (unread versions, operands with no
 /// place, closure values with references, wider copies, values with no
 /// reference, and the check of B1rc in each retry) close 204 more: 242.
-const GAP_BODIES: usize = 242;
+/// The merge of the track P branches (wide closure values, results
+/// through an `Rc` handle at each depth, new values of captured references)
+/// closes 190 more: 52.
+const GAP_BODIES: usize = 52;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
