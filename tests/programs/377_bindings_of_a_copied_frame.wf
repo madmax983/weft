@@ -1,0 +1,121 @@
+// A later `resume` of a `multi` operation runs a copy of the frames of the
+// time of the operation. If the first run gives the reference `h` a new
+// value, the copy starts with the old value. The facts keep the old value
+// in a second variable, "the copy of the frame that holds `h`". Each node
+// that binds `h` before the operation binds that variable too. These
+// functions are correct, and each one has a proof (track P).
+
+effect Choice { multi fn pick() -> bool }
+
+struct Holder<T> { r: T, n: u64 }
+
+// Clean: the change is before the operation.
+fn changed_before(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = &v[0]
+    print(h)
+    v.push(1)
+    h = &v[0]
+    if pick() {
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// Clean: a field gets its reference after the change.
+fn field_before(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = Holder { r: q, n: 1 }
+    v.push(1)
+    h.r = &v[0]
+    if pick() {
+        h.r = q
+        print(h.r)
+    } else {
+        print(h.r)
+    }
+}
+
+// Clean: each copy has a list of its own.
+fn own_list(q: &u64) / Choice {
+    let v = [4]
+    let h = &v[0]
+    if pick() {
+        v.push(1)
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// The list is shared: the copy reads the old reference after the change.
+fn shared_list(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = &v[0]
+    if pick() {   //~ W0301
+        v.push(1)
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// Clean: the change is after the `handle`, and the next turn of the loop
+// starts again.
+fn after_the_handle(v: &Vec<u64>, q: &u64) / mut(v) {
+    for i in 0..2 {
+        handle Choice { fn pick() {
+            resume(true)
+            resume(false)
+        } } in {
+            let h = &v[0]
+            if pick() {
+                h = q
+                print(h)
+            } else {
+                print(h)
+            }
+        }
+        v.push(1)
+    }
+}
+
+// Clean: each run of the closure body has a list of its own.
+fn closure_list(z: &u64) {
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let f = || {
+            let v = [4]
+            let r = &v[0]
+            if pick() {
+                v.push(1)
+                r = z
+            }
+            print(r)
+        }
+        f()
+    }
+}
+
+fn main() {
+    let u = [8]
+    let v = [6]
+    after_the_handle(&v, &u[0])
+    closure_list(&u[0])
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        own_list(&u[0])
+        changed_before(&v, &u[0])
+    }
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        field_before(&v, &u[0])
+    }
+}
