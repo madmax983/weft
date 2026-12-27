@@ -847,7 +847,7 @@ fn walk_nodes<'e>(start: Node<'e>, inner: bool, f: &mut impl FnMut(&'e Expr, boo
 
 /// A node of the walk of [`free_bindings`].
 #[derive(Clone, Copy)]
-pub(crate) enum Node<'e> {
+pub enum Node<'e> {
     /// An expression.
     Expr(&'e Expr),
     /// A block.
@@ -857,7 +857,7 @@ pub(crate) enum Node<'e> {
 }
 
 /// Pushes the parts of statement `s` onto `stack`, the last first.
-pub(crate) fn push_stmt<'e>(s: &'e ast::Stmt, stack: &mut Vec<Node<'e>>) {
+pub fn push_stmt<'e>(s: &'e ast::Stmt, stack: &mut Vec<Node<'e>>) {
     use ast::StmtKind as S;
     match &s.kind {
         S::Let { init, .. } => {
@@ -889,7 +889,7 @@ pub(crate) fn push_stmt<'e>(s: &'e ast::Stmt, stack: &mut Vec<Node<'e>>) {
 }
 
 /// Pushes the parts of expression `e` onto `stack`, the last first.
-pub(crate) fn push_children<'e>(e: &'e Expr, stack: &mut Vec<Node<'e>>) {
+pub fn push_children<'e>(e: &'e Expr, stack: &mut Vec<Node<'e>>) {
     let mut v: Vec<Node<'e>> = Vec::new();
     match &e.kind {
         ExprKind::Lit(Lit::Str(parts)) => {

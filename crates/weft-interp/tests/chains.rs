@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use weft_interp::{run_main, RunOutcome, RunOptions, TraceEvent};
+use weft_interp::{run_main, RunOptions, RunOutcome, TraceEvent};
 use weft_sema::Options;
 
 fn run(src: &str, seed: u64) -> RunOutcome {

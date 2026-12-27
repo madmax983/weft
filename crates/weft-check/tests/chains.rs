@@ -72,7 +72,10 @@ fn a_chain_needs_a_join() {
         assert_eq!(e.len(), 1, "{body}: {e:?}");
         assert_eq!(e[0].message, "this parallel chain does not end");
     }
-    let e = errors(&over("Vec<P>", "v.par_iter().filter(|p| p.x > 1).collect()"));
+    let e = errors(&over(
+        "Vec<P>",
+        "v.par_iter().filter(|p| p.x > 1).collect()",
+    ));
     assert_eq!(e.len(), 1, "{e:?}");
     assert_eq!(e[0].message, "a parallel chain has no step `filter`");
 }
@@ -83,7 +86,11 @@ fn chains_nest_to_a_limit() {
         let ty = format!("{}u64{}", "Vec<".repeat(n), ">".repeat(n));
         let mut body = "let z = x0".to_string();
         for i in 0..n {
-            let from = if i + 1 == n { "v".into() } else { format!("x{}", i + 1) };
+            let from = if i + 1 == n {
+                "v".into()
+            } else {
+                format!("x{}", i + 1)
+            };
             body = format!("{from}.par_iter().for_each(|x{i}| {{ {body} }})");
         }
         codes(&format!("fn f(v: &{ty}) / par {{ {body} }}"))

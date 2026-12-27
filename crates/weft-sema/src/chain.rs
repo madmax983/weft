@@ -493,13 +493,13 @@ struct Ids {
 }
 
 impl Ids {
-    fn next_expr(&mut self) -> ExprId {
+    const fn next_expr(&mut self) -> ExprId {
         let id = ExprId(self.expr);
         self.expr = self.expr.saturating_add(1);
         id
     }
 
-    fn next_pat(&mut self) -> PatId {
+    const fn next_pat(&mut self) -> PatId {
         let id = PatId(self.pat);
         self.pat = self.pat.saturating_add(1);
         id
@@ -601,7 +601,7 @@ fn take(e: Expr) -> Option<Chain> {
             return None;
         };
         let arg = args.into_iter().next().map(|a| a.value);
-        let arg = arg.or(trailing.map(|t| *t));
+        let arg = arg.or_else(|| trailing.map(|t| *t));
         match method.name.as_str() {
             "par_iter" | "par_chunks" => {
                 steps.reverse();
@@ -687,18 +687,23 @@ enum Step {
     Name(Expr),
 }
 
+/// The block expression `{ stmts }`.
+const fn block_expr(id: ExprId, stmts: Vec<Stmt>, span: Span) -> Expr {
+    Expr::new(id, ExprKind::Block(Block { stmts, span }), span)
+}
+
 impl Expand {
     fn name(&mut self, name: impl Into<String>, at: Span) -> Expr {
-        self.new(ExprKind::Name(Ident::new(name, at)), at)
+        self.node(ExprKind::Name(Ident::new(name, at)), at)
     }
 
-    fn new(&mut self, kind: ExprKind, at: Span) -> Expr {
+    const fn node(&mut self, kind: ExprKind, at: Span) -> Expr {
         Expr::new(self.ids.next_expr(), kind, at)
     }
 
     fn method(&mut self, receiver: Expr, name: &str, arg: Option<Expr>, at: Span) -> Expr {
         let args = arg.map(|value| Arg { name: None, value });
-        self.new(
+        self.node(
             ExprKind::MethodCall {
                 receiver: Box::new(receiver),
                 method: Ident::new(name, at),
@@ -711,7 +716,7 @@ impl Expand {
 
     fn call(&mut self, callee: Expr, args: Vec<Expr>, at: Span) -> Expr {
         let args = args.into_iter().map(|value| Arg { name: None, value });
-        self.new(
+        self.node(
             ExprKind::Call {
                 callee: Box::new(callee),
                 args: args.collect(),
@@ -746,10 +751,6 @@ impl Expand {
         Stmt { kind, span: at }
     }
 
-    fn block_expr(&mut self, id: ExprId, stmts: Vec<Stmt>, span: Span) -> Expr {
-        Expr::new(id, ExprKind::Block(Block { stmts, span }), span)
-    }
-
     /// The block for chain `c`. The block gets the id and the span of the chain.
     fn build(&mut self, c: Chain, id: ExprId, span: Span) -> Expr {
         let n = self.chains;
@@ -780,7 +781,7 @@ impl Expand {
         }
         let (low, high) = (format!("low'{n}"), format!("high'{n}"));
         let part = self.name(part_name, from_at);
-        let zero = self.new(ExprKind::Lit(Lit::Int(0)), from_at);
+        let zero = self.node(ExprKind::Lit(Lit::Int(0)), from_at);
         let split = self.method(part, "split_mut", Some(zero), from_at);
         out.push(self.bind(&[&low, &high], split));
         let mut branches = Vec::new();
@@ -821,15 +822,15 @@ impl Expand {
             }
             if collect {
                 let last = self.name(format!("arg'{n}.{}", steps.len()), join_at);
-                let list = self.new(ExprKind::Array(vec![last]), join_at);
+                let list = self.node(ExprKind::Array(vec![last]), join_at);
                 stmts.push(Stmt {
                     kind: StmtKind::Expr(list),
                     span: join_at,
                 });
             }
             let body_id = self.ids.next_expr();
-            let body = self.block_expr(body_id, stmts, join_at);
-            branches.push(self.new(
+            let body = block_expr(body_id, stmts, join_at);
+            branches.push(self.node(
                 ExprKind::Closure {
                     params: Vec::new(),
                     body: Box::new(body),
@@ -852,6 +853,6 @@ impl Expand {
                 });
             }
         }
-        self.block_expr(id, out, span)
+        block_expr(id, out, span)
     }
 }

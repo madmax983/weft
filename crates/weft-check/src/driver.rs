@@ -76,11 +76,7 @@ pub fn check_analysis_with(
 
 /// [`check_analysis_with`], with the diagnostics of the code that
 /// `weft_sema::chain` makes for a parallel chain.
-fn check_scope(
-    mut analysis: Analysis,
-    files: &[SourceFile],
-    check: BodyCheck<'_>,
-) -> Checked {
+fn check_scope(mut analysis: Analysis, files: &[SourceFile], check: BodyCheck<'_>) -> Checked {
     if let Some(p) = analysis.ir_scope.as_mut().and_then(|s| s.pending.take()) {
         return check_pending(analysis, files, p, check);
     }

@@ -1620,16 +1620,15 @@ impl super::Machine<'_, '_> {
     /// chain (`fan`), and waits for them (`fork_step`).
     fn fork(&mut self, n: usize, spans: &[Span], fan: Option<Fan>) -> R<Flow> {
         let mut fs = self.pop_n(n)?;
-        let last = spans.last().copied().unwrap_or_default();
-        let mut spans = spans.to_vec();
         if let Some(fan) = fan {
             fs = self.fan_tasks(fs.pop(), fan)?;
-            spans = vec![last; fs.len()];
         }
         let henv = self.fr()?.henv.clone();
         let sid = self.new_scope(henv.clone());
         let mut tasks = Vec::new();
         for (i, f) in fs.into_iter().enumerate() {
+            // Each item of a chain is a task of the last branch.
+            let i = if fan.is_some() { spans.len().saturating_sub(1) } else { i };
             let span = spans.get(i).copied().unwrap_or_default();
             let t = self.spawn_task(sid, f, span)?;
             let _ = self.tasks[t].handle.consume();
@@ -1670,9 +1669,14 @@ impl super::Machine<'_, '_> {
         while at < hi {
             let end = at.saturating_add(size.max(1)).min(hi);
             let mut item = ClosureVal::clone(&c);
-            let mut cell = self
-                .heap
-                .alloc(SlotKind::Capture, Value::Slice { buf, lo: at, hi: end });
+            let mut cell = self.heap.alloc(
+                SlotKind::Capture,
+                Value::Slice {
+                    buf,
+                    lo: at,
+                    hi: end,
+                },
+            );
             if by_ref {
                 let to = Value::Ref(Place::root(cell));
                 cell = self.heap.alloc(SlotKind::Capture, to);

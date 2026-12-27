@@ -40,8 +40,8 @@ pub mod verify;
 
 pub use body::{Body, BodyKind, LocalDecl, LocalKind, TempKind};
 pub use decl::{
-    CapEnv, Capture, CaptureMode, ClosureDecl, CopiedCall, CopyRegion, Dispatch, DispatchArm,
-    FnDecl, Fan, HandlerDecl, Intrinsic, Program, ResumeHandle, ResumeRun, ScopeDecl, SpawnDecl,
+    CapEnv, Capture, CaptureMode, ClosureDecl, CopiedCall, CopyRegion, Dispatch, DispatchArm, Fan,
+    FnDecl, HandlerDecl, Intrinsic, Program, ResumeHandle, ResumeRun, ScopeDecl, SpawnDecl,
     TestDecl,
 };
 pub use place::{Const, DerefKind, Operand, Place, Proj, Side};
