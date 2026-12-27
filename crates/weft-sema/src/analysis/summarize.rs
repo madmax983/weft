@@ -639,6 +639,52 @@ fn gives_frame(
         })
 }
 
+/// The places below the parameters of a closure that the nodes `performs`
+/// (each one performs through a captured capability) can give to the
+/// operation (`Summary::gives`): the places that a variable of the node points
+/// into. A value that the node gives, or a closure that it gives, holds its
+/// references in such a variable.
+fn given_params(
+    facts: &FnFacts,
+    performs: &[(weft_facts::NodeId, u32, String)],
+    place: &dyn Fn(PlaceId) -> Option<IPlace>,
+) -> Vec<IPlace> {
+    let nodes: std::collections::HashSet<weft_facts::NodeId> =
+        performs.iter().map(|&(n, _, _)| n).collect();
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+    let vars: std::collections::HashSet<weft_facts::VarId> = facts
+        .uses
+        .iter()
+        .filter(|(_, n)| nodes.contains(n))
+        .map(|&(v, _)| v)
+        .collect();
+    let used = facts
+        .points_into
+        .iter()
+        .filter(|(v, _)| vars.contains(v))
+        .map(|&(_, q)| q);
+    let lent = facts
+        .call_arg
+        .iter()
+        .filter(|(n, _, _)| nodes.contains(n))
+        .map(|&(_, q, _)| q);
+    let mut out: Vec<IPlace> = used
+        .chain(lent)
+        .filter_map(place)
+        .filter(|x| {
+            matches!(
+                x.root,
+                super::summary::IRoot::Param(_) | super::summary::IRoot::Held(_)
+            )
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// What the fact generation of a body gives for its function values (stage
 /// F12): the runs at its run nodes (each with `many`), and the states at its
 /// `Return` nodes.
@@ -2586,6 +2632,7 @@ pub fn closure(
             .any(|&(m, q, _)| m == n && place(q).is_none())
     });
     out.gives_frame = !facts.escapes_at.is_empty() || cap_gives;
+    out.gives = given_params(facts, fv.cap_performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
