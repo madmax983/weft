@@ -544,6 +544,17 @@ fn each_accepted_corpus_program_in_scope_of_the_groups_a_b_and_c_passes_the_fact
     corpus_passes(check_abc);
 }
 
+/// The receiver of a method call on a slice is the slice, and not a reference
+/// to the local that holds it (ADR 0029, stage F0).
+#[test]
+fn the_methods_of_a_slice_pass_the_fact_oracle() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/slice_methods.wf");
+    let c = check(&fs::read_to_string(&p).unwrap());
+    assert!(c.ok(), "{:?}", c.diags);
+    let r = run_main(&c, &opts());
+    assert!(r.is_ok(), "{:?}", r.err());
+}
+
 /// The oracle follows each frame of a closure body from its node `closure
 /// entry` (stage F11): a reference into a local of the closure, a borrow
 /// and a call inside it are checked.
