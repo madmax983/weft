@@ -891,6 +891,9 @@ pub struct Emitted {
     /// The `lends_mut` of the values of the parameters that the entry body
     /// runs: a caller applies these values (`templates::Em::value_lends`).
     pub value_lends: Vec<(weft_facts::NodeId, PlaceId)>,
+    /// What the function values and the callees that a node runs give to an
+    /// operation (`clause::Handlers::cap_given`).
+    pub cap_given: std::collections::BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`).
     pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -1729,6 +1732,7 @@ pub fn emit_parts(
         op_places: hx.op_places.clone(),
         own_lends,
         value_lends,
+        cap_given: hx.cap_given.clone(),
         row_only_at: hx.row_only_at.clone(),
         caller_muts: hx.caller_muts_at.iter().any(|n| n.index() < entry_nodes),
         made: unions.remove(&entry).map(|mut u| {

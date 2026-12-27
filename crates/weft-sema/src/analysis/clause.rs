@@ -4937,6 +4937,14 @@ struct CapGiven {
     args: Vec<(weft_facts::PlaceId, u32)>,
 }
 
+/// True if place `q` is a place of the frame of a callee.
+fn in_frame(cx: &Cx<'_>, q: weft_facts::PlaceId) -> bool {
+    matches!(
+        cx.roots.role(cx.facts.place(q).root),
+        Some(crate::factgen::alpha::Role::Frame(_))
+    )
+}
+
 /// What the function values that the run node of block `block` applies
 /// give to the clauses of the handlers of their captured capabilities (plan
 /// stage F16).
@@ -4978,10 +4986,16 @@ fn cap_given(
             .performs
             .iter()
             .any(|pf| matches!(pf.cap, super::summary::CapIface::Cap(_)));
+        // A value that performs through its row is a function item (`run(h)`),
+        // or a closure of a function whose row has the effect.
+        let row = !a.summary.performs.is_empty();
+        gives |= row && a.summary.gives_frame;
         if !cap {
+            // The callee can run the value with a place of its own frame.
+            let args = a.sigma.args.iter().chain(&a.sigma.helds).flatten();
+            gives |= row && args.copied().any(|q| in_frame(cx, q));
             continue;
         }
-        gives |= a.summary.gives_frame;
         for r in &a.summary.gives {
             let (super::summary::IRoot::Param(i) | super::summary::IRoot::Held(i)) = r.root else {
                 continue;
@@ -4990,12 +5004,7 @@ fn cap_given(
             let ps = super::apply::iplaces(cx, &a.sigma, r)?;
             // The callee can run the value with a place of its own frame:
             // the value can give its parameter to the operation.
-            gives |= ps.iter().any(|&q| {
-                matches!(
-                    cx.roots.role(cx.facts.place(q).root),
-                    Some(crate::factgen::alpha::Role::Frame(_))
-                )
-            });
+            gives |= ps.iter().any(|&q| in_frame(cx, q));
             given.extend(ps.into_iter().map(|q| (q, root)));
         }
         // A place of a parameter is a place of an argument: the call gives

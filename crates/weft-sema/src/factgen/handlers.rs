@@ -1601,6 +1601,11 @@ fn captured_calls(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) 
         } else {
             em.facts.escapes_at.retain(|(x, f)| !at(x) || *f != e);
         }
+        // The runs of the function values are at `Ret`, and the perform is at
+        // `Main`: what the runs give counts for the perform.
+        let given: Vec<_> = em.hx.cap_given.iter().filter(|(x, _)| at(x)).collect();
+        let given: Vec<_> = given.into_iter().map(|&(_, q)| (n, q)).collect();
+        em.hx.cap_given.extend(given);
         em.hx.cap_performs.push((n, k, e));
         hs.extend(all);
     }

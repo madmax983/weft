@@ -374,7 +374,7 @@ pub fn summarize(
     out.unordered.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
-    out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots), comp, nodes);
+    out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots, fv.cap_given), comp, nodes);
     // The bodies inside a closure body run when the closure runs: the
     // summary of the closure has their aborts (stage R0d).
     for &b in comp
@@ -571,6 +571,9 @@ pub fn task_pins(facts: &FnFacts, skip: &[weft_facts::TaskId]) -> bool {
         })
 }
 
+/// What a node gives to an operation, by node (`clause::Handlers::cap_given`).
+type GivenAt = std::collections::BTreeSet<(weft_facts::NodeId, Option<PlaceId>)>;
+
 /// True if a body can give a place of its own frame to an operation of a
 /// caller (`Summary::gives_frame`, plan stage F15).
 ///
@@ -584,7 +587,7 @@ fn gives_frame(
     ir: &weft_ir::Program,
     tys: &TyTable,
     sums: &Summaries,
-    (facts, roots): (&FnFacts, &Roots),
+    (facts, roots, given): (&FnFacts, &Roots, &GivenAt),
     comp: &[BodyId],
     nodes: usize,
 ) -> bool {
@@ -609,6 +612,14 @@ fn gives_frame(
         .call_arg
         .iter()
         .any(|&(n, q, _)| escapes.contains(&n) && local(q))
+    {
+        return true;
+    }
+    // A node can run a value that gives a place of its own frame, or of its
+    // environment (`run(h)`, `run(|| h())`).
+    if given
+        .iter()
+        .any(|&(n, q)| escapes.contains(&n) && q.is_none_or(local))
     {
         return true;
     }
@@ -750,9 +761,8 @@ pub struct FnParts<'a> {
     /// The nodes of `cap_performs` where an operation can pass on to a
     /// caller (stage R0d, `clause::Handlers::cap_callers`).
     pub cap_callers: &'a [weft_facts::NodeId],
-    /// What the closures that a node runs give to the operations of captured
-    /// capabilities (`clause::Handlers::cap_given`).
-    pub cap_given: &'a std::collections::BTreeSet<(weft_facts::NodeId, Option<PlaceId>)>,
+    /// What the values and callees that a node runs give to an operation (`clause::Handlers::cap_given`).
+    pub cap_given: &'a GivenAt,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,

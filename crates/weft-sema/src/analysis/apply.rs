@@ -2377,6 +2377,11 @@ pub fn main(
     if sum.gives_frame {
         cx.hx.cap_given.insert((n, None));
     }
+    // A run that a callee does has no `call_arg` rows for the arguments.
+    if !item && !sum.performs.is_empty() {
+        let args = s.args.iter().chain(&s.helds).flatten();
+        cx.hx.cap_given.extend(args.map(|&q| (n, Some(q))));
+    }
     for r in &sum.reads {
         eff.reads.extend(places(cx, s, r, Base::Args)?);
     }
