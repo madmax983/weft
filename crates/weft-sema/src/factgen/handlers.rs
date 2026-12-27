@@ -3861,18 +3861,6 @@ pub fn clause_entry(em: &mut Em<'_>, n: NodeId, params: &[(weft_ir::LocalId, Tre
     for (l, v) in params {
         let k = em.key(*l)?;
         super::templates::mark_fn_linear(em, k, &v.flat());
-        // A function value points into the places of its environment. A node
-        // that runs the clause gives the parameter a new value: a change in
-        // the site before the node does not count at the `Post` node.
-        let flat = v.flat();
-        if flat.fns.is_empty() || flat.refs.is_empty() {
-            continue;
-        }
-        if let Some(s) = em.s_var(k) {
-            let body = em.body;
-            let runs = em.hx.runs.iter().filter(|r| r.clause == body && !r.post);
-            em.facts.rebound_at.extend(runs.map(|r| (s, r.node)));
-        }
     }
     let kont = em.p.body(em.body).and_then(|b| b.kont).map(|(k, _)| k);
     if let Some(k) = kont {
@@ -3880,6 +3868,32 @@ pub fn clause_entry(em: &mut Em<'_>, n: NodeId, params: &[(weft_ir::LocalId, Tre
         if let Some(s) = em.s_var(key) {
             em.facts.rebound_at.push((s, n));
             em.facts.empty_at.push((s, n));
+        }
+    }
+    Ok(())
+}
+
+/// The function values of the parameters of a clause that can wait at a
+/// `multi` operation of a handler of a caller: each node that runs the clause
+/// gives such a parameter a new value.
+///
+/// The `Post` nodes of such a clause have edges from the nodes of the site.
+/// A change in the site before the operation does not count there.
+///
+/// # Errors
+///
+/// Returns `AlphaError::BadPlace` if a parameter does not exist.
+pub fn fn_params_bind(em: &mut Em<'_>, params: &[(weft_ir::LocalId, Tree)]) -> R {
+    for (l, v) in params {
+        let flat = v.flat();
+        if flat.fns.is_empty() || flat.refs.is_empty() {
+            continue;
+        }
+        let k = em.key(*l)?;
+        if let Some(s) = em.s_var(k) {
+            let body = em.body;
+            let runs = em.hx.runs.iter().filter(|r| r.clause == body && !r.post);
+            em.facts.rebound_at.extend(runs.map(|r| (s, r.node)));
         }
     }
     Ok(())

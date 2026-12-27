@@ -4557,6 +4557,7 @@ fn emit_clause(
     // The re-entry edges after a node of the clause that can wait at a
     // `multi` operation of a handler of a caller (stage R0k-c2): from each
     // `Return` of the function (or closure) that the clause runs below.
+    let mut waits = false;
     if let Some(root) = handlers::clause_chain(p, cb).and_then(|c| c.last().copied()) {
         let rows: Vec<(weft_ir::BodyId, weft_ir::BlockId)> = spliced
             .iter()
@@ -4566,6 +4567,7 @@ fn emit_clause(
                     .map(move |x| (b, x))
             })
             .collect();
+        waits = !rows.is_empty();
         out.table.row_reentry_edges(p, out.facts, root, &rows);
         clause_row_edges(
             out.table, p, out.tys, cx.sums, out.facts, frames, root, &spliced,
@@ -4723,6 +4725,9 @@ fn emit_clause(
         hx,
     };
     handlers::clause_entry(&mut em, en, &entry)?;
+    if waits {
+        handlers::fn_params_bind(&mut em, &entry)?;
+    }
     emit_blocks(&mut em, out.table, frames, &states, body)?;
     // A run of a value that the clause does not know is a run of the body
     // that has the handler (plan stage R0i-b).

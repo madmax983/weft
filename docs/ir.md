@@ -4031,8 +4031,10 @@ As built (hole hunt round 15, a function value that a clause runs after its `res
   environments of the function values that the performs give (`points_into`). So a run of it
   after the `resume` is W0301 if a captured local is gone: the `resume` frees the places of the
   handled body.
-- Each node that runs the clause gives such a parameter a new value (`rebound_at`). A change in
-  the site before the node does not count at the `Post` node.
+- If the clause can wait at a `multi` operation of a handler of a caller, the `Post` nodes have
+  edges from the nodes of the site. There, each node that runs the clause gives such a parameter
+  a new value (`rebound_at`, `fn_params_bind`): a change in the site before the node does not
+  count at the `Post` node.
 - A `resume` of a `multi` operation runs a copy of the frames of the handled body. So the
   places in these frames, and in a callee frame, are not places of the parameter
   (`in_copied_frames`).
