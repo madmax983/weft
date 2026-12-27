@@ -11593,6 +11593,13 @@ stage = "Soundness hunt, round 3"
 
 [[entry]]
 class = "changed"
+files = ["tests/gate/probes/r2/redteam/p/x_uniq.wf"]
+codes = ["W0104"]
+reason = "A slice `&[T]` has the method `len` (stage F0 of ADR 0029), so the two W0104 of `es.len()` go away. Each other error stays. The program stays rejected"
+stage = "ADR 0029, F0"
+
+[[entry]]
+class = "changed"
 files = [
     "tests/gate/probes/fixes/r0e/m5_join_twice.wf",
     "tests/gate/probes/fixes/r0e/m6_task_result_multi.wf",

@@ -1,5 +1,5 @@
 hash	verdict	detail	path
-interp	2b046232692bc9448476edcef38f6930a9de438f9d4b823ab9690c168bc44527
+interp	df85d663b89a821b9b906b7f84536d72fbec5f72ea68691c74628de37902d19a
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	clean		crates/weft-interp/tests/programs/abort_block_cells.wf
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	clean		crates/weft-interp/tests/programs/abort_cancelled_start.wf
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	clean		crates/weft-interp/tests/programs/abort_closure_cells.wf
@@ -62,6 +62,7 @@ d956d0d7fb6ac7cbe9cf53ca5afb40090599cc5db89d1dd2f0c73f69cea1ffba	clean		crates/w
 92b6481dc2101dd6d217004d79c2ff7dff95cb608c43a414d2259d082ead7c7c	clean		crates/weft-interp/tests/programs/sim_lexical.wf
 6fcc89fc6bdfd47085fce4d9005fd4234cf97d87294e6e1266fd119371fb8578	clean		crates/weft-interp/tests/programs/sim_tasks.wf
 00ae11d6509c46c7d189fc2f9eda08a593ef72df432ea2a8e64b1e40e8ddd531	clean		crates/weft-interp/tests/programs/sim_workers.wf
+3cfd2e99ecb8bf809f2cc2b0c400fb4327288ac85e200a172f668c41d66e64e8	clean		crates/weft-interp/tests/programs/slice_methods.wf
 3b6563f97ac2416032d74f0334b222b7959e9d02e3e17f76633d324a8f4c65a3	clean		crates/weft-interp/tests/programs/stale_wake.wf
 d31301d94c3c5b1b88041035e21108f83a03734de2eae7c3e42511c0a5b7c696	clean		crates/weft-interp/tests/programs/steal.wf
 b133b03789c140f972858539939bde5f254dc774cafaa30ee022ec9611e5be7d	clean		crates/weft-interp/tests/programs/stealable_refs.wf
@@ -6062,7 +6063,7 @@ c9803c425f58ce2e19dc338831791b9f96f47c1da4d01ea466a94736f9e77911	fault	seed 1, w
 189bf4a702347e4eb8fa53ac5ebf1eb4cba02950eb56296034625f1d164d93d4	not-runnable	the program has no IR: `box_ref` has no IR: a type error	tests/gate/probes/r2/redteam/p/u_refs.wf
 24ce0ca94d0b8b25615f143dd049052c550ee0fa24f02eaf25e349f70195fc78	fault	seed 1, workers 1: test `tuple`: runtime error: oracle: a read of a freed cell (a dangling reference)	tests/gate/probes/r2/redteam/p/v_resume.wf
 421c4a64ad83ea47b7c1aa5224b3c13400ce4eaaf6b09d5c460a68beb3309df2	not-runnable	no `main` and no test block	tests/gate/probes/r2/redteam/p/w_susp.wf
-07b16e3007db641864d183a4b0504f2ee6c7c034fca3caae370aa4e0333e80c8	not-runnable	the program has no IR: `bump` has no IR: a type error	tests/gate/probes/r2/redteam/p/x_uniq.wf
+07b16e3007db641864d183a4b0504f2ee6c7c034fca3caae370aa4e0333e80c8	clean		tests/gate/probes/r2/redteam/p/x_uniq.wf
 f9c8b88cbe41230b03d59cfe75b6ef2938ab4aa2e258632cf202a06ba7231812	fault	seed 1, workers 1: runtime error: a linear value of type `Lock` has no `on abort`, so the unwinder cannot finish it at tests/gate/probes/r2/redteam/p/y_cancel.wf:41:13	tests/gate/probes/r2/redteam/p/y_cancel.wf
 7350e7e5f0156a5ef893f4ffa27e0e62b9bf19d59579cafa06f4a1d92148d0c5	not-runnable	the program has no IR: `match_ref` has no IR: a type error	tests/gate/probes/r2/redteam/p/z_moveref.wf
 970d16f235232430b774f4c0a522569b1173f08197618d7d10ed5b07cc004770	clean		tests/gate/probes/r2/redteam/p/zz_argmove.wf
@@ -8304,6 +8305,7 @@ f67f8240a0e01d8ef201462c56841d32977a618b10f238aa3cce4be18385d57d	clean		tests/pr
 783528ab2df10d4252a74640d5d5bd619fa79184ea7cc09a555f555e0048bf50	not-runnable	no `main` and no test block	tests/programs/37_fn_values.wf
 8afae331ad045901fbf78d7dd0f36e9b8c3f6d049cacad1c68228fe1bbaa80e2	clean		tests/programs/383_frames_that_a_callee_runs.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf
+a88d1ef18be7c184b443715016f00ae9eac920ccc730c38f9c34e3efbffefb32	clean		tests/programs/390_slice_methods.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf

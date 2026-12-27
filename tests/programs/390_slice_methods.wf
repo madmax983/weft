@@ -1,0 +1,80 @@
+// The methods of a slice: `len`, `get`, `split_at` and `split_mut` (stage F0 of
+// ADR 0029). So a function can cut its work in halves until it is small.
+struct P { x: u64, y: u64 }
+struct Q { ps: Vec<P> }
+
+fn total(v: &[P]) -> u64 / par {
+    if v.len() == 0 { return 0 }
+    if v.len() == 1 { return v.get(0).x }
+    let (l, r) = v.split_at(v.len() / 2)
+    let (a, b) = fork(|| total(l), || total(r))
+    a + b
+}
+
+// The parts of a split are elements of `v`, so the signature names a field.
+fn heal(v: &[P]) / mut(v[].x), par {
+    if v.len() == 0 { return }
+    if v.len() == 1 { v[0].x += 1; return }
+    let (l, r) = v.split_mut(v.len() / 2)
+    fork(|| heal(l), || heal(r))
+}
+
+fn heal_vec(v: &Vec<P>) / mut(v[].x), par { heal(&v[]) }
+
+fn one_side(v: &[P]) / mut(v[]), par {
+    let (l, r) = v.split_mut(1)
+    fork(|| { l[0].x = 1 }, || { l[0].x = 2 })   //~ W0405
+}
+
+// An overlap of a part and the slice that it comes from.
+fn part_and_whole(v: &[P]) / mut(v[]), par {
+    let (l, r) = v.split_mut(1)
+    let (a, b) = l.split_mut(1)
+    fork(|| { a[0].x = 1 }, || { l[0].x = 2 })   //~ W0405
+}
+
+// Two splits of one slice are not separate.
+fn two_splits(v: &[P]) / mut(v[]), par {
+    let (l, r) = v.split_mut(1)
+    let (a, b) = v.split_mut(2)
+    fork(|| { r[0].x = 1 }, || { a[0].x = 2 })   //~ W0405
+}
+
+// Before, the checker accepted these: `v[..k].ps` and `v[].ps` had no memory in
+// common for it, because a side of a split was one more step below `v`.
+fn split_then_push(v: &[Q]) -> u64 / mut(v[]) {
+    let (l, r) = v.split_mut(1)
+    let e = l[0].ps.get(0)
+    v[0].ps.push(P(1, 2))
+    e.x   //~ W0301
+}
+fn split_of_borrow(v: &Vec<Q>) -> u64 / mut(v[]) {
+    let s = &v[]
+    let (l, r) = s.split_mut(1)
+    let e = l[0].ps.get(0)
+    v[0].ps.push(P(1, 2))
+    e.x   //~ W0301
+}
+fn first_of_low(v: &[Q]) -> &P in v[].ps[] {
+    let (l, r) = v.split_at(1)
+    l[0].ps.get(0)
+}
+fn split_in_callee(v: &[Q]) -> u64 / mut(v[]) {
+    let e = first_of_low(v)
+    v[0].ps.push(P(1, 2))
+    e.x   //~ W0301
+}
+fn stated_element(v: &[Q], q: &Q in v[]) -> u64 / mut(v[]) {
+    let e = q.ps.get(0)
+    v[0].ps.push(P(1, 2))
+    e.x   //~ W0301
+}
+
+// `v` and `v[]` are the same place for a slice.
+fn whole(v: &[Q]) -> &[Q] in v[] { v }
+fn whole_again(v: &[Q]) -> &[Q] in v { &v[] }
+fn element(v: &[Q]) -> &Q in v[] { v.get(0) }
+fn change_all(v: &[Q]) / mut(v) { v[0].ps.clear() }
+fn change_elements(v: &[Q]) / mut(v[]) { change_all(v) }
+
+fn main() {}

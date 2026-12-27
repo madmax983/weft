@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use weft_sema::program::FnId;
+use weft_sema::program::{FnId, Owner};
 use weft_sema::types::{IntTy, Ty};
 use weft_syntax::ast::Span;
 use weft_verified::lifecycle::ConsumeFault;
@@ -1295,7 +1295,12 @@ impl super::Machine<'_, '_> {
                 }
             }
             if let Some(adt) = self.owner_adt(v) {
-                if let Some(&f) = self.rt.prog.methods.get(&(adt, name.to_string())) {
+                if let Some(&f) = self
+                    .rt
+                    .prog
+                    .methods
+                    .get(&(Owner::Adt(adt), name.to_string()))
+                {
                     break f;
                 }
             }
