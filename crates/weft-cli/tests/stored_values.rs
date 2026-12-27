@@ -343,8 +343,8 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// function type (`known_fn_slot`, corpus program 375) remove 28 false
 /// positives. Their functions now pass the checker, and 8 of their bodies
 /// have no proof for the reasons above that were there before.
-/// The merge of `known_fn_slot` with the count above: XXX.
-const GAP_BODIES: usize = 330;
+/// The merge of `known_fn_slot` with the count above adds 6: 336.
+const GAP_BODIES: usize = 336;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
