@@ -11607,3 +11607,13 @@ files = [
 codes = ["W0302"]
 reason = "A closure that performs a `multi` operation of a handler outside it now has the edge of the second run of its body (`handlers::copy_node`, D-COPY-REFS in `docs/ir.md`). The second run joins the handle `h` again, so W0302 stands next to W0503. The program stays rejected"
 stage = "Soundness hunt, round 7"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/f17/fnval_row/c1_closure_in_hb_calls_rowfn_holds_ref.wf",
+    "tests/gate/probes/fixes/r0d/c5_rc2.wf",
+]
+codes = ["W0312"]
+reason = "A closure body that keeps a reference across an operation now says so to its caller (`OpPlaces::kept`, 6.7 of `docs/ir.md`). The clause clears the list at the call of the closure, so W0312 stands there next to the W0301 in the closure body. The program stays rejected"
+stage = "Soundness hunt, round 8"

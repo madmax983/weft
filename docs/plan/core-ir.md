@@ -19039,6 +19039,27 @@ program 349 has the cases. Two false errors stay: a callback that only writes a 
 reference gets the W0312 too, as in one body, and an operation in the row of a function counts
 also if the function never does it.
 
+Code of a caller runs while a function has a reference into an `Rc` object. The caller has a handle
+of the same object, so no argument shows that the two are related. The checker accepted these
+programs (soundness hunt, round 8):
+
+- A callback gives the handle a new value (`both(|| { k = item(2) }, &k.v[0])`), which frees the
+  object. The checker compared the change only with the list, not with the handle on the way.
+- A clause changes the object, and the function that performs reads the reference after the
+  operation (`let r = &b.pages[0]; poke(); print(r)`). The summary said nothing of the references
+  that live across an operation. It now has `OpPlaces::kept`. The same places count for a callback
+  that performs, for a clause that performs another operation, and for a callback that a clause
+  runs.
+- A function gives a clause a reference into the object (`look(&b.pages[0])`), and the clause
+  changes the object before it reads its parameter.
+- A function gives its callback to a second function that keeps the reference, and the callback
+  performs. The run of the callback is at another node of the call than the clause
+  (`nodes::Instructions`).
+
+No rule of the spec changed. The test `kept_rc_refs.rs` (8000 programs) makes random functions with
+handles, callbacks and clauses. The programs 380 and 381 have the cases. No program of the
+repository that was correct got an error.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

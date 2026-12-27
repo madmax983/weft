@@ -828,6 +828,12 @@ fn op_places(
             .filter_map(|&q| place(q))
             .filter(|x| !matches!(x.root, IRoot::Caller | IRoot::Cap(_)))
             .collect(),
+        kept: ops
+            .kept
+            .iter()
+            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
+            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
+            .collect(),
         run_first: ops.run_first,
         op_first: ops.op_first.clone(),
     }

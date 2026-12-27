@@ -1,0 +1,1171 @@
+fn f0 holds(Rc<Book>) -> () / main.Poke: b0
+fn f1 holds_argument(&u64) -> () / main.Poke: b1
+fn f2 in_a_callee(Rc<Book>) -> () / main.Poke: b2
+fn f3 holds_for(fn() -> (), Rc<Book>) -> (): b3
+fn f4 passes_on(fn() -> (), Rc<Book>) -> () / main.Poke: b4
+fn f5 forwards(Rc<Book>) -> () / main.Poke: b5
+fn f6 gives(Rc<Book>) -> () / main.Look: b8
+fn f7 before_and_after(Rc<Book>) -> () / main.Poke: b9
+fn f8 book() -> Rc<Book>: b10
+fn f9 bad_holds() -> (): b11
+fn f10 bad_callback() -> (): b14
+fn f11 bad_argument() -> (): b19
+fn f12 other_field() -> (): b22
+fn f13 not_in_use() -> (): b28
+fn f14 after_the_code() -> (): b31
+fn f15 main() -> (): b34
+fn f16 Rc.new<T0>(T0) -> Rc<T0> / (): extern
+fn f17 Rc.clone<T0>(&Rc<T0>) -> Rc<T0> / (): extern
+fn f18 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+closure c0: body b17, maker b15, cap_env e3, captures [Cap _1]
+closure c1: body b18, maker b15, cap_env e3, captures [Cap _1]
+closure c2: body b25, maker b23, cap_env e7, captures [Cap _1]
+handler h0 main.Look: handled b6, site b5, clauses [look: b7]
+handler h1 main.Poke: handled b12, site b11, clauses [poke: b13]
+handler h2 main.Poke: handled b15, site b14, clauses [poke: b16]
+handler h3 main.Look: handled b20, site b19, clauses [look: b21]
+handler h4 main.Poke: handled b23, site b22, clauses [poke: b24]
+handler h5 main.Look: handled b26, site b22, clauses [look: b27]
+handler h6 main.Poke: handled b29, site b28, clauses [poke: b30]
+handler h7 main.Poke: handled b32, site b31, clauses [poke: b33]
+cap_env e0
+cap_env e1: parent e0, main.Look _1
+cap_env e2: parent e0, main.Poke _1
+cap_env e3: parent e0, main.Poke _1
+cap_env e4: parent e3, main.Poke _1.0
+cap_env e5: parent e3, main.Poke _1.0
+cap_env e6: parent e0, main.Look _1
+cap_env e7: parent e0, main.Poke _1
+cap_env e8: parent e7, main.Poke _1.0
+cap_env e9: parent e0, main.Look _1
+cap_env e10: parent e0, main.Poke _1
+cap_env e11: parent e0, main.Poke _1
+
+body b0: fn holds; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (Param(0) `b`)
+  _2: &u64 (User `r`)
+  _3: usize (Temp(Operand))
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1).0, copy _3)
+    _2 = &(*_1).0[_3]
+    Dead(_3)
+    Live(_4)
+    _4 = perform Row(main.Poke).poke() -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_4)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b1: fn holds_argument; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: &u64 (Param(0) `x`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = perform Row(main.Poke).poke() -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Print(copy _1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b2: fn in_a_callee; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (Param(0) `b`)
+  _2: &u64 (Temp(Operand))
+  _3: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1).0, copy _3)
+    _2 = &(*_1).0[_3]
+    _0 = call holds_argument(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b3: fn holds_for; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: Rc<Book> (Param(1) `b`)
+  _3: &u64 (User `r`)
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_2).0, copy _4)
+    _3 = &(*_2).0[_4]
+    Dead(_4)
+    Live(_5)
+    _5 = call (copy _1)() / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_5)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_5)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b4: fn passes_on; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: Rc<Book> (Param(1) `b`)
+  bb0:
+    _0 = call holds_for(copy _1, move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b5: fn forwards; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: Rc<Book> (Param(0) `b`)
+  bb0:
+    _0 = handle h0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b6: handled h0; parent b5; cap_env e1; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<main.Look> (Cap(main.Look) `Look`)
+  _2: &u64 (Temp(Operand))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_3).0, copy _4)
+    _2 = &(*_3).0[_4]
+    _0 = perform Local(_1).look(move _2) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b7: clause h0 look; parent b5; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: &u64 (Param(0) `x`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = perform Row(main.Poke).poke() -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Print(copy _1)
+    _4 = const ()
+    Dead(_4)
+    _0 = resume _2(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb6)
+  bb4 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b8: fn gives; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (Param(0) `b`)
+  _2: &u64 (Temp(Operand))
+  _3: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1).0, copy _3)
+    _2 = &(*_1).0[_3]
+    _0 = perform Row(main.Look).look(move _2) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b9: fn before_and_after; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: Rc<Book> (Param(0) `b`)
+  _2: () (Temp(Discarded))
+  _3: usize (Temp(Operand))
+  _4: () (Temp(Discarded))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1).0, copy _3)
+    Print(copy (*_1).0[_3])
+    _2 = const ()
+    Dead(_3)
+    Dead(_2)
+    Live(_4)
+    _4 = perform Row(main.Poke).poke() -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1).0, copy _5)
+    Print(copy (*_1).0[_5])
+    _0 = const ()
+    Dead(_5)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b10: fn book; cap_env e0; unwind_exit bb2
+  _0: Rc<Book> (Return)
+  _1: Book (Temp(Operand))
+  _2: Vec<u64> (Temp(Operand))
+  _3: Vec<u64> (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = vec[const 1u64]
+    Live(_3)
+    _3 = vec[const 2u64]
+    _1 = Book { move _2, move _3 }
+    _0 = call Rc.new<Book>(move _1) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b11: fn bad_holds; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (User `b`)
+  bb0:
+    Live(_1)
+    _1 = call book() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = handle h1 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b12: handled h1; parent b11; cap_env e2; unwind_exit bb16
+  _0: () (Return)
+  _1: Cap<main.Poke> (Cap(main.Poke) `Poke`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Temp(Operand))
+  _4: Rc<Book> (Upvar(_1) `b`)
+  _5: &Rc<Book> (Temp(Receiver))
+  _6: () (Temp(Discarded))
+  _7: Rc<Book> (Temp(Operand))
+  _8: &Rc<Book> (Temp(Receiver))
+  _9: Rc<Book> (Temp(Operand))
+  _10: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_5)
+    _5 = &_4
+    _3 = call Rc.clone<Book>(move _5) / e2 -> [bb1]
+  bb1:
+    _2 = call holds(move _3) / e2 -> [bb2, unwind: bb12]
+  bb2:
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Live(_6)
+    Live(_7)
+    Live(_8)
+    _8 = &_4
+    _7 = call Rc.clone<Book>(move _8) / e2 -> [bb3]
+  bb3:
+    _6 = call in_a_callee(move _7) / e2 -> [bb4, unwind: bb9]
+  bb4:
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Live(_9)
+    Live(_10)
+    _10 = &_4
+    _9 = call Rc.clone<Book>(move _10) / e2 -> [bb5]
+  bb5:
+    _0 = call forwards(move _9) / e2 -> [bb6, unwind: bb7]
+  bb6:
+    Dead(_10)
+    Dead(_9)
+    Dead(_1)
+    Return
+  bb7 (cleanup):
+    Dead(_10)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_9, Drop)
+    Dead(_9)
+    Goto(bb15)
+  bb9 (cleanup):
+    Dead(_8)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindValue(_7, Drop)
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_6)
+    Goto(bb15)
+  bb12 (cleanup):
+    Dead(_5)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b13: clause h1 poke; parent b11; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &(*_3).0
+    _2 = call Vec.push<u64>(move _4, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b14: fn bad_callback; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (User `b`)
+  bb0:
+    Live(_1)
+    _1 = call book() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = handle h2 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b15: handled h2; parent b14; cap_env e3; unwind_exit bb13
+  _0: () (Return)
+  _1: Cap<main.Poke> (Cap(main.Poke) `Poke`)
+  _2: () (Temp(Discarded))
+  _3: fn() -> () (Temp(Operand))
+  _4: Rc<Book> (Temp(Operand))
+  _5: Rc<Book> (Upvar(_1) `b`)
+  _6: &Rc<Book> (Temp(Receiver))
+  _7: fn() -> () (Temp(Operand))
+  _8: Rc<Book> (Temp(Operand))
+  _9: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = closure c0(copy _1)
+    Live(_4)
+    Live(_6)
+    _6 = &_5
+    _4 = call Rc.clone<Book>(move _6) / e3 -> [bb1]
+  bb1:
+    _2 = call holds_for(move _3, move _4) / e3 -> [bb2, unwind: bb8]
+  bb2:
+    Dead(_6)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Live(_7)
+    _7 = closure c1(copy _1)
+    Live(_8)
+    Live(_9)
+    _9 = &_5
+    _8 = call Rc.clone<Book>(move _9) / e3 -> [bb3]
+  bb3:
+    _0 = call passes_on(move _7, move _8) / e3 -> [bb4, unwind: bb5]
+  bb4:
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    Dead(_9)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_8, Drop)
+    Dead(_8)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_7)
+    Goto(bb12)
+  bb8 (cleanup):
+    Dead(_6)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_3)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_2)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+
+body b16: clause h2 poke; parent b14; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &(*_3).0
+    _2 = call Vec.push<u64>(move _4, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b17: closure c0; parent b15; cap_env e4; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = perform Local(_1.0).poke() -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b18: closure c1; parent b15; cap_env e5; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = perform Local(_1.0).poke() -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b19: fn bad_argument; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (User `b`)
+  bb0:
+    Live(_1)
+    _1 = call book() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = handle h3 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b20: handled h3; parent b19; cap_env e6; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<main.Look> (Cap(main.Look) `Look`)
+  _2: Rc<Book> (Temp(Operand))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &_3
+    _2 = call Rc.clone<Book>(move _4) / e6 -> [bb1]
+  bb1:
+    _0 = call gives(move _2) / e6 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_4)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b21: clause h3 look; parent b19; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: &u64 (Param(0) `x`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: Rc<Book> (Upvar(_1) `b`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_5)
+    _5 = &(*_4).0
+    _3 = call Vec.push<u64>(move _5, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Dead(_3)
+    Live(_6)
+    Print(copy _1)
+    _6 = const ()
+    Dead(_6)
+    _0 = resume _2(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b22: fn other_field; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Rc<Book> (User `b`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = call book() / e0 -> [bb1, unwind: bb5]
+  bb1:
+    Live(_2)
+    _2 = handle h4 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    _0 = handle h5 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b23: handled h4; parent b22; cap_env e7; unwind_exit bb17
+  _0: () (Return)
+  _1: Cap<main.Poke> (Cap(main.Poke) `Poke`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Temp(Operand))
+  _4: Rc<Book> (Upvar(_1) `b`)
+  _5: &Rc<Book> (Temp(Receiver))
+  _6: () (Temp(Discarded))
+  _7: Rc<Book> (Temp(Operand))
+  _8: &Rc<Book> (Temp(Receiver))
+  _9: fn() -> () (Temp(Operand))
+  _10: Rc<Book> (Temp(Operand))
+  _11: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_5)
+    _5 = &_4
+    _3 = call Rc.clone<Book>(move _5) / e7 -> [bb1]
+  bb1:
+    _2 = call holds(move _3) / e7 -> [bb2, unwind: bb13]
+  bb2:
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Live(_6)
+    Live(_7)
+    Live(_8)
+    _8 = &_4
+    _7 = call Rc.clone<Book>(move _8) / e7 -> [bb3]
+  bb3:
+    _6 = call forwards(move _7) / e7 -> [bb4, unwind: bb10]
+  bb4:
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Live(_9)
+    _9 = closure c2(copy _1)
+    Live(_10)
+    Live(_11)
+    _11 = &_4
+    _10 = call Rc.clone<Book>(move _11) / e7 -> [bb5]
+  bb5:
+    _0 = call holds_for(move _9, move _10) / e7 -> [bb6, unwind: bb7]
+  bb6:
+    Dead(_11)
+    Dead(_10)
+    Dead(_9)
+    Dead(_1)
+    Return
+  bb7 (cleanup):
+    Dead(_11)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_9)
+    Goto(bb16)
+  bb10 (cleanup):
+    Dead(_8)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindValue(_7, Drop)
+    Dead(_7)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_6)
+    Goto(bb16)
+  bb13 (cleanup):
+    Dead(_5)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_2)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b24: clause h4 poke; parent b22; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &(*_3).1
+    _2 = call Vec.push<u64>(move _4, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b25: closure c2; parent b23; cap_env e8; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = perform Local(_1.0).poke() -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b26: handled h5; parent b22; cap_env e9; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<main.Look> (Cap(main.Look) `Look`)
+  _2: Rc<Book> (Temp(Operand))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &_3
+    _2 = call Rc.clone<Book>(move _4) / e9 -> [bb1]
+  bb1:
+    _0 = call gives(move _2) / e9 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_4)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b27: clause h5 look; parent b22; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: &u64 (Param(0) `x`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  _3: () (Temp(Discarded))
+  _4: Rc<Book> (Upvar(_1) `b`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    Live(_5)
+    _5 = &(*_4).1
+    _3 = call Vec.push<u64>(move _5, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Dead(_3)
+    Live(_6)
+    Print(copy _1)
+    _6 = const ()
+    Dead(_6)
+    _0 = resume _2(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b28: fn not_in_use; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (User `b`)
+  bb0:
+    Live(_1)
+    _1 = call book() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = handle h6 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b29: handled h6; parent b28; cap_env e10; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<main.Poke> (Cap(main.Poke) `Poke`)
+  _2: Rc<Book> (Temp(Operand))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &_3
+    _2 = call Rc.clone<Book>(move _4) / e10 -> [bb1]
+  bb1:
+    _0 = call before_and_after(move _2) / e10 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_4)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b30: clause h6 poke; parent b28; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &(*_3).0
+    _2 = call Vec.push<u64>(move _4, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_2)
+    _0 = resume _1(const ()) -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b31: fn after_the_code; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Rc<Book> (User `b`)
+  bb0:
+    Live(_1)
+    _1 = call book() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = handle h7 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b32: handled h7; parent b31; cap_env e11; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<main.Poke> (Cap(main.Poke) `Poke`)
+  _2: Rc<Book> (Temp(Operand))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Rc<Book> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = &_3
+    _2 = call Rc.clone<Book>(move _4) / e11 -> [bb1]
+  bb1:
+    _0 = call holds(move _2) / e11 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_4)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b33: clause h7 poke; parent b31; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: resume(()) -> () (Kont(once) `resume`)
+  _2: () (Temp(Discarded))
+  _3: Rc<Book> (Upvar(_1) `b`)
+  _4: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = resume _1(const ()) -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    Live(_4)
+    _4 = &(*_3).0
+    _0 = call Vec.push<u64>(move _4, const 2u64) / e0 -> [bb2]
+  bb2:
+    Dead(_4)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindKont(_1)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b34: fn main; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  _4: () (Temp(Discarded))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = call bad_holds() / e0 -> [bb1, unwind: bb11]
+  bb1:
+    Dead(_1)
+    Live(_2)
+    _2 = call bad_callback() / e0 -> [bb2, unwind: bb10]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    _3 = call bad_argument() / e0 -> [bb3, unwind: bb9]
+  bb3:
+    Dead(_3)
+    Live(_4)
+    _4 = call other_field() / e0 -> [bb4, unwind: bb8]
+  bb4:
+    Dead(_4)
+    Live(_5)
+    _5 = call not_in_use() / e0 -> [bb5, unwind: bb7]
+  bb5:
+    Dead(_5)
+    _0 = call after_the_code() / e0 -> [bb6, unwind: bb12]
+  bb6:
+    Return
+  bb7 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb8 (cleanup):
+    Dead(_4)
+    Goto(bb12)
+  bb9 (cleanup):
+    Dead(_3)
+    Goto(bb12)
+  bb10 (cleanup):
+    Dead(_2)
+    Goto(bb12)
+  bb11 (cleanup):
+    Dead(_1)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
