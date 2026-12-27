@@ -1,0 +1,122 @@
+// A later `resume` of a `multi` operation runs a copy of the frames of the
+// time of the operation. The first run can change a list and then give a new
+// value to the reference into the list. The copy starts with the old value.
+
+effect Choice { multi fn pick() -> bool }
+
+struct Holder<T> { r: T, n: u64 }
+
+struct Outer<T> { h: Holder<T>, n: u64 }
+
+// The first run replaces `h`.
+fn local(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = &v[0]
+    if pick() {   //~ W0301
+        v.push(1)
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// The operation is in a callee.
+fn chosen() -> bool / Choice { pick() }
+
+fn at_a_call(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = &v[0]
+    if chosen() {   //~ W0301
+        v.push(1)
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// The field got its reference after the struct was made.
+fn field(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = Holder { r: q, n: 1 }
+    h.r = &v[0]
+    if pick() {   //~ W0301
+        v.push(1)
+    } else {
+        print(h.r)
+    }
+}
+
+fn nested_field(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let g = Outer { h: Holder { r: q, n: 1 }, n: 2 }
+    g.h.r = &v[0]
+    if pick() {   //~ W0301
+        v.push(1)
+    } else {
+        print(g.h.r)
+    }
+}
+
+fn tuple(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = (q, 1)
+    h.0 = &v[0]
+    if pick() {   //~ W0301
+        v.push(1)
+    } else {
+        print(h.0)
+    }
+}
+
+// The new value points into the same list.
+fn same_list(v: &Vec<u64>) / mut(v), Choice {
+    let h = &v[0]
+    if pick() {   //~ W0301
+        v.push(1)
+        h = &v[0]
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+fn in_a_loop(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = q
+    for i in 0..2 {
+        h = &v[0]
+        if pick() {   //~ W0301
+            v.push(1)
+            h = q
+        }
+        print(h)
+    }
+}
+
+fn list(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let w = [&v[0]]
+    if pick() {   //~ W0301
+        v.push(1)
+        w = [q]
+        print(w[0])
+    } else {
+        print(w[0])
+    }
+}
+
+// Clean: the copy gives `h` a new value before it reads it.
+fn new_value_in_the_copy(v: &Vec<u64>) / mut(v), Choice {
+    let h = &v[0]
+    print(h)
+    for i in 0..2 {
+        let b = pick()
+        h = &v[0]
+        if b { print(h) }
+        v.push(1)
+    }
+}
+
+fn main() {
+    let v = [6]
+    handle Choice { fn pick() {
+        resume(true)
+    } } in {
+        new_value_in_the_copy(&v)
+    }
+}

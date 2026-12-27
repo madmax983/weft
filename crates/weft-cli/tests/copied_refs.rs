@@ -1,0 +1,384 @@
+//! A differential test of the checker for `multi` operations that keep
+//! references.
+//!
+//! A later `resume` runs a copy of the frames of the time of the operation.
+//! The first run can change a list and then give a new value to the
+//! reference into it. The copy starts with the old value. A read of a freed
+//! cell that the oracle finds must be an error of the checker.
+//!
+//! `COPIED_REFS_FROM` and `COPIED_REFS_COUNT` select other seeds
+//! (`differential/seeded.rs`).
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod differential;
+
+use differential::seeded::{assert_faults, outcomes, Rng};
+use std::fmt::Write as _;
+
+/// The effect and the fixed functions of each program.
+const HEAD: &str = r"effect C { multi fn pick() -> bool
+multi fn put(x: &u64)
+fn one(x: &u64) }
+struct H<T> { r: T, n: u64 }
+struct S { v: Vec<u64> }
+fn hold(b: Rc<S>) / C { let r = &b.v[0]
+if pick() { print(1) }
+print(r) }
+fn ask(x: &u64) -> &u64 in x.. / C { if pick() { x } else { x } }
+fn askg<T>(x: T) -> T / C { if pick() { x } else { x } }
+fn both(f: fn()) / C { f()
+if pick() { f() } }
+";
+
+/// The names in scope.
+#[derive(Clone)]
+struct Scope {
+    /// The lists.
+    lists: Vec<String>,
+    /// The places that hold a reference and can get a new one: a local or a
+    /// field.
+    refs: Vec<String>,
+    /// The closures.
+    closures: Vec<String>,
+}
+
+/// The writer of the statements.
+struct Writer<'a> {
+    rng: &'a mut Rng,
+    /// The number of functions before this one.
+    calls: usize,
+    /// The number of names made.
+    made: usize,
+}
+
+impl Writer<'_> {
+    /// A new name that starts with `stem`.
+    fn name(&mut self, stem: &str) -> String {
+        self.made += 1;
+        format!("{stem}{}", self.made)
+    }
+
+    /// A place that holds a reference: `q` never gets a new value.
+    fn held(&mut self, sc: &Scope) -> String {
+        if sc.refs.is_empty() || self.rng.chance(20) {
+            "q".to_string()
+        } else {
+            self.rng.pick(&sc.refs)
+        }
+    }
+
+    /// A reference.
+    fn value(&mut self, sc: &Scope) -> String {
+        let r = if self.rng.chance(50) {
+            format!("&{}[0]", self.rng.pick(&sc.lists))
+        } else {
+            self.held(sc)
+        };
+        match self.rng.below(9) {
+            0 => format!("ask({r})"),
+            1 => format!("askg({r})"),
+            _ => r,
+        }
+    }
+
+    /// A new local or a struct that holds a reference.
+    fn holder(&mut self, sc: &mut Scope) -> String {
+        let e = self.value(sc);
+        if self.rng.chance(50) {
+            let r = self.name("r");
+            sc.refs.push(r.clone());
+            format!("let {r} = {e}")
+        } else {
+            let h = self.name("h");
+            sc.refs.push(format!("{h}.r"));
+            format!("let {h} = H {{ r: {e}, n: 1 }}")
+        }
+    }
+
+    /// A change of a list, then perhaps a new value of `x`.
+    fn change(&mut self, sc: &Scope, x: &str) -> String {
+        let push = format!("{}.push(3)", self.rng.pick(&sc.lists));
+        if x != "q" && self.rng.chance(50) {
+            format!("{push}\n{x} = {}", self.value(sc))
+        } else {
+            push
+        }
+    }
+
+    /// `count` statements in a new scope.
+    fn block(&mut self, depth: usize, sc: &Scope, count: usize) -> String {
+        let mut sc = sc.clone();
+        let lines: Vec<String> = (0..count).map(|_| self.stmt(depth, &mut sc)).collect();
+        lines.join("\n")
+    }
+
+    /// A statement. A new name goes into `sc`.
+    fn stmt(&mut self, depth: usize, sc: &mut Scope) -> String {
+        if sc.refs.is_empty() {
+            return self.holder(sc);
+        }
+        let x = self.held(sc);
+        match self.rng.below(23) {
+            0 | 1 => self.holder(sc),
+            2 | 3 if x != "q" => format!("{x} = {}", self.value(sc)),
+            4 => {
+                let w = self.name("w");
+                sc.lists.push(w.clone());
+                format!("let {w} = [7]")
+            }
+            5 => format!("{}.push(4)", self.rng.pick(&sc.lists)),
+            6 | 7 if depth < 3 => {
+                let ch = self.change(sc, &x);
+                format!("if pick() {{\n{ch}\n}} else {{ print({x}) }}")
+            }
+            8 if depth < 3 => {
+                let b = self.block(depth + 1, sc, 2);
+                format!("if pick() {{\n{b}\n}} else {{ print({x}) }}")
+            }
+            9 => {
+                let b = self.name("b");
+                let ch = self.change(sc, &x);
+                format!("let {b} = pick()\n{ch}\nif {b} {{ print({x}) }}")
+            }
+            10 => {
+                let (e, ch) = (self.value(sc), self.change(sc, &x));
+                format!("put({e})\n{ch}\nprint({x})")
+            }
+            11 if depth < 1 && x != "q" => {
+                let i = self.name("i");
+                let (e, ch) = (self.value(sc), self.change(sc, &x));
+                format!("for {i} in 0..2 {{\n{x} = {e}\nif pick() {{\n{ch}\n}}\nprint({x})\n}}")
+            }
+            12 => {
+                let f = self.name("f");
+                let w = self.rng.pick(&sc.lists);
+                let body = match self.rng.below(5) {
+                    0 => format!("{w}.push(2)"),
+                    1 => format!("if pick() {{ print({x}) }}"),
+                    2 => format!("put({x})"),
+                    _ => format!("print({x})"),
+                };
+                sc.closures.push(f.clone());
+                format!("let {f} = || {{ {body} }}")
+            }
+            13 if !sc.closures.is_empty() => format!("{}()", self.rng.pick(&sc.closures)),
+            14 if !sc.closures.is_empty() => {
+                let (f, ch) = (self.rng.pick(&sc.closures), self.change(sc, &x));
+                match self.rng.below(2) {
+                    0 => format!("both({f})"),
+                    _ => format!("if pick() {{\n{ch}\n}} else {{ {f}() }}"),
+                }
+            }
+            15 => format!("one({})", self.value(sc)),
+            16 if self.calls > 0 => {
+                let (i, w) = (self.rng.below(self.calls), self.rng.pick(&sc.lists));
+                format!("t{i}(&{w}, {x}, b.clone())")
+            }
+            17 if depth < 2 => {
+                let f = self.name("f");
+                let count = 1 + self.rng.below(3);
+                let body = self.block(depth + 2, sc, count);
+                sc.closures.push(f.clone());
+                format!("let {f} = || {{\n{body}\n}}")
+            }
+            18 if depth < 2 => {
+                let (f, p, e) = (self.name("f"), self.name("p"), self.value(sc));
+                let mut inner = sc.clone();
+                inner.refs.push(p.clone());
+                let count = 1 + self.rng.below(3);
+                let body = self.block(depth + 2, &inner, count);
+                format!("let {f} = |{p}: &u64| {{\n{body}\n}}\n{f}({e})")
+            }
+            19 => {
+                let (f, p, e) = (self.name("f"), self.name("p"), self.value(sc));
+                let op = self.rng.pick(&["put", "one"]);
+                format!("let {f} = |{p}: &u64| {{ {op}({p}) }}\n{f}({e})")
+            }
+            20 => {
+                let k = self.name("k");
+                sc.lists.push(format!("{k}.v"));
+                format!("let {k} = b.clone()")
+            }
+            21 if depth < 2 => {
+                let (i, w) = (self.name("i"), self.rng.pick(&sc.lists));
+                format!("for {i} in 0..2 {{\n{w}.push(5)\nhold(b.clone())\n}}")
+            }
+            22 => format!("hold(b.clone())\n{}.push(6)", self.rng.pick(&sc.lists)),
+            _ => format!("print({x})"),
+        }
+    }
+}
+
+/// The code of the clauses. The first one of each list is the plain one.
+const PICKS: &[&str] = &[
+    "resume(true)\nresume(false)",
+    "resume(false)\nprint(o)\nresume(true)",
+    "resume(true)\no = &z[0]\nresume(false)",
+    "resume(true)\nv.push(1)\nresume(false)",
+    "resume(true)",
+];
+const PUTS: &[&str] = &[
+    "resume(())",
+    "resume(())\nresume(())",
+    "o = x\nresume(())",
+    "print(o)\no = x\nresume(())\nresume(())",
+    "resume(())\nprint(x)\nresume(())",
+    "resume(())\no = x\nresume(())",
+    "l.push(x)\nresume(())",
+];
+const ONES: &[&str] = &[
+    "resume(())",
+    "print(x)\nresume(())",
+    "o = x\nresume(())",
+    "print(o)\nresume(())",
+];
+
+/// The program of `seed`, and its kind.
+fn program(seed: u64) -> (String, String) {
+    let mut rng = Rng(seed);
+    let calm = 10 * rng.below(10);
+    let count = rng.below(3);
+    let mut src = HEAD.to_string();
+    let scope = |lists: &[&str]| Scope {
+        lists: lists.iter().map(ToString::to_string).collect(),
+        refs: Vec::new(),
+        closures: Vec::new(),
+    };
+    for i in 0..count {
+        let lines = 2 + rng.below(3);
+        let mut writer = Writer {
+            rng: &mut rng,
+            calls: i,
+            made: 0,
+        };
+        let body = writer.block(0, &scope(&["w", "b.v"]), lines);
+        writeln!(
+            src,
+            "fn t{i}(w: &Vec<u64>, q: &u64, b: Rc<S>) / mut(w), mut(S.v), C {{\n{body}\n}}"
+        )
+        .unwrap();
+    }
+    let lines = 2 + rng.below(4);
+    let mut writer = Writer {
+        rng: &mut rng,
+        calls: count,
+        made: 0,
+    };
+    let body = writer.block(0, &scope(&["v", "z", "b.v"]), lines);
+    let [pick, put, one] = [PICKS, PUTS, ONES].map(|all| {
+        if rng.chance(calm) {
+            all[0]
+        } else {
+            rng.pick(all)
+        }
+    });
+    let end = rng.pick(&["()", "print(o)", "print(v.len())"]);
+    writeln!(
+        src,
+        "fn main() {{\nlet z = [5]\nlet v = [6]\nlet u = [8]\nlet b = Rc.new(S {{ v: [2] }})\nlet o = &z[0]\nlet q = &u[0]\nlet l = Vec.new()\nl.push(&u[0])\nhandle C {{ fn pick() {{ {pick} }}\nfn put(x) {{ {put} }}\nfn one(x) {{ {one} }} }} in {{\n{body}\n}}\n{end}\n}}"
+    )
+    .unwrap();
+    (src, format!("{count} functions"))
+}
+
+#[test]
+fn a_fault_in_a_copy_of_the_frames_is_an_error() {
+    let results = outcomes("COPIED_REFS", 8000, program);
+    assert_faults("COPIED_REFS", &results);
+}
+
+/// Correct functions that the proof side does not state yet: a corpus program
+/// with them has a proof gap (`proof_coverage.rs`).
+const CORRECT: &str = r"
+effect Choice { multi fn pick() -> bool }
+
+// Clean: the change is before the operation.
+fn changed_before(v: &Vec<u64>, q: &u64) / mut(v), Choice {
+    let h = &v[0]
+    print(h)
+    v.push(1)
+    h = &v[0]
+    if pick() {
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// Clean: each copy has a list of its own.
+fn own_list(q: &u64) / Choice {
+    let v = [4]
+    let h = &v[0]
+    if pick() {
+        v.push(1)
+        h = q
+        print(h)
+    } else {
+        print(h)
+    }
+}
+
+// Clean: the change is after the `handle`, and the next turn of the loop
+// starts again.
+fn after_the_handle(v: &Vec<u64>, q: &u64) / mut(v) {
+    for i in 0..2 {
+        handle Choice { fn pick() {
+            resume(true)
+            resume(false)
+        } } in {
+            let h = &v[0]
+            if pick() {
+                h = q
+                print(h)
+            } else {
+                print(h)
+            }
+        }
+        v.push(1)
+    }
+}
+
+// Clean: each run of the closure body has a list of its own.
+fn closure_list(z: &u64) {
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let f = || {
+            let v = [4]
+            let r = &v[0]
+            if pick() {
+                v.push(1)
+                r = z
+            }
+            print(r)
+        }
+        f()
+    }
+}
+
+fn main() {
+    let u = [8]
+    let v = [6]
+    after_the_handle(&v, &u[0])
+    closure_list(&u[0])
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        own_list(&u[0])
+        changed_before(&v, &u[0])
+    }
+}
+";
+
+#[test]
+fn a_correct_program_has_no_error() {
+    let path = differential::dir("copied_refs").join("correct.wf");
+    std::fs::write(&path, CORRECT).unwrap();
+    let (pkg, checked) = differential::check(&path);
+    assert_eq!(differential::check_text(&pkg, &checked), "");
+    assert!(!differential::faults(&pkg, &checked));
+}
