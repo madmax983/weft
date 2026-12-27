@@ -1,5 +1,5 @@
 # DESC: B1rc: `adopt` makes an object of an allocation that a local holds.
-# EXPECT: 430 verified, 1 errors
+# EXPECT: 459 verified, 1 errors
 import sys; sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); from _lib import sub
 d = sys.argv[1]
 sub(d, "src/rc.rs",

@@ -2233,6 +2233,9 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
             .filter(|q| !plain.contains(q))
             .collect();
         for (k, path) in can_get_linear_with(cx, &changed, fns) {
+            if known_fn_slot(cx, app, k, &path) {
+                continue;
+            }
             st.add(k, &path, &Tree::leaf(AbsVal::of_type(true)));
         }
         // A closure that a callee runs (`late`) can run on no path: the
@@ -2246,6 +2249,68 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
             }
         }
     }
+}
+
+/// True if the closure run `app` puts only known function values that own
+/// no linear value into the part `path` of the local with key `k`, and the
+/// part can hold nothing else.
+///
+/// The part has a function type, and the type of the local cannot be linear,
+/// so only a linear closure can make the part linear. The part `put_fns` of
+/// the closure gives each function value that goes there, and
+/// [`apply_put_fns`] gives the part these values. Thus the part gets no
+/// linear value of the type (`j.f = || v.clear()` in a closure that
+/// captures `j` by reference, with `struct J { f: fn() }`).
+fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> bool {
+    if app.kind != super::apply::RunKind::Closure || app.summary.unknown_runs {
+        return false;
+    }
+    let Some(local_ty) =
+        cx.p.bodies
+            .get(k.0.index())
+            .and_then(|b| b.locals.get(k.1.index()))
+            .map(|d| d.ty)
+    else {
+        return false;
+    };
+    if crate::props::ir_maybe_linear(cx.tys, local_ty) {
+        return false;
+    }
+    let place = weft_ir::Place {
+        local: k.1,
+        proj: path
+            .iter()
+            .map(|s| match s {
+                PathStep::Field(i) => weft_ir::Proj::Field(weft_ir::FieldIdx(*i)),
+                PathStep::Variant(v) => weft_ir::Proj::Variant(weft_ir::VariantIdx(*v)),
+            })
+            .collect(),
+    };
+    let fn_ty = crate::factgen::alpha::place_ty(cx.p, cx.tys, k.0, &place)
+        .is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(..))));
+    if !fn_ty {
+        return false;
+    }
+    let mut found = false;
+    for (q, fns) in &app.put_fns {
+        let at = cx.roots.path_of(cx.facts, *q);
+        if at
+            .as_ref()
+            .is_none_or(|(kq, pq)| *kq != k || pq.as_slice() != path)
+        {
+            continue;
+        }
+        found = true;
+        let known = fns.iter().all(|f| match f {
+            FnVal::Item(..) => true,
+            FnVal::Closure(_) | FnVal::Made(..) => !linear_closure(cx, f),
+            _ => false,
+        });
+        if !known {
+            return false;
+        }
+    }
+    found
 }
 
 /// The run node runs one value in place of the other ones. Each entry of
