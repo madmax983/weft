@@ -418,7 +418,12 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// refinement check in each retry) closes 5 more: 84. A rebinding of a
 /// captured reference in a run of another body (`read_after_or_at`) and the
 /// versions that the exit of a handle binds close 8 more: 76.
-const GAP_BODIES: usize = 76;
+/// A closure that gives a captured reference to an operation gives the clause
+/// only the place of the reference (`Given::exact`, corpus program 376): this
+/// removes the false W0301 of seed 4142. Its function now passes the
+/// checker, and its body `case` has no effects proof (the effects mirror does
+/// not hold the state of the facts of the checker): 77.
+const GAP_BODIES: usize = 77;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
