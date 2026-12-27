@@ -425,8 +425,9 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// only the place of the reference (`Given::exact`, corpus program 376): this
 /// removes the false W0301 of seed 4142. Its function now passes the
 /// checker, and its body `case` has no effects proof (the effects mirror does
-/// not hold the state of the facts of the checker): 77.
-const GAP_BODIES: usize = 74;
+/// not hold the state of the facts of the checker): 77. The merge with main
+/// (the count of 74 above) gives 75.
+const GAP_BODIES: usize = 75;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
