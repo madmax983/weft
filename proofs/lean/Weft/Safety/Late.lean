@@ -81,7 +81,7 @@ theorem chain_inner {env : Env} {tys : Tys} {B : BodyId → Prop}
   | zero =>
     intro ws hn b h hc _ hi
     rw [List.length_eq_zero_iff.mp (Nat.le_zero.mp hn)] at hc hi
-    obtain ⟨-, ⟨x, hx, hs⟩ | ⟨_, -, -, h⟩⟩ := hc
+    obtain ⟨-, ⟨x, hx, hs⟩ | ⟨_, -, -, h, -⟩⟩ := hc
     · rcases hi with ⟨w, hw, -⟩ | hi
       · cases hw
       · exact absurd hs (hi x hx)
@@ -90,7 +90,7 @@ theorem chain_inner {env : Env} {tys : Tys} {B : BodyId → Prop}
     intro ws hn b h hc hnu hi
     unfold Chain at hc
     split at hc
-    · obtain ⟨-, ⟨x, hx, hs⟩ | ⟨_, -, -, h⟩⟩ := hc
+    · obtain ⟨-, ⟨x, hx, hs⟩ | ⟨_, -, -, h, -⟩⟩ := hc
       · rcases hi with ⟨w, hw, -⟩ | hi
         · cases hw
         · exact absurd hs (hi x hx)

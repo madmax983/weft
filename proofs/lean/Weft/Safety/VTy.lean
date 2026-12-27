@@ -228,6 +228,26 @@ def kindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
     | none => none
   | none => none
 
+/-- A result local of a data kind has that kind as its result shape (`retShape`, stage
+SR). -/
+theorem retShape_of_kindOf {tys : Tys} {bd : Body} {k : VTy}
+    (h : kindOf tys bd bd.ret = some k) : retShape tys bd = some k := by
+  unfold kindOf at h
+  unfold retShape
+  cases hd : bd.locals[bd.ret]? with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    rw [hd] at h
+    simp only at h ⊢
+    cases hk' : vtyOf tys 16 (.mk d.ty []) with
+    | none => rw [hk'] at h; cases h
+    | some k' =>
+      rw [hk'] at h
+      simp only at h
+      split at h
+      · exact h
+      · cases h
+
 theorem kindOf_depth {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     (h : kindOf tys bd l = some k) : k.flat := by
   unfold kindOf at h

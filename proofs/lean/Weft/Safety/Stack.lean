@@ -132,7 +132,7 @@ def RetOk (tys : Tys) (cb bd : Body) (l : LocalId) : Prop :=
   (∃ k, kindOf tys cb cb.ret = some k ∧ kindOf tys bd l = some k) ∨
     (∃ e, vecOf tys cb cb.ret = some e ∧ vecOf tys bd l = some e) ∨
     (∃ k, linOf tys cb cb.ret = some k ∧ linOf tys bd l = some k) ∨
-    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true) ∨
+    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true ∧ tskShape tys cb cb.ret = tskShape tys bd l) ∨
     (∃ k, ownOf tys cb cb.ret = some k ∧ ownOf tys bd l = some k ∧ k.notLin = true)
 
 /-- The body that a source of function values calls: the body of an item, or the body of
@@ -669,12 +669,12 @@ def HShape (env : Env) (tys : Tys) (B : BodyId → Prop) (k : VTy) : Prop :=
   ∃ (b : BodyId) (bd : Body) (l : LocalId), B b ∧ env.prog.bodies[b]? = some bd ∧
     tskShape tys bd l = some k
 
-/-- The result local of body `cb` has each shape of a task handle of `B` (step 3f, first
-cut: all task handles of the program have one shape). A task of body `cb` gives a result
-that each task handle can take. The result local is a data local, so the unwinder of the
-parent finds no linear value in the result (stage X). -/
-def RetAll (env : Env) (tys : Tys) (B : BodyId → Prop) (cb : Body) : Prop :=
-  (∀ k, HShape env tys B k → kindOf tys cb cb.ret = some k) ∧ ∃ k, kindOf tys cb cb.ret = some k
+/-- The result local of body `cb` is a data local (step 3f), so the unwinder of the parent
+finds no linear value in the result (stage X). Each task has the shape of its result in
+its record (stage SR, `Task.shape`), so a handle of a local of shape `tsk k` takes a result
+of shape `k`; the first cut asked one shape for all task handles of `B`. -/
+def RetAll (_env : Env) (tys : Tys) (_B : BodyId → Prop) (cb : Body) : Prop :=
+  ∃ k, kindOf tys cb cb.ret = some k
 
 
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
@@ -797,7 +797,8 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∀ site y x dest n, blk.term.kind = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n →
     (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
       EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
-      vecEnv tys c = false ∧ RetAll env tys B cb) ∧
+      vecEnv tys c = false ∧ RetAll env tys B cb ∧
+      ∀ l, dest = some ⟨l, #[]⟩ → tskShape tys bd l = kindOf tys cb cb.ret) ∧
     freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧ upvarL bd x = false
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
@@ -1341,19 +1342,20 @@ theorem tmDelM_rootOf (ms : List SFrame) (s : State) : RootOf (tmDelM ms s) = Ro
   split <;> rfl
 
 
-/-- The bottom frame of the stack of the running task is of a body `b` whose result fits
-each task handle and that a `spawn` starts (`Inner`), or the task is not a child (it is in
-no scope). Step 3f. -/
+/-- The bottom frame of the stack of the running task is of a body `b` with a data result
+and that a `spawn` starts (`Inner`), and the record of the task has the shape of that
+result (stage SR); or the task is not a child (it is in no scope). Step 3f. -/
 def ChildRet (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (b : BodyId) : Prop :=
   (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
-    ∃ cb, env.prog.bodies[b]? = some cb ∧ RetAll env tys B cb ∧ Inner env tys B b
+    ∃ cb, env.prog.bodies[b]? = some cb ∧ RetAll env tys B cb ∧ Inner env tys B b ∧
+      ShapeT s s.cur (kindOf tys cb cb.ret)
 
 theorem ChildRet.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State} {b : BodyId}
     (h : ChildRet env tys B s b) (hk : ScopesKeep s s') : ChildRet env tys B s' b := by
-  rcases h with ⟨x, hx, hs⟩ | h
-  · obtain ⟨x', hx', hs'⟩ := hk.2.2.2 s.cur x hx
+  rcases h with ⟨x, hx, hs⟩ | ⟨cb, hcb, hra, hin, hsh⟩
+  · obtain ⟨x', hx', hs', -⟩ := hk.2.2.2 s.cur x hx
     exact .inl ⟨x', by rw [hk.2.1]; exact hx', hs'.trans hs⟩
-  · exact .inr h
+  · exact .inr ⟨cb, hcb, hra, hin, by rw [hk.2.1]; exact hsh.keep hk⟩
 
 /-- The body of the bottom frame of a chain below a frame of body `b`. -/
 def botBody : BodyId → List SFrame → BodyId
@@ -6255,9 +6257,9 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0 (some e)) ∨
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
-        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t) ∨
+        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResTS s t (tskShape tys bdg l)) ∨
         (∃ k, ownOf tys bdg l = some k ∧ ValOk k v ∧ linIdOf v = none)) := by
-    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩ |
+    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl, hksh⟩ |
       ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
         (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
@@ -6269,7 +6271,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
     · -- A task handle (step T).
       obtain ⟨a, t, ha, hv⟩ := hinv.tsks.1 _ hret hkcb
-      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr (Or.inl ⟨t, hkl, rfl, hinv.tsks.res _ a t hkcb ha hv⟩)))⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr (Or.inl ⟨t, hkl, rfl, hksh ▸ hinv.tsks.res _ a t hkcb ha hv⟩)))⟩
     · -- A value of an owning shape (stage O3).
       obtain ⟨a, v, ha, hv, hvk, -⟩ := hinv.owns _ k hret hkcb
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inr (Or.inr ⟨k, hkl, hvk,
