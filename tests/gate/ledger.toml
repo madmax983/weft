@@ -11610,3 +11610,10 @@ files = [
 codes = ["W0312"]
 reason = "A closure body that keeps a reference across an operation now says so to its caller (`OpPlaces::kept`, 6.7 of `docs/ir.md`). The clause clears the list at the call of the closure, so W0312 stands there next to the W0301 in the closure body. The program stays rejected"
 stage = "Soundness hunt, round 8"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/r3/oracle/probes/z6_vf_in_vec.wf"]
+codes = ["W0304"]
+reason = "The list has two structs whose place field `cur` has no value at the push, and one store gives one of them a value. The checker now follows such a field in the elements of a list (`factgen::unset`, 6.6 of `docs/ir.md`), so the read is W0304 next to the error that it had. The program stays rejected"
+stage = "Soundness hunt, round 12"

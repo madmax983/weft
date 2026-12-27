@@ -318,7 +318,7 @@ pub type Pair = (PlaceId, PlaceId, Clash);
 /// True if the places `q` and `x` of a pair of `Summary::self_kept` conflict.
 ///
 /// For a reference into `x`, the change of `q` can make it invalid
-/// ([`may_invalidate`]); for a task and a call, the places overlap.
+/// (`may_invalidate`); for a task and a call, the places overlap.
 pub fn clashes(facts: &weft_facts::FnFacts, (q, x, how): Pair) -> bool {
     match how {
         Clash::Ref => may_invalidate(facts, q, x),
