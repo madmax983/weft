@@ -110,7 +110,7 @@ theorem wake_coreU {env : Env} {tys : Tys} {B : BodyId → Prop}
   have e : SchedEq s (wokeState' s rest j t) :=
     SchedEq.trans (s2 := { s with timers := rest, tasks := s.tasks.modify j (wokeTask .unit) })
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp, stackOf_tasks rfl rfl (tf_modify _ _ _ fun _ => rfl), rfl,
-      .inl (rootOf_tasks rfl (tf_modify _ _ _ fun _ => rfl)), ts_modify _ _ _ fun _ => rfl, rfl,
+      .inl (rootOf_tasks rfl (tf_modify _ _ _ fun _ => rfl)), ts_modify _ _ _ fun _ => ⟨rfl, rfl⟩, rfl,
       (by first | rfl | (simp [P]; done) | (simp; done))⟩
       (enqS_seq _ _ _)
   obtain ⟨A, B, hT, hB⟩ := wokeState'_task s rest j t ht
@@ -144,7 +144,7 @@ theorem wake_coreU {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := hok
       exact ⟨h1, h2, ⟨h3.mono (by sims_le), hB h4⟩, h5, h6⟩
     · refine taskInv_rec (hS.task k (e.size ▸ hk) hX) (e.view hS.cur k) fun t1 ht1 => ⟨t1, ?_, ⟨rfl, rfl, rfl,
-        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [hT]; simp [ejk, ht1]
   · rcases List.mem_append.mp (hP.mem_iff.mp hx) with hx | hx
     · have hne : x ≠ j := fun e => hjq (e ▸ hx)
@@ -289,7 +289,7 @@ theorem AdvJ.drop {env : Env} {tys : Tys} {B : BodyId → Prop}
     h.exp, h.crec, h.run,
     fun x hx => h.due x (by rw [hts]; exact List.mem_cons_of_mem _ hx), h.flow⟩
   · exact taskInv_rec (hc.task k hk hX) (e0.view hc.cur k) fun t1 ht1 => ⟨t1, ht1, ⟨rfl, rfl, rfl,
-      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+      rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · obtain ⟨key, hm⟩ := hc.tm.cover k t' hk hb hsk
     rw [hY] at hm
     rcases List.mem_cons.mp hm with e1 | hm
@@ -663,7 +663,7 @@ theorem QCore.retimers {env : Env} {tys : Tys} {B : BodyId → Prop}
   have e0 : SchedEq s { s with timers := T } :=
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, .inl rfl, fun _ => rfl, rfl, rfl⟩
   exact ⟨h.cur, h.sims, h.qsize, fun k hk hX => taskInv_rec (h.task k hk hX) (e0.view h.cur k)
-      fun t1 ht1 => ⟨t1, ht1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
+      fun t1 ht1 => ⟨t1, ht1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
     ⟨fun x hx => h.q.ready x hx, h.q.nodup, fun k t hk h' => h.q.cover k t hk h'⟩,
     h.tm.ofIn rfl h1 h2⟩
 
@@ -712,7 +712,7 @@ theorem skew_core {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hqa : qAll sA = qAll s0 := qAll_congr hq hsz.2.1
   refine ⟨⟨by rw [hc, ht]; exact hR.cur, hsz.2.2, by rw [hq]; exact hR.qsize,
     fun k hk hX => taskInv_rec (hR.task k (by rw [← ht]; exact hk) (by rw [← hc]; exact hX))
-      (e.view hR.cur k) fun t1 ht1 => ⟨t1, by rw [ht]; exact ht1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
+      (e.view hR.cur k) fun t1 ht1 => ⟨t1, by rw [ht]; exact ht1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
     ⟨fun x hx => by rw [ht]; exact hR.q.ready x (hqa ▸ hx), hqa ▸ hR.q.nodup,
       fun k t hk h => hqa ▸ hR.q.cover k t (ht ▸ hk) h⟩, hR.tm.congr ht htm⟩,
     WaitHeld.congr hR.held ht hsc, e, ht, htm, hfl, hc, hx, hn⟩

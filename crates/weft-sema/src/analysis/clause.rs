@@ -142,6 +142,10 @@ pub struct OpNodes {
     pub first: Vec<OpFirst>,
     /// The effects of the operations of each node of `at`.
     pub acts: Vec<(weft_facts::NodeId, String)>,
+    /// The places that a reference keeps across an operation of the node,
+    /// with the effect of the operation: of the callees (`OpPlaces::kept`),
+    /// and then of the body (`crate::factgen` `kept_ops`).
+    pub kept: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`

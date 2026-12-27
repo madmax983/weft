@@ -215,7 +215,7 @@ can write one element. The meaning stays the same.
 | --- | --- | --- |
 | L0 | The LIR has the vector type, the mask type and their layout | in N1 |
 | L1 | Bit operators, wrapping arithmetic, array literals and copies, `len` and `split_mut` of a slice | any time; useful without SIMD |
-| L2 | Tasks over the parts of one buffer: a loop where each task gets its own chunk. It needs a new rule and its proof, so it needs an ADR. | after L1 |
+| L2 | Tasks over the parts of one buffer: a loop where each task gets its own chunk. ADR 0029 (proposed) has the design. It needs no new rule. | after L1 |
 | L3 | `Simd`, `Mask` and lane parameters for integers, in the checker, the interpreter and Lean | after gate 1a |
 | L4 | The CPU lowering. A test compares it with the interpreter for each operation and each `N`. | after N2 |
 | L5 | Floats, with an ADR: rounding, NaN and printing must be the same everywhere | after L3 |

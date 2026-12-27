@@ -177,6 +177,20 @@ pub struct NodeKey {
     pub dest: u32,
 }
 
+/// The instruction of each node: the body, the block and the statement index.
+///
+/// A call has more than one node: the runs of the callee and the runs of the
+/// values that it gets can be at different nodes.
+#[derive(Clone, Debug, Default)]
+pub struct Instructions(std::collections::HashMap<NodeId, (BodyId, BlockId, u32)>);
+
+impl Instructions {
+    /// True if `a` and `b` are nodes of one instruction.
+    pub fn same(&self, a: NodeId, b: NodeId) -> bool {
+        a == b || self.0.get(&a).is_some_and(|x| self.0.get(&b) == Some(x))
+    }
+}
+
 /// The index of the terminator in [`NodeKey::at`].
 pub const TERM: u32 = u32::MAX;
 
@@ -1451,6 +1465,12 @@ impl NodeTable {
     /// True if the table has no node.
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
+    }
+
+    /// The instruction of each node.
+    pub fn instructions(&self) -> Instructions {
+        let of = self.iter().map(|(k, &n)| (n, (k.body, k.block, k.at)));
+        Instructions(of.collect())
     }
 
     /// The keys and the nodes, in the order of the keys.

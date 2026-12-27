@@ -180,6 +180,9 @@ structure Task where
   suspended : Bool := true
   /-- The simulation of the spawn site. -/
   sim : Option Nat := none
+  /-- A ghost field (stage SR): the shape of the result of the body that the task runs
+  (`retShape`). Only the proofs read it. -/
+  shape : Option Weft.Safety.VTy := none
   deriving Repr, Inhabited
 
 /-- A scope (`ScopeRec`). -/
@@ -1083,13 +1086,13 @@ def native (env : Env) (name : String) (args : List Val) (dest : Place) : M Val 
     | .list t vs => store ⟨a, []⟩ (.list t []); for x in vs do dropVal x
     | _ => ub "a Vec buffer that is not a list"
     return .unit
-  | "Vec.len" => let (_, lo, hi) ← elemsOf (arg 0); return .int (hi - lo)
-  | "Vec.get" =>
+  | "Vec.len" | "Slice.len" => let (_, lo, hi) ← elemsOf (arg 0); return .int (hi - lo)
+  | "Vec.get" | "Slice.get" =>
     let i ← intOf (arg 1)
     let (a, lo, hi) ← elemsOf (arg 0)
     if i < 0 || lo + i.toNat ≥ hi then fault s!"index {i} is out of bounds"
     return .ref ⟨a, [lo + i.toNat]⟩
-  | "Vec.split_at" | "Vec.split_mut" =>
+  | "Vec.split_at" | "Vec.split_mut" | "Slice.split_at" | "Slice.split_mut" =>
     let m ← intOf (arg 1)
     let (a, lo, hi) ← elemsOf (arg 0)
     if m < 0 || lo + m.toNat > hi then fault "the split point is out of bounds"
@@ -2058,7 +2061,8 @@ def spawnTask (env : Env) (sid : Nat) (fv : Val) : M Nat := do
   let pt ← taskOf parent
   let t := (← get).tasks.size
   modify fun s => { s with tasks := s.tasks.push {
-    frames := [.code fr], worker := pt.worker, simWorker := pt.simWorker, scope := some sid, sim } }
+    frames := [.code fr], worker := pt.worker, simWorker := pt.simWorker, scope := some sid, sim,
+    shape := (env.prog.bodies[fr.body]?).bind (Weft.Safety.retShape env.tys) } }
   enqueue t
   modify fun s => { s with scopes := s.scopes.modify sid fun sc => { sc with children := sc.children ++ [t] } }
   return t

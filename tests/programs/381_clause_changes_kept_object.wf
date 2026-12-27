@@ -1,0 +1,127 @@
+// A function performs an operation while it has a reference into an `Rc`
+// object. The clause runs at that time. It can have a handle of the same
+// object, so it must not make the reference invalid.
+
+struct Book { pages: Vec<u64>, notes: Vec<u64> }
+
+effect Poke { fn poke() }
+effect Look { fn look(x: &u64) }
+
+fn holds(b: Rc<Book>) / Poke {
+    let r = &b.pages[0]
+    poke()
+    print(r)
+}
+
+fn holds_argument(x: &u64) / Poke {
+    poke()
+    print(x)
+}
+
+fn in_a_callee(b: Rc<Book>) / Poke { holds_argument(&b.pages[0]) }
+
+// The caller gives the code that runs while the reference is in use.
+fn holds_for(f: fn(), b: Rc<Book>) {
+    let r = &b.pages[0]
+    f()
+    print(r)
+}
+
+fn passes_on(f: fn(), b: Rc<Book>) / mut(Book.pages), Poke { holds_for(f, b) }
+
+// The clause here performs an operation of the caller.
+fn forwards(b: Rc<Book>) / mut(Book.pages), Poke {
+    handle Look { fn look(x) {
+        poke()
+        print(x)
+        resume(())
+    } } in { look(&b.pages[0]) }
+}
+
+fn gives(b: Rc<Book>) / mut(Book.pages), Look { look(&b.pages[0]) }
+
+fn before_and_after(b: Rc<Book>) / Poke {
+    print(b.pages[0])
+    poke()
+    print(b.pages[0])
+}
+
+fn book() -> Rc<Book> { Rc.new(Book { pages: [1], notes: [2] }) }
+
+fn bad_holds() {
+    let b = book()
+    handle Poke { fn poke() {
+        b.pages.push(2)
+        resume(())
+    } } in {
+        holds(b.clone())         //~ W0312
+        in_a_callee(b.clone())   //~ W0312
+        forwards(b.clone())      //~ W0312
+    }
+}
+
+fn bad_callback() {
+    let b = book()
+    handle Poke { fn poke() {
+        b.pages.push(2)
+        resume(())
+    } } in {
+        holds_for(|| poke(), b.clone())   //~ W0312
+        passes_on(|| poke(), b.clone())   //~ W0312
+    }
+}
+
+// The clause changes the object that its own argument points into.
+fn bad_argument() {
+    let b = book()
+    handle Look { fn look(x) {
+        b.pages.push(2)
+        print(x)
+        resume(())
+    } } in { gives(b.clone()) }   //~ W0312
+}
+
+// Clean: the clause changes another field.
+fn other_field() {
+    let b = book()
+    handle Poke { fn poke() {
+        b.notes.push(2)
+        resume(())
+    } } in {
+        holds(b.clone())
+        forwards(b.clone())
+        holds_for(|| poke(), b.clone())
+    }
+    handle Look { fn look(x) {
+        b.notes.push(2)
+        print(x)
+        resume(())
+    } } in { gives(b.clone()) }
+}
+
+// Clean: the reference is not in use at the operation.
+fn not_in_use() {
+    let b = book()
+    handle Poke { fn poke() {
+        b.pages.push(2)
+        resume(())
+    } } in { before_and_after(b.clone()) }
+}
+
+// Clean: the clause changes the object after the handled code ends.
+fn after_the_code() {
+    let b = book()
+    handle Poke { fn poke() {
+        resume(())
+        b.pages.push(2)
+    } } in { holds(b.clone()) }
+}
+
+fn main() {
+    bad_holds()
+    bad_callback()
+    bad_argument()
+    other_field()
+    not_in_use()
+    after_the_code()
+}

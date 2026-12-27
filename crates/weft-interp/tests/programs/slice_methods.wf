@@ -1,0 +1,25 @@
+// The methods of a slice, and a recursive `fork` over the halves of one.
+struct P { x: u64, y: u64 }
+fn total(v: &[P]) -> u64 / par {
+    if v.len() == 0 { return 0 }
+    if v.len() == 1 { return v.get(0).x }
+    let (l, r) = v.split_at(v.len() / 2)
+    let (a, b) = fork(|| total(l), || total(r))
+    a + b
+}
+fn heal(v: &[P]) / mut(v[].x), par {
+    if v.len() == 0 { return }
+    if v.len() == 1 { v[0].x += 1; return }
+    let (l, r) = v.split_mut(v.len() / 2)
+    fork(|| heal(l), || heal(r))
+}
+fn main() / par {
+    let v = [P(1, 2), P(3, 4), P(5, 6)]
+    heal(&v[])
+    print(total(&v[]))
+    let (a, b) = v.split_at(1)
+    let (c, d) = b.split_at(1)
+    print(a.len(), b.len(), c.get(0).y, d.get(0).y)
+    let none: Vec<P> = Vec.new()
+    print(total(&none[]))
+}

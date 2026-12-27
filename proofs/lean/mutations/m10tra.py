@@ -4,14 +4,14 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
     ('Weft/Safety/ProgCheck.lean',
-     '  (tskOf tys cb cb.ret && tskOf tys bd l) ||\n',
-     '  (tskOf tys cb cb.ret && true) ||\n'),
+     '  (tskOf tys cb cb.ret && tskOf tys bd l && decide (tskShape tys cb cb.ret = tskShape tys bd l)) ||\n',
+     '  (tskOf tys cb cb.ret && true && decide (tskShape tys cb cb.ret = tskShape tys bd l)) ||\n'),
     ('Weft/Safety/Stack.lean',
-     '    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true) ∨\n',
-     '    (tskOf tys cb cb.ret = true ∧ True) ∨\n'),
+     '    (tskOf tys cb cb.ret = true ∧ tskOf tys bd l = true ∧ tskShape tys cb cb.ret = tskShape tys bd l) ∨\n',
+     '    (tskOf tys cb cb.ret = true ∧ True ∧ tskShape tys cb cb.ret = tskShape tys bd l) ∨\n'),
     ('Weft/Safety/ProgCheck.lean',
-     '    exact Or.inr (Or.inr (Or.inr (Or.inl h)))\n',
-     '    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h.1, trivial⟩)))\n'),
+     '    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h.1.1, h.1.2, h.2⟩)))\n',
+     '    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h.1.1, trivial, h.2⟩)))\n'),
 ]:
     p = root / rel
     s = p.read_text()

@@ -230,10 +230,12 @@ use weft_sema::Options;
 /// The program 375 (a closure that stores a plain function value) adds 17.
 /// The merge of program 375 (track P) with the count above: 6790.
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6801.
-/// The program 383 (the frames that a callee runs) adds 8: 6809.
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 42.
+/// The program 383 (the frames that a callee runs) adds 8.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 14: 6823.
-const BORROWING_BODIES: usize = 6823;
+/// operation) adds 14.
+const BORROWING_BODIES: usize = 6865;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -333,10 +335,12 @@ const BORROWING_BODIES: usize = 6823;
 /// The program 375 (a closure that stores a plain function value) adds 17.
 /// The merge of program 375 (track P) with the count above: 6964.
 /// The program 377 (the bindings of the copy of a frame) adds 12: 6976.
-/// The program 383 (the frames that a callee runs) adds 9: 6985.
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 44.
+/// The program 383 (the frames that a callee runs) adds 9.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 17: 7002.
-const EFFECTS_BODIES: usize = 7002;
+/// operation) adds 17.
+const EFFECTS_BODIES: usize = 7046;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -507,10 +511,12 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 375 (a closure that stores a plain function value) adds 16.
 /// The merge of program 375 (track P) with the count above: 6374.
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6385.
-/// The program 383 (the frames that a callee runs) adds 8: 6393.
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 42.
+/// The program 383 (the frames that a callee runs) adds 8.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 14: 6407.
-const PROVED_BODIES: usize = 6407;
+/// operation) adds 14.
+const PROVED_BODIES: usize = 6449;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -625,10 +631,12 @@ const PROVED_BODIES: usize = 6407;
 /// The program 375 (a closure that stores a plain function value) adds 7.
 /// The merge of program 375 (track P) with the count above: 3094.
 /// The program 377 (the bindings of the copy of a frame) adds 6: 3100.
-/// The program 383 (the frames that a callee runs) adds 6: 3106.
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 25.
+/// The program 383 (the frames that a callee runs) adds 6.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 4: 3110.
-const PROVED_FUNCTIONS: usize = 3110;
+/// operation) adds 4.
+const PROVED_FUNCTIONS: usize = 3135;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

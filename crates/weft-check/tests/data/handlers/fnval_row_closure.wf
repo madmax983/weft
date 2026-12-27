@@ -4,7 +4,7 @@ fn note() / Log { log(1) }
 fn k(v: &Vec<i64>) / Log, mut(v) {
     handle Log { fn log(m) { v.clear(); resume(()) } } in {
         let f = || { let r = &v[0]; note(); print(r + 1) }   //~ W0301
-        f()
+        f()   //~ W0312
     }
 }
 fn main() {

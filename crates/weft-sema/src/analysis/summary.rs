@@ -382,6 +382,11 @@ pub struct OpPlaces {
     /// or a run: what the clause changes counts as `before` for the clauses
     /// of the other handlers.
     pub op_first: std::collections::BTreeSet<String>,
+    /// The interface places that a reference of the body (or of a callee)
+    /// keeps across an operation, each with the effect of the operation, as
+    /// `Run::kept` for a run. A clause that changes such a place at the run
+    /// node, so that the reference is invalid, gets W0312.
+    pub kept: std::collections::BTreeSet<(String, IPlace)>,
 }
 
 impl OpPlaces {
@@ -389,7 +394,7 @@ impl OpPlaces {
     pub fn join(&mut self, o: &Self) -> bool {
         let size = |x: &Self| {
             (
-                x.given.len() + x.lost.len() + x.before.len(),
+                x.given.len() + x.lost.len() + x.before.len() + x.kept.len(),
                 (x.acts.len(), x.run_first, x.op_first.len()),
             )
         };
@@ -397,6 +402,7 @@ impl OpPlaces {
         self.given.extend(o.given.iter().cloned());
         self.lost.extend(o.lost.iter().cloned());
         self.before.extend(o.before.iter().cloned());
+        self.kept.extend(o.kept.iter().cloned());
         self.acts.extend(o.acts.iter().cloned());
         self.run_first |= o.run_first;
         self.op_first.extend(o.op_first.iter().cloned());
