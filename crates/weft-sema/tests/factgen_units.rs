@@ -1153,8 +1153,10 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
         for &(v, n) in rel {
             // A version of a part binds again at each node where the part
             // does not hold its value (`factgen::holders`): not a fact of
-            // the template of the node.
-            if name == "rebound_at" && f.var(v).name.starts_with("value in `") {
+            // the template of the node. The copy of a frame gets a new value at
+            // the last nodes before a `multi` operation (`handlers::new_at`).
+            let part = |x: &str| f.var(v).name.starts_with(x);
+            if name == "rebound_at" && (part("value in `") || part("copy of the frame that")) {
                 continue;
             }
             add(n, name);
