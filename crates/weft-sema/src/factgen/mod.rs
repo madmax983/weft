@@ -1973,6 +1973,60 @@ fn live_points(
     kept
 }
 
+/// The places that a path from each node of `at` reads (`reads_at`) before
+/// it gives them a new value.
+///
+/// Only the places that a caller, or the site of a clause, can move a part
+/// of: no place of a local of the body, and no place of an `rc` group.
+fn read_after(
+    facts: &FnFacts,
+    roots: &alpha::Roots,
+    at: &std::collections::BTreeSet<weft_facts::NodeId>,
+) -> std::collections::BTreeMap<weft_facts::NodeId, std::collections::BTreeSet<PlaceId>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut reads: BTreeMap<PlaceId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(n, q) in &facts.reads_at {
+        let own = matches!(
+            roots.role(facts.place(q).root),
+            None | Some(alpha::Role::Local(_) | alpha::Role::Cell(_) | alpha::Role::Group)
+        );
+        if !own {
+            reads.entry(q).or_default().push(n);
+        }
+    }
+    let mut out: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
+    if reads.is_empty() {
+        return out;
+    }
+    let mut preds: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        preds.entry(b).or_default().push(a);
+    }
+    let mut writes: BTreeMap<weft_facts::NodeId, Vec<PlaceId>> = BTreeMap::new();
+    for &(n, q) in &facts.mutates_at {
+        writes.entry(n).or_default().push(q);
+    }
+    for (q, starts) in reads {
+        let mut seen: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+        let mut work = starts;
+        while let Some(n) = work.pop() {
+            for &p in preds.get(&n).into_iter().flatten() {
+                if !seen.insert(p) {
+                    continue;
+                }
+                if at.contains(&p) {
+                    out.entry(p).or_default().insert(q);
+                }
+                let mut new = writes.get(&p).into_iter().flatten();
+                if !new.any(|&w| handlers::at_or_below(facts, q, w)) {
+                    work.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Sets `RunOf::ret_changed` and `RunOf::ret_read` of each run of a key of
 /// `changed` and `read` (issue #156).
 fn mark_ret_changed(
@@ -2162,15 +2216,26 @@ fn kept_runs(
         let more: Vec<PlaceId> = all.iter().flat_map(|&q| arg_places(facts, q)).collect();
         all.extend(more);
     }
-    let mut more = Vec::new();
-    for (n, e, q) in &hx.op_places.kept {
-        more.extend(
-            arg_places(facts, *q)
-                .into_iter()
-                .map(|x| (*n, e.clone(), x)),
-        );
+    let mut read = if ops.is_empty() {
+        BTreeMap::new()
+    } else {
+        read_after(facts, roots, &at)
+    };
+    for all in read.values_mut() {
+        let more: Vec<PlaceId> = all.iter().flat_map(|&q| arg_places(facts, q)).collect();
+        all.extend(more);
     }
-    hx.op_places.kept.extend(more);
+    let mut site = |rows: &[(weft_facts::NodeId, String, PlaceId)]| {
+        let mut out = Vec::new();
+        for (n, e, q) in rows {
+            let at = arg_places(facts, *q);
+            out.extend(at.into_iter().map(|x| (*n, e.clone(), x)));
+        }
+        out
+    };
+    let (more_kept, more_read) = (site(&hx.op_places.kept), site(&hx.op_places.read));
+    hx.op_places.kept.extend(more_kept);
+    hx.op_places.read.extend(more_read);
     let facts = &*facts;
     // A change of the body at the node (a lend of the places that it gives
     // to the run) that makes the reference invalid is W0301 in the body
@@ -2184,6 +2249,15 @@ fn kept_runs(
     let own_of = |ns: &[weft_facts::NodeId]| -> Vec<PlaceId> {
         ns.iter()
             .flat_map(|n| own.get(n).into_iter().flatten().copied())
+            .collect()
+    };
+    // The callee of the node of a perform waits too.
+    let of_callee = |rows: &[(weft_facts::NodeId, String, PlaceId)],
+                     performs: &BTreeSet<(weft_facts::NodeId, &str)>|
+     -> BTreeSet<PlaceId> {
+        rows.iter()
+            .filter(|(n, e, _)| performs.iter().any(|x| x.1 == e && calls.same(x.0, *n)))
+            .map(|x| x.2)
             .collect()
     };
     // The places that the nodes `first` of one step of the body keep, and
@@ -2201,20 +2275,19 @@ fn kept_runs(
                     .any(|&m| crate::analysis::apply::may_invalidate(facts, m, q))
             }));
         }
-        // The callee of the node of a perform waits too.
-        let callee = hx.op_places.kept.iter();
-        out.extend(
-            callee
-                .filter(|(n, e, _)| performs.iter().any(|x| x.1 == e && calls.same(x.0, *n)))
-                .map(|x| x.2),
-        );
+        out.extend(of_callee(&hx.op_places.kept, performs));
         out
     };
     let mut kept_ops = Vec::new();
+    let mut read_ops = Vec::new();
     for (n, e, performs) in &ops {
         for q in places(&[*n], performs) {
             kept_ops.push((*n, (*e).to_owned(), q));
         }
+        let steps = std::iter::once(n).chain(performs.iter().map(|x| &x.0));
+        let mut all = of_callee(&hx.op_places.read, performs);
+        all.extend(steps.filter_map(|n| read.get(n)).flatten());
+        read_ops.extend(all.into_iter().map(|q| (*n, (*e).to_owned(), q)));
     }
     for ((r, _), performs) in runs.iter_mut().zip(&performs) {
         let mut all: BTreeSet<PlaceId> = places(&r.nodes, performs);
@@ -2224,6 +2297,9 @@ fn kept_runs(
     hx.op_places.kept.extend(kept_ops);
     hx.op_places.kept.sort();
     hx.op_places.kept.dedup();
+    hx.op_places.read.extend(read_ops);
+    hx.op_places.read.sort();
+    hx.op_places.read.dedup();
 }
 
 /// The places that the body gives to a run of `runs` and that can be gone at

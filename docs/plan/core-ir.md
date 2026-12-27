@@ -18921,6 +18921,27 @@ No rule of the spec changed. The test `kept_rc_refs.rs` (8000 programs) makes ra
 handles, callbacks and clauses. The programs 380 and 381 have the cases. No program of the
 repository that was correct got an error.
 
+A clause moves a part of a value, and a reference to the part or to the value is in use (soundness
+hunt, round 9). A `match` of a place with an enum moves the payload, so this is a short program:
+
+- The clause moves the payload of an enum, and its parameter points into the payload through a
+  wildcard place (`match first(&s) { Some(x) => look(x), .. }`). The facts compared the part only
+  with places in it, and a wildcard place is above it.
+- The function that performs keeps a reference into the payload (`OpPlaces::kept`), and the clause
+  moves the payload. A move was no change of the place there.
+- The parameter of the clause, or the function that performs, has a reference to the whole enum or
+  struct, and reads the part after the move. The facts said nothing of this, because such a
+  reference stays valid when the part gets a new value. Now a read of the part counts if a path
+  from the move reaches it with no new value of the part (`handlers::open_moves`,
+  `OpPlaces::read`).
+
+One false error went away too: a function that gives a callback `fn(&u64)` and a reference into an
+`Rc` object to another function got W0708, if the object also has an `Option` field.
+
+No rule of the spec changed. The test `enum_payload_refs.rs` (8000 programs) makes random programs
+with enums, callbacks and clauses. The program 382 has the cases. No program of the repository got
+another result. A limit: a callee that gets the whole value counts as a reader of each part.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

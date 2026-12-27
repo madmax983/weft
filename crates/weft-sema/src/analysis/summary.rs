@@ -387,6 +387,12 @@ pub struct OpPlaces {
     /// `Run::kept` for a run. A clause that changes such a place at the run
     /// node, so that the reference is invalid, gets W0312.
     pub kept: std::collections::BTreeSet<(String, IPlace)>,
+    /// The interface places that the body (or a callee) can read after an
+    /// operation, before it gives them a new value, each with the effect of
+    /// the operation. A clause that moves a part of such a place gets W0312
+    /// if a reference of `kept` points to the value: a reference to a value
+    /// stays valid if a part of the value moves, but it cannot read the part.
+    pub read: std::collections::BTreeSet<(String, IPlace)>,
 }
 
 impl OpPlaces {
@@ -394,7 +400,7 @@ impl OpPlaces {
     pub fn join(&mut self, o: &Self) -> bool {
         let size = |x: &Self| {
             (
-                x.given.len() + x.lost.len() + x.before.len() + x.kept.len(),
+                x.given.len() + x.lost.len() + x.before.len() + x.kept.len() + x.read.len(),
                 (x.acts.len(), x.run_first, x.op_first.len()),
             )
         };
@@ -403,6 +409,7 @@ impl OpPlaces {
         self.lost.extend(o.lost.iter().cloned());
         self.before.extend(o.before.iter().cloned());
         self.kept.extend(o.kept.iter().cloned());
+        self.read.extend(o.read.iter().cloned());
         self.acts.extend(o.acts.iter().cloned());
         self.run_first |= o.run_first;
         self.op_first.extend(o.op_first.iter().cloned());

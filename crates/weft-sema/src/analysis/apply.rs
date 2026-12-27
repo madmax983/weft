@@ -2804,6 +2804,16 @@ fn op_places(
             .op_places
             .kept
             .extend(kept.into_iter().map(|q| (n, e.clone(), q)));
+        // The run of a value says only which places the callee keeps: it can
+        // read each of them.
+        let mut read = s.kept.clone();
+        for (_, x) in sum.op_places.read.iter().filter(|(x, _)| x == e) {
+            read.extend(places(cx, s, x, Base::Args)?);
+        }
+        cx.hx
+            .op_places
+            .read
+            .extend(read.into_iter().map(|q| (n, e.clone(), q)));
     }
     let mut before = Vec::new();
     for x in &sum.op_places.before {

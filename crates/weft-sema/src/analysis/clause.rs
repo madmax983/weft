@@ -146,6 +146,9 @@ pub struct OpNodes {
     /// with the effect of the operation: of the callees (`OpPlaces::kept`),
     /// and then of the body (`crate::factgen` `kept_ops`).
     pub kept: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
+    /// The places that the code reads after an operation of the node, as
+    /// `kept` (`OpPlaces::read`).
+    pub read: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`

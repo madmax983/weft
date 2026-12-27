@@ -4939,6 +4939,14 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             (&s, &r.ins, r.given.as_deref()),
             (r.node, cap),
         );
+        // A clause that moves a part of a value and then reads the whole
+        // value through its parameter ([`OpenMove`], W0312).
+        let open = open_moves(facts, (part, pre, post), nodes, &all_preds, &owned_roots);
+        for q in moved_under_param(facts, part, &m, &s, &open) {
+            new.lends_mut.push((r.node, q));
+            let root = cap.map_or(crate::roots::STORED, crate::roots::clause);
+            new.call_mut.push((r.node, q, root));
+        }
         // A run again at `Ret` of a callee that performs the effect more
         // than once gets the arguments of `Main`: `Main` checks them.
         if hx.repeat_runs.contains(&(r.node, r.handler)) {
@@ -5240,14 +5248,29 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 continue;
             }
             let n = r.node;
-            let bad: Vec<PlaceId> = new
-                .mutates_at
+            let changed = new.mutates_at.iter().chain(&new.lends_mut);
+            let changed = changed.map(|&(_, m)| m);
+            let changed = changed.filter(|&m| crate::analysis::apply::may_invalidate(facts, m, x));
+            // A move of a part, or the end of a place, ends each reference
+            // to the place and into it.
+            let freed = new.releases_at.iter().map(|&(_, m)| m);
+            let freed = freed.chain(new.moved_part.iter().map(|&(m, _)| m));
+            let freed = freed.filter(|&m| part_overlaps(facts, x, m));
+            // The callee goes on after a `resume`: the value of the
+            // reference must be whole there.
+            let gone = open
                 .iter()
-                .chain(&new.lends_mut)
-                .chain(&new.releases_at)
-                .map(|&(_, m)| m)
-                .filter(|&m| crate::analysis::apply::may_invalidate(facts, m, x))
-                .collect();
+                .filter(|o| o.after.iter().any(|x| resumes.contains(x)))
+                .map(|o| o.place)
+                .filter(|&m| m != x && at_or_below(facts, m, x))
+                .filter(|&m| {
+                    let read = hx.op_places.read.iter().filter(|(n, e, _)| {
+                        calls.same(*n, r.node) && effect.is_some_and(|d| d.identity == *e)
+                    });
+                    read.map(|x| x.2)
+                        .any(|q| part_overlaps(facts, m, q) || part_overlaps(facts, q, m))
+                });
+            let bad: Vec<PlaceId> = changed.chain(freed).chain(gone).collect();
             if !bad.is_empty() {
                 facts.call_arg.push((n, x, crate::roots::KEPT_OP));
                 facts
@@ -6814,7 +6837,7 @@ fn copy_part(
                         .iter()
                         .chain(&s.helds)
                         .flatten()
-                        .any(|&a| at_or_below(facts, a, q))
+                        .any(|&a| part_overlaps(facts, a, q))
                 })
                 .collect()
         };
@@ -6977,6 +7000,105 @@ fn clause_uses(
         .filter(|&&(v, _)| exposed((part, nodes, preds), v))
         .map(|&(v, n)| (v, n, places.clone()))
         .collect()
+}
+
+/// A move of a part of a value in a clause ([`open_moves`]).
+///
+/// A reference to the whole value stays valid if the clause gives the part
+/// a new value. But nobody can read through it while the part is away.
+struct OpenMove {
+    /// The part.
+    place: PlaceId,
+    /// The nodes of the clause that a path from the move reaches before the
+    /// part gets a new value.
+    after: HashSet<NodeId>,
+}
+
+/// The moves of parts of values at the nodes `nodes` of a clause, with the
+/// rows `part` of the clause and its nodes `pre` and `post`. `owned` has the
+/// root places of each variable.
+fn open_moves(
+    facts: &FnFacts,
+    (part, pre, post): (&FnFacts, &HashSet<NodeId>, &HashSet<NodeId>),
+    nodes: &HashSet<NodeId>,
+    preds: &Preds,
+    owned: &HashMap<VarId, Vec<PlaceId>>,
+) -> Vec<OpenMove> {
+    let moves: Vec<(PlaceId, NodeId)> = part
+        .moved_part
+        .iter()
+        .filter(|(_, y)| nodes.contains(y))
+        .copied()
+        .collect();
+    if moves.is_empty() {
+        return Vec::new();
+    }
+    let mut succs: Preds = HashMap::new();
+    for &b in pre.union(post) {
+        for &a in preds.get(&b).into_iter().flatten() {
+            succs.entry(a).or_default().push(b);
+        }
+    }
+    let mut filled: HashMap<NodeId, Vec<PlaceId>> = HashMap::new();
+    for &(x, q) in &part.mutates_at {
+        filled.entry(x).or_default().push(q);
+    }
+    for &(v, x) in &part.rebound_at {
+        let roots = owned.get(&v).into_iter().flatten();
+        filled.entry(x).or_default().extend(roots);
+    }
+    moves
+        .into_iter()
+        .map(|(place, y)| {
+            let mut after: HashSet<NodeId> = HashSet::new();
+            let mut work = vec![y];
+            while let Some(x) = work.pop() {
+                for &z in succs.get(&x).into_iter().flatten() {
+                    if !after.insert(z) {
+                        continue;
+                    }
+                    let mut new = filled.get(&z).into_iter().flatten();
+                    if !new.any(|&q| at_or_below(facts, place, q)) {
+                        work.push(z);
+                    }
+                }
+            }
+            OpenMove { place, after }
+        })
+        .collect()
+}
+
+/// The parts of `open` that a clause moves before it reads them, or a value
+/// that has them, through a parameter. `s` has the places of the arguments of
+/// the run.
+fn moved_under_param(
+    facts: &mut FnFacts,
+    part: &FnFacts,
+    m: &Mapper<'_>,
+    s: &Sigma,
+    open: &[OpenMove],
+) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    for o in open {
+        let mut reads: Vec<PlaceId> = part
+            .reads_at
+            .iter()
+            .filter(|(x, q)| o.after.contains(x) && m.param_of(facts, *q).is_some())
+            .map(|x| x.1)
+            .collect();
+        reads.sort();
+        reads.dedup();
+        for q in reads {
+            let ps = m.places(facts, s, q);
+            let hit =
+                |&p: &PlaceId| part_overlaps(facts, p, o.place) || part_overlaps(facts, o.place, p);
+            if ps.iter().any(hit) {
+                out.push(o.place);
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// The predecessors of each node of `nodes` through the edges of `facts`
@@ -7193,7 +7315,7 @@ fn exposed((part, nodes, preds): (&FnFacts, &HashSet<NodeId>, &Preds), v: VarId)
 
 /// True if place `q` is place `b` or a place below it; a wildcard place `b`
 /// stands for each place below its base.
-fn at_or_below(facts: &FnFacts, q: PlaceId, b: PlaceId) -> bool {
+pub fn at_or_below(facts: &FnFacts, q: PlaceId, b: PlaceId) -> bool {
     let b = facts.wild_base(b).unwrap_or(b);
     let mut at = Some(q);
     while let Some(x) = at {
@@ -7203,6 +7325,12 @@ fn at_or_below(facts: &FnFacts, q: PlaceId, b: PlaceId) -> bool {
         at = facts.place(x).parent;
     }
     false
+}
+
+/// True if a reference to place `a` can point to the part `q` of a value or
+/// into it: a wildcard place `a` can be a place in the part.
+fn part_overlaps(facts: &FnFacts, a: PlaceId, q: PlaceId) -> bool {
+    at_or_below(facts, a, q) || (facts.wild_base(a).is_some() && at_or_below(facts, q, a))
 }
 
 /// The given places of the arguments of a call that runs a clause, each

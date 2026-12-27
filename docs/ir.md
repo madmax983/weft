@@ -6495,6 +6495,19 @@ in the default set):
     The clause must not change that place in another way. `OpNodes::at` says which parts of the
     group the callee gives (`handlers::exact_places`).
   - The variables of D-COPY-REFS find the changes at a `multi` operation: W0301, and no W0312.
+- A clause can move a part of a value: the payload of an enum in a `match`, or a field. A
+  reference into the part is invalid after the move (W0312, also if the place of the reference is
+  a wildcard). A reference to the whole value stays valid, but nobody can read the part through it
+  until the part has a new value (program 382, test `enum_payload_refs.rs`):
+  - The clause reads the part through its parameter on a path from the move with no new value of
+    the part: W0312 at the node that runs the clause (`handlers::open_moves`,
+    `handlers::moved_under_param`).
+  - A function that waits at the operation reads the part after the operation, before it gives the
+    part a new value (`OpPlaces::read`, `factgen::read_after`), and a path from the move reaches a
+    `resume` with no new value of the part: W0312 at the call.
+- Code of a caller that a callee runs also gets the places behind its arguments (`Held`), but not
+  if each parameter of the function value is a reference to plain data
+  (`transfer::ref_to_plain`): such an argument leads to no other place.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

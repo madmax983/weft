@@ -5329,6 +5329,16 @@ fn fn_type(
     }
 }
 
+/// True if type `t` is a reference to a value that holds no reference, no
+/// `Rc` handle and no function value.
+fn ref_to_plain(tys: &TyTable, t: TyId) -> bool {
+    let Some(Ty::Ref(x)) = tys.try_get(t) else {
+        return false;
+    };
+    let props = ir_props(tys, *x);
+    !props.holds_refs && !props.nonportable && !props.generic && !crate::props::ir_has_fns(tys, *x)
+}
+
 /// σ of a run with `given`: the arguments of the call, or the places that a
 /// callee gives to each parameter of the types `params`.
 ///
@@ -9232,7 +9242,12 @@ fn apply_value_at(
                     // places of the environment of a closure, whose
                     // pointees the code cannot reach as data.
                     let any = cx.tys.unit();
-                    let t = if run_args {
+                    // A value whose parameters are all references to plain
+                    // data gets no such places: nothing behind them points
+                    // anywhere.
+                    let plain =
+                        !params.is_empty() && params.iter().all(|&t| ref_to_plain(cx.tys, t));
+                    let t = if run_args && !plain {
                         let inner = cx.tys.intern(Ty::Ref(any));
                         cx.tys.intern(Ty::Ref(inner))
                     } else {

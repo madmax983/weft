@@ -812,6 +812,12 @@ fn op_places(
     ops: &super::clause::OpNodes,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> super::summary::OpPlaces {
+    let named = |rows: &[(weft_facts::NodeId, String, PlaceId)]| {
+        rows.iter()
+            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
+            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
+            .collect()
+    };
     super::summary::OpPlaces {
         given: ops
             .at
@@ -828,12 +834,8 @@ fn op_places(
             .filter_map(|&q| place(q))
             .filter(|x| !matches!(x.root, IRoot::Caller | IRoot::Cap(_)))
             .collect(),
-        kept: ops
-            .kept
-            .iter()
-            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
-            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
-            .collect(),
+        kept: named(&ops.kept),
+        read: named(&ops.read),
         run_first: ops.run_first,
         op_first: ops.op_first.clone(),
     }
