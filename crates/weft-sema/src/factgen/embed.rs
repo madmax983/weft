@@ -209,8 +209,8 @@
 //! - `e = next it` of an element that is not a scalar is a `Copy` of the
 //!   iterator (`next_binding`): the element is in the group of the
 //!   elements;
-//! - an element that is inline in its buffer (an element of a slice) has
-//!   no step in the facts, so it adds no label (`steps_fit`).
+//! - the step of an element of a slice joins the step before it
+//!   (`FnFacts::child`), so it can add no label (`steps_fit`).
 //!
 //! Changes that B1 states with more invalidations than the checker
 //! (`docs/plan/core-ir.md` 6, "Changes that B1 states with more
@@ -1456,8 +1456,8 @@ fn steps_fit(steps: &[StepKind], kinds: &[StepKind], prev: Option<StepKind>) -> 
         (s, Some((k, krest))) => {
             let payload = matches!(k, StepKind::Field { .. })
                 && matches!(prev, Some(StepKind::Variant { .. }));
-            // An element that is inline in its buffer (the elements of a
-            // slice) has no step in the facts (`alpha`).
+            // The element step of a slice joins the element step or the split
+            // step before it, so it has no step of its own (`FnFacts::child`).
             let inline = payload || matches!(k, StepKind::Elem);
             (s.is_some_and(|(a, srest)| a == k && steps_fit(srest, krest, Some(*k))))
                 || (inline && steps_fit(steps, krest, Some(*k)))

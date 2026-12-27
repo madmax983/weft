@@ -11,7 +11,7 @@
 //! | --- | --- |
 //! | `Field(f)` | a field step (stable) |
 //! | `Variant(v)` | a variant step (unstable); the payload of a variant with one field is the variant step itself |
-//! | `Index(_)`, `Elems` | the element step, with the stability of the type (`Vec`: unstable, array: stable); a slice names its elements, so it adds no step |
+//! | `Index(_)`, `Elems` | the element step, with the stability of the type (`Vec`: unstable, array and slice: stable); `FnFacts::child` joins the step of a slice with the element step or the split step before it |
 //! | `Split(s, side)` | the split step of split `s`, with the stability of the element step before it |
 //! | `Deref(Box)` | the deref step, with the stability of the type |
 //! | `Deref(Rc)` | the group root of the inner type; the handle place `h.*` joins |
@@ -1086,8 +1086,8 @@ fn local_ty(p: &Program, body: BodyId, l: LocalId) -> Result<TyId, AlphaError> {
         .ok_or_else(|| AlphaError::BadPlace(format!("no local _{} in b{}", l.0, body.0)))
 }
 
-/// The element step of a buffer type `t`, and the element type: `None` for a
-/// slice (it names its elements), and an error for a type with no elements.
+/// Whether the element step of a buffer type `t` is unstable, and the element
+/// type. An error for a type with no elements.
 fn elem(tys: &TyTable, t: TyId) -> Result<(bool, TyId), AlphaError> {
     let bad = || AlphaError::BadPlace(format!("`{}` has no elements", tys.show(t)));
     match tys.try_get(t).ok_or_else(bad)? {
