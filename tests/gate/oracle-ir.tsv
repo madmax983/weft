@@ -1,5 +1,5 @@
 hash	verdict	detail	path
-interp	ae36b6e6766512e6ee4083c77eec345aa1950169b023415b929c1b55dc8d47ce
+interp	3d2cef2c60b78eb2ee143a1d1189e1f6ff635cb32b76122d63d38b8b66382af0
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	clean		crates/weft-interp/tests/programs/abort_block_cells.wf
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	clean		crates/weft-interp/tests/programs/abort_cancelled_start.wf
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	clean		crates/weft-interp/tests/programs/abort_closure_cells.wf
@@ -47,6 +47,8 @@ c1cf63cc1e6eabdbd6d08bfa39b49e7c34505d92f88738f48199f1b10516062e	clean		crates/w
 6f3b6a38c4f8cd0d14eb49bffb601147cf73bf8671d948fbb7433b1e13917d9c	fault	seed 1, workers 1: runtime error: no runtime: nothing handles `Log.info` at crates/weft-interp/tests/programs/no_runtime_marker.wf:7:5	crates/weft-interp/tests/programs/no_runtime_marker.wf
 9e48d0f92251c7c7305098a25bd94f691e88d88e211d30450f365ceaded717ec	fault	seed 1, workers 1: runtime error: a `once` continuation was resumed twice at crates/weft-interp/tests/programs/once_twice.wf:6:46	crates/weft-interp/tests/programs/once_twice.wf
 e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	clean		crates/weft-interp/tests/programs/op_named_args.wf
+6fbe911bc96e2ec0921cff00d82ae77e31f16863d93ec6f8bc965a4ec8f45c44	fault	seed 1, workers 1: test `a chunk of no elements`: runtime error: a chunk needs at least 1 element	crates/weft-interp/tests/programs/parallel_chains.wf
+3634ee8d6f4f4c6a903d8c589ee4b131603e4c1a33dfd897553268a00ef0512c	fault	seed 1, workers 1: test `sources of two lengths`: runtime error: `zip` of 3 and 2 items	crates/weft-interp/tests/programs/parallel_joins.wf
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	clean		crates/weft-interp/tests/programs/place_statements.wf
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	clean		crates/weft-interp/tests/programs/places.wf
 ccf2dad62588751ddddf25639be1c277064fb276506ab1b67d8dd7a979180493	clean		crates/weft-interp/tests/programs/preempt.wf
@@ -73,7 +75,7 @@ adf65505ea848adf19b6232f0be3e59dc9f9d11b90d012b4d4838cb444cd36f1	clean		crates/w
 3177f42e4a0e2f3586c47ac45f6bcc412abc367012cae1ad9c71e71593ab535c	clean		crates/weft-interp/tests/programs/timeout_local_resume.wf
 6dc4f7fe707fd8a58ee1abb9f98ca461d972d5609b90bd65dca61f017c3c2a1b	clean		crates/weft-interp/tests/programs/timeout_same_deadline.wf
 cd9ad51833c5ef016d087b0242922d0384f836c8f1db7a73bbfe38925d30b987	clean		crates/weft-interp/tests/programs/values.wf
-b349f673d5aca07abcfe56ffe27e4b5b3080badf1d2f174ed72e36225429f031	clean		examples/ecs/ecs.wf
+d2d83493cd119adca4ea48aaca24c83700c61ad8d98f44402d61f5672f4c303d	clean		examples/ecs/ecs.wf
 a4428a35758ae70b9daf07d93e155aaa02e59000c57b8ef393b3809735a2ce64	not-runnable	no `main` and no test block	examples/gc-lib
 383cf85e88c77166cd58d79fcebec948c901d0cbd25794ceae4d7d58a3c2273a	clean		examples/package
 ee57ebe93df5b5921ad058e5f5b86df0e32f401a0c3d8baf639be15491e54914	not-runnable	no `main` and no test block	tests/gate/probes/core/probes/disjoint.wf
@@ -8292,6 +8294,8 @@ f9b2e510dfcbe3a1406de3da3409c1c6b199c735ad91128a8821d0241d65e6b8	clean		tests/pr
 394a19ab4c1fc0f6b962f4a871449dcf25e14a487c389d37f1e774c7ee536163	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a buffer at [0], and task 2 wrote it at [0] with no join between at tests/programs/365_tasks_in_clauses.wf:20:22	tests/programs/365_tasks_in_clauses.wf
 1be9d2950d31ddd2a511bf6bb4a16d702e82341a8def771a7aad3423208978d4	not-runnable	no `main` and no test block	tests/programs/36_captures.wf
 a88d1ef18be7c184b443715016f00ae9eac920ccc730c38f9c34e3efbffefb32	clean		tests/programs/375_slice_methods.wf
+cfa3a87b68e30aabbafa7f13bdaa31d51f34820ad36b4ba9b7fd41bf819621e4	not-runnable	no `main` and no test block	tests/programs/376_parallel_chains.wf
+b19187a8813719390703168153868aed983f3595e7685a5665a355cdeeb087fd	not-runnable	no `main` and no test block	tests/programs/377_parallel_joins.wf
 783528ab2df10d4252a74640d5d5bd619fa79184ea7cc09a555f555e0048bf50	not-runnable	no `main` and no test block	tests/programs/37_fn_values.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf

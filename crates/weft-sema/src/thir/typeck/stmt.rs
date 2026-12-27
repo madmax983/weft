@@ -45,14 +45,17 @@ impl Tc<'_> {
     }
 
     /// The expected type of a step of a parallel chain (`chain::expand`): the
-    /// parameter is the hidden local with its argument.
+    /// parameters have the types of the hidden locals with the arguments.
     fn chain_step(&mut self, pat: &ast::Pattern) -> Option<Ty> {
         let ast::PatternKind::Bind(id) = &pat.kind else {
             return None;
         };
-        let arg = self.lookup_local(&crate::chain::arg_of_step(&id.name)?)?;
+        let params = crate::chain::args_of_step(&id.name)?
+            .iter()
+            .map(|a| Some(self.locals[self.lookup_local(a)?].ty.clone()))
+            .collect::<Option<Vec<Ty>>>()?;
         let f = crate::types::FnTy {
-            params: vec![self.locals[arg].ty.clone()],
+            params,
             ret: self.inf.fresh(),
             effects: None,
             summary: None,

@@ -133,14 +133,22 @@ impl<'a> Printer<'a> {
             match (s.scope, s.fork) {
                 (_, true) => {
                     let _ = write!(out, "spawn sp{i}: fork");
-                    if let Some(f) = s.fan {
-                        let _ = write!(out, ", fan env.{}", f.part);
-                        if let Some(n) = f.size {
-                            let _ = write!(out, " by env.{n}");
+                    if let Some(f) = &s.fan {
+                        out.push_str(", fan");
+                        for p in &f.parts {
+                            let _ = write!(out, " env.{}", p.part);
+                            if let Some(n) = p.size {
+                                let _ = write!(out, " by env.{n}");
+                            }
                         }
-                        if f.collect {
-                            out.push_str(", collect");
+                        if let Some(i) = f.index {
+                            let _ = write!(out, ", index env.{i}");
                         }
+                        out.push_str(match f.join {
+                            crate::FanJoin::Unit => "",
+                            crate::FanJoin::List => ", list",
+                            crate::FanJoin::Tree => ", tree",
+                        });
                     }
                     out.push('\n');
                 }

@@ -24,6 +24,10 @@ pub enum Native {
     ParIter,
     /// `v.par_item()`: the only element of a slice.
     ParItem,
+    /// `[lo, hi].par_range()`: the numbers of a range.
+    ParRange,
+    /// `v.par_any()`: takes the first value of the list of a `reduce`.
+    ParAny,
     /// `v.par_chunks(size)`.
     ParChunks,
     /// `v.pop()`.
@@ -221,6 +225,8 @@ fn native_of(prog: &Program, sigs: &[FnSig], f: FnId) -> Option<Native> {
         "Vec.get" | "Slice.get" => Native::VecGet,
         "Vec.split_at" | "Slice.split_at" => Native::VecSplitAt,
         "Vec.split_mut" | "Slice.split_mut" => Native::VecSplitMut,
+        "Vec.par_range" => Native::ParRange,
+        "Vec.par_any" => Native::ParAny,
         "Vec.append" => Native::VecAppend,
         "Vec.par_iter" | "Slice.par_iter" => Native::ParIter,
         "Vec.par_item" | "Slice.par_item" => Native::ParItem,

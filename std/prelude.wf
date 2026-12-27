@@ -48,6 +48,10 @@ impl<T> Vec<T> {
     extern fn pop(self) -> Option<T> / mut(self)
     extern fn clear(self) / mut(self)
     extern fn append(self, other: Vec<T>) / mut(self)
+    // For the code of a parallel chain only: the numbers from the first value to
+    // the second one, and a value of the list.
+    extern fn par_range(self) -> Vec<T>
+    extern fn par_any(self) -> T
     extern fn len(self) -> usize
     extern fn get(self, i: usize) -> &T in self[]
     extern fn split_at(self, mid: usize) -> (&[T] in self[..mid], &[T] in self[mid..])

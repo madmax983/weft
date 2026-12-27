@@ -39,8 +39,8 @@
 //! argument 4.
 
 use weft_ir::{
-    BlockId, BodyKind, Callee, Const, Fan, IntTy, LocalDecl, LocalId, LocalKind, Operand, Place,
-    Rvalue, ScopeDecl, ScopeId, SpawnDecl, TermKind, Ty, TyId,
+    BlockId, BodyKind, Callee, Const, Fan, FanPart, IntTy, LocalDecl, LocalId, LocalKind, Operand,
+    Place, Rvalue, ScopeDecl, ScopeId, SpawnDecl, TermKind, Ty, TyId,
 };
 use weft_syntax::ast::{self, Expr, ExprKind, StmtKind as S};
 
@@ -449,7 +449,7 @@ impl Builder<'_> {
     /// pending closures) with the hidden names of `chain::expand`. `None` if `e`
     /// is a `fork` of the program.
     fn fan(&self, e: &Expr, closure: usize) -> Option<Fan> {
-        let collect = chain::join_of(e)?;
+        let join = chain::join_of(e)?;
         let decl = self.d.pending.closures.get(closure)?.as_ref()?;
         let names: Vec<&str> = decl
             .captures
@@ -460,12 +460,20 @@ impl Builder<'_> {
             })
             .collect();
         let at = |f: &dyn Fn(&str) -> bool| names.iter().position(|n| f(n)).map(id_of);
-        let part = at(&chain::is_part)?;
-        let size = chain::size_of_part(names.get(part as usize)?)?;
-        Some(Fan {
-            part,
-            size: at(&|n| n == size),
-            collect,
+        let mut parts = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            if chain::is_part(name, join) {
+                let size = chain::size_of_part(name)?;
+                parts.push(FanPart {
+                    part: id_of(i),
+                    size: at(&|n| n == size),
+                });
+            }
+        }
+        (!parts.is_empty()).then(|| Fan {
+            parts,
+            index: at(&chain::is_index),
+            join,
         })
     }
 

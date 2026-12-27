@@ -89,6 +89,20 @@ impl super::Machine<'_, '_> {
         Ok(())
     }
 
+    /// The values of buffer `buf` of a chain, a hidden list of `reduce`. No
+    /// reference of the program can point into it. The facts have no write
+    /// of it, so the oracles get none.
+    pub(crate) fn chain_list(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
+        match self.heap.slot_mut(buf).map(|s| &mut s.val) {
+            Ok(Value::List(xs)) => Ok(xs),
+            _ => Err(crate::error::RuntimeError::new(
+                crate::error::ErrorKind::Fault,
+                "internal: a chain has no list",
+                None,
+            )),
+        }
+    }
+
     pub(crate) fn list_mut(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
         self.heap
             .list_mut(buf)
@@ -175,6 +189,25 @@ impl super::Machine<'_, '_> {
                 }
                 let (buf, lo, hi, _) = self.vec_of(&recv)?;
                 Value::Slice { buf, lo, hi }
+            }
+            Native::ParRange => {
+                let (buf, ..) = self.vec_of(&next())?;
+                let ends = self.heap.list(buf).map_err(|e| self.fault(e))?;
+                let ends = ends.iter().map(|v| self.int_of(v.clone()));
+                let ends = ends.collect::<R<Vec<i128>>>()?;
+                let [lo, hi] = ends[..] else {
+                    return Err(self.fault("internal: a range has two ends"));
+                };
+                let list = (lo..hi).map(Value::Int).collect();
+                Value::Vec(self.heap.alloc(SlotKind::Buf, Value::List(list)))
+            }
+            Native::ParAny => {
+                let (buf, ..) = self.vec_of(&next())?;
+                let list = self.chain_list(buf)?;
+                if list.is_empty() {
+                    return Err(self.fault("internal: a `reduce` has no value"));
+                }
+                list.remove(0)
             }
             Native::ParItem => {
                 let (buf, lo, hi, _) = self.vec_of(&next())?;

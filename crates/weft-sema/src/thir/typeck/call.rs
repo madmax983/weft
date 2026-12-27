@@ -54,7 +54,7 @@ impl Tc<'_> {
                     self.rec_builtin(callee, Builtin::Print, args, None);
                     return self.print(args);
                 }
-                "fork" | chain::FAN | chain::FAN_LIST => {
+                "fork" | chain::FAN | chain::FAN_LIST | chain::FAN_TREE => {
                     self.rec_builtin(callee, Builtin::Fork, args, trailing);
                     return self.fork(args, trailing, span);
                 }
@@ -183,6 +183,12 @@ impl Tc<'_> {
         let (name, source) = chain::plain(&method.name);
         if let Some(d) = open {
             if chain::is_step(name) {
+                if let Some(e) = chain::step_error(name, args, trailing) {
+                    if let Some(d) = self.diags.get_mut(d) {
+                        e.clone_into(&mut d.message);
+                        d.span = method.span;
+                    }
+                }
                 self.lost_args(args);
                 self.open_chain = Some(d);
                 return Val::error();
@@ -237,7 +243,7 @@ impl Tc<'_> {
             if chain::is_source(name) {
                 return self.open_chain(source, method.span, args);
             }
-            if name == chain::ITEM {
+            if chain::is_hidden_method(name) {
                 return self.no_method(&rty, method, args);
             }
         }
@@ -249,6 +255,13 @@ impl Tc<'_> {
     /// error before it. The parameters of a closure get no second error.
     fn lost_args(&mut self, args: &[Arg]) {
         for a in args {
+            if let ExprKind::MethodCall { receiver, .. } = &a.value.kind {
+                // The other source of a `zip`: the chain has its error.
+                if chain::is_full_source(&a.value) {
+                    let _ = self.expr(receiver);
+                    continue;
+                }
+            }
             let n = match &a.value.kind {
                 ExprKind::Closure { params, .. } => params.len(),
                 _ => 0,
@@ -275,8 +288,8 @@ impl Tc<'_> {
             .note("move the inner chain to a function")
         } else {
             Diagnostic::error(Code::W0115, "this parallel chain does not end", span)
-                .note("write the chain as one expression that ends in `for_each(f)` or `collect()`")
-                .note("between them it can have `map(f)`")
+                .note("write the chain as one expression that ends in `for_each(f)`, `collect()` or `reduce(start, f)`")
+                .note("between them it can have `map(f)`, `enumerate()` and `zip(other.par_iter())`")
         };
         let at = self.diags.len();
         self.diags.push(d);

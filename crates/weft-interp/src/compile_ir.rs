@@ -1473,7 +1473,7 @@ impl<'a> BodyCx<'a> {
                         return bad(format!("the spawn site s{} has no declaration", s.0));
                     };
                     spans.push(span_of(decl.origin));
-                    fan = decl.fan;
+                    fan.clone_from(&decl.fan);
                 }
                 if spans.len() != branches.len() {
                     return bad("a `fork` has a wrong number of spawn sites");

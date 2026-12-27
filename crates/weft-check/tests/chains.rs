@@ -1,5 +1,5 @@
-//! Parallel chains (stage F1 of ADR 0029). The corpus program 376 has the
-//! clean cases and the races. Here are the messages, the cases with no proof
+//! Parallel chains (stages F1 and F2 of ADR 0029). The corpus programs
+//! 376 and 377 have the clean cases and the races. Here are the messages, the cases with no proof
 //! yet, and the chains that have no join.
 
 use weft_check::check_source;
@@ -81,6 +81,97 @@ fn a_chain_needs_a_join() {
 }
 
 #[test]
+fn a_step_needs_its_arguments() {
+    for (chain, message) in [
+        (
+            "zip(v)",
+            "`zip` needs the start of another chain, such as `other.par_iter()`",
+        ),
+        (
+            "zip(v.par_iter().map(|p| p.x))",
+            "`zip` needs the start of another chain, such as `other.par_iter()`",
+        ),
+        (
+            "reduce(|a, b| a)",
+            "`reduce` needs a start value and a function: `reduce(0, |a, b| a + b)`",
+        ),
+        ("map()", "this step of a parallel chain needs one function"),
+        (
+            "enumerate(1)",
+            "this step of a parallel chain has no arguments",
+        ),
+    ] {
+        let e = errors(&over(
+            "Vec<P>",
+            &format!("v.par_iter().{chain}.for_each(|p| {{ }})"),
+        ));
+        assert!(e.iter().any(|d| d.message == message), "{chain}: {e:?}");
+    }
+}
+
+/// The function of `reduce` can run while a step runs: a native backend does
+/// not wait for the last step.
+#[test]
+fn the_function_of_reduce_and_the_steps_are_in_a_race() {
+    let src = |g: &str| {
+        over(
+            "Vec<P>",
+            &format!("let t = v.par_iter().map(|p| {{ p.x += 1; p.x }}).reduce(0, |a, b| {g})"),
+        )
+    };
+    assert!(codes(&src("a + b")).is_empty());
+    assert!(codes(&src("a + b + v[0].x")).contains(&"W0405".to_string()));
+}
+
+/// The closures of all items share `z`.
+#[test]
+fn a_task_that_runs_the_closures_of_the_items_has_their_races() {
+    let src = |join: &str| {
+        format!(
+            "fn f(v: &Vec<u64>) / par {{
+                 let z = 0
+                 let r = v.par_iter().map(|i| || {{ z += 1; z }}).{join}
+             }}"
+        )
+    };
+    assert!(codes(&src("collect()")).is_empty());
+    assert!(codes(&src("reduce(|| 0, |a, b| || a() + b())")).is_empty());
+    for join in [
+        "map(|f| f()).collect()",
+        "reduce(|| 0, |a, b| { let t = a() + b(); || t })",
+    ] {
+        assert!(codes(&src(join)).contains(&"W0405".to_string()), "{join}");
+    }
+}
+
+/// A new list lives to the end of the chain only.
+#[test]
+fn the_items_of_a_new_list() {
+    assert!(codes(&over(
+        "Vec<P>",
+        "let r = [1, 2].par_iter().map(|x| x + 0).collect()"
+    ))
+    .is_empty());
+    let keep = "let r = [1, 2].par_iter().collect(); print(\"{r[0]}\")";
+    assert_eq!(codes(&over("Vec<P>", keep)), ["W0301"]);
+}
+
+#[test]
+fn reduce_of_references_gives_a_reference() {
+    let src = |then: &str| {
+        format!(
+            "fn f(v: &Vec<P>) -> u64 / mut(v), par {{
+                 let r = v.par_iter().reduce(v.get(0), |a, b| if a.x > b.x {{ a }} else {{ b }})
+                 {then}
+                 r.x
+             }}"
+        )
+    };
+    assert_eq!(codes(&src("v.push(P { x: 1 })")), ["W0301"]);
+    assert!(codes(&src("v[0].x = 2")).is_empty());
+}
+
+#[test]
 fn chains_nest_to_a_limit() {
     let nest = |n: usize| {
         let ty = format!("{}u64{}", "Vec<".repeat(n), ">".repeat(n));
@@ -112,6 +203,14 @@ fn a_message_names_the_chain() {
         "v.par_iter().map(3).collect()",
         "v.par_chunks(true).for_each(|c| { })",
         "let r: Vec<bool> = v.par_iter().map(|p| p.x).collect()",
+        "v.par_iter().zip(v.par_iter()).for_each(|p, q| { p.x = q.x })",
+        "v.par_iter().enumerate().for_each(|i, p| { v[i].x = 1 })",
+        "(0..3).par_iter().for_each(|i| { v[i].x = 1 })",
+        "let n = 0; let t = v.par_iter().map(|p| p.x).reduce(0, |a, b| { n += 1; a })",
+        "let t = v.par_iter().map(|p| p.x).reduce(true, |a, b| a)",
+        "let t = v.par_iter().map(|p| p.x).reduce(0, |a| a)",
+        "let t = v.par_iter().map(|p| p.x).reduce(0, |a, b| a.zz)",
+        "(true..false).par_iter().for_each(|i| { })",
     ];
     for body in bodies {
         let e = errors(&over("Vec<P>", body));

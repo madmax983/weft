@@ -1,23 +1,23 @@
 //! Parallel chains: `v.par_iter().map(f).for_each(g)` (ADR 0029).
 //!
 //! A chain is one expression: a source (`par_iter`, `par_chunks`), steps
-//! (`map`) and a join (`for_each`, `collect`). This pass runs before the
-//! collector and replaces each full chain with a block that uses only
-//! constructs that the later stages have. The names in it have a `'`, so no
-//! program can name them:
+//! (`map`, `zip`, `enumerate`) and a join (`for_each`, `collect`, `reduce`).
+//! This pass runs before the collector and replaces each full chain with a
+//! block that uses only constructs that the later stages have. The names in it
+//! have a `'`, so no program can name them:
 //!
 //! ```text
-//! { let size'0 = n                       // par_chunks(n) only
-//!   let part'0 = v.par_iter'()
-//!   let step'0.1 = f                     // a step that is not a closure or a name
-//!   let (low'0, high'0) = part'0.split_mut(0)
+//! { let size'0.0 = n                       // par_chunks(n) only
+//!   let part'0.0 = v.par_iter'()           // one for each source
+//!   let func'0.1 = f                       // a step that is not a closure or a name
+//!   let (low'0.0, high'0.0) = part'0.0.split_mut(0)
 //!   let (out'0, rest'0) = fan'(|| {
-//!     let arg'0.0 = low'0.par_item'()     // low'0.par_chunks'(size'0) for a chunk
-//!     let step'0.0 = |x| ..              // a closure literal: each branch has a copy
+//!     let arg'0.0 = low'0.0.par_item'()    // low'0.0.par_chunks'(size'0.0) for a chunk
+//!     let step'0.0 = |x| ..                // a closure literal: each branch has a copy
 //!     let arg'0.1 = step'0.0(arg'0.0)
 //!     [arg'0.1] },
-//!     || { .. the same with high'0 .. })
-//!   out'0.append(rest'0)                 // collect only
+//!     || { .. the same with high'0.0 .. })
+//!   out'0.append(rest'0)                   // collect only
 //!   out'0 }
 //! ```
 //!
@@ -29,20 +29,39 @@
 //! **What runs.** `fan'` is a `fork` with a mark ([`weft_ir::Fan`]). The
 //! interpreter does not run the two branches. It starts one task for each item:
 //! a copy of the second branch, whose captured `high'` is the slice of this one
-//! item. So `par_item'()` gives its element, and
-//! `par_chunks'(size)` gives the chunk.
+//! item. So `par_item'()` gives its element, and `par_chunks'(size)` gives the
+//! chunk.
 //!
-//! The type pass gives the parameters of `step'X` the type of the local
-//! `arg'X` ([`arg_of_step`]).
+//! **The other steps.** `zip` adds a source with a split of its own. `enumerate`
+//! gives the hidden local `index'0`, which has the number of the item in each
+//! task. `(a..b).par_iter()` is a chain over the list of the numbers.
+//!
+//! **`reduce(start, g)`.** First each item gives a list of one value, as
+//! `collect`. Then a second mark, `tree'`, combines the pairs:
+//!
+//! ```text
+//!   let (left'0, right'0) = tree'(|| [g(out'0.par_any'(), out'0.par_any'())], || .. the same ..)
+//!   left'0.append(right'0)
+//!   g(start'0, left'0.par_any'())
+//! ```
+//!
+//! The interpreter starts one task for each pair of neighbours, level by level,
+//! with a list of this pair as `out'0`. `g` can also run while the steps of
+//! other items run (ADR 0029, section 4). So each branch of the first `fork`
+//! has a call of `g` that does not run, for the facts.
+//!
+//! The type pass gives the parameters of `step'0.1+2` the types of the locals
+//! `arg'0.1` and `arg'0.2` (`args_of_step`).
 //!
 //! A chain with no join, or with a step that this pass does not know, stays as
 //! it is. Then the type pass reports the `par_iter` (W0115).
 
 use weft_syntax::ast::{
-    Arg, Block, Expr, ExprId, ExprKind, Ident, Item, ItemKind, Lit, PatId, Pattern, PatternKind,
-    Span, Stmt, StmtKind, StrPart,
+    Arg, BinOp, Block, Expr, ExprId, ExprKind, Ident, Item, ItemKind, Lit, PatId, Pattern,
+    PatternKind, Span, Stmt, StmtKind, StrPart,
 };
 
+use weft_ir::FanJoin;
 use weft_syntax::diag::{Diagnostic, Severity};
 
 use crate::program::Unit;
@@ -53,9 +72,11 @@ pub const FAN: &str = "fan'";
 /// The hidden name of the `fork` of a chain that gives a list.
 pub const FAN_LIST: &str = "list'";
 
-/// The method that gives the element of a `par_iter` item. Only a chain can
-/// call it.
-pub(crate) const ITEM: &str = "par_item";
+/// The methods of the prelude that only the code of a chain can call: the
+/// element of a `par_iter` item, the list of a range, and a value of a list.
+pub(crate) fn is_hidden_method(name: &str) -> bool {
+    matches!(name, "par_item" | "par_range" | "par_any")
+}
 
 /// The number of chains that can be one inside the closure of the other. Each
 /// level makes two copies of the closures below it.
@@ -64,23 +85,36 @@ const DEPTH: usize = 4;
 /// The mark after `par_iter` in a chain that is deeper than [`DEPTH`].
 const DEEP: &str = "'deep";
 
-/// Returns if the chain whose `fork` is call `e` gives a list (`collect`).
-/// `None` if `e` is a `fork` of the program.
-pub(crate) fn join_of(e: &Expr) -> Option<bool> {
+/// The hidden name of the `fork` of the pairs of a `reduce`.
+pub const FAN_TREE: &str = "tree'";
+
+/// Returns how the machine joins the tasks of the chain whose `fork` is call
+/// `e`. `None` if `e` is a `fork` of the program.
+pub(crate) fn join_of(e: &Expr) -> Option<FanJoin> {
     let ExprKind::Call { callee, .. } = &e.kind else {
         return None;
     };
     match &callee.kind {
-        ExprKind::Name(id) if id.name == FAN => Some(false),
-        ExprKind::Name(id) if id.name == FAN_LIST => Some(true),
+        ExprKind::Name(id) if id.name == FAN => Some(FanJoin::Unit),
+        ExprKind::Name(id) if id.name == FAN_LIST => Some(FanJoin::List),
+        ExprKind::Name(id) if id.name == FAN_TREE => Some(FanJoin::Tree),
         _ => None,
     }
 }
 
-/// Returns true if `name` is a slice of a chain that a branch captures: the
-/// low or the high part.
-pub(crate) fn is_part(name: &str) -> bool {
-    name.starts_with("low'") || name.starts_with("high'")
+/// Returns true if a branch of a chain with join `join` captures its work in the
+/// local `name`: the low or the high part of a source, or the list of a
+/// `reduce`.
+pub(crate) fn is_part(name: &str, join: FanJoin) -> bool {
+    match join {
+        FanJoin::Tree => name.starts_with("out'"),
+        _ => name.starts_with("low'") || name.starts_with("high'"),
+    }
+}
+
+/// Returns true if `name` is the number of the item (`enumerate`).
+pub(crate) fn is_index(name: &str) -> bool {
+    name.starts_with("index'")
 }
 
 /// The hidden local with the chunk size of the part with name `name`.
@@ -89,9 +123,15 @@ pub(crate) fn size_of_part(name: &str) -> Option<String> {
     Some(format!("size'{id}"))
 }
 
-/// The hidden local with the argument of step `name`, if `name` is a step.
-pub(crate) fn arg_of_step(name: &str) -> Option<String> {
-    name.strip_prefix("step'").map(|id| format!("arg'{id}"))
+/// The hidden locals with the arguments of step `name`, if `name` is a step.
+pub(crate) fn args_of_step(name: &str) -> Option<Vec<String>> {
+    let (chain, args) = name.strip_prefix("step'")?.split_once('.')?;
+    Some(args.split('+').map(|a| arg(chain, a)).collect())
+}
+
+/// The name of argument `a` of chain `chain`.
+fn arg(chain: impl std::fmt::Display, a: impl std::fmt::Display) -> String {
+    format!("arg'{chain}.{a}")
 }
 
 /// What the type pass must do with a method name.
@@ -127,7 +167,10 @@ pub(crate) fn in_chain(name: &str) -> bool {
 
 /// Returns true if `name` is a step or a join of a chain.
 pub(crate) fn is_step(name: &str) -> bool {
-    matches!(name, "map" | "for_each" | "collect")
+    matches!(
+        name,
+        "map" | "zip" | "enumerate" | "for_each" | "collect" | "reduce"
+    )
 }
 
 /// The chains of a unit, for the diagnostics.
@@ -170,7 +213,7 @@ pub(crate) fn expand(units: &[Unit]) -> Option<(Vec<Unit>, Vec<Chains>)> {
     Some((out, chains))
 }
 
-/// Finds the method calls of unit `unit` that belong to a chain.
+/// Finds the full chains of unit `unit`.
 fn find(items: &[Item], unit: usize) -> Chains {
     use crate::irbuild::closure::{push_children, push_stmt, Node};
     let mut out = Chains {
@@ -194,7 +237,7 @@ fn find(items: &[Item], unit: usize) -> Chains {
             Node::Stmt(s) => push_stmt(s, &mut stack),
             Node::Expr(e) => {
                 if let ExprKind::MethodCall { method, .. } = &e.kind {
-                    if is_source(&method.name) || is_chain(e) {
+                    if is_chain(e) {
                         out.spans.push(e.span);
                     }
                     out.splits |= matches!(method.name.as_str(), "split_at" | "split_mut");
@@ -207,7 +250,7 @@ fn find(items: &[Item], unit: usize) -> Chains {
 }
 
 /// Makes the diagnostics speak of the chains and not of the code that
-/// [`expand`] makes for them.
+/// `expand` makes for them.
 ///
 /// The two branches of a chain give the same errors two times. A diagnostic
 /// about a hidden name goes into a diagnostic of the same chain and code
@@ -272,7 +315,16 @@ pub fn tidy(diags: &mut Vec<Diagnostic>, chains: &[Chains]) {
 
 /// The hidden names, and what they are for the reader. A number follows each
 /// name.
-const HIDDEN: [(&str, &str); 10] = [
+const HIDDEN: [(&str, &str); 20] = [
+    ("range'", "the items"),
+    ("index'", "the number of the item"),
+    ("one'", "the results"),
+    ("never'", "the chain"),
+    ("ends'", "the values of `reduce`"),
+    ("func'", "the step"),
+    ("start'", "the start"),
+    ("left'", "the results"),
+    ("right'", "the results"),
     ("low'", "the items"),
     ("high'", "the items"),
     ("part'", "the items"),
@@ -283,6 +335,7 @@ const HIDDEN: [(&str, &str); 10] = [
     ("step'", "the step"),
     ("fan'", "the chain"),
     ("list'", "the chain"),
+    ("tree'", "the chain"),
 ];
 
 /// The texts of a `fork`, and the texts of a chain.
@@ -293,7 +346,7 @@ const FORK: [(&str, &str); 6] = [
     ("fork task", "a step"),
     (
         "a shared-mutable reference is nonportable; split it into `@ uniq` parts first",
-        "each item has its own task, so a step can change only its own item",
+        "each item has its own task, so a step can change only its own item; `zip` gives it an item of another list",
     ),
     (
         "tasks that can run at the same time need separate footprints",
@@ -309,7 +362,7 @@ fn clean(text: &str, c: &Chains, inside: bool) -> String {
         while let Some(at) = out.find(name) {
             let rest = &out[at + name.len()..];
             let n = rest
-                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '+'))
                 .unwrap_or(rest.len());
             let (mut lo, mut hi) = (at, at + name.len() + n);
             if out[..lo].ends_with('`') && out[hi..].starts_with('`') {
@@ -533,26 +586,89 @@ impl Walk for Fresh<'_> {
     }
 }
 
-/// The parts of a chain.
-struct Chain {
-    /// The receiver of the source.
+/// A source of a chain.
+struct Source {
+    /// The name of the method.
+    at: Ident,
+    /// The receiver.
     from: Expr,
-    /// The name of the source.
-    source: Ident,
     /// The size of `par_chunks(n)`.
     size: Option<Expr>,
-    /// The function of each `map`, with the name of the method.
-    steps: Vec<(Ident, Expr)>,
-    /// The name of the join: `for_each` (its function is the last step) or
-    /// `collect`.
-    join: Ident,
 }
 
-/// The one argument of a method call, or its trailing block.
-fn one_arg(args: &[Arg], trailing: Option<&Expr>) -> bool {
-    match (args, trailing) {
-        ([a], None) => a.name.is_none(),
-        ([], Some(_)) => true,
+/// A step of a chain.
+enum Step {
+    /// `map(f)`.
+    Map(Expr),
+    /// `zip(source)`.
+    Zip(Source),
+    /// `enumerate()`.
+    Enumerate(Ident),
+}
+
+/// The join of a chain.
+enum Join {
+    ForEach(Expr),
+    Collect,
+    Reduce(Expr, Expr),
+}
+
+/// The parts of a chain.
+struct Chain {
+    source: Source,
+    steps: Vec<Step>,
+    join: Join,
+    /// The location of the name of the join.
+    join_at: Span,
+}
+
+/// The number of arguments of a method call, with its trailing block. `None` if
+/// an argument has a name.
+fn arity(args: &[Arg], trailing: Option<&Expr>) -> Option<usize> {
+    args.iter()
+        .all(|a| a.name.is_none())
+        .then(|| args.len() + usize::from(trailing.is_some()))
+}
+
+/// What is wrong with the arguments of the step `name` of a chain, if anything.
+pub(crate) fn step_error(
+    name: &str,
+    args: &[Arg],
+    trailing: Option<&Expr>,
+) -> Option<&'static str> {
+    let n = arity(args, trailing);
+    match name {
+        "map" | "for_each" if n != Some(1) => {
+            Some("this step of a parallel chain needs one function")
+        }
+        "enumerate" | "collect" if n != Some(0) => {
+            Some("this step of a parallel chain has no arguments")
+        }
+        "reduce" if n != Some(2) => {
+            Some("`reduce` needs a start value and a function: `reduce(0, |a, b| a + b)`")
+        }
+        "zip" if n != Some(1) || !args.iter().all(|a| is_full_source(&a.value)) => {
+            Some("`zip` needs the start of another chain, such as `other.par_iter()`")
+        }
+        _ => None,
+    }
+}
+
+/// Returns true if `e` is a source.
+pub(crate) fn is_full_source(e: &Expr) -> bool {
+    let ExprKind::MethodCall {
+        method,
+        args,
+        trailing,
+        ..
+    } = &e.kind
+    else {
+        return false;
+    };
+    let n = arity(args, trailing.as_deref());
+    match method.name.as_str() {
+        "par_iter" => n == Some(0),
+        "par_chunks" => n == Some(1),
         _ => false,
     }
 }
@@ -561,7 +677,7 @@ fn one_arg(args: &[Arg], trailing: Option<&Expr>) -> bool {
 fn is_chain(e: &Expr) -> bool {
     let mut e = e;
     let mut joined = false;
-    loop {
+    while !is_full_source(e) {
         let ExprKind::MethodCall {
             receiver,
             method,
@@ -571,18 +687,37 @@ fn is_chain(e: &Expr) -> bool {
         else {
             return false;
         };
-        let one = one_arg(args, trailing.as_deref());
-        let none = args.is_empty() && trailing.is_none();
-        match method.name.as_str() {
-            "for_each" if !joined && one => joined = true,
-            "collect" if !joined && none => joined = true,
-            "map" if joined && one => {}
-            "par_iter" => return joined && none,
-            "par_chunks" => return joined && one,
+        let n = arity(args, trailing.as_deref());
+        match (method.name.as_str(), n, joined) {
+            ("for_each", Some(1), false)
+            | ("collect", Some(0), false)
+            | ("reduce", Some(2), false) => joined = true,
+            ("map", Some(1), true) | ("enumerate", Some(0), true) => {}
+            ("zip", Some(1), true) if args.iter().any(|a| is_full_source(&a.value)) => {}
             _ => return false,
         }
         e = receiver;
     }
+    joined
+}
+
+/// Takes the source `e` apart.
+fn take_source(e: Expr) -> Option<Source> {
+    let ExprKind::MethodCall {
+        receiver,
+        method,
+        args,
+        trailing,
+    } = e.kind
+    else {
+        return None;
+    };
+    let size = args.into_iter().next().map(|a| a.value);
+    Some(Source {
+        at: method,
+        from: *receiver,
+        size: size.or_else(|| trailing.map(|t| *t)),
+    })
 }
 
 /// Takes the chain `e` apart. The caller knows that it is one ([`is_chain`]).
@@ -590,7 +725,7 @@ fn take(e: Expr) -> Option<Chain> {
     let mut e = e;
     let mut steps = Vec::new();
     let mut join = None;
-    loop {
+    while !is_full_source(&e) {
         let ExprKind::MethodCall {
             receiver,
             method,
@@ -600,29 +735,26 @@ fn take(e: Expr) -> Option<Chain> {
         else {
             return None;
         };
-        let arg = args.into_iter().next().map(|a| a.value);
-        let arg = arg.or_else(|| trailing.map(|t| *t));
+        let args = args.into_iter().map(|a| a.value);
+        let mut args = args.chain(trailing.map(|t| *t));
         match method.name.as_str() {
-            "par_iter" | "par_chunks" => {
-                steps.reverse();
-                return Some(Chain {
-                    from: *receiver,
-                    source: method,
-                    size: arg,
-                    steps,
-                    join: join?,
-                });
-            }
-            "map" => steps.push((method, arg?)),
-            _ => {
-                if let Some(f) = arg {
-                    steps.push((method.clone(), f));
-                }
-                join = Some(method);
-            }
+            "map" => steps.push(Step::Map(args.next()?)),
+            "zip" => steps.push(Step::Zip(take_source(args.next()?)?)),
+            "enumerate" => steps.push(Step::Enumerate(method)),
+            "for_each" => join = Some((Join::ForEach(args.next()?), method.span)),
+            "reduce" => join = Some((Join::Reduce(args.next()?, args.next()?), method.span)),
+            _ => join = Some((Join::Collect, method.span)),
         }
         e = *receiver;
     }
+    steps.reverse();
+    let (join, join_at) = join?;
+    Some(Chain {
+        source: take_source(e)?,
+        steps,
+        join,
+        join_at,
+    })
 }
 
 /// The pass over one unit.
@@ -640,26 +772,34 @@ impl Walk for Expand {
             self.parts(e);
             return;
         }
-        let whole = std::mem::replace(e, Expr::new(e.id, ExprKind::Lit(Lit::Unit), e.span));
-        let deep = self.depth >= DEPTH;
-        if deep {
-            let mut whole = whole;
-            mark_deep(&mut whole);
-            *e = whole;
+        if self.depth >= DEPTH {
+            mark_deep(e);
             return;
         }
-        if let Some(mut c) = take(whole) {
-            self.expr(&mut c.from);
-            if let Some(n) = &mut c.size {
-                self.expr(n);
+        let whole = std::mem::replace(e, Expr::new(e.id, ExprKind::Lit(Lit::Unit), e.span));
+        let Some(mut c) = take(whole) else {
+            return;
+        };
+        self.source(&mut c.source);
+        if let Join::Reduce(start, _) = &mut c.join {
+            self.expr(start);
+        }
+        for s in &mut c.steps {
+            if let Step::Zip(s) = s {
+                self.source(s);
             }
-            self.depth += 1;
-            for (_, f) in &mut c.steps {
+        }
+        self.depth += 1;
+        for s in &mut c.steps {
+            if let Step::Map(f) = s {
                 self.expr(f);
             }
-            self.depth -= 1;
-            *e = self.build(c, e.id, e.span);
         }
+        if let Join::ForEach(f) | Join::Reduce(_, f) = &mut c.join {
+            self.expr(f);
+        }
+        self.depth -= 1;
+        *e = self.build(c, e.id, e.span);
     }
 
     fn pat(&mut self, _: &mut Pattern) {}
@@ -680,7 +820,7 @@ fn mark_deep(e: &mut Expr) {
 }
 
 /// How a branch gets the function of a step.
-enum Step {
+enum Func {
     /// A closure literal: each branch makes its own.
     Copy(Expr),
     /// A name in the scope of the chain: a function, or a local.
@@ -692,6 +832,36 @@ const fn block_expr(id: ExprId, stmts: Vec<Stmt>, span: Span) -> Expr {
     Expr::new(id, ExprKind::Block(Block { stmts, span }), span)
 }
 
+/// The expression statement `e`.
+const fn stmt(e: Expr) -> Stmt {
+    let span = e.span;
+    Stmt {
+        kind: StmtKind::Expr(e),
+        span,
+    }
+}
+
+/// What a branch does to its item, after the names of the chain are known.
+enum Act {
+    /// Takes the item of source `k`.
+    Item { k: usize, chunk: bool, range: bool },
+    /// Takes the number of the item.
+    Index,
+    /// Runs function `f` on all values.
+    Run(Func),
+}
+
+/// The state of one branch: the statements, and the arguments of the next step.
+struct Branch {
+    /// The number of the chain.
+    n: u32,
+    stmts: Vec<Stmt>,
+    /// The numbers of the locals `arg'n.k` that hold the values.
+    args: Vec<u32>,
+    /// The number of the next one.
+    next: u32,
+}
+
 impl Expand {
     fn name(&mut self, name: impl Into<String>, at: Span) -> Expr {
         self.node(ExprKind::Name(Ident::new(name, at)), at)
@@ -699,6 +869,10 @@ impl Expand {
 
     const fn node(&mut self, kind: ExprKind, at: Span) -> Expr {
         Expr::new(self.ids.next_expr(), kind, at)
+    }
+
+    const fn int(&mut self, i: u64, at: Span) -> Expr {
+        self.node(ExprKind::Lit(Lit::Int(i)), at)
     }
 
     fn method(&mut self, receiver: Expr, name: &str, arg: Option<Expr>, at: Span) -> Expr {
@@ -751,108 +925,340 @@ impl Expand {
         Stmt { kind, span: at }
     }
 
+    /// The function `f` of a step. A function that is neither a closure literal
+    /// nor a name gets a hidden local before the split.
+    fn func(&mut self, f: Expr, local: String, out: &mut Vec<Stmt>) -> Func {
+        match f.kind {
+            ExprKind::Closure { .. } => Func::Copy(f),
+            ExprKind::Name(_) => Func::Name(f),
+            _ => {
+                let at = f.span;
+                out.push(self.bind(&[&local], f));
+                Func::Name(self.name(local, at))
+            }
+        }
+    }
+
+    /// `let arg'n.k = value`: a new value of branch `b`. Returns `k`.
+    fn give(&mut self, b: &mut Branch, value: Expr) -> u32 {
+        let k = b.next;
+        b.next += 1;
+        b.stmts.push(self.bind(&[&arg(b.n, k)], value));
+        k
+    }
+
+    /// The call of `f` with the values of branch `b`.
+    fn run(&mut self, b: &mut Branch, f: &Func) -> Expr {
+        let (Func::Copy(e) | Func::Name(e)) = f;
+        let mut callee = e.clone();
+        Fresh(&mut self.ids).expr(&mut callee);
+        let at = callee.span;
+        if matches!(f, Func::Copy(_)) {
+            let args: Vec<String> = b.args.iter().map(ToString::to_string).collect();
+            let local = format!("step'{}.{}", b.n, args.join("+"));
+            b.stmts.push(self.bind(&[&local], callee));
+            callee = self.name(local, at);
+        }
+        let args = std::mem::take(&mut b.args);
+        let args = args.into_iter().map(|k| self.name(arg(b.n, k), at));
+        let args = args.collect();
+        self.call(callee, args, at)
+    }
+
+    /// The call of `g` with two values of the list `list`.
+    fn combine(&mut self, b: &mut Branch, g: &Func, list: &str, at: Span) -> Expr {
+        for _ in 0..2 {
+            let from = self.name(list, at);
+            let value = self.method(from, "par_any'", None, at);
+            let k = self.give(b, value);
+            b.args.push(k);
+        }
+        self.run(b, g)
+    }
+
+    /// The closure `|| { stmts }`.
+    fn closure(&mut self, stmts: Vec<Stmt>, at: Span) -> Expr {
+        let body = block_expr(self.ids.next_expr(), stmts, at);
+        self.node(
+            ExprKind::Closure {
+                params: Vec::new(),
+                body: Box::new(body),
+            },
+            at,
+        )
+    }
+
+    /// Binds the slice of source `s` and its two sides (source `k` of chain
+    /// `n`).
+    fn split(&mut self, s: Source, n: u32, k: usize, out: &mut Vec<Stmt>) -> Act {
+        let at = s.at.span;
+        let chunk = s.size.is_some();
+        let size = format!("size'{n}.{k}");
+        if let Some(x) = s.size {
+            out.push(self.bind(&[&size], x));
+        }
+        let mut range = false;
+        let from = if let ExprKind::Range { lo, hi } = s.from.kind {
+            range = true;
+            let ends = self.node(ExprKind::Array(vec![*lo, *hi]), s.from.span);
+            let list = self.method(ends, "par_range'", None, s.from.span);
+            let local = format!("range'{n}.{k}");
+            out.push(self.bind(&[&local], list));
+            self.name(local, s.from.span)
+        } else if matches!(
+            s.from.kind,
+            ExprKind::Call { .. }
+                | ExprKind::MethodCall { .. }
+                | ExprKind::Array(_)
+                | ExprKind::Block(_)
+        ) {
+            // A new value lives to the end of the chain.
+            let local = format!("range'{n}.{k}");
+            let span = s.from.span;
+            out.push(self.bind(&[&local], s.from));
+            self.name(local, span)
+        } else {
+            s.from
+        };
+        let arg = chunk.then(|| self.name(&size, at));
+        let part = self.method(from, &format!("{}'", s.at.name), arg, at);
+        let local = format!("part'{n}.{k}");
+        out.push(self.bind(&[&local], part));
+        let part = self.name(local, at);
+        let zero = self.int(0, at);
+        let split = self.method(part, "split_mut", Some(zero), at);
+        let sides = [format!("low'{n}.{k}"), format!("high'{n}.{k}")];
+        out.push(self.bind(&[&sides[0], &sides[1]], split));
+        Act::Item {
+            k,
+            chunk,
+            range: range && !chunk,
+        }
+    }
+
+    /// Runs `acts` on an item of the side `side` (`low` or `high`).
+    fn acts(&mut self, b: &mut Branch, side: &str, acts: &[Act], at: Span) {
+        for act in acts {
+            let value = match act {
+                Act::Item { k, chunk, range } => {
+                    let from = self.name(format!("{side}'{}.{k}", b.n), at);
+                    if *chunk {
+                        let size = self.name(format!("size'{}.{k}", b.n), at);
+                        self.method(from, "par_chunks'", Some(size), at)
+                    } else {
+                        let item = self.method(from, "par_item'", None, at);
+                        if *range {
+                            // The number, and not a reference to it.
+                            let zero = self.int(0, at);
+                            let kind = ExprKind::Binary {
+                                op: BinOp::Add,
+                                lhs: Box::new(item),
+                                rhs: Box::new(zero),
+                            };
+                            self.node(kind, at)
+                        } else {
+                            item
+                        }
+                    }
+                }
+                Act::Index => {
+                    let index = self.name(format!("index'{}", b.n), at);
+                    let k = self.give(b, index);
+                    b.args.insert(0, k);
+                    continue;
+                }
+                Act::Run(f) => self.run(b, f),
+            };
+            let k = self.give(b, value);
+            b.args.push(k);
+        }
+    }
+
     /// The block for chain `c`. The block gets the id and the span of the chain.
     fn build(&mut self, c: Chain, id: ExprId, span: Span) -> Expr {
         let n = self.chains;
         self.chains += 1;
-        let (from_at, join_at) = (c.source.span, c.join.span);
-        let collect = c.join.name == "collect";
+        let (from_at, at) = (c.source.at.span, c.join_at);
         let mut out = Vec::new();
-        let size = format!("size'{n}");
-        let chunks = c.size.is_some();
-        if let Some(x) = c.size {
-            out.push(self.bind(&[&size], x));
-        }
-        let arg = chunks.then(|| self.name(&size, from_at));
-        let part = self.method(c.from, &format!("{}'", c.source.name), arg, from_at);
-        let part_name = format!("part'{n}");
-        out.push(self.bind(&[&part_name], part));
-        let mut steps = Vec::new();
-        for (i, (_, f)) in c.steps.into_iter().enumerate() {
-            steps.push(match f.kind {
-                ExprKind::Closure { .. } => Step::Copy(f),
-                ExprKind::Name(_) => Step::Name(f),
-                _ => {
-                    let (local, at) = (format!("step'{n}.{i}"), f.span);
-                    out.push(self.bind(&[&local], f));
-                    Step::Name(self.name(local, at))
+        let mut acts = vec![self.split(c.source, n, 0, &mut out)];
+        let index = format!("index'{n}");
+        let mut sources = 1;
+        for (i, s) in c.steps.into_iter().enumerate() {
+            let act = match s {
+                Step::Map(f) => Act::Run(self.func(f, format!("func'{n}.{i}"), &mut out)),
+                Step::Zip(s) => {
+                    sources += 1;
+                    self.split(s, n, sources - 1, &mut out)
                 }
-            });
-        }
-        let (low, high) = (format!("low'{n}"), format!("high'{n}"));
-        let part = self.name(part_name, from_at);
-        let zero = self.node(ExprKind::Lit(Lit::Int(0)), from_at);
-        let split = self.method(part, "split_mut", Some(zero), from_at);
-        out.push(self.bind(&[&low, &high], split));
-        let mut branches = Vec::new();
-        for side in [&low, &high] {
-            let mut stmts = Vec::new();
-            let from = self.name(side, from_at);
-            let item = if chunks {
-                let n = self.name(&size, from_at);
-                self.method(from, "par_chunks'", Some(n), from_at)
-            } else {
-                self.method(from, "par_item'", None, from_at)
+                Step::Enumerate(m) => {
+                    // The machine gives each task its number.
+                    let part = self.name(format!("part'{n}.0"), m.span);
+                    let some = self.method(part, "len", None, m.span);
+                    out.push(self.bind(&[&index], some));
+                    Act::Index
+                }
             };
-            stmts.push(self.bind(&[&format!("arg'{n}.0")], item));
-            for (i, s) in steps.iter().enumerate() {
-                let (Step::Copy(f) | Step::Name(f)) = s;
-                let mut f = f.clone();
-                Fresh(&mut self.ids).expr(&mut f);
-                let at = f.span;
-                if matches!(s, Step::Copy(_)) {
-                    let local = format!("step'{n}.{i}");
-                    stmts.push(self.bind(&[&local], f));
-                    f = self.name(local, at);
-                }
-                let arg = self.name(format!("arg'{n}.{i}"), at);
-                let call = self.call(f, vec![arg], at);
-                stmts.push(if collect || i + 1 < steps.len() {
-                    self.bind(&[&format!("arg'{n}.{}", i + 1)], call)
-                } else {
-                    // The value of `for_each` goes away.
-                    let pat = Pattern::new(self.ids.next_pat(), PatternKind::Wild(at));
-                    let kind = StmtKind::Let {
-                        pat,
-                        ty: None,
-                        init: Some(call),
-                    };
-                    Stmt { kind, span: at }
-                });
-            }
-            if collect {
-                let last = self.name(format!("arg'{n}.{}", steps.len()), join_at);
-                let list = self.node(ExprKind::Array(vec![last]), join_at);
-                stmts.push(Stmt {
-                    kind: StmtKind::Expr(list),
-                    span: join_at,
-                });
-            }
-            let body_id = self.ids.next_expr();
-            let body = block_expr(body_id, stmts, join_at);
-            branches.push(self.node(
-                ExprKind::Closure {
-                    params: Vec::new(),
-                    body: Box::new(body),
-                },
-                join_at,
-            ));
+            acts.push(act);
         }
-        let fan = self.name(if collect { FAN_LIST } else { FAN }, join_at);
-        let fork = self.call(fan, branches, join_at);
+        let never = format!("never'{n}");
+        let mut reduce = None;
+        let join = match c.join {
+            Join::ForEach(f) => Some(self.func(f, format!("func'{n}"), &mut out)),
+            Join::Collect => None,
+            Join::Reduce(start, g) => {
+                out.push(self.bind(&[&format!("start'{n}")], start));
+                let g = self.func(g, format!("func'{n}"), &mut out);
+                let no = self.node(ExprKind::Lit(Lit::Bool(false)), at);
+                out.push(self.bind(&[&never], no));
+                reduce = Some(g);
+                None
+            }
+        };
+        let mut branches = Vec::new();
+        for side in ["low", "high"] {
+            let mut b = Branch {
+                n,
+                stmts: Vec::new(),
+                args: Vec::new(),
+                next: 0,
+            };
+            self.acts(&mut b, side, &acts, from_at);
+            if let Some(f) = &join {
+                let init = self.run(&mut b, f);
+                // The value of `for_each` goes away.
+                let span = init.span;
+                let pat = Pattern::new(self.ids.next_pat(), PatternKind::Wild(span));
+                let kind = StmtKind::Let {
+                    pat,
+                    ty: None,
+                    init: Some(init),
+                };
+                b.stmts.push(Stmt { kind, span });
+            } else {
+                let args = std::mem::take(&mut b.args);
+                let mut vals: Vec<Expr> = args.iter().map(|k| self.name(arg(n, k), at)).collect();
+                let last = match (vals.pop(), vals.is_empty()) {
+                    (Some(v), true) => v,
+                    (last, _) => {
+                        vals.extend(last);
+                        self.node(ExprKind::Tuple(vals), at)
+                    }
+                };
+                let list = self.node(ExprKind::Array(vec![last]), at);
+                if let Some(g) = &reduce {
+                    self.other_run(&mut b, g, list, &never, at);
+                } else {
+                    b.stmts.push(stmt(list));
+                }
+            }
+            branches.push(self.closure(b.stmts, at));
+        }
+        let fan = self.name(if join.is_some() { FAN } else { FAN_LIST }, at);
+        let fork = self.call(fan, branches, at);
         let (all, rest) = (format!("out'{n}"), format!("rest'{n}"));
         out.push(self.bind(&[&all, &rest], fork));
-        if collect {
-            let (a, r) = (self.name(&all, join_at), self.name(&rest, join_at));
-            let append = self.method(a, "append", Some(r), join_at);
-            let value = self.name(&all, join_at);
-            for e in [append, value] {
-                out.push(Stmt {
-                    kind: StmtKind::Expr(e),
-                    span: join_at,
-                });
-            }
+        if join.is_none() {
+            let (a, r) = (self.name(&all, at), self.name(&rest, at));
+            out.push(stmt(self.method(a, "append", Some(r), at)));
+            let value = match reduce {
+                Some(g) => self.tree(&g, n, at),
+                None => self.name(&all, at),
+            };
+            out.push(stmt(value));
         }
         block_expr(id, out, span)
+    }
+
+    /// Ends branch `b` with `list`, and a call of `g` that does not run: another
+    /// part of the tree can call `g` while the steps of this item run.
+    fn other_run(&mut self, b: &mut Branch, g: &Func, list: Expr, never: &str, at: Span) {
+        let one = format!("one'{}", b.n);
+        b.stmts.push(self.bind(&[&one], list));
+        let mut inner = Branch {
+            n: b.n,
+            stmts: Vec::new(),
+            args: Vec::new(),
+            next: b.next,
+        };
+        let value = self.combine(&mut inner, g, &one, at);
+        let to = self.name(&one, at);
+        let push = self.method(to, "push", Some(value), at);
+        inner.stmts.push(stmt(push));
+        let kind = ExprKind::If {
+            cond: Box::new(self.name(never, at)),
+            then: Block {
+                stmts: inner.stmts,
+                span: at,
+            },
+            else_: None,
+        };
+        b.stmts.push(stmt(self.node(kind, at)));
+        b.stmts.push(stmt(self.name(one, at)));
+    }
+
+    /// The value of `reduce`: the tree of the pairs of `out'n`, with `start'n`
+    /// in front of it.
+    fn tree(&mut self, g: &Func, n: u32, at: Span) -> Expr {
+        let new = || Branch {
+            n,
+            stmts: Vec::new(),
+            args: Vec::new(),
+            next: 0,
+        };
+        let all = format!("out'{n}");
+        let mut branches = Vec::new();
+        for _ in 0..2 {
+            let mut b = new();
+            let value = self.combine(&mut b, g, &all, at);
+            let list = self.node(ExprKind::Array(vec![value]), at);
+            b.stmts.push(stmt(list));
+            branches.push(self.closure(b.stmts, at));
+        }
+        let fan = self.name(FAN_TREE, at);
+        let fork = self.call(fan, branches, at);
+        let (left, right) = (format!("left'{n}"), format!("right'{n}"));
+        let mut b = new();
+        b.stmts.push(self.bind(&[&left, &right], fork));
+        let (l, r) = (self.name(&left, at), self.name(&right, at));
+        b.stmts.push(stmt(self.method(l, "append", Some(r), at)));
+        let start = self.name(format!("start'{n}"), at);
+        // One list, so that the start value has the type of the items.
+        let ends = format!("ends'{n}");
+        let list = self.node(ExprKind::Array(vec![start]), at);
+        b.stmts.push(self.bind(&[&ends], list));
+        let (to, left) = (self.name(&ends, at), self.name(&left, at));
+        b.stmts
+            .push(stmt(self.method(to, "append", Some(left), at)));
+        let value = self.combine(&mut b, g, &ends, at);
+        b.stmts.push(stmt(value));
+        let list = self.name(all, at);
+        let len = self.method(list, "len", None, at);
+        let zero = self.int(0, at);
+        let cond = self.node(
+            ExprKind::Binary {
+                op: BinOp::Eq,
+                lhs: Box::new(len),
+                rhs: Box::new(zero),
+            },
+            at,
+        );
+        let start = self.name(format!("start'{n}"), at);
+        let kind = ExprKind::If {
+            cond: Box::new(cond),
+            then: Block {
+                stmts: vec![stmt(start)],
+                span: at,
+            },
+            else_: Some(Box::new(block_expr(self.ids.next_expr(), b.stmts, at))),
+        };
+        self.node(kind, at)
+    }
+
+    /// Visits the receiver and the size of source `s`.
+    fn source(&mut self, s: &mut Source) {
+        self.expr(&mut s.from);
+        if let Some(n) = &mut s.size {
+            self.expr(n);
+        }
     }
 }
