@@ -959,7 +959,7 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
-    /// A closure body only (stage ALIASRUN): each pair of a place that the
+    /// For a closure body (stage ALIASRUN): each pair of a place that the
     /// body changes and a place that a reference of the body points into
     /// while it is live across that change, with roots that the body sees
     /// as separate (a capture and a parameter). A caller can give the
@@ -969,6 +969,10 @@ pub struct Summary {
     ///
     /// With [`Clash::Task`], a task of the body has one place of the pair
     /// and code that can run at the same time has the other one.
+    ///
+    /// For a function: the pairs of a place of a parameter and a place in an
+    /// `rc` group (`f(&w.v, w)`). The call checks two parameters with the
+    /// rule of its arguments.
     pub self_kept: Vec<(IPlace, IPlace, Clash)>,
     /// As [`Summary::self_kept`], for a change through one capture and a
     /// live reference in another capture. The node that makes the closure

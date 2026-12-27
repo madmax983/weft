@@ -896,6 +896,8 @@ pub struct Emitted {
     /// What the function values and the callees that a node runs give to an
     /// operation (`clause::Handlers::cap_given`).
     pub cap_given: std::collections::BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
+    /// The pairs of places of `Summary::self_kept` of the entry body.
+    pub self_kept: Vec<crate::analysis::apply::Pair>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`).
     pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -1696,6 +1698,10 @@ pub fn emit_parts(
     }
     kept_runs(facts, (p, &tys, &roots), &table, &mut hx, &mut runs);
     lost_runs(facts, &mut hx.op_places, &mut runs);
+    let mut fn_kept = self_kept(facts, &fn_run_lends);
+    fn_kept.extend(task_pairs(facts));
+    fn_kept.extend(call_pairs(facts));
+    fn_kept.extend(hx.inner_kept.iter().copied());
     changed_first(facts, &table, &mut hx.op_places, &runs);
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
@@ -1766,6 +1772,7 @@ pub fn emit_parts(
         closures: closure_sums,
         handler_caps,
         cap_runs,
+        self_kept: fn_kept,
         joins,
         abort_joins,
         then_runs: fn_then,

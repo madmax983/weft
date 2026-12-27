@@ -726,6 +726,10 @@ pub struct Inferred {
     /// What the references in the frame of the body point into
     /// (`Summary::frame_held`, issue #171).
     pub frame_held: BTreeSet<IPlace>,
+    /// The pairs of a place of a parameter and a place in an `rc` group
+    /// (`Summary::self_kept`): a caller can give a reference into the object
+    /// of a handle that it gives too.
+    pub self_kept: BTreeSet<(IPlace, IPlace, super::summary::Clash)>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller
     /// (`Summary::row_refs`, plan stage R0z Z2, fix 1).
@@ -981,6 +985,9 @@ impl Inferred {
         }
         for h in &o.frame_held {
             grew |= self.frame_held.insert(h.clone());
+        }
+        for x in &o.self_kept {
+            grew |= self.self_kept.insert(x.clone());
         }
         grew |= self.row_refs.join(&o.row_refs);
         if o.caller_muts && !self.caller_muts {
@@ -1534,6 +1541,7 @@ pub fn build(
     put_parts(&mut s, inf);
     s.gives_frame = inf.gives_frame;
     s.frame_held = inf.frame_held.iter().cloned().collect();
+    s.self_kept = inf.self_kept.iter().cloned().collect();
     s.row_refs.clone_from(&inf.row_refs);
     s.caller_muts = inf.caller_muts;
     s.unknown_runs = inf.unknown_runs;

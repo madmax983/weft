@@ -4016,6 +4016,13 @@ caller, and both give W0312 at the node that has the two places:
   (`fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B) { f(x); g(y) }`) has no place in the
   summary, so each such argument counts as a place that the callee gives to the run or
   keeps across it. The two places of `f(x, x)` are the check of the callee.
+- The places that a task of the callee reads while it does the run (`Run::during`) count for
+  `Sigma::twins` too.
+- The summary of a function has `self_kept` for one kind of pair (`summarize::group_pairs`): a
+  place of a parameter and a place in an `rc` group. A caller can give a reference into an
+  object and a handle of the same object (`f(&w.v, w)`), and the handle has no `call_arg` for
+  the parts of its object. The summary of a closure has such a pair with a parameter or a
+  capture. Two parameters of a function are the check of the arguments of its call.
 
 As built (plan stage R0f: task runs, a value of a caller that a callee runs as a task):
 

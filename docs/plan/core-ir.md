@@ -19133,11 +19133,14 @@ at a caller. The checker accepted these programs, with a dangling reference or a
 - `give(two, &v, &v[0])` with `fn give(f, x, y) { f(x, y) }`: a helper gives two of its
   parameters to a function value;
 - `in_turn(f, g, &v, &v[0])` with `fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B)`: a generic
-  helper keeps the second value across the run of `f`.
+  helper keeps the second value across the run of `f`;
+- `f(&w.v, w)` with an `Rc` handle `w`: the function empties the list through the reference while it
+  reads the list through the handle, or a task does so. The same for a closure that captures the
+  handle.
 
 Now the summaries carry these pairs to the caller, which gives W0312 (`docs/ir.md`, the parts
-`self_kept` and `twins`). The test `shared_places.rs` (8000 programs) and the program 393 have the
-cases. In the repository, only the probe `f4_alias.wf` got another result: a W0312 that its
+`self_kept` and `twins`). The tests `shared_places.rs` and `shared_objects.rs` (8000 programs
+each) and the program 393 have the cases. In the repository, only the probe `f4_alias.wf` got another result: a W0312 that its
 comment asks for.
 
 Known limits of round 13:
@@ -19146,6 +19149,8 @@ Known limits of round 13:
   changes one of them, also if the callee does not use the other one after the change.
 - For a type parameter, and for a run with an unknown number of positions, a callee that gives the
   two values to two separate runs gets the error too.
+- Two objects of one type count as one object. So `f(&v.items, w)` gets the error too if `w` is a
+  handle of another object of that type.
 
 Known limits:
 

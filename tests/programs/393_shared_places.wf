@@ -23,6 +23,36 @@ fn swap(f: fn(&Vec<u64>, &Vec<u64>), x: &Vec<u64>, y: &Vec<u64>) {
 
 fn emptier(x: &Vec<u64>) -> fn(&Vec<u64>) { |z: &Vec<u64>| { empty_and_read(z, &x[0]) } }
 
+struct List { items: Vec<u64> }
+
+fn read_in_a_task(f: fn(&Vec<u64>), x: &Vec<u64>, y: &u64) / async {
+    scope { s =>
+        s.spawn(|| { print(y) })
+        f(x)
+    }
+}
+
+// The body reads `w` through a reference while it empties `q`.
+fn empty_and_read_object(q: &Vec<u64>, w: Rc<List>) {
+    let r = &w.items[0]
+    q.clear()
+    print(r)
+}
+
+fn push_and_read_object(q: &Vec<u64>, w: &Rc<List>) / mut(q), async {
+    scope { s =>
+        s.spawn(|| { print(w.items[0]) })
+        q.push(1)
+    }
+}
+
+fn empty_then_count(q: &Vec<u64>, w: Rc<List>) {
+    q.clear()
+    print(w.items.len())
+}
+
+fn object_again(q: &Vec<u64>, w: Rc<List>) { empty_and_read_object(q, w) }
+
 // A closure gives its parameter and a captured value to one call.
 fn parameter_and_capture() {
     let v = [1]
@@ -159,4 +189,54 @@ fn only_reads() {
         print(a[0])
         print(b)
     }, &v, &v[0])
+}
+
+// The helper reads the second value in a task while it runs the function.
+fn task_of_the_helper() / async {
+    let v = [1]
+    read_in_a_task(|a: &Vec<u64>| { a.clear() }, &v, &v[0]) //~ W0312
+}
+
+fn task_of_the_helper_with_two_values() / async {
+    let v = [1]
+    let w = [2]
+    read_in_a_task(|a: &Vec<u64>| { a.clear() }, &v, &w[0])
+}
+
+// A reference into an `Rc` object, and a handle of the same object.
+fn reference_and_handle() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    empty_and_read_object(&v.items, w) //~ W0312
+}
+
+fn reference_and_handle_one_call_deeper() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    object_again(&v.items, w) //~ W0312
+}
+
+fn reference_and_handle_in_a_task() / mut(List.items), async {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    push_and_read_object(&v.items, &w) //~ W0312
+}
+
+fn reference_and_captured_handle() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    let f = |q: &Vec<u64>| { empty_and_read(q, &w.items[0]) }
+    f(&v.items) //~ W0312
+}
+
+fn reference_and_handle_of_another_object() {
+    let v = [2]
+    let w = Rc.new(List { items: [1] })
+    empty_and_read_object(&v, w)
+}
+
+fn no_live_reference() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    empty_then_count(&v.items, w)
 }

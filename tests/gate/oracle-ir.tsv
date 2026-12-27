@@ -8309,7 +8309,7 @@ cb34d48466e6235a226e037546f1d1dd8199d0c80ae72f6652522b347b8e9af7	fault	seed 1, w
 e07b5dda23564cf178c4a1d89314de7f395d8dd7000239d9bc043fc87d25adf4	clean		tests/programs/390_clause_keeps_ended_local.wf
 33f6626d35cb9febe3cd45592746ba3caae3248a0e4276f1c17133e22d0393c0	clean		tests/programs/391_function_values_give_locals.wf
 a99b5d718717cf3977eac0571aeceb986e3d046c20a8021740cb1a5101f5a63a	clean		tests/programs/392_self_refs_in_parameters.wf
-fa073e93b174bbbcf13a6583afaff62aed3bee21f172f6e8c9e07848de0e1e70	not-runnable	no `main` and no test block	tests/programs/393_shared_places.wf
+ec37fa271c1cdca6fdc2840d805e7b0f134e451743c8f61f226858b0c9ee2b54	not-runnable	no `main` and no test block	tests/programs/393_shared_places.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf

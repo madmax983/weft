@@ -94,6 +94,24 @@ pub fn interface_place(
     Some((IPlace::cut(root, steps_of(facts, p)), idx))
 }
 
+/// The pairs of `Summary::self_kept` of a function: a place that a
+/// parameter gives and a place in an `Rc` object. The body sees them as
+/// separate places, but a caller can give a reference into the object and a
+/// handle of it (`f(&w.v, w)`). The call checks two places of parameters
+/// with the rule of its arguments.
+fn group_pairs(
+    pairs: &[super::apply::Pair],
+    place: &dyn Fn(PlaceId) -> Option<IPlace>,
+) -> std::collections::BTreeSet<(IPlace, IPlace, super::summary::Clash)> {
+    let group = |p: &IPlace| matches!(p.root, IRoot::Group(_));
+    let param = |p: &IPlace| matches!(p.root, IRoot::Param(_) | IRoot::Held(_));
+    pairs
+        .iter()
+        .filter_map(|&(m, k, how)| Some((place(m)?, place(k)?, how)))
+        .filter(|(m, k, _)| (group(m) && param(k)) || (param(m) && group(k)))
+        .collect()
+}
+
 /// The steps of fact place `p` from its root, each with its text: a
 /// wildcard step (also of a one-place instance) is the wildcard step, and a
 /// side of a split is an element step (a caller makes its own splits).
@@ -203,6 +221,7 @@ pub fn summarize(
             .frame_held
             .extend(r.deep.iter().filter_map(|&q| place(q)));
     }
+    changed.self_kept = group_pairs(fv.self_kept, &place);
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
     }
@@ -2789,7 +2808,8 @@ pub fn closure(
         Some(b),
     );
     // A change through a parameter and a live reference into a capture, or
-    // the reverse (stage ALIASRUN): the body sees them as separate places.
+    // the reverse (stage ALIASRUN): the body sees them as separate places. The
+    // same for one of them and a place in an `Rc` object.
     let capture = |r: &IRoot| {
         matches!(
             r,
@@ -2809,7 +2829,14 @@ pub fn closure(
         ) else {
             continue;
         };
-        if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
+        // A place in an `Rc` object: a caller can give a reference into it.
+        let group = |r: &IRoot| matches!(r, IRoot::Group(_));
+        let outer = |r: &IRoot| capture(r) || param(r);
+        if (capture(&im.root) && param(&ik.root))
+            || (param(&im.root) && capture(&ik.root))
+            || (group(&im.root) && outer(&ik.root))
+            || (outer(&im.root) && group(&ik.root))
+        {
             out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
             // The closure that the body makes changes one parameter and

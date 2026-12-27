@@ -259,6 +259,12 @@ pub fn twins(
             }
         }
     }
+    // A task of the callee has these places while the callee runs the value
+    // (`Run::during`): a change of the value is a race. A task that changes a
+    // place is a change of the callee, which the check of its arguments has.
+    for ip in &run.during.reads {
+        at.push((None, ip.root.clone(), own_places(cx, s, ip)?));
+    }
     // A value of a type parameter has no place in the summary: the caller
     // knows its references. The callee can give it to the run, and it can
     // keep it across the run (`fn two<A, B>(f: fn(A), g: fn(B), a: A, b: B) {

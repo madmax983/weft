@@ -207,6 +207,7 @@ fn stated(
     out.lends.clone_from(&body.lends);
     out.gives_frame = body.gives_frame;
     out.frame_held.clone_from(&body.frame_held);
+    out.self_kept.clone_from(&body.self_kept);
     out.row_refs.clone_from(&body.row_refs);
     out.caller_muts = body.caller_muts;
     out.unknown_runs = body.unknown_runs;
@@ -279,6 +280,7 @@ fn summary_of(
             sig::count_parts(&mut sum, inf);
             sum.gives_frame = inf.gives_frame;
             sum.frame_held = inf.frame_held.iter().cloned().collect();
+            sum.self_kept = inf.self_kept.iter().cloned().collect();
             sum.row_refs.clone_from(&inf.row_refs);
             sum.caller_muts = inf.caller_muts;
             sum.unknown_runs = inf.unknown_runs;
@@ -574,7 +576,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                             e.entry_nodes,
                             &e.aborts,
                             &super::summarize::FnParts {
-                                self_kept: &[],
+                                self_kept: &e.self_kept,
                                 made_kept: &[],
                                 runs: &e.runs,
                                 returns: &e.returns,
