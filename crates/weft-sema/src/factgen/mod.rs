@@ -1669,7 +1669,7 @@ pub fn emit_parts(
     if let Some(d) = a.decls.get(index) {
         decls::place_names(&a.program, d, p, &tys, &roots, facts);
     }
-    kept_runs(facts, &hx.runs, &mut runs);
+    kept_runs(facts, (p, &tys, &roots), &table, &mut hx, &mut runs);
     lost_runs(facts, &mut hx.op_places, &mut runs);
     changed_first(facts, &table, &mut hx.op_places, &runs);
     // The entry node of each clause names the capability of its handler in
@@ -1989,28 +1989,89 @@ fn mark_ret_changed(
     }
 }
 
-/// The nodes that run the clause `c`, also through the clause of an outer
-/// handler that performs its operation.
-///
-/// The nodes of a clause have no edge to the code that waits at the perform.
-/// So the references that this code keeps across a run in the clause are the
-/// references that are live after these nodes.
-fn clause_perform_nodes(
-    at: &[crate::analysis::clause::ClauseRun],
-    c: weft_ir::BodyId,
-) -> std::collections::BTreeSet<weft_facts::NodeId> {
-    let mut out = std::collections::BTreeSet::new();
-    let mut done = std::collections::BTreeSet::from([c]);
-    let mut work = vec![c];
-    while let Some(c) = work.pop() {
-        for r in at.iter().filter(|r| r.clause == c) {
-            out.insert(r.node);
-            if done.insert(r.at) {
-                work.push(r.at);
+/// An operation ([`Waiting::ops`]): the node, the effect, and the nodes that
+/// run the clauses around it.
+type Op<'b, 'a> = (
+    weft_facts::NodeId,
+    &'b str,
+    std::collections::BTreeSet<(weft_facts::NodeId, &'a str)>,
+);
+
+/// The clause runs of a component, with the bodies around each clause.
+struct Waiting<'a> {
+    p: &'a weft_ir::Program,
+    tys: &'a weft_ir::ty::TyTable,
+    at: &'a [crate::analysis::clause::ClauseRun],
+}
+
+impl Waiting<'_> {
+    /// The clauses that the code of body `b` is in: a handled body and a
+    /// scope body run in the frame of their site.
+    fn clauses(&self, b: weft_ir::BodyId) -> Vec<weft_ir::BodyId> {
+        let mut out = Vec::new();
+        let mut next = Some(b);
+        while let Some(b) = next {
+            let Some(body) = self.p.body(b) else {
+                break;
+            };
+            if matches!(body.kind, weft_ir::BodyKind::Clause(..)) {
+                out.push(b);
+            }
+            next = body.parent.filter(|_| body.kind.has_upvars());
+        }
+        out
+    }
+
+    /// The nodes that run a clause around body `b`, each with the identity
+    /// of its effect; also through the clause of an outer handler that
+    /// performs the operation of the clause.
+    ///
+    /// The nodes of a clause have no edge to the code that waits at the
+    /// perform. So the references that this code keeps across a run in the
+    /// clause are the references that are live after these nodes.
+    fn nodes(&self, b: weft_ir::BodyId) -> std::collections::BTreeSet<(weft_facts::NodeId, &str)> {
+        let mut out = std::collections::BTreeSet::new();
+        let mut done = std::collections::BTreeSet::new();
+        let mut work = self.clauses(b);
+        while let Some(c) = work.pop() {
+            if !done.insert(c) {
+                continue;
+            }
+            for r in self.at.iter().filter(|r| r.clause == c) {
+                let effect = self
+                    .p
+                    .handlers
+                    .get(r.handler.index())
+                    .and_then(|h| self.tys.effects().get(h.effect.index()));
+                out.insert((r.node, effect.map_or("", |e| e.identity.as_str())));
+                work.extend(self.clauses(r.at));
             }
         }
+        out
     }
-    out
+
+    /// Each operation of `acts` (the node and the effect), with the nodes
+    /// that run the clauses around it ([`Self::nodes`]).
+    fn ops<'b>(
+        &self,
+        acts: &'b [(weft_facts::NodeId, String)],
+        table: &nodes::NodeTable,
+    ) -> Vec<Op<'b, '_>> {
+        use std::collections::{BTreeMap, BTreeSet};
+        if acts.is_empty() {
+            return Vec::new();
+        }
+        let body_of: BTreeMap<weft_facts::NodeId, weft_ir::BodyId> =
+            table.iter().map(|(k, &n)| (n, k.body)).collect();
+        let all: BTreeSet<(weft_facts::NodeId, &str)> =
+            acts.iter().map(|(n, e)| (*n, e.as_str())).collect();
+        all.into_iter()
+            .map(|(n, e)| {
+                let around = body_of.get(&n).map(|&b| self.nodes(b));
+                (n, e, around.unwrap_or_default())
+            })
+            .collect()
+    }
 }
 
 /// The places that the references of the body keep across each run of
@@ -2020,11 +2081,20 @@ fn clause_perform_nodes(
 /// after a node if a path from the node reaches a use of it with no
 /// `rebound_at` of it before the use.
 ///
-/// A run in a clause (`clauses` has the nodes that run each clause) also
-/// happens while the code that performs the operation waits.
+/// A run in a clause ([`Waiting`]) also happens while the code that performs
+/// the operation waits: the code of the body, and a callee that performs
+/// (`OpNodes::kept`).
+///
+/// The operations that a handler of a caller handles are such runs too:
+/// their places go to `OpNodes::kept` with the effect of the operation.
+///
+/// A reference parameter of a clause points into the places of the arguments
+/// of its operation (`handlers::argument_places`).
 fn kept_runs(
-    facts: &FnFacts,
-    clauses: &[crate::analysis::clause::ClauseRun],
+    facts: &mut FnFacts,
+    (p, tys, roots): (&weft_ir::Program, &weft_ir::ty::TyTable, &alpha::Roots),
+    table: &nodes::NodeTable,
+    hx: &mut crate::analysis::clause::Handlers,
     runs: &mut [(crate::analysis::transfer::RunOf, bool)],
 ) {
     use std::collections::{BTreeMap, BTreeSet};
@@ -2062,19 +2132,46 @@ fn kept_runs(
         r.nodes.sort();
         r.nodes.dedup();
     }
-    let performs: Vec<BTreeSet<weft_facts::NodeId>> = runs
-        .iter()
-        .map(|(r, _)| clause_perform_nodes(clauses, r.body))
-        .collect();
+    let waiting = Waiting {
+        p,
+        tys,
+        at: &hx.runs,
+    };
+    let performs: Vec<BTreeSet<(weft_facts::NodeId, &str)>> =
+        runs.iter().map(|(r, _)| waiting.nodes(r.body)).collect();
+    let ops = waiting.ops(&hx.op_places.acts, table);
     let at: BTreeSet<weft_facts::NodeId> = runs
         .iter()
         .flat_map(|(r, _)| r.nodes.iter().copied())
-        .chain(performs.iter().flatten().copied())
+        .chain(performs.iter().flatten().map(|x| x.0))
+        .chain(ops.iter().map(|x| x.0))
+        .chain(ops.iter().flat_map(|x| x.2.iter().map(|y| y.0)))
         .collect();
     if at.is_empty() {
         return;
     }
-    let kept = live_points(facts, &at);
+    let calls = table.instructions();
+    let mut kept = live_points(facts, &at);
+    let mut args: BTreeMap<PlaceId, BTreeSet<PlaceId>> = BTreeMap::new();
+    let mut arg_places = |facts: &mut FnFacts, q: PlaceId| {
+        args.entry(q)
+            .or_insert_with(|| handlers::argument_places(facts, roots, (hx, &calls), q))
+            .clone()
+    };
+    for all in kept.values_mut() {
+        let more: Vec<PlaceId> = all.iter().flat_map(|&q| arg_places(facts, q)).collect();
+        all.extend(more);
+    }
+    let mut more = Vec::new();
+    for (n, e, q) in &hx.op_places.kept {
+        more.extend(
+            arg_places(facts, *q)
+                .into_iter()
+                .map(|x| (*n, e.clone(), x)),
+        );
+    }
+    hx.op_places.kept.extend(more);
+    let facts = &*facts;
     // A change of the body at the node (a lend of the places that it gives
     // to the run) that makes the reference invalid is W0301 in the body
     // already: such a place is not kept for a caller.
@@ -2089,23 +2186,44 @@ fn kept_runs(
             .flat_map(|n| own.get(n).into_iter().flatten().copied())
             .collect()
     };
-    for ((r, _), performs) in runs.iter_mut().zip(&performs) {
-        // The nodes of the run are one step of the body. Each perform is a
-        // step of its own: a change there says nothing of the others.
-        let steps = std::iter::once(r.nodes.clone()).chain(performs.iter().map(|&n| vec![n]));
+    // The places that the nodes `first` of one step of the body keep, and
+    // those of each perform around it. Each perform is a step of its own: a
+    // change there says nothing of the others.
+    let places = |first: &[weft_facts::NodeId], performs: &BTreeSet<(weft_facts::NodeId, &str)>| {
+        let mut out: BTreeSet<PlaceId> = BTreeSet::new();
+        let steps = std::iter::once(first.to_vec()).chain(performs.iter().map(|x| vec![x.0]));
         for step in steps {
             let mine = own_of(&step);
-            for &q in step.iter().filter_map(|n| kept.get(n)).flatten() {
-                let gone = mine
+            let live = step.iter().filter_map(|n| kept.get(n)).flatten().copied();
+            out.extend(live.filter(|&q| {
+                !mine
                     .iter()
-                    .any(|&m| crate::analysis::apply::may_invalidate(facts, m, q));
-                if !gone && !r.kept.contains(&q) {
-                    r.kept.push(q);
-                }
-            }
+                    .any(|&m| crate::analysis::apply::may_invalidate(facts, m, q))
+            }));
         }
-        r.kept.sort();
+        // The callee of the node of a perform waits too.
+        let callee = hx.op_places.kept.iter();
+        out.extend(
+            callee
+                .filter(|(n, e, _)| performs.iter().any(|x| x.1 == e && calls.same(x.0, *n)))
+                .map(|x| x.2),
+        );
+        out
+    };
+    let mut kept_ops = Vec::new();
+    for (n, e, performs) in &ops {
+        for q in places(&[*n], performs) {
+            kept_ops.push((*n, (*e).to_owned(), q));
+        }
     }
+    for ((r, _), performs) in runs.iter_mut().zip(&performs) {
+        let mut all: BTreeSet<PlaceId> = places(&r.nodes, performs);
+        all.extend(r.kept.iter().copied());
+        r.kept = all.into_iter().collect();
+    }
+    hx.op_places.kept.extend(kept_ops);
+    hx.op_places.kept.sort();
+    hx.op_places.kept.dedup();
 }
 
 /// The places that the body gives to a run of `runs` and that can be gone at
@@ -2451,13 +2569,18 @@ fn only_run_lends(
 /// the capture on the way ends the reference that it had at the entry.
 ///
 /// A run of a value of the interface keeps the same references (part `kept`
-/// of `runs`, [`kept_runs`]). The rows `run_lends` of these runs give no
+/// of `runs`, [`kept_runs`]), and so does an operation of `ops` (they go to
+/// `kept_ops`). The rows `run_lends` of these runs give no
 /// pair: the caller knows what its value changes.
 fn env_kept(
     (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
     held: &[(u32, PlaceId)],
     run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
-    clauses: &[crate::analysis::clause::ClauseRun],
+    waiting: &Waiting<'_>,
+    (ops, kept_ops): (
+        &[Op<'_, '_>],
+        &mut Vec<(weft_facts::NodeId, String, PlaceId)>,
+    ),
     runs: &mut [(crate::analysis::transfer::RunOf, bool)],
 ) -> Vec<(PlaceId, PlaceId)> {
     use std::collections::{BTreeMap, BTreeSet};
@@ -2472,7 +2595,8 @@ fn env_kept(
     let run_nodes: Vec<BTreeSet<weft_facts::NodeId>> = runs
         .iter()
         .map(|(r, _)| {
-            let mut ns = clause_perform_nodes(clauses, r.body);
+            let mut ns: BTreeSet<weft_facts::NodeId> =
+                waiting.nodes(r.body).into_iter().map(|x| x.0).collect();
             ns.extend(r.nodes.iter().copied());
             ns
         })
@@ -2515,6 +2639,11 @@ fn env_kept(
         for ((r, _), ns) in runs.iter_mut().zip(&run_nodes) {
             if ns.iter().any(|n| before.contains(n)) && !r.kept.contains(&root) {
                 r.kept.push(root);
+            }
+        }
+        for (n, e, around) in ops {
+            if before.contains(n) || around.iter().any(|x| before.contains(&x.0)) {
+                kept_ops.push((*n, (*e).to_owned(), root));
             }
         }
     }
@@ -3298,7 +3427,7 @@ fn closure_summary(
         handlers::late_uses(&mut facts, &hx, &late);
     }
     runs_after(&mut runs, &cycles);
-    kept_runs(&facts, &hx.runs, &mut runs);
+    kept_runs(&mut facts, (p, &tys, &roots), &table, &mut hx, &mut runs);
     lost_runs(&facts, &mut hx.op_places, &mut runs);
     changed_first(&facts, &table, &mut hx.op_places, &runs);
     mark_ret_changed(
@@ -3306,11 +3435,20 @@ fn closure_summary(
         &mut runs,
     );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
+    let waiting = Waiting {
+        p,
+        tys: &tys,
+        at: &hx.runs,
+    };
     self_kept.extend(env_kept(
         (&facts, &roots, cb),
         &capture_roots(p, &roots, cb),
         &closure_run_lends,
-        &hx.runs,
+        &waiting,
+        (
+            &waiting.ops(&hx.op_places.acts, &table),
+            &mut hx.op_places.kept,
+        ),
         &mut runs,
     ));
     let rebind_nodes = rebind_nodes(p, &table, cb);

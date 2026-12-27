@@ -6482,6 +6482,19 @@ in the default set):
 - The code of a caller can keep a reference that a run or an operation gives it, or have one of
   its own. So a summary says which of these places can be gone at a later run (`Run::lost`) or
   operation (`Summary::op_places`), and which places change before one.
+- A function can keep a reference while code of its caller runs. A run gives this in `Run::kept`,
+  an operation in `OpPlaces::kept` (with the effect of the operation). The caller compares these
+  places with what the callback or the clause changes at the call: W0312 (`roots::KEPT`,
+  `roots::KEPT_OP`; programs 380 and 381, test `kept_rc_refs.rs`).
+  - The handles on the way to an argument (`Sigma::deps`) are kept places too: a new value of an
+    `Rc` handle can free the object behind it (`apply::kept_places`).
+  - The code around a clause waits while the clause runs. So a run or an operation in a clause
+    also keeps the places of the code that performs (`factgen::Waiting`), and a parameter of the
+    clause stands for the places of the arguments (`handlers::argument_places`).
+  - A callee can give a clause a reference into an `rc` group, which is no argument of the call.
+    The clause must not change that place in another way. `OpNodes::at` says which parts of the
+    group the callee gives (`handlers::exact_places`).
+  - The variables of D-COPY-REFS find the changes at a `multi` operation: W0301, and no W0312.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,
