@@ -11621,6 +11621,6 @@ stage = "Soundness hunt, round 12"
 [[entry]]
 class = "changed"
 files = ["tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf"]
-codes = ["W0312"]
+codes = ["W0312", "W0403"]
 reason = "The list `slot` can hold two references into one place, and two tasks change the place through it. The caller now gets W0312 for such a value (`Sigma::twins`, hole hunt round 14 in `docs/ir.md`) next to the W0405 that it had. The program stays rejected"
 stage = "Soundness hunt, round 14"
