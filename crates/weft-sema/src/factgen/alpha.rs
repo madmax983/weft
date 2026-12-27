@@ -1091,9 +1091,9 @@ fn local_ty(p: &Program, body: BodyId, l: LocalId) -> Result<TyId, AlphaError> {
 fn elem(tys: &TyTable, t: TyId) -> Result<(bool, TyId), AlphaError> {
     let bad = || AlphaError::BadPlace(format!("`{}` has no elements", tys.show(t)));
     match tys.try_get(t).ok_or_else(bad)? {
-        Ty::Array(x, _) => Ok((false, *x)),
-        // The parent can name the elements: then `child` adds no step.
-        Ty::Slice(x) => Ok((false, *x)),
+        // The parent of an element of a slice can name the elements: then
+        // `child` adds no step.
+        Ty::Array(x, _) | Ty::Slice(x) => Ok((false, *x)),
         Ty::Adt(a, args) => match tys.adts().get(a.index()).map(|d| &d.kind) {
             Some(AdtKind::Extern {
                 elem_unstable: Some(u),
