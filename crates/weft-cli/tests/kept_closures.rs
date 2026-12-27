@@ -158,15 +158,15 @@ impl Writer<'_> {
         if given {
             own.nums = vec!["a[0]".to_string()];
         }
-        let mut body = String::new();
+        let mut body: Vec<String> = Vec::new();
         for _ in 0..self.rng.below(3) {
             let (u, n) = (self.name("u"), self.rng.below(9));
             own.nums.push(format!("{u}[0]"));
-            body.push_str(&format!("let {u} = [{n}]\n"));
+            body.push(format!("let {u} = [{n}]"));
         }
         for _ in 0..self.rng.below(2) {
             let k = self.name("k");
-            body.push_str(&format!("let {k} = {}\n", self.value(&own)));
+            body.push(format!("let {k} = {}", self.value(&own)));
             own.fns.push(k);
         }
         let value = self.value(&own);
@@ -185,12 +185,12 @@ impl Writer<'_> {
                 ("fn()", arg)
             }
         };
-        body.push_str(&match self.rng.below(4) {
+        body.push(match self.rng.below(4) {
             0 => format!("for i in 0..2 {{ f({arg}) }}"),
             1 => format!("f({arg})\nf({arg})"),
             _ => format!("f({arg})"),
         });
-        let param = if given { "a: &Vec<u64>, " } else { "" };
+        let (body, param) = (body.join("\n"), if given { "a: &Vec<u64>, " } else { "" });
         self.items
             .push(format!("fn {t}({param}f: fn({ty})) {{ {body} }}\n"));
         let code = self.block(depth + 1, &inner);

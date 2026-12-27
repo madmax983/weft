@@ -343,10 +343,7 @@ impl Builder<'_> {
     fn builds_in_place(&self, f: crate::FnId) -> bool {
         let prog = &self.d.a.program;
         prog.fns.get(f.index()).is_some_and(|def| {
-            let owner = def
-                .owner
-                .and_then(|a| prog.adts.get(a.index()))
-                .map(|a| a.name.as_str());
+            let owner = def.owner.map(|o| prog.owner_name(o));
             def.is_std && def.name == "new" && matches!(owner, Some("Box" | "Rc"))
         })
     }

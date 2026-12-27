@@ -19096,7 +19096,7 @@ performs through its row counts as a value that performs through a captured capa
 (`clause::cap_given`).
 
 No rule of the spec changed. The test `frame_refs.rs` (8000 programs) makes random programs with
-closures in closures, functions, functions as values and loops. The programs 390 and 391 have the
+closures in closures, functions, functions as values and loops. The programs 391 and 397 have the
 cases. No program of the repository got another result.
 
 Round 12 looked at structs with a reference into themselves (`r: &u64 in self.b[]`), which no

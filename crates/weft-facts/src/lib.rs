@@ -615,6 +615,12 @@ macro_rules! tables {
     };
 }
 
+/// Returns true if step `s` names elements of a buffer: all of them, or one
+/// side of a split.
+const fn is_elems(s: &Step) -> bool {
+    matches!(s.kind, StepKind::Elem | StepKind::Seg { .. })
+}
+
 impl FnFacts {
     /// The facts as they are, with typed ids, in the form that the
     /// verified code reads (`weft_verified::tables::Tables`). Each relation
@@ -747,7 +753,32 @@ impl FnFacts {
     }
 
     /// Returns the child place of `parent` with one more step. Interns it.
+    ///
+    /// A place has one step for the elements of a buffer, however many slices
+    /// are between: the rules compare two places step by step. So a stable
+    /// element step (of a slice or an array) below an element step or a side of
+    /// a split adds nothing: `v[]` names the elements of `&v[]` too. A side
+    /// of a split of a slice takes the place of that step. It then does not
+    /// say which side of an earlier split the slice is, so it aliases each one.
     pub fn child(&mut self, parent: PlaceId, step: Step, text: &str) -> PlaceId {
+        let (parent, step) = match self.place(parent) {
+            PlaceInfo {
+                parent: Some(above),
+                steps,
+                ..
+            } => match (steps.last(), step.kind) {
+                (Some(l), StepKind::Elem) if !step.unstable && is_elems(l) => return parent,
+                (Some(l), StepKind::Seg { .. }) if !step.unstable && is_elems(l) => (
+                    *above,
+                    Step {
+                        unstable: l.unstable,
+                        ..step
+                    },
+                ),
+                _ => (parent, step),
+            },
+            _ => (parent, step),
+        };
         if let Some(&p) = self.place_index.get(&(parent, step)) {
             return p;
         }

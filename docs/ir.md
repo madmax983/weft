@@ -3496,8 +3496,8 @@ the parts of 6.7 (`rebound_at` in `rebinds`, `joined_at` in `tasks`); `nodes.rs`
 nodes of one body for a list of abort destinations (F2 knows one: past the function), with
 `Main` of a `handle` or a `scope` linked to its `Exit` until the splices (F14, F18), and no
 `Landing` or `Copy` node yet (F15, F16). In `alpha.rs` the payload of a variant with one
-field is the variant step itself (as the old lowering), a slice names its elements
-(`Index` or `Elems` of a slice adds no step), a split step has the stability of the
+field is the variant step itself (as the old lowering), the elements of a slice have one
+step with the elements of its buffer (`FnFacts::child`), a split step has the stability of the
 element step before it, a `Box` step has the text of the old lowering (none), and
 `Deref(Ref)` gives an error until F3, an environment field until F11 (see "As built (F11)"
 below). In `vars.rs` the `H`
@@ -6608,7 +6608,7 @@ in the default set):
 - A closure can give an operation of a captured capability a reference into its own frame
   (`Summary::gives_frame`). The frame is gone when the clause continues after its `resume`, so a
   read of the parameter there is W0301. A node of the closure gives such a place in two more ways
-  (`Handlers::cap_given`; program 390, test `frame_refs.rs`):
+  (`Handlers::cap_given`; program 397, test `frame_refs.rs`):
   - The node runs another closure, whose environment is no argument of the call. The places that
     this closure gives are in `Summary::gives`, also those of its captures.
   - The node runs a closure or a function that gives a place of its own frame.

@@ -17,6 +17,12 @@ Status: accepted. Date: 2026-10-18.
 - Two relations compare places. "May alias" is symmetric and conservative; it decides
   invalidation and overlap. "Within" is inclusion; it decides effect coverage.
 - The two sides of one split never alias. This proves `split_mut` parts disjoint.
+- The relations compare two places step by step. So a place has one step for the elements
+  of a buffer, also with slices between: `&v[]` names `v[]`, and an element of that slice
+  is `v[]` too (`FnFacts::child`, ADR 0029 stage F0). A side of a split of `v[..k]` or
+  of `v[]` is `v[..j]`: it does not say which side of the first split it is in, so it
+  aliases each side. Before, `v[][..k].ps` and `v[].ps` had no memory in common for the
+  checker, which was a hole.
 - `mut(p..)` is equal to `mut(p)`. A Verus lemma (`lemma_deeper_mutation_weaker`) proves
   that a deeper mutation invalidates no more.
 - `&T in p` names the place of the reference up to stable steps below `p`. The body

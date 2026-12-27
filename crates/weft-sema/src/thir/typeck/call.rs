@@ -13,7 +13,7 @@ use weft_syntax::diag::{Code, Diagnostic};
 use super::args::{slot_exprs, ParamNames};
 use super::{PathRef, Tc, Val};
 use crate::effects;
-use crate::program::{AdtKind, EffectId, FnId, FnSig, ItemRef, OpDef};
+use crate::program::{AdtKind, EffectId, FnId, FnSig, ItemRef, OpDef, Owner};
 use crate::thir::record::{RawCallee, RawRes};
 use crate::thir::{Builtin, Recv, RecvMode};
 use crate::types::{subst, AdtId, FnTy, IntTy, Ty};
@@ -205,7 +205,8 @@ impl Tc<'_> {
             _ => {}
         }
         let owner = match &rty {
-            Ty::Adt(a, _) => Some(*a),
+            Ty::Adt(a, _) => Some(Owner::Adt(*a)),
+            Ty::Slice(_) => Some(Owner::Slice),
             _ => None,
         };
         let Some(f) = owner.and_then(|a| self.prog.methods.get(&(a, method.name.clone())).copied())
@@ -268,7 +269,7 @@ impl Tc<'_> {
                 }
             },
             PathRef::Adt(a) => {
-                if let Some(&f) = self.prog.methods.get(&(a, method.name.clone())) {
+                if let Some(&f) = self.prog.methods.get(&(Owner::Adt(a), method.name.clone())) {
                     let _ = open
                         && self.check_visible(ItemRef::Fn(f), &self.prog.fns[f].path, method.span);
                     return self.call_fn_as(f, None, None, args, trailing, span);
@@ -427,7 +428,7 @@ impl Tc<'_> {
     ) -> Val {
         let owner = self.prog.fns[f]
             .owner
-            .map_or_else(String::new, |a| format!("{}.", self.prog.adts[a].name));
+            .map_or_else(String::new, |o| format!("{}.", self.prog.owner_name(o)));
         self.err(
             Code::W0104,
             format!("`{name}` has no `self` parameter: call it as `{owner}{name}(...)`"),
