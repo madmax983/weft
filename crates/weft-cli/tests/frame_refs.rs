@@ -5,8 +5,9 @@
 //! is at its end, and the locals of each closure and function that it ran are
 //! gone. The operation can be in a closure in the closure that has the local,
 //! in a function that the closure calls, or in a function that code runs as a
-//! value. A read of such a local that the oracle finds must be an error of the
-//! checker.
+//! value. The operation can also get a function that reads such a local, and
+//! the clause runs it after its `resume`. A read of such a local that the
+//! oracle finds must be an error of the checker.
 //!
 //! `FRAME_REFS_FROM` and `FRAME_REFS_COUNT` select other seeds
 //! (`differential/seeded.rs`).
@@ -22,6 +23,9 @@ const HEAD: &str = r"struct S { a: Vec<u64>, n: u64 }
 effect E { fn look(x: &u64) }
 effect F { fn view(t: &S) }
 effect P { fn poke() }
+effect G { fn go(g: fn()) }
+effect H { fn feed(g: fn(&u64)) }
+effect M { multi fn again(g: fn()) }
 fn ms(n: u64) -> S { S { a: [n], n: n } }
 fn run(g: fn()) { g() }
 fn run_late(g: fn()) { let q = [1]
@@ -76,6 +80,8 @@ struct Writer<'a> {
     made: usize,
     /// The functions that the statements call.
     fns: Vec<String>,
+    /// The number of closures of operations around the statement.
+    inside: usize,
 }
 
 impl Writer<'_> {
@@ -131,6 +137,30 @@ impl Writer<'_> {
         }
     }
 
+    /// A closure for an operation: a closure of `sc`, or a new one.
+    fn callback(&mut self, sc: &Scope, arg: bool) -> String {
+        if !arg && !sc.closures.is_empty() && self.rng.chance(30) {
+            return self.rng.pick(&sc.closures);
+        }
+        let mut inner = sc.clone();
+        let head = if arg {
+            let p = self.name("p");
+            inner.nums.push(p.clone());
+            format!("|{p}: &u64|")
+        } else {
+            "||".to_string()
+        };
+        let body = if self.inside > 0 || self.rng.chance(60) {
+            format!("print({})", self.near(&inner.nums))
+        } else {
+            self.inside += 1;
+            let body = self.block(4, &inner);
+            self.inside -= 1;
+            body
+        };
+        format!("{head} {{\n{body}\n}}")
+    }
+
     /// An operation of an effect of `sc`, or a read.
     fn operation(&mut self, sc: &Scope) -> String {
         if sc.effects.is_empty() {
@@ -139,6 +169,9 @@ impl Writer<'_> {
         match self.rng.pick(&sc.effects) {
             'E' => format!("look({})", self.near(&sc.nums)),
             'F' => format!("view({})", self.near(&sc.parts)),
+            'G' => format!("go({})", self.callback(sc, false)),
+            'H' => format!("feed({})", self.callback(sc, true)),
+            'M' => format!("again({})", self.callback(sc, false)),
             _ => "poke()".to_string(),
         }
     }
@@ -151,6 +184,15 @@ impl Writer<'_> {
             1 => format!("run({f})"),
             2 => format!("deep({f})"),
             _ => format!("run_late(|| {{ {f}() }})"),
+        }
+    }
+
+    /// A run of the parameter `g` of the clause of `feed`.
+    fn feed(&mut self, sc: &Scope) -> String {
+        match self.rng.below(4) {
+            0 | 1 => format!("g({})", self.near(&sc.nums)),
+            2 => "give(g)".to_string(),
+            _ => format!("pass(g, {})", self.near(&sc.nums)),
         }
     }
 
@@ -211,7 +253,9 @@ impl Writer<'_> {
     /// A handler with a handled body. Most clauses read the parameter after
     /// the `resume`.
     fn handle(&mut self, depth: usize, sc: &Scope) -> String {
-        let effect = self.rng.pick(&['E', 'E', 'F', 'F', 'P']);
+        let effect = self
+            .rng
+            .pick(&['E', 'E', 'F', 'F', 'P', 'G', 'G', 'G', 'H', 'H', 'M']);
         let mut inner = sc.clone();
         let (head, read) = match effect {
             'E' => {
@@ -222,6 +266,16 @@ impl Writer<'_> {
                 inner.add_part("x");
                 ("fn view(x)", "x.a[0] + x.n")
             }
+            'G' | 'M' => {
+                inner.closures.push("g".to_string());
+                let head = if effect == 'G' {
+                    "fn go(g)"
+                } else {
+                    "fn again(g)"
+                };
+                (head, "")
+            }
+            'H' => ("fn feed(g)", ""),
             _ => ("fn poke()", "z[0]"),
         };
         let first = if self.rng.chance(30) {
@@ -230,7 +284,11 @@ impl Writer<'_> {
             String::new()
         };
         let mut late = if self.rng.chance(75) {
-            format!("\nprint({read})")
+            match effect {
+                'G' | 'M' => format!("\n{}", self.run(&inner)),
+                'H' => format!("\n{}", self.feed(&inner)),
+                _ => format!("\nprint({read})"),
+            }
         } else {
             String::new()
         };
@@ -240,6 +298,12 @@ impl Writer<'_> {
         let mut handled = sc.clone();
         handled.effects.push(effect);
         let body = self.block(depth + 1, &handled);
+        // Each perform with two `resume`s doubles the work of the run.
+        let performs = std::iter::once(&body).chain(&self.fns);
+        let performs: usize = performs.map(|t| t.matches("again(").count()).sum();
+        if effect == 'M' && performs < 4 && self.rng.chance(60) {
+            late = format!("{late}\nresume(()){late}");
+        }
         format!("handle {effect} {{ {head} {{ {first}\nresume(()){late} }} }} in {{\n{body}\n}}")
     }
 
@@ -294,6 +358,7 @@ fn program(seed: u64) -> (String, String) {
         rng: &mut rng,
         made: 0,
         fns: Vec::new(),
+        inside: 0,
     };
     let body = writer.handle(0, &Scope::new(&[]));
     let kind = format!("{} functions", writer.fns.len().min(3));

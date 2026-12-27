@@ -4024,6 +4024,19 @@ caller, and both give W0312 at the node that has the two places:
   the parts of its object. The summary of a closure has such a pair with a parameter or a
   capture. Two parameters of a function are the check of the arguments of its call.
 
+As built (hole hunt round 15, a function value that a clause runs after its `resume`).
+
+- A parameter of a clause that has a function value (`f: fn()`, `Option<fn()>`, a struct with
+  such a field) has no `Param` root. At the clause entry it points into the places of the
+  environments of the function values that the performs give (`points_into`). So a run of it
+  after the `resume` is W0301 if a captured local is gone: the `resume` frees the places of the
+  handled body.
+- Each node that runs the clause gives such a parameter a new value (`rebound_at`). A change in
+  the site before the node does not count at the `Post` node.
+- A `resume` of a `multi` operation runs a copy of the frames of the handled body. So the
+  places in these frames, and in a callee frame, are not places of the parameter
+  (`in_copied_frames`).
+
 As built (hole hunt round 14, one value with two references into one place).
 
 - A body has one root for all references of a parameter (`Param` of a by-value parameter,

@@ -5505,7 +5505,7 @@ pub fn op_gives_fns(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_
 
 /// True if operation `op` of the effect of handler `h` is `multi`: its
 /// clause can resume more than once.
-fn op_multi(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_ir::OpIdx) -> bool {
+pub fn op_multi(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_ir::OpIdx) -> bool {
     p.handlers
         .get(h.index())
         .and_then(|hd| tys.effects().get(hd.effect.index()))

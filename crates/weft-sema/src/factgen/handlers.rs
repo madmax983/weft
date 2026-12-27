@@ -3861,6 +3861,18 @@ pub fn clause_entry(em: &mut Em<'_>, n: NodeId, params: &[(weft_ir::LocalId, Tre
     for (l, v) in params {
         let k = em.key(*l)?;
         super::templates::mark_fn_linear(em, k, &v.flat());
+        // A function value points into the places of its environment. A node
+        // that runs the clause gives the parameter a new value: a change in
+        // the site before the node does not count at the `Post` node.
+        let flat = v.flat();
+        if flat.fns.is_empty() || flat.refs.is_empty() {
+            continue;
+        }
+        if let Some(s) = em.s_var(k) {
+            let body = em.body;
+            let runs = em.hx.runs.iter().filter(|r| r.clause == body && !r.post);
+            em.facts.rebound_at.extend(runs.map(|r| (s, r.node)));
+        }
     }
     let kont = em.p.body(em.body).and_then(|b| b.kont).map(|(k, _)| k);
     if let Some(k) = kont {

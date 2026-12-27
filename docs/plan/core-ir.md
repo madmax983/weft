@@ -19169,6 +19169,19 @@ Known limits of round 14:
 - The caller does not know which of the references the callee uses. So `f((&v, &v[0]))` is W0312
   if `f` changes the value through one reference and then uses any reference of the parameter.
 
+Round 15 looked at tasks that a clause starts (no hole in 24 forms) and at functions that an
+operation gives to a clause. The checker accepted a clause that runs such a function after its
+`resume`, when a local that the function captures is gone:
+
+```
+handle Later { fn go(f) { resume(()); f() } } in { let u = [1]; go(|| print(u[0])) }
+```
+
+This is W0301 now, also if the function is in an option, a list or a struct, if a callee does the
+operation, and if the clause gives the function to another function. The program 395 has the cases.
+The test `frame_refs.rs` makes such programs too: the checker before this change accepts 13 bad
+programs of 3,000.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

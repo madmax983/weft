@@ -2179,6 +2179,23 @@ impl Waiting<'_> {
     }
 }
 
+/// True if place `q` is in a frame that a `resume` of the handler with the
+/// handled body `hb` copies: a local of the handled body, or a callee frame.
+fn in_copied_frames(
+    p: &weft_ir::Program,
+    (facts, roots): (&FnFacts, &alpha::Roots),
+    hb: Option<weft_ir::BodyId>,
+    q: PlaceId,
+) -> bool {
+    match roots.role(facts.place(q).root) {
+        Some(alpha::Role::Frame(_)) => true,
+        Some(alpha::Role::Local(k) | alpha::Role::Cell(k)) => {
+            hb.is_some_and(|hb| crate::analysis::clause::inside_or_made(p, k.0, hb))
+        }
+        _ => false,
+    }
+}
+
 /// The places that the references of the body keep across each run of
 /// `runs` (`RunOf::kept`, stage ALIASRUN): what each variable that is live
 /// after a node of the run points into (`points_into`). The liveness is the
@@ -4527,7 +4544,7 @@ fn emit_clause(
         .bodies
         .get(cb.index())
         .ok_or_else(|| alpha::AlphaError::BadPlace("no body".to_string()))?;
-    let weft_ir::BodyKind::Clause(h, _) = body.kind else {
+    let weft_ir::BodyKind::Clause(h, op) = body.kind else {
         return Err(alpha::AlphaError::BadPlace("not a clause".to_string()));
     };
     let spliced = splices.of(cb);
@@ -4614,6 +4631,20 @@ fn emit_clause(
                     lin.linear = gv.linear;
                     lin.empty = gv.empty;
                     lin.fns = g.flat().fns;
+                    // A function value has no `Param` root (`decls::clause_params`):
+                    // the parameter points into the places that its
+                    // environment refers to. A run after the `resume` uses it
+                    // (W0301 if a place is gone). A `resume` of a `multi`
+                    // operation runs a copy of the frames of the handled body:
+                    // the places in the frames stay.
+                    if !lin.fns.is_empty() {
+                        let multi = crate::analysis::clause::op_multi(p, acx.tys, h, op);
+                        let hb = p.handlers.get(h.index()).map(|d| d.handled);
+                        lin.refs = g.flat().refs;
+                        lin.refs.retain(|&q| {
+                            !multi || !in_copied_frames(p, (acx.facts, acx.roots), hb, q)
+                        });
+                    }
                     ev.join(&crate::analysis::Tree::leaf(lin));
                 }
             }
