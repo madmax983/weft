@@ -1260,7 +1260,7 @@ pub fn ex_embed_ok_not_vacuous() {
     nodes.push(EmbedNode { instr: EmbedInstr::Nop, succs: Vec::new(), kill: Vec::new(), uses: Vec::new(), gen: Vec::new() });
     let mut live: Vec<Vec<bool>> = Vec::new();
     live.push(Vec::new());
-    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live, clos: Vec::new() };
+    let good = EmbedBody { nodes, groups: Vec::new(), params: Vec::new(), nl: 0, live, clos: Vec::new(), wide: Vec::new() };
     assert(spec_node_shape(good.nodes@[0], 1, 0));
     assert(spec_facts_ok(good.nodes@[0], good.groups@, good.clos@));
     assert(spec_embed_ok(good));
@@ -1278,7 +1278,7 @@ pub fn ex_embed_ok_not_vacuous() {
     live2.push(Vec::new());
     let mut clos2: Vec<Option<Vec<(usize, bool)>>> = Vec::new();
     clos2.push(None);
-    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2, clos: clos2 };
+    let bad = EmbedBody { nodes: nodes2, groups, params: Vec::new(), nl: 0, live: live2, clos: clos2, wide: Vec::new() };
     assert(spec_uses(bad.nodes@[0].instr, 0));
     assert(!bad.nodes@[0].uses@.contains(0));
     assert(!spec_facts_ok(bad.nodes@[0], bad.groups@, bad.clos@));
@@ -1331,7 +1331,7 @@ pub proof fn ex_join_single_facts_fail(g: Map<Var, Group>)
 /// to its runs.
 pub proof fn ex_join_multi_hypotheses()
     ensures
-        crate::multi_link::facts_ok_m(xm_join(), xm_groups(), Map::empty()),
+        crate::multi_link::facts_ok_m(xm_join(), xm_groups(), Map::empty(), Set::empty()),
         locals_ok(xm_join(), xm_ss0(), const_locals(xm_join(), xm_ss0())),
         crate::multi_link::w0301_ok_m(xm_join(), xm_groups(), Map::empty()),
         crate::multi_link::bound_before_use_m(
@@ -1357,7 +1357,7 @@ pub proof fn ex_join_multi_hypotheses()
         }
     }
     assert(cfg_wf(c));
-    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_groups_ok_m(c[n].instr, g, cg) by {
+    assert forall|n: int| 0 <= n < c.len() implies #[trigger] instr_groups_ok_m(c[n].instr, g, cg, Set::empty()) by {
         if n == 0 {
             assert(crate::multi::ret_ok_m(sarg_sets(g, Seq::empty()), Seq::empty(), None));
         }
@@ -1368,7 +1368,7 @@ pub proof fn ex_join_multi_hypotheses()
             assert(q == ga || q == gb);
         }
     }
-    assert(facts_ok_m(c, g, cg));
+    assert(facts_ok_m(c, g, cg, Set::empty()));
     let ls = const_locals(c, xm_ss0());
     assert forall|n: int, j: int|
         0 <= n < c.len() && 0 <= j < c[n].succs.len() && #[trigger] c[n].succs[j] < c.len() implies ls[c[n].succs[j] as int] == next_locals(ls[n], c[n].instr) by {}
@@ -1469,7 +1469,7 @@ pub fn ex_ir_in_form() {
     clos.push(None);
     clos.push(None);
     clos.push(None);
-    let b = EmbedBody { nodes, groups, params, nl: 1, live, clos };
+    let b = EmbedBody { nodes, groups, params, nl: 1, live, clos, wide: Vec::new() };
     proof {
         let ns = b.nodes@;
         let gs = b.groups@;
@@ -1543,7 +1543,7 @@ pub fn ex_ir_in_form() {
         assert(ns[0].succs@[0] == 1usize);
         assert(ns[0].succs@.contains(1usize));
         assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_ret_node_ok(b, n) by {}
-        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_kinds_ok(ns[n].instr, cl) by {}
+        assert forall|n: int| 0 <= n < 3 implies #[trigger] spec_kinds_ok(ns[n].instr, cl, b.wide@) by {}
         assert(spec_clos_shape(b));
         assert(spec_locals_ok(b));
         assert(spec_embed_ok(b));

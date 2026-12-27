@@ -3648,6 +3648,12 @@ impl FactOracle {
                     })
             };
             let rc_shadows: Vec<VarId> = vars.iter().filter_map(rc_shadow).collect();
+            // A local that the copy does not use before a new value is dead
+            // at the operation: the analysis clears its value there, so each
+            // version of it can bind at the `Copy` node.
+            if !vars.iter().any(|&v| used_after(comp, v, &r.copies)) {
+                continue;
+            }
             if let Some(v) = vars
                 .iter()
                 .find(|v| rebound.contains(v) && rc_shadow(v).is_none())
@@ -5084,6 +5090,38 @@ fn var_name(f: &FnFacts, v: VarId) -> String {
     f.vars
         .get(v.index())
         .map_or_else(|| format!("{v}"), |i| i.name.clone())
+}
+
+/// True if a path from a node of `from` reaches a use of variable `v` before
+/// a new value of `v`.
+fn used_after(comp: &Comp, v: VarId, from: &[NodeId]) -> bool {
+    let nodes = |rel: &[(VarId, NodeId)]| -> HashSet<NodeId> {
+        rel.iter()
+            .filter(|(w, _)| *w == v)
+            .map(|(_, n)| *n)
+            .collect()
+    };
+    let used = nodes(&comp.facts.uses);
+    if used.is_empty() {
+        return false;
+    }
+    let binds = nodes(&comp.facts.rebound_at);
+    let mut seen: HashSet<NodeId> = HashSet::new();
+    let mut work = from.to_vec();
+    while let Some(n) = work.pop() {
+        for &x in comp.succ.get(n.index()).into_iter().flatten() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if used.contains(&x) {
+                return true;
+            }
+            if !binds.contains(&x) {
+                work.push(x);
+            }
+        }
+    }
+    false
 }
 
 /// The variables with a place that are invalid at each `Copy` node of the

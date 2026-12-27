@@ -1604,8 +1604,9 @@ the nodes of the caller.
   whose handler can resume more than once (`frames::captured_multi_nodes`) runs the code
   after the perform again on a second resume. The blocks after such a perform are in a
   cycle (`Cycles::add_captured`), so the runs of the values of the interface there are
-  `many`; there is no re-entry edge, because the copy of the frames gives a value that
-  the closure moved a new copy (a moved capture of plain data is no error). A `ByMove`
+  `many`. The node has a re-entry edge too (D-COPY-REFS, section 6.5), and the `Copy`
+  node binds the captures again: the copy of the frames gives a value that the closure
+  moved a new copy (a moved capture of plain data is no error). A `ByMove`
   capture is a value in the value of the closure, as for a closure that a callee made:
   a run of it that happens again moves the value of the closure (W0502 at the run of the
   closure). A call of a function value gives out again a `once` closure of an argument or
@@ -5258,14 +5259,19 @@ preview with `--groups ABCD` until stage F17):
   gets a `Copy` node with an edge from each `Return` of the function (or closure)
   body: `Return` → `P.Copy` → `P.Ret`. Only in a program that declares a `multi`
   operation and a handler: with no handler (group D off) the facts do not change.
+  A perform in a closure through a captured capability of a handler that can resume more
+  than once is such a node too (`frames::captured_multi`), and so is a run of such a
+  closure in a closure (`frames::captures_multi_again`).
   A node in a clause has the re-entry of stage R0k-c2 (below).
 - The `Copy` rule (`handlers::copy_node`). The copied frames are the frames of the
   handled body (local handler) or of the function (handler of a caller), with the
   handled bodies that splice into them, and the callee frame of a call. Each variable
   of a local of these frames whose value before the node points only into them
   (or that has no value there) gets `rebound_at` and `empty_at` at `Copy`; a linear
-  value gets no `empty_at` (its copy is linear, W0503 at the node). A variable that
-  points outside keeps its state (J4). At the `Copy` node of a call the changes and
+  value gets no `empty_at` (its copy is linear, W0503 at the node). The variables of the
+  captures of a closure get `rebound_at` too. A variable that
+  points outside keeps its state (J4), and a second variable has its value at the
+  operation (D-COPY-REFS, below). At the `Copy` node of a call the changes and
   the frees of the call apply again (the callee runs its code after the perform
   again), and the linear value that the first run gave to the destination of the
   `handle` ends (`moved_at`): it went to the `resume` of the clause. `Exit` moves a
@@ -5299,7 +5305,10 @@ preview with `--groups ABCD` until stage F17):
   captures (`clause::captured_handlers`): its destinations and `clause_handlers` have
   the handler, and `clause::call_clauses` runs the clauses there, with the places that
   the arguments and the value reach and the frame root of the run node
-  (`clause::given_value`). The clauses also get the places that the summaries of
+  (`clause::given_value`). The clause also gets the places below a parameter of the
+  closure that the closure gives to the operation (part `Summary::gives`, exact places:
+  `let f = |p| { put(p) }`), or each place that the arguments reach if the closure gives a
+  place of its frame, or if the value is code of a caller. The clauses also get the places that the summaries of
   these closures read or change at the node (`clause::cap_given`: a capture by
   reference gives a place of the variable), also at a call of a callee that runs the
   closure. The closure gives its frame (`Summary::gives_frame`) only if a perform
@@ -6441,7 +6450,11 @@ in the default set):
   a place of the caller, because a function value behind a reference stays with the old
   pipeline. A closure and code of a caller can make a linear closure, so their runs keep
   the rule of the type (false positive FP1 of the review of the ABC preview, F12-fix:
-  `ffs.push(fs)` of a `Vec<fn()>` with plain closures was W0601).
+  `ffs.push(fs)` of a `Vec<fn()>` with plain closures was W0601). A run of a known closure
+  with no unknown runs is an exception for a part of a function type: if the part `put_fns`
+  of the closure gives the part only items and closures that own no linear value, the part
+  gets only these values (`transfer::known_fn_slot`; corpus program 375: `j.f = || v.clear()`
+  in a closure that captures `j` was W0601 for `j`).
 - The places of a closure that a body gives back: its `Kept` captures, and the `Kept`
   captures of each closure that they hold, with the last value of each variable (the
   states before each `Dead`, `Em::last`).
@@ -6890,8 +6903,9 @@ the references that it made into the places of its arguments. At the `Copy` node
 call, a new variable `copy of the frame that f runs` points into the wildcard place under
 each place that the variables that `Main` uses point into (a variable that the `Copy`
 rule binds again, and a moved one, do not count; a capture of a closure by reference adds
-the root of the local). It binds at `Ret` (after the changes of the call itself, which the
-callee checks across its own `multi` point) and is used at `Copy`. So a change between
+the root of the local). It binds after the changes of the call itself, which the
+callee checks across its own `multi` point (`handlers::new_at`, D-COPY-REFS), and is used
+at `Copy`. So a change between
 two `resume`s (at `Post`) or after the node in the caller (before the second run) is W0301
 at the node. The old pipeline gives W0312 for the first shape and misses the second.
 Only for a local handler: for a `multi` operation of a handler of a caller (the re-entry
@@ -6977,6 +6991,25 @@ As built (follow-up F17.2, the third review of group D):
   closure can give) also gets the copy of the callee frame: the code of the function
   after the call runs before the second run of the copy, so a change there is W0301 at
   the call. An unknown function value with no stated row does not (corpus 102 `bump`).
+- D-COPY-REFS (`handlers::replaced_refs`, `handlers::frame_vars`,
+  `handlers::copy_group_vars`; programs 373 and 374, test `copied_refs.rs`). A copy of the
+  frames has the references of the time of the operation. The first run can change a list
+  and then give a new value to the reference into it, but the copy still has the old value.
+  So each reference of the copied frames that is live after the operation, and that points
+  into a place that the copies share, gets a second variable, "the copy of the frame that
+  holds `r`". It points into the places of `r` at the operation and is used at `Copy`.
+  It is made after the holders have their versions, so a field that gets its reference
+  after the struct is made counts too.
+  This variable and "the copy of the frame that `f` runs" get a new value only at a node
+  that the operation does not reach (`new_at`): the start of the `handle`, the last nodes
+  before the nodes that the operation reaches, and `Ret` if the operation does not reach
+  itself. A second turn of a loop makes a new frame, but the copy of the first frame can
+  still run. A path stops at the `Copy` node of another operation that the first one
+  does not reach (`while_waiting`): the clause ends these runs before it resumes the first
+  operation again. A re-entry through a handler of a caller copies all the frames of the
+  function: the places in these frames are new at the `Return` nodes. The other
+  places (behind a parameter, an `rc` group) are not, so they have a variable of
+  their own.
 
 As built (plan stage F17 part 2): the preview with group D on (`--groups ABCD`, the
 default groups of the follow-up F17.1) found one more hole (class D-CLAUSE-RUNS): a

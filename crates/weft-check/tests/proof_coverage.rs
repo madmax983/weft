@@ -198,13 +198,40 @@ use weft_sema::Options;
 /// The mirror glue of the last carried values (`clo_refs`, `fn_tasks` and
 /// more) brings in 4 more bodies of these programs: 6412.
 /// The retries of the enum payloads bring in 2 more: 6414.
+/// Program 367 (wide closure values: closure lists that hold themselves,
+/// and makes of one closure with other captures) brings in 17 more: 6431.
+/// Program 370 (results with a wildcard group of the object of an `Rc`
+/// handle, a borrow through the handle at each depth) brings in 7 more:
+/// 6438.
+/// Program 366 (new values of captured references in a closure body and
+/// in a closure from a callee) adds 17: 6431.
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 16, 8 of them with the write of a `Kept` capture as a
+/// binding: 6447.
+/// The merge of programs 366 to 370 (track P): program 368 (a clause in
+/// a loop that renews a value) brings in 12, 367 and 370 bring in 24, and
+/// 366 and 369 bring in 33: 6483. The `main` of program 368 no longer runs
+/// its bad case, so its closure body goes: 6482.
+/// Program 371 (versions of enum values with other places) adds 21, and
+/// its glue (wider copies, wide closure families with makers, tails with
+/// no reference) brings in 2 more: 6505.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 95.
 /// The program 349 (places that are gone at a later run) adds 29.
+/// The merge of track P with main (programs 341 to 349), the new cases
+/// of program 366 (`swapped_element` and three bad cases), and a binding
+/// at the last end of a variable of a made closure after a run
+/// (`foreign_ref_binds`): 6714.
+/// Program 372 (values that a clause or a closure stores) adds 28: 6533.
+/// The merge of program 372 (track P) with the count above: 6742.
+/// The programs 373 and 374 (references of a copied frame) add 31.
+/// The merge of programs 373 and 374 (main) with the count above: 6773.
+/// The program 375 (a closure that stores a plain function value) adds 17.
+/// The merge of program 375 (track P) with the count above: 6790.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 14.
-const BORROWING_BODIES: usize = 6635;
+/// operation) adds 14: 6804.
+const BORROWING_BODIES: usize = 6804;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -281,13 +308,31 @@ const BORROWING_BODIES: usize = 6635;
 /// more: 6494.
 /// Programs 364 and 365 add 49, and the mirror glue of the last carried
 /// values brings in 4 more: 6547.
+/// Program 367 (wide closure values) brings in 19 more: 6566.
+/// Program 370 (results through an `Rc` handle) brings in 9 more: 6575.
+/// Program 366 adds 17: 6564.
+/// Program 369 adds 17: 6581.
+/// The merge of programs 366 to 370: 368 brings in 11, 367 and 370
+/// bring in 28, and 366 and 369 bring in 34: 6620. The `main` of program
+/// 368 no longer runs its bad case: 6619.
+/// Program 371 adds 25: 6644.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 104.
 /// The program 349 (places that are gone at a later run) adds 33.
+/// The merge of track P with main (programs 341 to 349), the new cases
+/// of program 366 (`swapped_element` and three bad cases), and a binding
+/// at the last end of a variable of a made closure after a run
+/// (`foreign_ref_binds`): 6868.
+/// Program 372 adds 32: 6676.
+/// The merge of program 372 (track P) with the count above: 6900.
+/// The programs 373 and 374 (references of a copied frame) add 47.
+/// The merge of programs 373 and 374 (main) with the count above: 6947.
+/// The program 375 (a closure that stores a plain function value) adds 17.
+/// The merge of program 375 (track P) with the count above: 6964.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 17.
-const EFFECTS_BODIES: usize = 6784;
+/// operation) adds 17: 6981.
+const EFFECTS_BODIES: usize = 6981;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -307,7 +352,8 @@ const EFFECTS_BODIES: usize = 6784;
 /// program 310 add two: 237. The bad cases of program 312 add two: 239.
 /// The exact count with the programs of main up to the carried values
 /// glue (`carrier_values`) is 296.
-const EFFECTS_BY_MODEL: usize = 296;
+/// Program 368 adds one: 297.
+const EFFECTS_BY_MODEL: usize = 297;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -432,13 +478,33 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// Programs 364 and 365 (function parameters that run in tasks) add 49.
 /// The mirror glue of the last carried values brings in 4 more: 5998.
 /// The retries of the enum payloads bring in 2 more: 6000.
+/// Program 367 (wide closure values) brings in 17 more: 6017.
+/// Program 370 (results through an `Rc` handle) brings in 7 more: 6024.
+/// Program 366 (new values of captured references) adds 17: 6017.
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 16, 8 of them with the write of a `Kept` capture as a
+/// binding: 6033.
+/// The merge of programs 366 to 370: 368 brings in 11, 367 and 370
+/// bring in 24, and 366 and 369 bring in 33: 6068. The `main` of program
+/// 368 no longer runs its bad case: 6067.
+/// Program 371 adds 21, and its glue brings in 2 more: 6090.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 83.
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 95.
 /// The program 349 (places that are gone at a later run) adds 29.
+/// The merge of track P with main (programs 341 to 349), the new cases
+/// of program 366 (`swapped_element` and three bad cases), and a binding
+/// at the last end of a variable of a made closure after a run
+/// (`foreign_ref_binds`): 6299.
+/// Program 372 adds 28: 6118.
+/// The merge of program 372 (track P) with the count above: 6327.
+/// The programs 373 and 374 (references of a copied frame) add 31.
+/// The merge of programs 373 and 374 (main) with the count above: 6358.
+/// The program 375 (a closure that stores a plain function value) adds 16.
+/// The merge of program 375 (track P) with the count above: 6374.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 14.
-const PROVED_BODIES: usize = 6221;
+/// operation) adds 14: 6388.
+const PROVED_BODIES: usize = 6388;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -529,13 +595,32 @@ const PROVED_BODIES: usize = 6221;
 /// Programs 364 and 365 (function parameters that run in tasks) add 18.
 /// The mirror glue of the last carried values brings in 1 more: 2923.
 /// The retries of the enum payloads bring in 2 more: 2925.
+/// Program 367 (wide closure values) brings in 6 more: 2931.
+/// Program 370 (results through an `Rc` handle) brings in 7 more: 2938.
+/// Program 366 (new values of captured references) adds 11: 2936.
+/// Program 369 (a captured reference that a closure body rebinds and then
+/// reads) adds 9, 6 of them with the write of a `Kept` capture as a
+/// binding: 2945.
+/// The merge of programs 366 to 370: 368 brings in 5, 367 and 370 bring
+/// in 13, and 366 and 369 bring in 20: 2963.
+/// Program 371 adds 12, and its glue brings in 2 more: 2977.
 /// The programs 341 to 345 (callbacks that tasks keep or run) add 35.
 /// The programs 346 to 348 (returned closures and callbacks that keep a
 /// reference) add 42.
 /// The program 349 (places that are gone at a later run) adds 13.
+/// The merge of track P with main (programs 341 to 349), the new cases
+/// of program 366 (`swapped_element` and three bad cases), and a binding
+/// at the last end of a variable of a made closure after a run
+/// (`foreign_ref_binds`): 3068.
+/// Program 372 adds 8: 2985.
+/// The merge of program 372 (track P) with the count above: 3076.
+/// The programs 373 and 374 (references of a copied frame) add 11.
+/// The merge of programs 373 and 374 (main) with the count above: 3087.
+/// The program 375 (a closure that stores a plain function value) adds 7.
+/// The merge of program 375 (track P) with the count above: 3094.
 /// The program 376 (a closure that gives a captured reference to an
-/// operation) adds 4.
-const PROVED_FUNCTIONS: usize = 3019;
+/// operation) adds 4: 3098.
+const PROVED_FUNCTIONS: usize = 3098;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

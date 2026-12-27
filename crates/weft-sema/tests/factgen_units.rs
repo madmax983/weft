@@ -1153,8 +1153,10 @@ fn node_rels(f: &FnFacts) -> BTreeMap<NodeId, BTreeSet<&'static str>> {
         for &(v, n) in rel {
             // A version of a part binds again at each node where the part
             // does not hold its value (`factgen::holders`): not a fact of
-            // the template of the node.
-            if name == "rebound_at" && f.var(v).name.starts_with("value in `") {
+            // the template of the node. The copy of a frame gets a new value at
+            // the last nodes before a `multi` operation (`handlers::new_at`).
+            let part = |x: &str| f.var(v).name.starts_with(x);
+            if name == "rebound_at" && (part("value in `") || part("copy of the frame that")) {
                 continue;
             }
             add(n, name);
@@ -1435,6 +1437,10 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 "rebound_at",
                 "empty_at",
                 "unwound_at",
+                // The run of a local clause that moves a value of the site
+                // and gives it a new value on each path (ADR 0026), as at
+                // the `Ret` of a call.
+                "renews_at",
             ],
             &[],
         ),
@@ -1506,7 +1512,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // A clause can read a reference into a place that a function value
         // changes at `Ret`, before the clause runs (`handlers::late_uses`).
         "call frame end" => (&["cfg_edge", "scope_end", "lends_mut", "uses"], &[]),
-        "call frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at"], &[]),
+        // The same use goes to the abort successor of the run node too
+        // (`handlers::late_uses`, program 372 `part_stores_cleared`).
+        "call frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at", "uses"], &[]),
         // Handlers (plan stage F14, `docs/ir.md` 6.4). `Exit`: the value of
         // the handled body is used and the value of the `handle` binds, as
         // the destination of an `Assign`.

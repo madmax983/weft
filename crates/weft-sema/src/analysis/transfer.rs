@@ -2233,6 +2233,9 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
             .filter(|q| !plain.contains(q))
             .collect();
         for (k, path) in can_get_linear_with(cx, &changed, fns) {
+            if known_fn_slot(cx, app, k, &path) {
+                continue;
+            }
             st.add(k, &path, &Tree::leaf(AbsVal::of_type(true)));
         }
         // A closure that a callee runs (`late`) can run on no path: the
@@ -2246,6 +2249,68 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
             }
         }
     }
+}
+
+/// True if the closure run `app` puts only known function values that own
+/// no linear value into the part `path` of the local with key `k`, and the
+/// part can hold nothing else.
+///
+/// The part has a function type, and the type of the local cannot be linear,
+/// so only a linear closure can make the part linear. The part `put_fns` of
+/// the closure gives each function value that goes there, and
+/// [`apply_put_fns`] gives the part these values. Thus the part gets no
+/// linear value of the type (`j.f = || v.clear()` in a closure that
+/// captures `j` by reference, with `struct J { f: fn() }`).
+fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> bool {
+    if app.kind != super::apply::RunKind::Closure || app.summary.unknown_runs {
+        return false;
+    }
+    let Some(local_ty) =
+        cx.p.bodies
+            .get(k.0.index())
+            .and_then(|b| b.locals.get(k.1.index()))
+            .map(|d| d.ty)
+    else {
+        return false;
+    };
+    if crate::props::ir_maybe_linear(cx.tys, local_ty) {
+        return false;
+    }
+    let place = weft_ir::Place {
+        local: k.1,
+        proj: path
+            .iter()
+            .map(|s| match s {
+                PathStep::Field(i) => weft_ir::Proj::Field(weft_ir::FieldIdx(*i)),
+                PathStep::Variant(v) => weft_ir::Proj::Variant(weft_ir::VariantIdx(*v)),
+            })
+            .collect(),
+    };
+    let fn_ty = crate::factgen::alpha::place_ty(cx.p, cx.tys, k.0, &place)
+        .is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(..))));
+    if !fn_ty {
+        return false;
+    }
+    let mut found = false;
+    for (q, fns) in &app.put_fns {
+        let at = cx.roots.path_of(cx.facts, *q);
+        if at
+            .as_ref()
+            .is_none_or(|(kq, pq)| *kq != k || pq.as_slice() != path)
+        {
+            continue;
+        }
+        found = true;
+        let known = fns.iter().all(|f| match f {
+            FnVal::Item(..) => true,
+            FnVal::Closure(_) | FnVal::Made(..) => !linear_closure(cx, f),
+            _ => false,
+        });
+        if !known {
+            return false;
+        }
+    }
+    found
 }
 
 /// The run node runs one value in place of the other ones. Each entry of
@@ -2599,8 +2664,18 @@ fn note_multi_apps(
         .iter()
         .filter(|a| a.summary.multi && !multi_served_here(cx, body, block, a))
         .collect();
-    if !rows.is_empty() {
+    // A closure in a closure performs through a capability that both of them
+    // capture: the handler is outside this body too, as for the row.
+    let captured = apps.iter().any(|a| {
+        a.summary.performs.iter().any(|pf| {
+            matches!(pf.cap, super::summary::CapIface::Cap(_)) && multi_effect(cx.tys, &pf.effect)
+        })
+    }) && crate::factgen::frames::captures_multi_again(cx.p, cx.tys, body);
+    if captured || !rows.is_empty() {
         cx.hx.dyn_rows.insert((body, block));
+    }
+    if captured {
+        cx.hx.real_rows.insert((body, block));
     }
     // Code of a caller for a value of the interface: the caller gives the
     // value and applies its `multi` part at its own node (issue #56).
@@ -2608,6 +2683,13 @@ fn note_multi_apps(
         cx.hx.real_rows.insert((body, block));
     }
     Ok(())
+}
+
+/// True if the effect with identity `id` has a `multi` operation.
+fn multi_effect(tys: &TyTable, id: &str) -> bool {
+    tys.effects()
+        .iter()
+        .any(|e| e.identity == id && e.ops.iter().any(|o| o.multi))
 }
 
 /// True if each `multi` operation of the applied summary `a` at the run
@@ -2630,17 +2712,12 @@ fn multi_served_here(cx: &Cx<'_>, body: BodyId, block: weft_ir::BlockId, a: &App
         return false;
     };
     let tys: &TyTable = cx.tys;
-    let multi_effect = |id: &str| {
-        tys.effects()
-            .iter()
-            .any(|e| e.identity == id && e.ops.iter().any(|o| o.multi))
-    };
     let mut explained = false;
     for pf in a
         .summary
         .performs
         .iter()
-        .filter(|pf| multi_effect(&pf.effect))
+        .filter(|pf| multi_effect(tys, &pf.effect))
     {
         explained = true;
         if !matches!(pf.cap, super::summary::CapIface::Row) {
@@ -4729,11 +4806,17 @@ fn note_back(
                 cx.hx.back_busy = true;
                 let gv = super::clause::given(cx, body, block, st, &t);
                 cx.hx.back_busy = false;
-                let alias = gv?.roots.iter().any(|&(q, _)| {
-                    cx.facts
-                        .places
-                        .get(q.index())
-                        .is_some_and(|i| b.named.contains(&i.root))
+                // The body of a function value checks a plain argument against
+                // the reference of the clause itself: only the environment
+                // of a value counts here.
+                let gv = gv?;
+                let alias = gv.roots.iter().any(|&(q, _)| {
+                    !gv.plain.contains(&q)
+                        && cx
+                            .facts
+                            .places
+                            .get(q.index())
+                            .is_some_and(|i| b.named.contains(&i.root))
                 });
                 if alias {
                     return Err(AlphaError::Later(super::clause::GIVES_BACK));
@@ -5284,6 +5367,14 @@ pub struct OpTy {
     pub multi: bool,
     /// The name of the operation, for the diagnostics.
     pub name: String,
+}
+
+/// The type of each parameter of the function value `callee` of body `body`,
+/// as `super::apply::sigma_with` takes them (a value has no type
+/// parameters of its own).
+pub fn value_params(cx: &mut Cx<'_>, body: BodyId, callee: &Operand) -> Vec<(TyId, TyId)> {
+    let (params, _, _) = fn_type(cx, body, callee);
+    params.into_iter().map(|t| (t, t)).collect()
 }
 
 /// The parameter types, the result type and the row of the function type of

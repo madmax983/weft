@@ -597,7 +597,7 @@ pub fn ex_held_ok_not_vacuous() {
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 0, x: 5 }, Some(2)));
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 1, x: 0 }, Some(3)));
     nodes.push(ex_node(EmbedInstr::Load { dst: 2, src: 1, held: 0 }, None));
-    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     let mut homes: Vec<Option<usize>> = Vec::new();
     homes.push(Some(0));
     homes.push(None);
@@ -665,7 +665,7 @@ pub fn ex_held_ok_not_vacuous() {
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 1, x: 0 }, Some(3)));
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 3, x: 6 }, Some(4)));
     nodes.push(ex_node(EmbedInstr::Load { dst: 2, src: 1, held: 0 }, None));
-    let bad = EmbedBody { nodes, groups: ex_groups(4), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let bad = EmbedBody { nodes, groups: ex_groups(4), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     let mut homes: Vec<Option<usize>> = Vec::new();
     homes.push(Some(0));
     homes.push(None);
