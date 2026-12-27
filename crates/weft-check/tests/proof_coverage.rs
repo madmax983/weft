@@ -227,7 +227,9 @@ use weft_sema::Options;
 /// The merge of program 372 (track P) with the count above: 6742.
 /// The programs 373 and 374 (references of a copied frame) add 31.
 /// The merge of programs 373 and 374 (main) with the count above: 6773.
-const BORROWING_BODIES: usize = 6773;
+/// The program 375 (a closure that stores a plain function value) adds 17.
+/// The merge of program 375 (track P) with the count above: 6790.
+const BORROWING_BODIES: usize = 6790;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -324,7 +326,9 @@ const BORROWING_BODIES: usize = 6773;
 /// The merge of program 372 (track P) with the count above: 6900.
 /// The programs 373 and 374 (references of a copied frame) add 47.
 /// The merge of programs 373 and 374 (main) with the count above: 6947.
-const EFFECTS_BODIES: usize = 6947;
+/// The program 375 (a closure that stores a plain function value) adds 17.
+/// The merge of program 375 (track P) with the count above: 6964.
+const EFFECTS_BODIES: usize = 6964;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -492,7 +496,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The merge of program 372 (track P) with the count above: 6327.
 /// The programs 373 and 374 (references of a copied frame) add 31.
 /// The merge of programs 373 and 374 (main) with the count above: 6358.
-const PROVED_BODIES: usize = 6358;
+/// The program 375 (a closure that stores a plain function value) adds 16.
+/// The merge of program 375 (track P) with the count above: 6374.
+const PROVED_BODIES: usize = 6374;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -604,7 +610,9 @@ const PROVED_BODIES: usize = 6358;
 /// The merge of program 372 (track P) with the count above: 3076.
 /// The programs 373 and 374 (references of a copied frame) add 11.
 /// The merge of programs 373 and 374 (main) with the count above: 3087.
-const PROVED_FUNCTIONS: usize = 3087;
+/// The program 375 (a closure that stores a plain function value) adds 7.
+/// The merge of program 375 (track P) with the count above: 3094.
+const PROVED_FUNCTIONS: usize = 3094;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

@@ -339,6 +339,11 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// code is not an end) close 412 more: 301.
 /// The merge of the two counts above (main with its made closures, and
 /// program 372): 330.
+/// The closures that put only plain function values into a field of a
+/// function type (`known_fn_slot`, corpus program 375) remove 28 false
+/// positives. Their functions now pass the checker, and 8 of their bodies
+/// have no proof for the reasons above that were there before.
+/// The merge of `known_fn_slot` with the count above: XXX.
 const GAP_BODIES: usize = 330;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
