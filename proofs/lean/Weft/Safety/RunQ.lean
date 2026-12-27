@@ -283,8 +283,8 @@ theorem seq_tasks (s : State) (a : Array Weft.Sem.Task)
     (hf : ∀ k : Nat, (a[k]?).map (fun x : Weft.Sem.Task => x.frames) =
       (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames))
     (hsz : a.size = s.tasks.size) (q : Nat) (fl : Flow)
-    (hs : ∀ k : Nat, (a[k]?).map (fun x : Weft.Sem.Task => x.scope) =
-      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope)) :
+    (hs : ∀ k : Nat, (a[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape))) :
     SchedEq s { s with quantumUsed := q, flow := fl, tasks := a } :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hsz, stackOf_tasks rfl rfl hf, rfl,
     .inl (rootOf_tasks rfl hf), hs, rfl,
@@ -425,7 +425,7 @@ def startSt (V : State) (c : Nat) (g : Weft.Sem.Task → Weft.Sem.Task) : State 
   { V with quantumUsed := 0, flow := .cont, tasks := V.tasks.modify c g }
 
 theorem seq_startSt (V : State) (c : Nat) (g : Weft.Sem.Task → Weft.Sem.Task)
-    (hg : ∀ x, (g x).frames = x.frames) (hs : ∀ x, (g x).scope = x.scope := by intro; rfl) :
+    (hg : ∀ x, (g x).frames = x.frames) (hs : ∀ x, (g x).scope = x.scope ∧ (g x).shape = x.shape := by intro; exact ⟨rfl, rfl⟩) :
     SchedEq V (startSt V c g) :=
   seq_tasks V _ (tf_modify _ _ _ hg) (by simp) 0 .cont (ts_modify _ _ _ hs)
 

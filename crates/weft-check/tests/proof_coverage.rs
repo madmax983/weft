@@ -232,13 +232,14 @@ use weft_sema::Options;
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6801.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
+/// The program 383 (the frames that a callee runs) adds 8.
 /// The program 382 (a clause moves a part of a value) adds 30.
 /// The program 390 (a clause reads a local of an ended frame) adds 26.
 /// The program 391 (functions as values that give a local) adds 22.
 /// The program 392 (structs with a reference into themselves) adds 18.
 /// The program 393 (two places of a function that are one place) adds 61.
 /// The program 394 (one value with two references into one place) adds 33.
-const BORROWING_BODIES: usize = 7033;
+const BORROWING_BODIES: usize = 7041;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -340,13 +341,14 @@ const BORROWING_BODIES: usize = 7033;
 /// The program 377 (the bindings of the copy of a frame) adds 12: 6976.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 44.
+/// The program 383 (the frames that a callee runs) adds 9.
 /// The program 382 (a clause moves a part of a value) adds 30.
 /// The program 390 (a clause reads a local of an ended frame) adds 31.
 /// The program 391 (functions as values that give a local) adds 29.
 /// The program 392 (structs with a reference into themselves) adds 29.
 /// The program 393 (two places of a function that are one place) adds 61.
 /// The program 394 (one value with two references into one place) adds 35.
-const EFFECTS_BODIES: usize = 7235;
+const EFFECTS_BODIES: usize = 7244;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -519,13 +521,14 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6385.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
+/// The program 383 (the frames that a callee runs) adds 8.
 /// The program 382 (a clause moves a part of a value) adds 30.
 /// The program 390 (a clause reads a local of an ended frame) adds 26.
 /// The program 391 (functions as values that give a local) adds 22.
 /// The program 392 (structs with a reference into themselves) adds 18.
 /// The program 393 (two places of a function that are one place) adds 61.
 /// The program 394 (one value with two references into one place) adds 33.
-const PROVED_BODIES: usize = 6617;
+const PROVED_BODIES: usize = 6625;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -642,13 +645,14 @@ const PROVED_BODIES: usize = 6617;
 /// The program 377 (the bindings of the copy of a frame) adds 6: 3100.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 25.
+/// The program 383 (the frames that a callee runs) adds 6.
 /// The program 382 (a clause moves a part of a value) adds 19.
 /// The program 390 (a clause reads a local of an ended frame) adds 5.
 /// The program 391 (functions as values that give a local) adds 9.
 /// The program 392 (structs with a reference into themselves) adds 15.
 /// The program 393 (two places of a function that are one place) adds 35.
 /// The program 394 (one value with two references into one place) adds 26.
-const PROVED_FUNCTIONS: usize = 3234;
+const PROVED_FUNCTIONS: usize = 3240;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

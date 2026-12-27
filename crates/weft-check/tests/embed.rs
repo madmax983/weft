@@ -7763,3 +7763,80 @@ fn the_copy_of_a_frame_is_bound_with_its_reference() {
         embed_errors(&bad)
     );
 }
+
+/// The copy of the frame of a callee (program 383). A later `resume` runs a
+/// copy of the frames of the time of a `multi` operation, also the frame of
+/// a callee that waits at the operation. The facts state its references with
+/// the variable "the copy of the frame that `f` runs" (`frame_vars`): it
+/// gets a new value at the `Ret` node of the call, at the last node before
+/// the call, and at the `Return` nodes for a re-entry through a handler of
+/// a caller, and the `Copy` node uses it. The mirror gives it a new value
+/// at each such kill that a later node reads, also at a node that runs no
+/// code, and for a root that a node starts it is a choice of borrows at
+/// each depth (`foreign_ref_binds`, `descend`). Before, each body was out
+/// ("a kill that is not a binding or the end of a version"). Mutation: with
+/// no binding of the copy of the frame, the `Copy` node reads it unbound.
+#[test]
+fn the_copy_of_the_frame_of_a_callee_is_bound() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/383_frames_that_a_callee_runs.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case: `shared_list` has an error.
+    let (head, rest) = all
+        .split_once("// The list is shared")
+        .expect("the bad case");
+    let (_, tail) = rest.split_once("fn main()").expect("the next case");
+    let src = format!("{head}fn main(){tail}");
+    for f in ["local_list", "held_in_a_loop"] {
+        assert_proved(&src, f);
+    }
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let comp = comps
+        .iter()
+        .find(|x| x.facts.name == "held_in_a_loop")
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+    let one = ms.into_iter().next().expect("a body");
+    let ws: Vec<usize> = comp
+        .facts
+        .vars
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.name.starts_with(weft_sema::factgen::handlers::FRAME_RUNS))
+        .filter_map(|(i, _)| one.vars.get(&VarId(u32::try_from(i).unwrap())))
+        .copied()
+        .collect();
+    assert!(
+        !ws.is_empty(),
+        "the copy of the frame has a mirror variable"
+    );
+    let m = one.mirror.expect("in");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let binds: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| match m.nodes[n].instr {
+            EmbedInstr::Copy { dst, .. }
+            | EmbedInstr::Ret { dst, .. }
+            | EmbedInstr::Borrow { dst, .. }
+            | EmbedInstr::BorrowPath { dst, .. } => ws.contains(&dst),
+            _ => false,
+        })
+        .collect();
+    assert!(!binds.is_empty(), "a node binds the copy of the frame");
+    let mut bad = m;
+    for &n in &binds {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+        bad.nodes[n].uses.clear();
+    }
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { var, .. } if ws.contains(var))),
+        "{:?}",
+        embed_errors(&bad)
+    );
+}

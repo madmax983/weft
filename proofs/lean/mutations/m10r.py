@@ -4,8 +4,8 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
     ("Weft/Safety/ProgCheck.lean",
-     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&\n      freeOf (targets tys bd) i x && !upvarL bd x\n",
-     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&\n      !upvarL bd x\n"),
+     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs bd dest)) &&\n      freeOf (targets tys bd) i x && !upvarL bd x\n",
+     "    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs bd dest)) &&\n      !upvarL bd x\n"),
     ("Weft/Safety/ProgCheck.lean",
      "    obtain ⟨⟨⟨-, hall⟩, hfree⟩, hux⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree, by simpa using hux⟩\n",
      "    obtain ⟨⟨-, hall⟩, hux⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), trivial, by simpa using hux⟩\n"),

@@ -4,14 +4,14 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 for rel, old, new in [
     ("Weft/Safety/ProgCheck.lean",
-     "           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb\n",
-     "           | _ => false) && !vecEnv tys c && retAllB env tys bs cb\n"),
+     "           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb &&\n",
+     "           | _ => false) && !vecEnv tys c && retAllB env tys bs cb &&\n"),
     ("Weft/Safety/ProgCheck.lean",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧\n",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ True ∧\n"),
     ("Weft/Safety/ProgCheck.lean",
-     "        obtain ⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,\n",
-     "        obtain ⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hv⟩, hr⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, trivial,\n"),
+     "        obtain ⟨⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩, hdst⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,\n",
+     "        obtain ⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hv⟩, hr⟩, hdst⟩ := h\n        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, trivial,\n"),
     ("Weft/Safety/Stack.lean",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧\n",
      "      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ True ∧\n"),
