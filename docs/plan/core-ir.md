@@ -19195,6 +19195,50 @@ the frame that holds the value in `x`") that a re-entry ends, 139 have a capture
 no use at a run, about 100 have no version that fits a binding, and about 60 still have the
 variable of the callee frame unbound on a path.
 
+### A store into a place field of a list element or an `Rc` object as built (track P)
+
+`struct P: !Move { b: Vec<u64>, r: &u64 in self.b[] }` and `fn mk() -> P`. The checker accepts
+`let l = [mk()]; l[0].r = &l[0].b[0]; print(l[0].r)` and `let q = Rc.new(mk()); q.r =
+&q.b[0]; print(q.r)`. Before, these bodies had no borrowing proof:
+
+- The list: the facts bind `l` at the aggregate `[mk()]` with the groups of `l[].b[]`. The
+  operand `_2 = mk()` has no variable with a place, so the mirror read it as a value of the
+  caller: a new parameter that must be valid from the entry. But `l` starts in the body, so no
+  new parameter can point into it ("a result with no argument above it, with groups that the
+  entry does not give").
+- The object: the facts give the heap slot of `P.r` two versions (`holders::SlotVersions`), one
+  for the handle place `q.*` and one for `P.b[]`, because the two places do not overlap. The
+  store binds both and the read uses both. The mirror can copy the stored reference into only a
+  variable with all its groups, so the store bound neither ("a kill that is not a binding or the
+  end of a version").
+
+The glue (`embed.rs`):
+
+- `unset_temp`: an operand of an aggregate that is a temporary that only one call binds, of a
+  struct type with no type arguments, whose fields that can hold a reference are place fields,
+  with an `Uninit` of each place field at the start of the next block of the call (ADR 0007),
+  and with no write into a part of the temporary. Its value holds no reference. With
+  `Retry::empties` the aggregate is then a value with no reference (`More::Empty`): a borrow of
+  the groups of the destination at the node. For a value with no reference, a borrow is only
+  stricter.
+- `joined_versions`: the versions of one heap slot that one node uses together are one mirror
+  variable, as the versions of a local are (B1m). The joined variable has the groups, the kills,
+  the uses and the `gen` facts of each version, so the mirror is only stricter. The store is
+  then a copy of the stored reference (`stored_copy`).
+
+Each mirror is still decided by `embed_errors`, `accepts`, `refines` and `rc_ok`. Program 385
+has the clean shapes and two bad cases (W0301: a change of `b` after the store, in an element
+and in an object).
+
+The checker on main also accepts a read of the place field of an element or an object that no
+store gave a value (`let l = [mk(), mk()]; l[0].r = &l[0].b[0]; print(l[1].r)`, and
+`print(q.r)` with no store). That is a W0304 hole (round 12 of the hunt for holes closes it on
+its branch). The borrowing proof does not cover W0304, so these bodies have a proof of W0301
+only; program 385 does not have them. A read of `x.r` in the caller of a function that gives an
+`Rc<P>` back (`let x = g(); print(x.r)`) is still out: the slot of `P.r` gets its value in the
+callee, and no node of the caller binds its variable ("a kill that is not a binding or the end of
+a version").
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

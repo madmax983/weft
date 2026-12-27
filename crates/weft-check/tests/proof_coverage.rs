@@ -236,7 +236,9 @@ use weft_sema::Options;
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 14.
 /// The program 384 (the arguments of a re-entered call) adds 9.
-const BORROWING_BODIES: usize = 6874;
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5.
+const BORROWING_BODIES: usize = 6879;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -342,7 +344,9 @@ const BORROWING_BODIES: usize = 6874;
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 17.
 /// The program 384 (the arguments of a re-entered call) adds 10.
-const EFFECTS_BODIES: usize = 7056;
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 7.
+const EFFECTS_BODIES: usize = 7063;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -519,7 +523,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 14.
 /// The program 384 (the arguments of a re-entered call) adds 9.
-const PROVED_BODIES: usize = 6458;
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5.
+const PROVED_BODIES: usize = 6463;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -640,7 +646,9 @@ const PROVED_BODIES: usize = 6458;
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 4.
 /// The program 384 (the arguments of a re-entered call) adds 6.
-const PROVED_FUNCTIONS: usize = 3141;
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5.
+const PROVED_FUNCTIONS: usize = 3146;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
