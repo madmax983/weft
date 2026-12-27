@@ -19123,6 +19123,37 @@ ratchet of its proof gap now: 3234 bodies before, 2761 after. Most of the rest h
 reason for the variable "the copy of the frame that `f` runs" of a re-entry through a handler
 of a caller (`handlers::frame_vars`).
 
+### The copy of the frame that a callee runs as built (track P)
+
+A later `resume` runs a copy of the frames of the time of a `multi` operation, also the frame
+of a callee that waits at the operation. The facts state the references of that frame with the
+variable `w`, "the copy of the frame that `f` runs" (`handlers::frame_vars`). Its places are the
+places below the references that the callee gets (wildcard places). The facts kill `w` where its
+value is new: at the `Ret` node of the call, at the last node before the call, at a start of the
+`handle`, and at the `Return` nodes for a re-entry through a handler of a caller. The `Copy` node
+uses `w`. Before, no instruction of the mirror bound `w` at most of these kills, so the `Copy`
+node read it unbound ("a kill that is not a binding or the end of a version").
+
+The glue (`embed::foreign_ref_binds`, with `Retry::foreign_rets`):
+
+- Each kill of `w` that a later node reads gets a new node right after it that binds `w`, also
+  at a node that runs no code (before, only after a run of another body).
+- The callee made the references of the frame from its arguments, as the callee of a result
+  does. So the new node is a result, not a copy of a value that the mirror does not follow
+  (`untracked`): for a group with a root that a node starts, it is a choice of borrows at each
+  depth below the group (`fresh_results`, `descend`). Else it is a new parameter with the groups
+  of `w`, which must be valid from the entry: that is stricter than the facts.
+
+The body is in only if `embed_errors`, `accepts` and `rc_ok` hold for the mirror, and if it
+refines the facts. Program 383 has the correct shapes and a bad case. The differential test
+`copied_refs` has 1667 bodies in its proof gap now (2761 before; "a kill that is not a binding
+or the end of a version": 2295 before, 1219 after). In about 850 of these 1219 bodies it is
+still the variable of the callee frame. In 476 of them, the new `CallRet` node of a re-entry of a
+call with a result (`reentered_rets`) reads the arguments of the call again: the restart of a
+copied local (an `Rc` handle) invalidates them, or they are not bound on that path. Most of the
+other bodies of this variable have a version of it that ends on the path of a re-entry through a
+handler of a caller (`split_rebinds`), or a new parameter with a root that a node starts.
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

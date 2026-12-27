@@ -232,7 +232,8 @@ use weft_sema::Options;
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6801.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
-const BORROWING_BODIES: usize = 6843;
+/// The program 383 (the frames that a callee runs) adds 8.
+const BORROWING_BODIES: usize = 6851;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -334,7 +335,8 @@ const BORROWING_BODIES: usize = 6843;
 /// The program 377 (the bindings of the copy of a frame) adds 12: 6976.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 44.
-const EFFECTS_BODIES: usize = 7020;
+/// The program 383 (the frames that a callee runs) adds 9.
+const EFFECTS_BODIES: usize = 7029;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -507,7 +509,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6385.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
-const PROVED_BODIES: usize = 6427;
+/// The program 383 (the frames that a callee runs) adds 8.
+const PROVED_BODIES: usize = 6435;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -624,7 +627,8 @@ const PROVED_BODIES: usize = 6427;
 /// The program 377 (the bindings of the copy of a frame) adds 6: 3100.
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 25.
-const PROVED_FUNCTIONS: usize = 3125;
+/// The program 383 (the frames that a callee runs) adds 6.
+const PROVED_FUNCTIONS: usize = 3131;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

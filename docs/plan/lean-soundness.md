@@ -2546,6 +2546,21 @@ cell with a capability (`keptOk_capEnv`). The first frame of the new task views 
 program bodies on the 187 programs of stage Q (1020 / 771); `ir-corpus` now has 188
 programs: 1026 scalar / 772 program (294 with a call).
 
+**As built (stage SR, 2026-12-27).** Each spawned task has the shape of its result. The
+task record has a ghost field `shape`: `spawnTask` sets it to the shape of the result
+local of the body of the first frame (`retShape`), and no other step changes it
+(`TasksOld` keeps the scope and the shape of each record). A task handle in a local of
+shape `tsk k` names a record of shape `k` (`ShapeT`, `ResTS`; `TsksAt.res`). The check of
+a `spawn` asks that the task shape of the handle local is the result shape of each body
+that the closure local can hold (`spawnDestB`, `spawnDestB_sound`), and a `Return` of a
+handle asks one task shape for the result and the destination (`RetOk`, `retB`). The end
+of a task gives a result of the shape of its own record (`ChildRet` has `ShapeT`;
+`ResFits` and `ResFitsR` read `x.shape`), and a `join` reads that shape from the record of
+the handle. So the first cut, one shape for all handles of the program (`RetAll` with
+`HShape`), is gone: `RetAll` only asks a data result. Mutations msr1-msr3; m10r, m10t,
+m10tra, msk1 and mxc are retargeted. 750 theorems. Yield on the 187 programs of stage Q:
+1020 scalar / 775 program (+4); `ir-corpus` (188 programs): 1026 / 776 (294 with a call).
+
 Trials (checks only, 2026-12-25): a `spawn` of a closure whose captures are all `Cap`
 captures gives +6 program bodies. It needs the capture mode in `KeptOk`: a field of a kept
 capture is a cell of a frame of the parent, and a `Cap` field is a capture cell, but

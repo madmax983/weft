@@ -90,6 +90,7 @@ variable (s : State) (j : Nat) (t x : Weft.Sem.Task)
 @[simp] theorem enqRec_frames : (enqRec s j t x).frames = x.frames := by unfold enqRec; split <;> rfl
 @[simp] theorem enqRec_st : (enqRec s j t x).st = x.st := by unfold enqRec; split <;> rfl
 @[simp] theorem enqRec_scope : (enqRec s j t x).scope = x.scope := by unfold enqRec; split <;> rfl
+@[simp] theorem enqRec_shape : (enqRec s j t x).shape = x.shape := by unfold enqRec; split <;> rfl
 @[simp] theorem enqRec_result : (enqRec s j t x).result = x.result := by unfold enqRec; split <;> rfl
 @[simp] theorem enqRec_handle : (enqRec s j t x).handle = x.handle := by unfold enqRec; split <;> rfl
 @[simp] theorem enqRec_cancel : (enqRec s j t x).cancel = x.cancel := by unfold enqRec; split <;> rfl
@@ -414,8 +415,8 @@ structure WakeEq (s s' : State) : Prop where
   qsize : s'.queues.size = s.queues.size
   tf : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames) =
     (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)
-  sc : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) =
-    (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope)
+  sc : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+    (s.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape))
 
 theorem WakeRun.eq {s s' : State} {L : List Nat} (h : WakeRun s L s') : WakeEq s s' := by
   induction h with
@@ -637,12 +638,12 @@ theorem endTask_safe (env : Env) (v : Val) (s : State) (t : Weft.Sem.Task)
   have e := hW.eq
   exact ⟨e.heap, e.kept, e.capture, e.lins, e.conts, e.nextId⟩
 
-/-- The result `r` of the running task of `s` fits each task handle (M10 part 3, step
+/-- The result `r` of the running task of `s` fits the shape of its record (M10 part 3, step
 3f), or the task is in no scope (so no task handle names it), or the task failed or was
 cancelled in a program whose bodies can abort (stage X4). -/
 def ResFitsR (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State) (r : TaskRes) : Prop :=
   (∃ x : Weft.Sem.Task, s.tasks[s.cur]? = some x ∧ x.scope = none) ∨
-    ((∀ k, HShape env tys B k → ∃ v, r = .ok v ∧ ValOk k v) ∧ ∀ v, r = .ok v → NoLin v) ∨
+    ((∀ k, ShapeT s s.cur (some k) → ∃ v, r = .ok v ∧ ValOk k v) ∧ ∀ v, r = .ok v → NoLin v) ∨
     (((∃ m, r = .failed m) ∨ r = .cancelled) ∧ AllAbort env tys B ∧ ¬ NoScopes env B)
 
 /-- The end of the task (the end of stage M5): at the `Return` of the last frame, a
@@ -708,9 +709,10 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   obtain ⟨a, v, ha, hv⟩ := hinv.val bd.ret hret
-  -- The result fits each task handle (step 3f): the bottom body has `RetAll`.
+  -- The result has the shape of the record (step 3f, stage SR): the bottom body has
+  -- `RetAll`, and `ChildRet` gives the shape of the record.
   have hfits : ResFitsR env tys B s (.ok v) := by
-    rcases hch.2 with h | ⟨cb, hcb, hra, -⟩
+    rcases hch.2 with h | ⟨cb, hcb, hra, -, hsh⟩
     · exact .inl h
     · rw [hb] at hcb; cases hcb
       have hv0 : ∀ k, kindOf tys bd bd.ret = some k → ValOk k v := by
@@ -722,8 +724,8 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hv] at hv'; cases hv'
         rw [hkd] at hk'; cases hk'
         exact hvk
-      obtain ⟨k0, hk0⟩ := hra.2
-      exact .inr (.inl ⟨fun k hk => ⟨v, rfl, hv0 k (hra.1 k hk)⟩, fun w e => by
+      obtain ⟨k0, hk0⟩ := hra
+      exact .inr (.inl ⟨fun k hk => ⟨v, rfl, hv0 k (hk.uniq hsh).symm⟩, fun w e => by
         cases e
         exact noLin_of_valOk' (hv0 k0 hk0) (kindOf_depth hk0)⟩)
   have hhv : t.handle ≠ .aborted ∨ NoLin v := by

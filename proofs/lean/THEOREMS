@@ -744,3 +744,10 @@ Weft.Safety.safe_eqLoop
 Weft.Safety.valEq_go_safe
 Weft.Safety.capEnv_at
 Weft.Safety.keptOk_capEnv
+Weft.Safety.retShape_of_kindOf
+Weft.Safety.ShapeT.uniq
+Weft.Safety.ShapeT.old
+Weft.Safety.ShapeT.keep
+Weft.Safety.ResTS.keep
+Weft.Safety.spawnDestB_sound
+Weft.Safety.enqRec_shape

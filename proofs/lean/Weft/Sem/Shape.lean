@@ -169,4 +169,11 @@ def tagOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
     | _ => none
   | none => none
 
+/-- The shape of the result local of body `bd` (stage SR): the ghost shape of a task that
+runs `bd`. -/
+def retShape (tys : Tys) (bd : Body) : Option VTy :=
+  match bd.locals[bd.ret]? with
+  | some d => vtyOf tys 16 (.mk d.ty [])
+  | none => none
+
 end Weft.Safety

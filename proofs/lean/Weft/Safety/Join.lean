@@ -179,8 +179,8 @@ theorem joinT_frames (a : Array Weft.Sem.Task) (t k : Nat) :
     split <;> rfl
 
 theorem joinT_scope (a : Array Weft.Sem.Task) (t k : Nat) :
-    ((joinT a t)[k]?).map (fun x : Weft.Sem.Task => x.scope) =
-      (a[k]?).map (fun x : Weft.Sem.Task => x.scope) := by
+    ((joinT a t)[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+      (a[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) := by
   rw [joinT_get]; cases a[k]? <;> simp only [Option.map_none, Option.map_some] <;>
     split <;> rfl
 
@@ -228,8 +228,8 @@ structure Retask (X : State) (T : Array Weft.Sem.Task) : Prop where
   size : T.size = X.tasks.size
   frames : ∀ k : Nat, (T[k]?).map (fun x : Weft.Sem.Task => x.frames) =
     (X.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)
-  scope : ∀ k : Nat, (T[k]?).map (fun x : Weft.Sem.Task => x.scope) =
-    (X.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope)
+  scope : ∀ k : Nat, (T[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+    (X.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape))
 
 theorem Retask.scopesKeep {X : State} {T : Array Weft.Sem.Task} (h : Retask X T) :
     ScopesKeep X { X with tasks := T } :=
@@ -291,7 +291,7 @@ def JFailed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cell
         OthersStep { s with tasks := joinT s.tasks t } s'
 
 /-- A step at a `join` of the fragment: no UB, and the facts of `Joined`, `JWaited` or
-`JFailed`. The result of a child task fits each task handle shape (`ResFits`). -/
+`JFailed`. The result of a child task has the shape of its record (`ResFits`). -/
 theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (h0 : StackInv0 env tys B ann s) (hnf : NoFresh s) (hj : AtJoin env s)
@@ -325,7 +325,8 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hkd] at hcf
   obtain ⟨x, d, k, rfl, rfl, hhx, htx, hfx, hux, hkdk, hks, hdx, hev⟩ := callFrag_join hcf
   obtain ⟨a, t, ha, hv⟩ := hinv.tsks.held x hhx htx
-  obtain ⟨⟨hct, xr, hxr, hxsc⟩, xr', sid, sc, hxr', hxs, hsc, how⟩ := hinv.tsks.res x a t htx ha hv
+  obtain ⟨⟨⟨hct, xr, hxr, hxsc⟩, xr', sid, sc, hxr', hxs, hsc, how⟩, hsT⟩ :=
+    hinv.tsks.res x a t htx ha hv
   rw [hxr] at hxr'; cases hxr'
   have hpl := plain_of_inv hinv ha
   have hpm' : f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) :=
@@ -374,7 +375,10 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hxr]; simp only [Option.map_some, Option.getD_some, hdn]; rfl
   refine (safe_congr2 _ _ s _ _ (run_join_head env bd s f ws x d n u a t hfr hpl hv hdn')).mpr ?_
   -- The result of the task.
-  have hsh : HShape env tys B k := ⟨f.body, bd, x, hB, hb, hks⟩
+  have hsh : xr.shape = some k := by
+    obtain ⟨xs, hxs', hxk⟩ := hsT
+    rw [hxr] at hxs'; cases hxs'
+    rw [hxk, hks]
   have hres : (xr.result = none ∨ ∃ v, xr.result = some (.ok v) ∧ ValOk k v) ∨
       (((∃ m, xr.result = some (.failed m)) ∨ xr.result = some .cancelled) ∧
         AllAbort env tys B ∧ ¬ NoScopes env B) := by
