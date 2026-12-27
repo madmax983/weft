@@ -589,7 +589,7 @@ to V17; the others need the type table.
 | V13 | A `Kept` capture is never borrowed: its aggregate operand is `copy` of its source, the source is a cell (a whole local, or a capture `env.j` or `(*env.j)` of a maker closure), and no `Ref` in the closure body (or an inner body) names a place at or below `env.k` that is not behind a further reference. The verifier also recomputes `capture_mode` and compares. It reads each environment view (5.1.7): `u.k` in a handled body, a clause or a scope body inside the closure is `env.k`, and a source `u.j` or `(*u.j)` is a cell. | F5 `kept`; the kept cell is outside the reference fragment of B1 |
 | V14 | Upvar locals exist only in clause, handled and scope bodies; each names a local of the parent body; none has `Live` or `Dead`. The environment local exists only in a closure body and has no `Live` or `Dead`; a `Move` of a place below it, or below an environment view of it (5.1.7), is valid only in a `once` closure. | splices share the cells of the site; the closure value outlives each run |
 | V15 | Each handled body and each scope body is named by exactly one terminator; each clause by exactly one handler; each closure body by one aggregate kind. | the splice assumes a once-run frame (machine risk R10) |
-| V16 | The cleanup chain of a clause starts with `UnwindKont` of its continuation. A cleanup chain lists `_0` if it has a value, then the live temporaries newest first, then the live locals from the highest index, then the parameters. (`Dead(_0)` with no value comes before the parameters.) | one unwind order for the interpreter, the facts and the effects model |
+| V16 | The cleanup chain of a clause starts with `UnwindKont` of its continuation. In a scope body, the `UnwindValue` of the `ScopeCap` local (the cancel of the tasks, 5.1.6) comes before each other value of a chain. A cleanup chain lists `_0` if it has a value, then the live temporaries newest first, then the live locals from the highest index, then the parameters. (`Dead(_0)` with no value comes before the parameters.) | one unwind order for the interpreter, the facts and the effects model |
 | V17 | `Drop(p)` only on a place with a `Deref`, and the next statement is `Assign(p, _)`. | the drop pair of W0601 behind a reference |
 | V18 | Each `Return` has the origin of the expression whose value it returns. | W0204 spans |
 | V19 | (Plan stage R0k-b1'.) Each copy region (`Program::regions`, 6.1) is in one body: its blocks and its value exist, only its entry has an edge from a block outside it, each edge out of it is a `Goto`, and two regions share no block. In a region, V11 reads the capability environment of the region: `Row(E)` is valid there if the region does not bind `E`, also in a handled body of `E`. (Plan stage R0k-b2.) The environment local of a region is a local of kind `CopyEnv` of the closure of the region, and the value of the region is a whole local; a `CopyEnv` local that no region of its body names breaks V14, and so does its `Live` or `Dead`; a move below it breaks V14 (`EnvMove`), but in a region of a `once` closure (plan stage R0z Z3). | the interpreter takes the handlers of the closure value at the entry and gives them back at each exit (8.4) |
@@ -743,12 +743,13 @@ Each terminator with `can_abort()` gets `unwind: C`. `C` is the cleanup chain of
 frame at that point. It finishes each value that has a cell there:
 
 ```text
-cleanup:     UnwindKont(k) ; Dead(k)                               // a clause: the fresh continuation first
+cleanup:     [UnwindValue(s, Drop)]                                // a scope body: cancel and join its tasks first
+             UnwindKont(k) ; Dead(k)                               // a clause: the fresh continuation first
              [UnwindValue(_0, a) ; Dead(_0)]                       // `_0`, only if it has a value
              UnwindValue(t_newest, a) ; Dead(t_newest) ; ...       // live temporaries, newest first (not a promoted one, 5.10)
              UnwindValue(l_highest, a) ; Dead(l_highest) ; ...     // live locals, highest index first
              [Dead(_0)]                                            // `_0` with no value
-             [UnwindValue(s, Drop)] ; Dead(params), Dead(cap)      // the parameters (a scope body cancels and joins its tasks at its ScopeCap), the capability
+             Dead(params), Dead(cap)                               // the parameters (also the ScopeCap `s`), the capability
              Goto(unwind_exit)
 unwind_exit: UnwindExit
 ```
@@ -773,7 +774,14 @@ unwind_exit: UnwindExit
 - A plain-data value needs no `UnwindValue`: its `Dead` is enough. The builder writes
   `UnwindValue` for each value that is not plain data.
 - `UnwindValue` of the `ScopeCap` local of a scope body cancels the tasks of the scope
-  and waits for them (the unwinder does this today, V084).
+  and waits for them (V084). It is the first statement of each chain of a scope body,
+  before `_0` and the locals: the unwinder cancels the children of each scope in the
+  frames of an unwinding and waits for them before it finishes a value of a frame (the
+  prepass of `unwind_step`, `machine/effects.rs`; ADR 0006). So a task of the scope
+  is not active when the chain frees a local that the task reads (`joined_at` at the
+  cancel, 6.4). The IR cancel is at the same time as the cancel of the unwinder or
+  later, never earlier: the prepass also runs before the chains of the frames above
+  the scope body (a callee, a handled body). `Dead(s)` stays with the parameters.
 - Two chains with the same suffix share the blocks of the suffix, as the drop trees of
   MIR do. The chain of a handled body and of a scope body ends at their own
   `UnwindExit`; the fact generator connects it to the site (section 6.5).
@@ -812,10 +820,10 @@ How the builder applies the table (`irbuild/cleanup.rs`, plan stage B8):
 - A parameter that is not plain data gets its `UnwindValue` too, before its `Dead`.
 - `_0` has a value from the write of the frame value (the frame end) or of a `return`
   value, to the `Return`. In a scope body `ScopeWait` comes between (5.29), so its chain
-  starts with `_0`. `Dead(_0)` with no value has no `UnwindValue`.
-- The `ScopeCap` local of a scope body is plain data, but it gets `UnwindValue(s, Drop)`
-  before its `Dead` in each chain: the unwinder cancels the tasks of the scope and waits
-  for them.
+  starts with the cancel and then `_0`. `Dead(_0)` with no value has no `UnwindValue`.
+- The `ScopeCap` local of a scope body is plain data, but each chain of the body starts
+  with its `UnwindValue(s, Drop)`: the unwinder cancels the tasks of the scope and waits
+  for them before it finishes a value. Its `Dead` stays with the parameters.
 - An `UnwindValue` of a local with a cell but with no value (a `let` local before its
   value, a moved value) finishes nothing at run time; the facts see the move first.
 

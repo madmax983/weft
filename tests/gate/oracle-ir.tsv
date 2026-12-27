@@ -8303,6 +8303,7 @@ f67f8240a0e01d8ef201462c56841d32977a618b10f238aa3cce4be18385d57d	clean		tests/pr
 8d01e725fc610fbc3e5a9d93e2b375eb06f8c92f9c5eb3b796ba23817ccfeb12	clean		tests/programs/377_bindings_of_a_copied_frame.wf
 783528ab2df10d4252a74640d5d5bd619fa79184ea7cc09a555f555e0048bf50	not-runnable	no `main` and no test block	tests/programs/37_fn_values.wf
 8afae331ad045901fbf78d7dd0f36e9b8c3f6d049cacad1c68228fe1bbaa80e2	clean		tests/programs/383_frames_that_a_callee_runs.wf
+f6d89c6bf41976bad7424611076b6e6a9e7bc3e16874af89bde6dbcc95f92103	clean		tests/programs/386_scope_cancel_first.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf

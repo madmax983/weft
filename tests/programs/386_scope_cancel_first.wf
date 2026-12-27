@@ -1,0 +1,172 @@
+// An abort in a scope body cancels the tasks of the scope and waits for them
+// before it frees the locals of the body (the prepass of the unwinder,
+// ADR 0006). So the cleanup chain of a scope body starts with the cancel at
+// its scope capability (`docs/ir.md` 5.1.6). A task that reads a local of
+// the body is not active when the chain frees that local.
+fn mk(n: u64) -> Vec<u64> {
+    let v = Vec.new()
+    v.push(n)
+    v
+}
+
+// Clean: the join of `t` can abort while `u` reads `b`. The chain cancels
+// `u` before it frees `b`.
+fn pair() / async {
+    scope { s =>
+        let a = mk(1)
+        let b = mk(2)
+        let t = s.spawn(|| a.len())
+        let u = s.spawn(|| b.len())
+        t.join()
+        a.push(3)
+        u.join()
+        b.push(4)
+    }
+}
+
+// Clean: the two tasks only read. Each join can abort while the other task
+// is active.
+fn pair_readonly() / async {
+    scope { s =>
+        let a = mk(1)
+        let b = mk(2)
+        let t = s.spawn(|| a.len())
+        let u = s.spawn(|| b.len())
+        print(t.join() + u.join())
+    }
+}
+
+// Clean: a nested scope. An abort in the inner body cancels the inner task
+// before it frees `c`, and the outer task before it frees `a`.
+fn nested() / async {
+    scope { s =>
+        let a = mk(1)
+        let t = s.spawn(|| a.len())
+        scope { r =>
+            let c = mk(2)
+            let u = r.spawn(|| c.len())
+            t.join()
+            u.join()
+            c.push(5)
+        }
+        a.push(6)
+    }
+}
+
+// Bad: the push to `b` runs while `u` reads `b`.
+fn pair_bad() / async {
+    scope { s =>
+        let a = mk(1)
+        let b = mk(2)
+        let t = s.spawn(|| a.len())
+        let u = s.spawn(|| b.len())
+        t.join()
+        b.push(3)   //~ W0405
+        u.join()
+        a.push(4)
+    }
+}
+
+// Bad: the move of `b` frees it while `u` reads it.
+fn pair_move_bad() / async {
+    scope { s =>
+        let a = mk(1)
+        let b = mk(2)
+        let t = s.spawn(|| a.len())
+        let u = s.spawn(|| b.len())
+        t.join()
+        let w = b   //~ W0405
+        u.join()
+        print(w.len())
+    }
+}
+
+// Clean: the first task fails while the second task reads `b`. The failure
+// aborts the join of `t`; the chain cancels `u` before it frees `b`.
+fn sibling_fails() / async, fail {
+    scope { s =>
+        let a = mk(1)
+        let b = mk(2)
+        let t = s.spawn(|| {
+            if a.len() > 0 { fail("x") }
+            a.len()
+        })
+        let u = s.spawn(|| b.len())
+        t.join()
+        a.push(3)
+        u.join()
+        b.push(4)
+    }
+}
+
+// Clean: the deadline aborts the join of `t` while `u` reads `b`.
+fn deadline() -> u64 / async, fail, clock {
+    with_timeout(1.ms) {
+        scope { s =>
+            let a = mk(1)
+            let b = mk(2)
+            let t = s.spawn(|| {
+                sleep(5.ms)
+                a.len()
+            })
+            let u = s.spawn(|| {
+                sleep(5.ms)
+                b.len()
+            })
+            t.join()
+            a.push(3)
+            u.join()
+            b.push(4)
+            1
+        }
+    }
+}
+
+// Bad: a detached task reads `xs`, and the block frees `xs` on the normal
+// path. The cancel of an abort does not help there.
+fn block_detached() / async {
+    scope { s =>
+        {
+            let xs = mk(1)
+            let t = s.spawn(|| print(xs.len()))
+            t.detach()
+        }   //~ W0405
+        ()
+    }
+}
+
+// Bad: `break` frees `xs` while the detached task reads it.
+fn break_detached() / async {
+    scope { s =>
+        loop {
+            let xs = mk(1)
+            let t = s.spawn(|| xs.len())
+            t.detach()
+            break   //~ W0405
+        }
+        ()
+    }
+}
+
+// Bad: `continue` frees `xs` while the detached task reads it.
+fn continue_detached() / async {
+    let i = 0
+    scope { s =>
+        while i < 2 {
+            i += 1
+            let xs = mk(1)
+            let t = s.spawn(|| xs.len())
+            t.detach()
+            continue   //~ W0405
+        }
+        ()
+    }
+}
+
+fn main() / async, clock {
+    pair()
+    pair_readonly()
+    nested()
+    handle Fail { fn fail(e) { print(0) } } in sibling_fails()
+    print(handle Fail { fn fail(e) { 0 } } in deadline())
+}
