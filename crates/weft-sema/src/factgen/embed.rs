@@ -1415,6 +1415,100 @@ fn empty_temp(p: &weft_ir::Program, b: BodyId, l: LocalId) -> bool {
     made
 }
 
+/// True if the operand `o` of body `b` is a whole local whose value holds no
+/// reference because its reference fields have no value: a temporary that
+/// only one call binds, whose type is a struct with no type arguments, and
+/// whose fields that can hold a reference are place fields. The builder
+/// writes `Uninit` of each place field of a call result at the start of the
+/// next block (ADR 0007, `docs/ir.md` 5.17), and no statement writes a part
+/// of the local. So `mk()` in `[mk()]` holds no reference, also when its
+/// place field `r: &u64 in self.b[]` points into the destination later.
+fn unset_temp(p: &weft_ir::Program, c: &Component, b: BodyId, o: &Operand) -> bool {
+    let q = match o {
+        Operand::Copy(q) | Operand::Move(q) if q.proj.is_empty() => q,
+        _ => return false,
+    };
+    let Some(body) = p.bodies.get(b.index()) else {
+        return false;
+    };
+    if body.params.contains(&q.local) {
+        return false;
+    }
+    let tys = &c.emitted.tys;
+    let Some(decl) = body.locals.get(q.local.index()) else {
+        return false;
+    };
+    let Some(weft_ir::Ty::Adt(a, args)) = tys.try_get(decl.ty) else {
+        return false;
+    };
+    if !args.is_empty() {
+        return false;
+    }
+    let Some(weft_ir::ty::AdtKind::Struct(fields)) = tys.adts().get(a.index()).map(|d| &d.kind)
+    else {
+        return false;
+    };
+    // The one binding: a call into the whole local, with a next block.
+    let mut next = None;
+    for blk in &body.blocks {
+        let dest = match &blk.term.kind {
+            TermKind::Call { dest, .. }
+            | TermKind::Perform { dest, .. }
+            | TermKind::Resume { dest, .. }
+            | TermKind::Handle { dest, .. }
+            | TermKind::Scope { dest, .. }
+            | TermKind::Join { dest, .. }
+            | TermKind::Fork { dest, .. }
+            | TermKind::IterNext { dest, .. } => Some(dest),
+            TermKind::Spawn { dest, .. } => dest.as_ref(),
+            _ => None,
+        };
+        if dest.is_none_or(|d| d.local != q.local) {
+            continue;
+        }
+        match &blk.term.kind {
+            TermKind::Call {
+                dest,
+                next: Some(nb),
+                ..
+            } if dest.proj.is_empty() && next.is_none() => next = Some(*nb),
+            _ => return false,
+        }
+    }
+    let Some(nb) = next.and_then(|nb| body.blocks.get(nb.index())) else {
+        return false;
+    };
+    let writes = body
+        .blocks
+        .iter()
+        .flat_map(|blk| &blk.stmts)
+        .any(|st| matches!(&st.kind, StmtKind::Assign(lhs, _) if lhs.local == q.local));
+    if writes {
+        return false;
+    }
+    // The `Uninit` statements at the start of the next block.
+    let unset: Vec<&Place> = nb
+        .stmts
+        .iter()
+        .map_while(|st| match &st.kind {
+            StmtKind::Uninit(x) => Some(x),
+            _ => None,
+        })
+        .collect();
+    fields.iter().enumerate().all(|(i, fd)| {
+        if fd.place {
+            let Ok(i) = u32::try_from(i) else {
+                return false;
+            };
+            unset
+                .iter()
+                .any(|x| x.local == q.local && x.proj == [Proj::Field(weft_ir::FieldIdx(i))])
+        } else {
+            !crate::props::ir_props(tys, fd.ty).holds_refs
+        }
+    })
+}
+
 /// True if the operand `o` of body `b` is a constant, or a whole local that
 /// only constants bind (`_3 = const noop`): its value holds no reference.
 fn const_temp(p: &weft_ir::Program, b: BodyId, o: &Operand) -> bool {
@@ -2003,11 +2097,15 @@ fn binding_into(
                 // With `Retry::empties`, an operand that is a local that only
                 // constants bind (a function item in a temporary) holds no
                 // reference: the value is a value with no reference, as for
-                // an aggregate of constants (`More::Empty`).
+                // an aggregate of constants (`More::Empty`). So does a call
+                // result whose reference fields are place fields with no
+                // value (`unset_temp`).
                 [] if placeless
                     && fresh
                     && view.empties
-                    && ops.iter().all(|o| const_temp(p, body, o)) =>
+                    && ops
+                        .iter()
+                        .all(|o| const_temp(p, body, o) || unset_temp(p, c, body, o)) =>
                 {
                     fresh_binding(dsts, view).map(|(dst, instr, _)| (dst, instr, More::Empty))
                 }
@@ -5701,8 +5799,15 @@ fn one_body_with(
     }
     // B1m: the versions of a local that one node uses together (a join of
     // the paths that give the local its values) are one variable of the
-    // mirror, with the places of each version.
-    let joined = joined_versions(f, &local, locals, &clo_vars, &gs);
+    // mirror, with the places of each version. The versions of a heap slot
+    // that one node uses together are one variable too (`slot_of`).
+    let slot_of: BTreeMap<VarId, usize> = e
+        .slots
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.vars.iter().map(move |&v| (v, i)))
+        .collect();
+    let joined = joined_versions(f, &local, (locals, &slot_of), &clo_vars, &gs);
     for (v, r) in &joined {
         if let Some((pl, g)) = gs.remove(v) {
             if let Some(into) = gs.get_mut(r) {
@@ -11441,23 +11546,37 @@ fn scope_frame(
 /// B1m: the versions of a local that one node of the island (`local`) uses
 /// together, as a map from each version to the version that stands for the
 /// group of versions (the first one). Closure values are not joined.
+///
+/// The versions of a heap slot (`slot_of`: the slot of each version,
+/// `holders::SlotVersions`) that one node uses together are joined in the
+/// same way. A store into the slot gives one value to all of them (for
+/// example `q.r = &q.b[0]` through an `Rc` handle, whose reference points
+/// into the handle place and into the object), so the joined variable is
+/// a copy of the stored reference. The joined variable has the groups, the
+/// kills, the uses and the `gen` facts of each version: the mirror is only
+/// stricter.
 fn joined_versions(
     f: &FnFacts,
     local: &BTreeMap<usize, usize>,
-    locals: &BTreeMap<VarId, (BodyId, LocalId)>,
+    (locals, slot_of): (&LocalsOf, &BTreeMap<VarId, usize>),
     clo_vars: &BTreeSet<VarId>,
     gs: &BTreeMap<VarId, Groups>,
 ) -> BTreeMap<VarId, VarId> {
     let mut at: BTreeMap<(usize, (BodyId, LocalId)), Vec<VarId>> = BTreeMap::new();
+    let mut at_slot: BTreeMap<(usize, usize), Vec<VarId>> = BTreeMap::new();
     for &(v, n) in &f.uses {
         if !local.contains_key(&n.index()) || clo_vars.contains(&v) || !gs.contains_key(&v) {
             continue;
         }
-        if let Some(&l) = locals.get(&v) {
-            let e = at.entry((n.index(), l)).or_default();
-            if !e.contains(&v) {
-                e.push(v);
-            }
+        let e = if let Some(&l) = locals.get(&v) {
+            at.entry((n.index(), l)).or_default()
+        } else if let Some(&s) = slot_of.get(&v) {
+            at_slot.entry((n.index(), s)).or_default()
+        } else {
+            continue;
+        };
+        if !e.contains(&v) {
+            e.push(v);
         }
     }
     // A union-find: each link goes to a smaller version, so the walk ends.
@@ -11468,7 +11587,7 @@ fn joined_versions(
         }
         v
     };
-    for vs in at.values() {
+    for vs in at.values().chain(at_slot.values()) {
         if let Some((&first, rest)) = vs.split_first() {
             for &w in rest {
                 let (a, b) = (top(&up, first), top(&up, w));

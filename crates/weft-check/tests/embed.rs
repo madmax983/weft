@@ -7840,3 +7840,87 @@ fn the_copy_of_the_frame_of_a_callee_is_bound() {
         embed_errors(&bad)
     );
 }
+
+/// A store of a reference into a place field of a list element or of an
+/// `Rc` object (program 385). The value of the element comes from a call,
+/// and the builder writes `Uninit` of its place field after the call: the
+/// aggregate `[mk()]` holds no reference, so the mirror borrows the groups
+/// of the list at the aggregate (`unset_temp`, `More::Empty`). The facts
+/// give the slot of `q.r` two versions (the handle place and the object),
+/// and one node reads both: they are one variable of the mirror
+/// (`joined_versions`), so the store is a copy of the stored reference.
+/// Before, each body was out ("a result with no argument above it" and "a
+/// kill that is not a binding or the end of a version"). Mutation: with no
+/// binding at the store, the read of `q.r` reads the variable unbound.
+#[test]
+fn a_store_into_a_place_field_of_an_element_or_an_object_is_in() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/385_place_fields_of_elements.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case.
+    let (head, rest) = all
+        .split_once("// The change of the list in the element")
+        .expect("the bad cases");
+    let (_, tail) = rest.split_once("fn main()").expect("main");
+    let tail = tail
+        .replace("    list_changed()\n", "")
+        .replace("    let d = rc_changed()\n    print(d.b[0])\n", "");
+    let src = format!("{head}fn main(){tail}");
+    for f in ["list_store", "rc_store", "rc_store_then_read"] {
+        assert_proved(&src, f);
+    }
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let mirror_of = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        (comp, one)
+    };
+    // `[mk()]` is a borrow of the groups of `l`, not a new parameter.
+    let (_, one) = mirror_of("list_store");
+    let m = one.mirror.expect("in");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    assert!(m.params.is_empty(), "no new parameter: {:?}", m.params);
+    // The two versions of the slot of `q.r` share one mirror variable, and
+    // the store binds it.
+    let (comp, one) = mirror_of("rc_store");
+    let slot: Vec<usize> = comp
+        .emitted
+        .slots
+        .iter()
+        .flat_map(|s| s.vars.iter())
+        .filter_map(|v| one.vars.get(v))
+        .copied()
+        .collect();
+    assert!(slot.len() >= 2, "two versions: {slot:?}");
+    assert!(slot.iter().all(|&w| w == slot[0]), "one variable: {slot:?}");
+    let w = slot[0];
+    let m = one.mirror.expect("in");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let binds: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { dst, .. } if dst == w))
+        .collect();
+    assert_eq!(binds.len(), 1, "the store copies the stored reference");
+    let mut bad = m;
+    for &n in &binds {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+        bad.nodes[n].uses.clear();
+    }
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { var, .. } if *var == w)),
+        "no binding at the store: {:?}",
+        embed_errors(&bad)
+    );
+}
