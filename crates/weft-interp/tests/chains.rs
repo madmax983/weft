@@ -88,6 +88,26 @@ fn reduce_has_one_tree_for_each_number_of_items() {
     }
 }
 
+/// The source comes before the size of the chunks, as in each method call.
+#[test]
+fn the_parts_of_a_chain_run_from_left_to_right() {
+    let src = "struct Q { v: Vec<u64> }
+         fn list() -> Vec<u64> { print(\"list\"); [1, 2, 3] }
+         fn at(i: usize) -> usize { print(\"at {i}\"); i }
+         fn size(n: usize) -> usize { print(\"size {n}\"); n }
+         fn start() -> u64 { print(\"start\"); 0 }
+         fn main() {
+             let qs = [Q { v: [1] }, Q { v: [2, 3] }]
+             let t = list().par_chunks(size(2)).zip(qs[at(1)].v.par_chunks(size(1)))
+                 .map(|a, b| a[0] * b[0]).reduce(start(), |a, b| a + b)
+             print(\"{t}\")
+         }";
+    assert_eq!(
+        run(src, 0).stdout,
+        "list\nsize 2\nat 1\nsize 1\nstart\n11\n"
+    );
+}
+
 /// The oracles check each access of each task: the facts of the two branches
 /// cover what the items do.
 #[test]
