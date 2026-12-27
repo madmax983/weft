@@ -324,6 +324,7 @@ pub fn ex_after_call_not_vacuous() {
         nl: 0,
         live: Vec::new(),
         clos: Vec::new(),
+        wide: Vec::new(),
     };
     let ok = stores_ok(&b, homes.as_slice(), st.as_slice());
     proof {
@@ -383,6 +384,7 @@ pub fn ex_after_call_not_vacuous() {
         nl: 0,
         live: Vec::new(),
         clos: Vec::new(),
+        wide: Vec::new(),
     };
     let miss = stores_ok(&nop, homes.as_slice(), st.as_slice());
     proof {
@@ -407,10 +409,13 @@ pub fn ex_after_call_not_vacuous() {
         nl: 0,
         live: Vec::new(),
         clos: Vec::new(),
+        wide: Vec::new(),
     };
     let bad = stores_ok(&write, homes.as_slice(), st.as_slice());
     proof {
         let h = homes@;
+        assert(write.nodes@[5].instr == EmbedInstr::Load { dst: 2, src: 1, held: 0 });
+        assert(write.groups@[1]@.len() == 1 && write.groups@[1]@[0].root == 0);
         assert(spec_load_at(write, 5, 0));
         assert(spec_load_root(write, 0));
         assert(spec_binds(write.nodes@[4].instr, 0usize) && spec_home_is(h, 0, 0));
@@ -439,7 +444,7 @@ pub fn ex_stores_ok_not_vacuous() {
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 0, x: 5 }, Some(2)));
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 1, x: 0 }, Some(3)));
     nodes.push(ex_node(EmbedInstr::Load { dst: 2, src: 1, held: 0 }, None));
-    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     let mut homes: Vec<Option<usize>> = Vec::new();
     homes.push(Some(0));
     homes.push(None);
@@ -838,7 +843,7 @@ pub fn ex_via_ok_not_vacuous() {
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 0, x: 5 }, Some(2)));
     nodes.push(ex_node(EmbedInstr::Borrow { dst: 1, x: 0 }, Some(3)));
     nodes.push(ex_node(EmbedInstr::Load { dst: 2, src: 1, held: 0 }, None));
-    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new() };
+    let b = EmbedBody { nodes, groups: ex_groups(3), params: Vec::new(), nl: 0, live: Vec::new(), clos: Vec::new(), wide: Vec::new() };
     let mut node_of: Vec<Option<usize>> = Vec::new();
     node_of.push(Some(2));
     let map = Refinement { node_of, var_of: Vec::new(), inert: Vec::new() };

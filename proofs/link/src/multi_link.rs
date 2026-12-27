@@ -32,6 +32,7 @@ use crate::soundness::inv;
 use crate::multi::{
     MState, sel, sub_m, sub_seq_m, cfg_check_m, instr_ok_m, post_m, post_call_m, killed_m, caps_killed_m, arg_sets,
     killed_mo, is_own, arg_vars, ret_ok_m, child_set, ext_set, hcall_sets, invoke_sets, consume_m, anchor_set, cfg_soundness_m,
+    clo_sub, sub_w, wide_ok, cfg_check_w, cfg_soundness_w, lemma_sub_m_w,
 };
 use crate::dataflow_link::{
     grp_invalidates, fits, lemma_grp_invalidates, cfg_wf, cfg_succ, lemma_cfg_succ, binds, uses, arg_uses, locals_ok,
@@ -140,9 +141,14 @@ pub open spec fn clfp_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, c: CVar, 
 /// The static groups of each binding include each group that the
 /// instruction can give it. A `CallClo` has no result, an `Invoke` is not
 /// one-shot, and the result of an `Invoke` is below one of its arguments
-/// (the explicit arguments, then the captured sets).
-pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets) -> bool {
-    match i {
+/// (the explicit arguments, then the captured sets). The captured sets of a
+/// closure value that the instruction binds cover the sets that it gives,
+/// and they are the same sets if the closure value is not wide (`w`,
+/// `clo_sub`). The instruction keeps the wide closure values apart
+/// (`wide_ok`).
+pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, w: Set<CVar>) -> bool {
+    &&& wide_ok(i, w)
+    &&& match i {
         Instr::Borrow { dst, x } => g.contains_key(dst) && g[dst].contains(Group { root: x, path: Seq::empty() }),
         Instr::BorrowPath { dst, x, path } => g.contains_key(dst) && g[dst].contains(Group { root: x, path }),
         Instr::Child { dst, src, label } => g.contains_key(dst) && g.contains_key(src) && child_set(
@@ -172,13 +178,17 @@ pub open spec fn instr_groups_ok_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets
         Instr::MkClosure { clo, caps } => {
             &&& forall|k: int| 0 <= k < caps.len() ==> g.contains_key(#[trigger] caps[k].0)
             &&& cg.contains_key(clo)
-            &&& cg[clo] == sarg_sets(g, caps)
+            &&& clo_sub(cg[clo], sarg_sets(g, caps), w.contains(clo))
         },
-        Instr::CopyClo { cdst, csrc } => cg.contains_key(cdst) && cg.contains_key(csrc) && cg[cdst] == cg[csrc],
+        Instr::CopyClo { cdst, csrc } => cg.contains_key(cdst) && cg.contains_key(csrc) && clo_sub(
+            cg[cdst],
+            cg[csrc],
+            w.contains(cdst),
+        ),
         Instr::JoinClo { cdst, cs } => {
             &&& cg.contains_key(cdst)
             &&& forall|j: int| 0 <= j < cs.len() ==> cg.contains_key(#[trigger] cs[j])
-            &&& cg[cdst] == cat_clos(cg, cs)
+            &&& clo_sub(cg[cdst], cat_clos(cg, cs), w.contains(cdst))
         },
         Instr::Invoke { clo, args, ret, once } => {
             &&& !once
@@ -214,9 +224,9 @@ pub open spec fn all_fit_m(gs: Seq<(ISet<Group>, bool)>) -> bool {
 }
 
 /// The static facts with sets of groups.
-pub open spec fn facts_ok_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets) -> bool {
+pub open spec fn facts_ok_m(cfg: Cfg, g: Map<Var, ISet<Group>>, cg: CSets, w: Set<CVar>) -> bool {
     &&& cfg_wf(cfg)
-    &&& forall|n: int| 0 <= n < cfg.len() ==> #[trigger] instr_groups_ok_m(cfg[n].instr, g, cg)
+    &&& forall|n: int| 0 <= n < cfg.len() ==> #[trigger] instr_groups_ok_m(cfg[n].instr, g, cg, w)
     &&& forall|v: Var| #[trigger] g.contains_key(v) ==> set_fits(g[v])
     &&& forall|c: CVar| #[trigger] cg.contains_key(c) ==> all_fit_m(cg[c])
 }
@@ -516,10 +526,10 @@ pub proof fn lemma_arg_sets(ms: MState, g: Map<Var, ISet<Group>>, args: Seq<(Var
 /// valid in `an` with their static sets, the sets of the model are
 /// `call_ssets`, they fit, and the model state after the node is the state
 /// after a call with these sets.
-pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, ISet<Group>>, cg: CSets)
+pub proof fn lemma_call_sets(an: MState, i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, w: Set<CVar>)
     requires
         i is Call || i is Invoke || i is CallClo,
-        instr_groups_ok_m(i, g, cg),
+        instr_groups_ok_m(i, g, cg, w),
         forall|v: Var| #[trigger] g.contains_key(v) ==> set_fits(g[v]),
         forall|c: CVar| #[trigger] cg.contains_key(c) ==> all_fit_m(cg[c]),
         forall|v: Var| #[trigger] uses_c(i, v) ==> an.vars.contains_key(v) && an.vars[v] == g[v],
@@ -604,8 +614,9 @@ pub open spec fn node_hyps_m(
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
+    w: Set<CVar>,
 ) -> bool {
-    &&& facts_ok_m(cfg, g, cg)
+    &&& facts_ok_m(cfg, g, cg, w)
     &&& locals_ok(cfg, ss0, ls)
     &&& w0301_ok_m(cfg, g, cg)
     &&& bound_before_use_m(cfg, ms0, g, unb)
@@ -613,9 +624,9 @@ pub open spec fn node_hyps_m(
 }
 
 /// Each item that the instruction uses has a static set.
-pub proof fn lemma_used_in_g_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets)
+pub proof fn lemma_used_in_g_m(i: Instr, g: Map<Var, ISet<Group>>, cg: CSets, w: Set<CVar>)
     requires
-        instr_groups_ok_m(i, g, cg),
+        instr_groups_ok_m(i, g, cg, w),
     ensures
         forall|v: Var| #[trigger] uses_c(i, v) ==> g.contains_key(v),
         forall|c: CVar| #[trigger] cuses(i, c) ==> cg.contains_key(c),
@@ -658,11 +669,12 @@ pub proof fn lemma_edge_vars_m(
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
+    w: Set<CVar>,
     n: int,
     j: int,
 )
     requires
-        node_hyps_m(cfg, ss0, ms0, ls, g, cg, unb, cunb),
+        node_hyps_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w),
         0 <= n < cfg.len(),
         0 <= j < cfg[n].succs.len(),
     ensures
@@ -680,8 +692,8 @@ pub proof fn lemma_edge_vars_m(
     assert(m < cfg.len());
     lemma_ann_m(cfg, ls, g, cg, unb, cunb, n);
     lemma_ann_m(cfg, ls, g, cg, unb, cunb, m);
-    assert(instr_groups_ok_m(i, g, cg));
-    lemma_used_in_g_m(i, g, cg);
+    assert(instr_groups_ok_m(i, g, cg, w));
+    lemma_used_in_g_m(i, g, cg, w);
     assert forall|v: Var| #[trigger] uses_c(i, v) implies an.vars.contains_key(v) && an.vars[v] == g[v] by {
         assert(g.contains_key(v));
     }
@@ -721,7 +733,7 @@ pub proof fn lemma_edge_vars_m(
                 assert(uses_c(i, held));
             },
             Instr::Call { args, ret } => {
-                lemma_call_sets(an, i, g, cg);
+                lemma_call_sets(an, i, g, cg, w);
                 let gs = call_ssets(i, g, cg);
                 if !binds(i, v) {
                     if killed_mo(gs, call_vars(i), Some(v), g[v]) {
@@ -734,7 +746,7 @@ pub proof fn lemma_edge_vars_m(
                 }
             },
             Instr::Invoke { ret, .. } => {
-                lemma_call_sets(an, i, g, cg);
+                lemma_call_sets(an, i, g, cg, w);
                 let gs = call_ssets(i, g, cg);
                 if !binds(i, v) {
                     if killed_mo(gs, call_vars(i), Some(v), g[v]) {
@@ -747,7 +759,7 @@ pub proof fn lemma_edge_vars_m(
                 }
             },
             Instr::CallClo { .. } => {
-                lemma_call_sets(an, i, g, cg);
+                lemma_call_sets(an, i, g, cg, w);
                 let gs = call_ssets(i, g, cg);
                 if killed_mo(gs, call_vars(i), Some(v), g[v]) {
                     lemma_killed_inv(i, g, cg, Some(v), g[v]);
@@ -795,19 +807,21 @@ pub proof fn lemma_edge_clos_m(
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
+    w: Set<CVar>,
     n: int,
     j: int,
 )
     requires
-        node_hyps_m(cfg, ss0, ms0, ls, g, cg, unb, cunb),
+        node_hyps_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w),
         0 <= n < cfg.len(),
         0 <= j < cfg[n].succs.len(),
     ensures
         forall|c: CVar| #[trigger] lfp_ann_m(cfg, ls, g, cg, unb, cunb)[cfg[n].succs[j] as int].clos.contains_key(c)
-            ==> post_m(lfp_ann_m(cfg, ls, g, cg, unb, cunb)[n], cfg[n].instr).clos.contains_key(c) && post_m(
-            lfp_ann_m(cfg, ls, g, cg, unb, cunb)[n],
-            cfg[n].instr,
-        ).clos[c] == lfp_ann_m(cfg, ls, g, cg, unb, cunb)[cfg[n].succs[j] as int].clos[c],
+            ==> post_m(lfp_ann_m(cfg, ls, g, cg, unb, cunb)[n], cfg[n].instr).clos.contains_key(c) && clo_sub(
+            lfp_ann_m(cfg, ls, g, cg, unb, cunb)[cfg[n].succs[j] as int].clos[c],
+            post_m(lfp_ann_m(cfg, ls, g, cg, unb, cunb)[n], cfg[n].instr).clos[c],
+            w.contains(c),
+        ),
 {
     let a = lfp_ann_m(cfg, ls, g, cg, unb, cunb);
     let m = cfg[n].succs[j] as int;
@@ -817,15 +831,20 @@ pub proof fn lemma_edge_clos_m(
     assert(m < cfg.len());
     lemma_ann_m(cfg, ls, g, cg, unb, cunb, n);
     lemma_ann_m(cfg, ls, g, cg, unb, cunb, m);
-    assert(instr_groups_ok_m(i, g, cg));
-    lemma_used_in_g_m(i, g, cg);
+    assert(instr_groups_ok_m(i, g, cg, w));
+    lemma_used_in_g_m(i, g, cg, w);
     assert forall|v: Var| #[trigger] uses_c(i, v) implies an.vars.contains_key(v) && an.vars[v] == g[v] by {
         assert(g.contains_key(v));
     }
     assert forall|c: CVar| #[trigger] cuses(i, c) implies an.clos.contains_key(c) && an.clos[c] == cg[c] by {
         assert(cg.contains_key(c));
     }
-    assert forall|c: CVar| #[trigger] a[m].clos.contains_key(c) implies p.clos.contains_key(c) && p.clos[c] == a[m].clos[c] by {
+    assert forall|c: CVar| #[trigger] a[m].clos.contains_key(c) implies p.clos.contains_key(c) && clo_sub(
+        a[m].clos[c],
+        p.clos[c],
+        w.contains(c),
+    ) by {
+        lemma_clo_sub_refl(cg[c], w.contains(c));
         assert(cvalid_m(cfg, g, cg, cunb, c, m));
         if !cbinds(i, c) {
             lemma_cvalid_pred_m(cfg, ms0, g, cg, cunb, c, n, j);
@@ -858,7 +877,7 @@ pub proof fn lemma_edge_clos_m(
                 }
             },
             Instr::Call { .. } | Instr::Invoke { .. } | Instr::CallClo { .. } => {
-                lemma_call_sets(an, i, g, cg);
+                lemma_call_sets(an, i, g, cg, w);
                 let gs = call_ssets(i, g, cg);
                 assert(!caps_killed_m(gs, an.clos[c])) by {
                     if caps_killed_m(gs, an.clos[c]) {
@@ -896,10 +915,11 @@ pub proof fn lemma_node_ok_m(
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
+    w: Set<CVar>,
     n: int,
 )
     requires
-        node_hyps_m(cfg, ss0, ms0, ls, g, cg, unb, cunb),
+        node_hyps_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w),
         0 <= n < cfg.len(),
     ensures
         instr_ok_m(lfp_ann_m(cfg, ls, g, cg, unb, cunb)[n], cfg[n].instr),
@@ -907,8 +927,8 @@ pub proof fn lemma_node_ok_m(
     let a = lfp_ann_m(cfg, ls, g, cg, unb, cunb);
     let i = cfg[n].instr;
     lemma_ann_m(cfg, ls, g, cg, unb, cunb, n);
-    assert(instr_groups_ok_m(i, g, cg));
-    lemma_used_in_g_m(i, g, cg);
+    assert(instr_groups_ok_m(i, g, cg, w));
+    lemma_used_in_g_m(i, g, cg, w);
     match i {
         Instr::Borrow { x, .. } => {
             assert(locals_ok(cfg, ss0, ls));
@@ -981,16 +1001,17 @@ pub proof fn thm_lfp_annotation_checks_m(
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
+    w: Set<CVar>,
 )
     requires
-        facts_ok_m(cfg, g, cg),
+        facts_ok_m(cfg, g, cg, w),
         locals_ok(cfg, ss0, ls),
         ss0.locals == ms0.locals,
         w0301_ok_m(cfg, g, cg),
         bound_before_use_m(cfg, ms0, g, unb),
         cbound_before_use_m(cfg, ms0, cg, cunb),
     ensures
-        cfg_check_m(cfg, ms0, lfp_ann_m(cfg, ls, g, cg, unb, cunb)),
+        cfg_check_w(cfg, ms0, lfp_ann_m(cfg, ls, g, cg, unb, cunb), w),
 {
     let a = lfp_ann_m(cfg, ls, g, cg, unb, cunb);
     lemma_ann_m(cfg, ls, g, cg, unb, cunb, 0);
@@ -1006,11 +1027,15 @@ pub proof fn thm_lfp_annotation_checks_m(
         assert(!cunb(c, 0));
     }
     assert(sub_m(a[0], ms0));
+    lemma_sub_m_w(a[0], ms0, w);
     assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] instr_ok_m(a[n], cfg[n].instr) by {
-        lemma_node_ok_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, n);
+        lemma_node_ok_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w, n);
+    }
+    assert forall|n: int| 0 <= n < cfg.len() implies #[trigger] wide_ok(cfg[n].instr, w) by {
+        assert(instr_groups_ok_m(cfg[n].instr, g, cg, w));
     }
     assert forall|n: int, j: int| 0 <= n < cfg.len() && 0 <= j < cfg[n].succs.len() implies #[trigger] cfg[n].succs[j]
-        < cfg.len() && sub_m(a[cfg[n].succs[j] as int], post_m(a[n], cfg[n].instr)) by {
+        < cfg.len() && sub_w(a[cfg[n].succs[j] as int], post_m(a[n], cfg[n].instr), w) by {
         let m = cfg[n].succs[j] as int;
         let p = post_m(a[n], cfg[n].instr);
         lemma_ann_m(cfg, ls, g, cg, unb, cunb, n);
@@ -1025,15 +1050,22 @@ pub proof fn thm_lfp_annotation_checks_m(
                 }
             }
         }
-        lemma_edge_vars_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, n, j);
-        lemma_edge_clos_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, n, j);
-        assert forall|c: CVar| #[trigger] a[m].clos.contains_key(c) implies p.clos.contains_key(c) && sub_seq_m(
+        lemma_edge_vars_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w, n, j);
+        lemma_edge_clos_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w, n, j);
+        assert forall|c: CVar| #[trigger] a[m].clos.contains_key(c) implies p.clos.contains_key(c) && clo_sub(
             a[m].clos[c],
             p.clos[c],
-        ) by {
-            assert(p.clos[c] == a[m].clos[c]);
-        }
+            w.contains(c),
+        ) by {}
     }
+}
+
+/// `clo_sub` is reflexive.
+pub proof fn lemma_clo_sub_refl(a: Seq<(ISet<Group>, bool)>, wide: bool)
+    ensures
+        clo_sub(a, a, wide),
+{
+    crate::multi::lemma_sub_seq_cov(a, a, 0);
 }
 
 /// **W0301 is sound with sets of groups (L2-multi).** If the checker
@@ -1050,11 +1082,12 @@ pub proof fn thm_w0301_no_ub_m(
     cg: CSets,
     unb: spec_fn(Var, int) -> bool,
     cunb: spec_fn(CVar, int) -> bool,
+    w: Set<CVar>,
     path: Seq<nat>,
     trace: Seq<DState>,
 )
     requires
-        facts_ok_m(cfg, g, cg),
+        facts_ok_m(cfg, g, cg, w),
         locals_ok(cfg, ss0, ls),
         w0301_ok_m(cfg, g, cg),
         bound_before_use_m(cfg, ms0, g, unb),
@@ -1065,8 +1098,8 @@ pub proof fn thm_w0301_no_ub_m(
     ensures
         forall|k: int| 0 <= k < trace.len() ==> !#[trigger] ub(trace[k], cfg[path[k] as int].instr),
 {
-    thm_lfp_annotation_checks_m(cfg, ss0, ms0, ls, g, cg, unb, cunb);
-    cfg_soundness_m(cfg, ss0, ms0, lfp_ann_m(cfg, ls, g, cg, unb, cunb), path, trace);
+    thm_lfp_annotation_checks_m(cfg, ss0, ms0, ls, g, cg, unb, cunb, w);
+    cfg_soundness_w(cfg, ss0, ms0, lfp_ann_m(cfg, ls, g, cg, unb, cunb), w, path, trace);
 }
 
 } // verus!

@@ -1,0 +1,101 @@
+// A closure body that gives a captured reference the value of its
+// parameter and then reads it. Before, the proof of each clean case was
+// out of the fragment (the checker accepted them): the mirror ended the
+// variable at the store into the environment ("a kill that is not a
+// binding or the end of a version"), and a reborrow of the new value
+// after the run had fewer places than the variable ("no version fits the
+// binding").
+
+// Runs `f` once with a reference to a local of its own.
+fn run_once(f: fn(&u64)) {
+    let b = 7
+    f(&b)
+}
+
+// The maker of a closure that keeps its argument and reads it.
+fn keeper(a: &u64) -> fn(&u64) {
+    let s = a
+    |x: &u64| { s = x
+        print(s) }
+}
+
+// Clean: the closure gives `s` the argument and prints it. The maker
+// reads `s` after the run.
+fn print_after() {
+    let a = 1
+    let b = 2
+    let s = &a
+    let c = |x: &u64| { s = x; print(s) }
+    c(&b)
+    print(s)
+}
+
+// Clean: the same closure, given to a function that runs it once.
+fn given_once() {
+    let a = 1
+    let s = &a
+    run_once(|x: &u64| { s = x; print(s) })
+}
+
+// Clean: the closure gives back a value that it computes from `s`.
+fn add_after() -> u64 {
+    let a = 1
+    let b = 2
+    let s = &a
+    let c = |x: &u64| { s = x; s + 0 }
+    let v = c(&b)
+    v + s
+}
+
+// Clean: a method call through the new value, and through `s` after the
+// run.
+fn len_after() -> usize {
+    let a = [1]
+    let b = [2, 3]
+    let s = &a
+    let c = |x: &Vec<i64>| { s = x; s.len() }
+    let v = c(&b)
+    v + s.len()
+}
+
+// Clean: two runs with other arguments.
+fn two_runs() {
+    let a = 1
+    let b = 2
+    let d = 3
+    let s = &a
+    let c = |x: &u64| { s = x; print(s) }
+    c(&b)
+    c(&d)
+    print(s)
+}
+
+// Clean: a closure from a callee keeps its argument and reads it.
+fn kept_read() {
+    let a = 1
+    let b = 2
+    let f = keeper(&a)
+    f(&b)
+    f(&a)
+}
+
+// Bad: the run gives `s` a reference into `v`, and `v` changes before the
+// read.
+fn cleared_after() {
+    let a = 1
+    let v = [2]
+    let s = &a
+    let c = |x: &i64| { s = x; print(s) }
+    c(&v[0])
+    v.clear()
+    print(s)   //~ W0301
+}
+
+fn main() {
+    print_after()
+    given_once()
+    print(add_after())
+    print(len_after())
+    two_runs()
+    kept_read()
+}
