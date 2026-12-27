@@ -636,7 +636,7 @@ def retB (tys : Tys) (cb bd : Body) (l : LocalId) : Bool :=
   (match linOf tys cb cb.ret with
     | some k => linOf tys bd l == some k
     | none => false) ||
-  (tskOf tys cb cb.ret && tskOf tys bd l) ||
+  (tskOf tys cb cb.ret && tskOf tys bd l && decide (tskShape tys cb cb.ret = tskShape tys bd l)) ||
   (match ownOf tys cb cb.ret with
     | some k => ownOf tys bd l == some k && k.notLin
     | none => false)
@@ -654,8 +654,8 @@ theorem retB_sound {tys : Tys} {cb bd : Body} {l : LocalId} (h : retB tys cb bd 
   · split at h
     · rename_i k hk; exact Or.inr (Or.inr (Or.inl ⟨k, hk, by simpa using h⟩))
     · cases h
-  · simp only [Bool.and_eq_true] at h
-    exact Or.inr (Or.inr (Or.inr (Or.inl h)))
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h.1.1, h.1.2, h.2⟩)))
   · split at h
     · rename_i k hk
       simp only [Bool.and_eq_true, beq_iff_eq] at h
@@ -2258,35 +2258,50 @@ theorem mem_shapesB {env : Env} {tys : Tys} {bs : List BodyId} {k : VTy}
   simp only [shapesB, List.mem_flatMap]
   exact ⟨b, hb, by rw [hbd]; exact List.mem_filterMap.mpr ⟨l, List.mem_range.mpr hlt, hl⟩⟩
 
-/-- The check of `RetAll`: the result local of `cb` has each shape of `shapesB`. -/
-def retAllB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
-  (shapesB env tys bs).all (fun k => kindOf tys cb cb.ret == some k) && (kindOf tys cb cb.ret).isSome
+/-- The check of `RetAll`: the result local of `cb` is a data local. -/
+def retAllB (_env : Env) (tys : Tys) (_bs : List BodyId) (cb : Body) : Bool :=
+  (kindOf tys cb cb.ret).isSome
 
 theorem retAllB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
-    (h : retAllB env tys bs cb = true) : RetAll env tys (· ∈ bs) cb := by
-  obtain ⟨h1, h2⟩ := (Bool.and_eq_true _ _).mp h
-  exact ⟨fun k hk => by simpa using List.all_eq_true.mp h1 k (mem_shapesB hk), Option.isSome_iff_exists.mp h2⟩
+    (h : retAllB env tys bs cb = true) : RetAll env tys (· ∈ bs) cb :=
+  Option.isSome_iff_exists.mp h
+
+/-- The check that the destination of a `spawn` is a task handle local whose task shape
+is the shape of the result of the body `cb` (stage SR). -/
+def spawnDestB (tys : Tys) (bd cb : Body) : Option Place → Bool
+  | some p => decide (tskShape tys bd p.local = kindOf tys cb cb.ret)
+  | none => true
+
+theorem spawnDestB_sound {tys : Tys} {bd cb : Body} {dest : Option Place}
+    (h : spawnDestB tys bd cb dest = true) :
+    ∀ l, dest = some ⟨l, #[]⟩ → tskShape tys bd l = kindOf tys cb cb.ret := by
+  rintro l rfl
+  simpa [spawnDestB] using h
 
 /-- The check of a source of the function local of a `spawn` (M10 part 3): a closure whose
 body is in `bs` and has no parameter, and whose captures are only copies of capabilities
 (stage SK). -/
-def spawnSrcB (env : Env) (tys : Tys) (bs : List BodyId) : FnSrc → Bool
+def spawnSrcB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (dest : Option Place) :
+    FnSrc → Bool
   | .clo c => match env.prog.closures[c]? with
     | some d => match env.prog.bodies[d.body]? with
       | some cb =>
         bs.contains d.body && entryOkB env d.body cb && (parsOf cb).isEmpty &&
           (match cb.kind with
            | .Closure c' => c' == c
-           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb
+           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb &&
+          spawnDestB tys bd cb dest
       | none => false
     | none => false
   | .item _ => false
 
-theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {src : FnSrc}
-    (h : spawnSrcB env tys bs src = true) :
+theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body}
+    {dest : Option Place} {src : FnSrc}
+    (h : spawnSrcB env tys bs bd dest src = true) :
     ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ cb_id ∈ bs ∧
       EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
-      vecEnv tys c = false ∧ RetAll env tys (· ∈ bs) cb := by
+      vecEnv tys c = false ∧ RetAll env tys (· ∈ bs) cb ∧
+      ∀ l, dest = some ⟨l, #[]⟩ → tskShape tys bd l = kindOf tys cb cb.ret := by
   cases src with
   | item _ => simp [spawnSrcB] at h
   | clo c =>
@@ -2297,9 +2312,9 @@ theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {src : FnSrc}
       · rename_i cb hcb
         simp only [Bool.and_eq_true, List.contains_iff_mem, List.isEmpty_iff,
           Bool.not_eq_true'] at h
-        obtain ⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩, hdst⟩ := h
         refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,
-          hv, retAllB_sound hr⟩
+          hv, retAllB_sound hr, spawnDestB_sound hdst⟩
         revert hk
         cases cb.kind <;> simp
       · cases h
@@ -2541,8 +2556,8 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
   | .Handle h dest _ _ => handleB env tys bs bd i h dest
   | .Scope sc dest _ _ => scopeB env tys bs bd i sc dest
   | .Perform cap op args dest _ _ => performB env tys bs bd i cap op args dest
-  | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) _ _ =>
-    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs)) &&
+  | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) dest _ =>
+    py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs bd dest)) &&
       freeOf (targets tys bd) i x && !upvarL bd x
   | .Assert _ _ _ => allAbortB env tys bs
   | _ => true

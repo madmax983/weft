@@ -598,6 +598,14 @@ def ResT (s : State) (t : Nat) : Prop :=
   ChildT s t ∧ ∃ (x : Weft.Sem.Task) (sid : Nat) (sc : Weft.Sem.ScopeRec),
     s.tasks[t]? = some x ∧ x.scope = some sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
 
+/-- The record of task `t` has the ghost shape `k` (stage SR): a handle of a local of shape
+`tsk k'` names a task whose body gives a result of shape `k'`. -/
+def ShapeT (s : State) (t : Nat) (k : Option VTy) : Prop :=
+  ∃ x : Weft.Sem.Task, s.tasks[t]? = some x ∧ x.shape = k
+
+/-- `ResT`, and the record has the ghost shape `k` (stage SR). -/
+def ResTS (s : State) (t : Nat) (k : Option VTy) : Prop := ResT s t ∧ ShapeT s t k
+
 /-- The task handle locals of frame `f` (M10 part 3): each one with a value holds a task
 handle, and a cell of a task handle local that holds a task handle is a cell of the cell
 state `c` (so a `Return`, where only the result has a cell in `c`, drops no handle). The
@@ -613,12 +621,13 @@ structure TsksAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) :
   /-- A task handle names a task after the current task, with a record of a child of a
   scope (step 3f). -/
   res : ∀ (l : LocalId) (a : Addr) (t : Nat), tskOf tys bd l = true → f.cells[l]? = some (some a) →
-    s.heap[a]? = some (some (.task t)) → ResT s t
+    s.heap[a]? = some (some (.task t)) → ResTS s t (tskShape tys bd l)
 
-/-- Each task record of `s` stays in `s'` with its scope (M10 part 3, step 3f). -/
+/-- Each task record of `s` stays in `s'` with its scope and its ghost shape (M10 part 3,
+step 3f; stage SR). -/
 def TasksOld (s s' : State) : Prop :=
   ∀ (t : Nat) (x : Weft.Sem.Task), s.tasks[t]? = some x →
-    ∃ x' : Weft.Sem.Task, s'.tasks[t]? = some x' ∧ x'.scope = x.scope
+    ∃ x' : Weft.Sem.Task, s'.tasks[t]? = some x' ∧ x'.scope = x.scope ∧ x'.shape = x.shape
 
 /-- Each task record of `s` stays in `s'` with its scope, and `s'` has no new task
 record (M10 part 3, step 3f). -/
@@ -627,22 +636,24 @@ def TasksKeep (s s' : State) : Prop :=
 
 theorem TasksOld.trans {s1 s2 s3 : State} (h1 : TasksOld s1 s2) (h2 : TasksOld s2 s3) :
     TasksOld s1 s3 := fun t x h => by
-  obtain ⟨x2, e2, o2⟩ := h1 t x h
-  obtain ⟨x3, e3, o3⟩ := h2 t x2 e2
-  exact ⟨x3, e3, o3.trans o2⟩
+  obtain ⟨x2, e2, o2, p2⟩ := h1 t x h
+  obtain ⟨x3, e3, o3, p3⟩ := h2 t x2 e2
+  exact ⟨x3, e3, o3.trans o2, p3.trans p2⟩
 
 theorem TasksKeep.of_eq {s s' : State} (ht : s'.tasks = s.tasks) : TasksKeep s s' :=
-  ⟨fun _ x h => ⟨x, by rw [ht]; exact h, rfl⟩, fun t ht' => by rw [ht]; simp [ht']⟩
+  ⟨fun _ x h => ⟨x, by rw [ht]; exact h, rfl, rfl⟩, fun t ht' => by rw [ht]; simp [ht']⟩
 
 theorem TasksKeep.of_map {s s' : State}
-    (h : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) =
-      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope)) : TasksKeep s s' := by
+    (h : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape))) : TasksKeep s s' := by
   refine ⟨fun t x hx => ?_, fun t ht => ?_⟩
   · have e := h t
     rw [hx] at e
     cases h' : s'.tasks[t]? with
     | none => rw [h'] at e; cases e
-    | some x' => rw [h'] at e; simp only [Option.map_some, Option.some.injEq] at e; exact ⟨x', rfl, e⟩
+    | some x' =>
+      rw [h'] at e; simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at e
+      exact ⟨x', rfl, e.1, e.2⟩
   · have e := h t
     have hn : s.tasks[t]? = none := by simp [ht]
     rw [hn] at e
@@ -671,8 +682,8 @@ macro_rules
     | (simp_all [tasks_withTop, tasks_dropBufs]; done))
 
 theorem TasksKeep.of_scopes {s s' : State}
-    (h : s'.tasks.map (fun x : Weft.Sem.Task => x.scope) =
-      s.tasks.map (fun x : Weft.Sem.Task => x.scope)) : TasksKeep s s' :=
+    (h : s'.tasks.map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+      s.tasks.map (fun x : Weft.Sem.Task => (x.scope, x.shape))) : TasksKeep s s' :=
   TasksKeep.of_map fun k => by
     have e := congrArg (fun a => a[k]?) h
     simp only [Array.getElem?_map] at e
@@ -729,10 +740,29 @@ theorem ScopesKeep.push {s s' : State} {r : Weft.Sem.ScopeRec} (hs : s'.scopes =
 theorem ResT.keep {s s' : State} {t : Nat} (h : ResT s t) (hsc : ScopesKeep s s') : ResT s' t := by
   obtain ⟨⟨hlt, x, hx, hs⟩, x1, sid, sc, hx1, hs1, hsc1, ho⟩ := h
   rw [hx] at hx1; cases hx1
-  obtain ⟨x', hx', hs'⟩ := hsc.2.2.2 t x hx
+  obtain ⟨x', hx', hs', -⟩ := hsc.2.2.2 t x hx
   obtain ⟨sc', h1, h2, -⟩ := hsc.2.2.1 sid sc hsc1
   exact ⟨⟨by rw [hsc.2.1]; exact hlt, x', hx', by rw [hs']; exact hs⟩, x', sid, sc', hx',
     hs'.trans hs1, h1, by rw [h2, hsc.2.1]; exact ho⟩
+
+/-- A task record has one shape. -/
+theorem ShapeT.uniq {s : State} {t : Nat} {k k' : Option VTy} (h : ShapeT s t k)
+    (h' : ShapeT s t k') : k = k' := by
+  obtain ⟨x, hx, rfl⟩ := h
+  obtain ⟨x', hx', rfl⟩ := h'
+  rw [hx] at hx'; cases hx'; rfl
+
+theorem ShapeT.old {s s' : State} {t : Nat} {k : Option VTy} (h : ShapeT s t k) (ho : TasksOld s s') :
+    ShapeT s' t k := by
+  obtain ⟨x, hx, hk⟩ := h
+  obtain ⟨x', hx', -, hk'⟩ := ho t x hx
+  exact ⟨x', hx', hk'.trans hk⟩
+
+theorem ShapeT.keep {s s' : State} {t : Nat} {k : Option VTy} (h : ShapeT s t k)
+    (hsc : ScopesKeep s s') : ShapeT s' t k := h.old hsc.2.2.2
+
+theorem ResTS.keep {s s' : State} {t : Nat} {k : Option VTy} (h : ResTS s t k)
+    (hsc : ScopesKeep s s') : ResTS s' t k := ⟨h.1.keep hsc, h.2.keep hsc⟩
 
 /-- Each scope capability local with a value holds a scope of the state whose owner is
 the current task (M10 part 3), with the handlers of the frame (stage X4: a child that failed
@@ -1370,7 +1400,8 @@ theorem TsksAt.cast {tys : Tys} {bd bd' : Body} {s s' : State} {f : Frame} {c i 
   · rw [tskOf_locals eb] at hk; rw [e]; exact h.1 l hl hk
   · rw [tskOf_locals eb] at hk; rw [e] at hv; exact h.2 l a t hk ha hv
   · rw [tskOf_locals eb] at hk; rw [e] at hv; exact h.3 l a v hk ha hv
-  · rw [tskOf_locals eb] at hk; rw [e] at hv; exact (h.res l a t hk ha hv).keep hsc
+  · have hsh : tskShape tys bd' l = tskShape tys bd l := by simp only [tskShape, eb]
+    rw [tskOf_locals eb] at hk; rw [e] at hv; rw [hsh]; exact (h.res l a t hk ha hv).keep hsc
 
 /-- The scopes of frame `f` stay (M10 part 3): as `KontsAt.keep`. -/
 theorem ScpsAt.keep {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {i i' : Cells}
@@ -3154,19 +3185,20 @@ theorem HdlAb.cur {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts) :
   (h s.cur).elim id fun h => absurd h.1.1 (Nat.lt_irrefl _)
 
 theorem HdlAb.keep {s : State} {ts : Array Weft.Sem.Task} (h : HdlAb s ts) :
-    ∀ k : Nat, (ts[k]?).map (fun x : Weft.Sem.Task => x.scope) =
-      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.scope) := h.map _ fun _ => rfl
+    ∀ k : Nat, (ts[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) := h.map _ fun _ => rfl
 
 theorem ChildT.of_scope {s s' : State} {t : Nat} (h : ChildT s t) (hc : s'.cur = s.cur)
-    (ht : (s'.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope) =
-      (s.tasks[t]?).map (fun x : Weft.Sem.Task => x.scope)) : ChildT s' t := by
+    (ht : (s'.tasks[t]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape)) =
+      (s.tasks[t]?).map (fun x : Weft.Sem.Task => (x.scope, x.shape))) : ChildT s' t := by
   obtain ⟨hlt, x, hx, hs⟩ := h
   rw [hx] at ht
   cases e : s'.tasks[t]? with
   | none => rw [e] at ht; cases ht
   | some y =>
     rw [e] at ht
-    exact ⟨hc ▸ hlt, y, e, fun e' => hs (by simpa [e'] using ht.symm)⟩
+    simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at ht
+    exact ⟨hc ▸ hlt, y, e, fun e' => hs (by rw [← ht.1, e'])⟩
 
 theorem HdlAb.trans {s1 s2 : State} {ts : Array Weft.Sem.Task} (h1 : HdlAb s1 s2.tasks)
     (hc : s2.cur = s1.cur) (h2 : HdlAb s2 ts) : HdlAb s1 ts := fun k => by

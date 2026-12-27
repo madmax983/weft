@@ -386,7 +386,7 @@ cell state keeps the frame invariant, and the local has a value after it. -/
 theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
     (hk : tskOf tys bd l = true) (hcl : c.has l = true) (t : Nat) (hsz : l < i.size)
-    (hto : ResT s t) :
+    (hto : ResTS s t (tskShape tys bd l)) :
     FrameInv tys bd (storeCell s a (.task t)) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hi : ∀ l' : LocalId, (i.run (setOps l)).has l' = true → l' ≠ l → i.has l' = true :=
@@ -466,7 +466,10 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     · rw [heap_storeCell s a a' _ hasz] at hb
       by_cases he : a = a'
       · simp only [he, ↓reduceIte, Option.some.injEq, Val.task.injEq] at hb
-        subst hb; exact hto.keep (ScopesKeep.of_eq rfl rfl)
+        subst hb
+        have : l' = l := h.distinct l' l a (he ▸ ha') ha
+        subst this
+        exact hto.keep (ScopesKeep.of_eq rfl rfl)
       · simp only [he, ↓reduceIte] at hb
         exact h.tsks.res l' a' t' hkl ha' hb
 

@@ -226,9 +226,9 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((∃ k, kindOf tys bdg l = some k ∧ ValOk k v) ∨
         (∃ e b0, vecOf tys bdg l = some e ∧ v = .vec b0 (some e)) ∨
         (∃ k, linOf tys bdg l = some k ∧ ValOk k v ∧ LinLive s v) ∨
-        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResT s t) ∨
+        (∃ t, tskOf tys bdg l = true ∧ v = .task t ∧ ResTS s t (tskShape tys bdg l)) ∨
         (∃ k, ownOf tys bdg l = some k ∧ ValOk k v ∧ linIdOf v = none)) := by
-    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl⟩ |
+    rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl, hksh⟩ |
       ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
         (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
@@ -240,7 +240,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inl ⟨k, hkl, hvk, hlv⟩))⟩
     · -- A task handle (step T).
       obtain ⟨a, t, ha, hv⟩ := hinv.tsks.1 _ hret hkcb
-      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr (Or.inl ⟨t, hkl, rfl, hinv.tsks.res _ a t hkcb ha hv⟩)))⟩
+      exact ⟨a, _, ha, hv, Or.inr (Or.inr (Or.inr (Or.inl ⟨t, hkl, rfl, hksh ▸ hinv.tsks.res _ a t hkcb ha hv⟩)))⟩
     · -- A value of an owning shape (stage O3).
       obtain ⟨a, v, ha, hv, hvk, -⟩ := hinv.owns _ k hret hkcb
       exact ⟨a, v, ha, hv, Or.inr (Or.inr (Or.inr (Or.inr ⟨k, hkl, hvk,
