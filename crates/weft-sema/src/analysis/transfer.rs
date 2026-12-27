@@ -2599,8 +2599,18 @@ fn note_multi_apps(
         .iter()
         .filter(|a| a.summary.multi && !multi_served_here(cx, body, block, a))
         .collect();
-    if !rows.is_empty() {
+    // A closure in a closure performs through a capability that both of them
+    // capture: the handler is outside this body too, as for the row.
+    let captured = apps.iter().any(|a| {
+        a.summary.performs.iter().any(|pf| {
+            matches!(pf.cap, super::summary::CapIface::Cap(_)) && multi_effect(cx.tys, &pf.effect)
+        })
+    }) && crate::factgen::frames::captures_multi_again(cx.p, cx.tys, body);
+    if captured || !rows.is_empty() {
         cx.hx.dyn_rows.insert((body, block));
+    }
+    if captured {
+        cx.hx.real_rows.insert((body, block));
     }
     // Code of a caller for a value of the interface: the caller gives the
     // value and applies its `multi` part at its own node (issue #56).
@@ -2608,6 +2618,13 @@ fn note_multi_apps(
         cx.hx.real_rows.insert((body, block));
     }
     Ok(())
+}
+
+/// True if the effect with identity `id` has a `multi` operation.
+fn multi_effect(tys: &TyTable, id: &str) -> bool {
+    tys.effects()
+        .iter()
+        .any(|e| e.identity == id && e.ops.iter().any(|o| o.multi))
 }
 
 /// True if each `multi` operation of the applied summary `a` at the run
@@ -2630,17 +2647,12 @@ fn multi_served_here(cx: &Cx<'_>, body: BodyId, block: weft_ir::BlockId, a: &App
         return false;
     };
     let tys: &TyTable = cx.tys;
-    let multi_effect = |id: &str| {
-        tys.effects()
-            .iter()
-            .any(|e| e.identity == id && e.ops.iter().any(|o| o.multi))
-    };
     let mut explained = false;
     for pf in a
         .summary
         .performs
         .iter()
-        .filter(|pf| multi_effect(&pf.effect))
+        .filter(|pf| multi_effect(tys, &pf.effect))
     {
         explained = true;
         if !matches!(pf.cap, super::summary::CapIface::Row) {
@@ -4729,11 +4741,17 @@ fn note_back(
                 cx.hx.back_busy = true;
                 let gv = super::clause::given(cx, body, block, st, &t);
                 cx.hx.back_busy = false;
-                let alias = gv?.roots.iter().any(|&(q, _)| {
-                    cx.facts
-                        .places
-                        .get(q.index())
-                        .is_some_and(|i| b.named.contains(&i.root))
+                // The body of a function value checks a plain argument against
+                // the reference of the clause itself: only the environment
+                // of a value counts here.
+                let gv = gv?;
+                let alias = gv.roots.iter().any(|&(q, _)| {
+                    !gv.plain.contains(&q)
+                        && cx
+                            .facts
+                            .places
+                            .get(q.index())
+                            .is_some_and(|i| b.named.contains(&i.root))
                 });
                 if alias {
                     return Err(AlphaError::Later(super::clause::GIVES_BACK));
@@ -5284,6 +5302,14 @@ pub struct OpTy {
     pub multi: bool,
     /// The name of the operation, for the diagnostics.
     pub name: String,
+}
+
+/// The type of each parameter of the function value `callee` of body `body`,
+/// as `super::apply::sigma_with` takes them (a value has no type
+/// parameters of its own).
+pub fn value_params(cx: &mut Cx<'_>, body: BodyId, callee: &Operand) -> Vec<(TyId, TyId)> {
+    let (params, _, _) = fn_type(cx, body, callee);
+    params.into_iter().map(|t| (t, t)).collect()
 }
 
 /// The parameter types, the result type and the row of the function type of

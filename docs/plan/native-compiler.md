@@ -23,6 +23,9 @@ It needs the final interface of the root handlers. ADR 0025 (proposed, PR 364) w
 `Clock`, add `Zones` and make `Duration` signed nanoseconds. It must be settled before N4
 builds the timers.
 
+ADR 0028 (proposed) asks N1 to put a vector type and a mask type into the LIR, with their layout.
+Their CPU lowering comes after N2. A GPU target is not a part of this plan.
+
 HTTP/2, HTTP/3, TLS, the SQL interface and the profiler come after the Phase 2 gate and get
 a plan of their own.
 

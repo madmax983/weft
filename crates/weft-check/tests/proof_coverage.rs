@@ -225,7 +225,9 @@ use weft_sema::Options;
 /// (`foreign_ref_binds`): 6714.
 /// Program 372 (values that a clause or a closure stores) adds 28: 6533.
 /// The merge of program 372 (track P) with the count above: 6742.
-const BORROWING_BODIES: usize = 6742;
+/// The programs 373 and 374 (references of a copied frame) add 31.
+/// The merge of programs 373 and 374 (main) with the count above: 6773.
+const BORROWING_BODIES: usize = 6773;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -320,7 +322,9 @@ const BORROWING_BODIES: usize = 6742;
 /// (`foreign_ref_binds`): 6868.
 /// Program 372 adds 32: 6676.
 /// The merge of program 372 (track P) with the count above: 6900.
-const EFFECTS_BODIES: usize = 6900;
+/// The programs 373 and 374 (references of a copied frame) add 47.
+/// The merge of programs 373 and 374 (main) with the count above: 6947.
+const EFFECTS_BODIES: usize = 6947;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -486,7 +490,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// (`foreign_ref_binds`): 6299.
 /// Program 372 adds 28: 6118.
 /// The merge of program 372 (track P) with the count above: 6327.
-const PROVED_BODIES: usize = 6327;
+/// The programs 373 and 374 (references of a copied frame) add 31.
+/// The merge of programs 373 and 374 (main) with the count above: 6358.
+const PROVED_BODIES: usize = 6358;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -596,7 +602,9 @@ const PROVED_BODIES: usize = 6327;
 /// (`foreign_ref_binds`): 3068.
 /// Program 372 adds 8: 2985.
 /// The merge of program 372 (track P) with the count above: 3076.
-const PROVED_FUNCTIONS: usize = 3076;
+/// The programs 373 and 374 (references of a copied frame) add 11.
+/// The merge of programs 373 and 374 (main) with the count above: 3087.
+const PROVED_FUNCTIONS: usize = 3087;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

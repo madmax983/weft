@@ -1990,8 +1990,14 @@ pub fn copy_node(
     let frame = matches!(t, TermKind::Call { .. }).then(|| transfer::run_inst(body, block));
     let roots = &*em.roots;
     let facts = &*em.facts;
+    // A closure runs in the handled body of the handler of a capability that
+    // it captures: the copy has the frames up to that handler, also the ones
+    // of the bodies around the closure.
+    let around = (!local).then(|| captured_frames(em, root)).flatten();
     let copied = |q: PlaceId| match roots.role(facts.place(q).root) {
-        Some(Role::Local(k) | Role::Cell(k)) => in_frames(k.0),
+        Some(Role::Local(k) | Role::Cell(k)) => {
+            in_frames(k.0) || around.is_some_and(|h| inside(p, k.0, h))
+        }
         Some(Role::Frame(i)) => Some(i) == frame,
         _ => false,
     };
@@ -2008,6 +2014,9 @@ pub fn copy_node(
     // binds the variable again, and a shadow variable keeps the state of
     // the group part ([`rc_shadows`]).
     let mut split: HashSet<(BodyId, weft_ir::LocalId)> = HashSet::new();
+    // The places outside the copied frames that the value of each local
+    // points into at the node ([`replaced_refs`]).
+    let mut shared: HashMap<(BodyId, weft_ir::LocalId), BTreeSet<PlaceId>> = HashMap::new();
     let group = |q: PlaceId| matches!(roots.role(facts.place(q).root), Some(Role::Group));
     for (k, tree) in st.trees() {
         if !in_frames(k.0) {
@@ -2019,6 +2028,15 @@ pub fn copy_node(
             && v.caps.iter().all(|&q| copied(q)))
         {
             outside.insert(*k);
+            shared.insert(
+                *k,
+                v.refs
+                    .iter()
+                    .chain(&v.caps)
+                    .copied()
+                    .filter(|&q| !copied(q))
+                    .collect(),
+            );
             if v.tasks.is_empty()
                 && v.caps.iter().all(|&q| copied(q))
                 && v.refs.iter().all(|&q| copied(q) || group(q))
@@ -2041,10 +2059,25 @@ pub fn copy_node(
     };
     let mut vars: Vec<VarId> = Vec::new();
     let mut linear: HashSet<VarId> = HashSet::new();
+    let mut kept: Vec<(VarId, Option<BTreeSet<PlaceId>>)> = Vec::new();
     for key in em.vars.keys() {
         let local = match key {
             VarKey::S(b, l) | VarKey::C(b, l) => Some((*b, *l)),
             VarKey::H(b, q) | VarKey::U(b, q) | VarKey::W(b, q, _) => Some((*b, q.local)),
+            // The value of a closure is in the frame of the closure: the copy
+            // holds a new copy of each `ByMove` capture, also of one that the
+            // previous run moved. [`replaced_refs`] keeps the state of the
+            // places that it points into.
+            VarKey::E(b, _) if in_frames(*b) => {
+                if let Some(v) = em.vars.get(key) {
+                    vars.push(v);
+                    kept.push((v, None));
+                    if em.facts.var(v).flags.linear {
+                        linear.insert(v);
+                    }
+                }
+                None
+            }
             _ => None,
         };
         let Some((b, l)) = local else {
@@ -2053,6 +2086,12 @@ pub fn copy_node(
         let Ok(k) = super::alpha::owner_local(p, b, l) else {
             continue;
         };
+        if let (Some(refs), false, Some(v)) = (shared.get(&k), moved.contains(&k), em.vars.get(key))
+        {
+            if !refs.is_empty() {
+                kept.push((v, Some(refs.clone())));
+            }
+        }
         let split_k = in_frames(k.0) && split.contains(&k) && !moved.contains(&k);
         if fresh(&k) || split_k {
             if let Some(v) = em.vars.get(key) {
@@ -2065,6 +2104,15 @@ pub fn copy_node(
                 }
             }
         }
+    }
+    if !kept.is_empty() {
+        em.hx.frame_refs.push(FrameRefs {
+            copy: c,
+            main,
+            root: hb,
+            row_returns: row_returns.to_vec(),
+            vars: kept,
+        });
     }
     // The callee frame of a call: the frame root of the call.
     // The value of the `handle` of a local handler: the value of the first
@@ -2192,19 +2240,14 @@ pub fn copy_node(
             .filter(|(a, _)| *a == c)
             .map(|(_, b)| *b)
             .collect();
-        let mut binds: Vec<NodeId> = if rets.is_empty() {
-            vec![main]
-        } else {
-            rets.clone()
-        };
-        binds.extend(row_returns.iter().copied());
         if !groups.is_empty() {
             let label = em.facts.node(main).label.clone();
             em.hx.copy_groups.push(CopyGroups {
                 copy: c,
                 main,
-                rets,
-                binds: binds.clone(),
+                root: hb,
+                rets: rets.clone(),
+                row_returns: row_returns.to_vec(),
                 groups,
                 label,
                 only,
@@ -2219,14 +2262,22 @@ pub fn copy_node(
                 node.span,
                 "",
             ));
+            let mut wild = Vec::with_capacity(places.len());
             for q in places {
                 let w = em.facts.wildcard(q);
                 em.facts.points_into.push((var, w));
-            }
-            for &r in &binds {
-                em.facts.rebound_at.push((var, r));
+                wild.push(w);
             }
             em.facts.uses.push((var, c));
+            em.hx.frame_vars.push(FrameVar {
+                copy: c,
+                main,
+                root: hb,
+                rets,
+                row_returns: row_returns.to_vec(),
+                var,
+                places: wild,
+            });
         }
     }
     for v in vars {
@@ -2500,8 +2551,10 @@ pub struct CopyGroups {
     pub main: NodeId,
     /// The `Ret` nodes of the call (after `Copy`).
     pub rets: Vec<NodeId>,
-    /// The nodes where the copy of the frame is new.
-    pub binds: Vec<NodeId>,
+    /// The root body of the copied frames.
+    root: BodyId,
+    /// The `Return` nodes of the function, as in [`FrameRefs`].
+    row_returns: Vec<NodeId>,
     /// The places of the groups.
     pub groups: Vec<GroupPlace>,
     /// The label of the call.
@@ -2633,6 +2686,77 @@ fn waits_again(em: &Em<'_>, (body, block): (BodyId, BlockId)) -> bool {
         work.extend(next(k));
     }
     false
+}
+
+/// The handled body whose frames each copy of the frame of a closure has too:
+/// the innermost handled body of the handlers whose capabilities the closure
+/// of body `root` captures, and that can resume more than once.
+///
+/// Each `multi` operation that the closure waits at goes to such a handler.
+/// `None` if the handler of a capability is not known (a handler of a
+/// caller), or if no capability has such a handler.
+fn captured_frames(em: &Em<'_>, root: BodyId) -> Option<BodyId> {
+    let p = em.p;
+    let (c, decl) = super::alpha::unit_closure(p, root).and_then(|cb| p.closure_of(cb))?;
+    let mut out: Option<BodyId> = None;
+    for (k, cap) in decl.captures.iter().enumerate() {
+        if cap.mode != weft_ir::CaptureMode::Cap {
+            continue;
+        }
+        let h = clause::capture_handler(p, c, u32::try_from(k).ok()?)?;
+        let (served, past) = clause::serving_all(p, em.tys, h);
+        if past {
+            return None;
+        }
+        for x in served.into_iter().filter(|&x| clause::multi_twice(p, x)) {
+            let hb = p.handlers.get(x.index())?.handled;
+            // Handled bodies around one closure are nested.
+            if out.is_none_or(|o| inside(p, hb, o)) {
+                out = Some(hb);
+            }
+        }
+    }
+    out
+}
+
+/// The variable "the copy of the frame that `f` runs" of a call
+/// ([`copy_node`], [`frame_vars`]).
+#[derive(Clone, Debug)]
+pub struct FrameVar {
+    /// The `Copy` node of the call.
+    copy: NodeId,
+    /// The `Main` node of the call.
+    main: NodeId,
+    /// The root body of the copied frames.
+    root: BodyId,
+    /// The `Ret` nodes of the call (after `Copy`).
+    rets: Vec<NodeId>,
+    /// The `Return` nodes of the function, as in [`FrameRefs`].
+    row_returns: Vec<NodeId>,
+    /// The variable.
+    var: VarId,
+    /// The places of the variable.
+    places: Vec<PlaceId>,
+}
+
+/// The references of the copied frames of a `Copy` node into places that the
+/// copies share ([`copy_node`], [`replaced_refs`]).
+#[derive(Clone, Debug)]
+pub struct FrameRefs {
+    /// The `Copy` node.
+    copy: NodeId,
+    /// The node of the operation: the frames are copied while it waits.
+    main: NodeId,
+    /// The root body of the copied frames.
+    root: BodyId,
+    /// The `Return` nodes of the function, if the node can also wait at a
+    /// `multi` operation of a caller: that re-entry copies all the frames of
+    /// the function.
+    row_returns: Vec<NodeId>,
+    /// The variables of the copied frames, each with the shared places that
+    /// the value of its local points into at the operation. `None`: each
+    /// place of the variable (a capture of a closure).
+    vars: Vec<(VarId, Option<BTreeSet<PlaceId>>)>,
 }
 
 /// A `Copy` node whose copied frames include frames of clauses (stage
@@ -2880,7 +3004,15 @@ fn before_a_resume(
 ///   the clauses before their first `resume` at the `Main` node of the call
 ///   (the clause changes the object, then resumes the frame that holds the
 ///   reference).
-fn copy_group_vars(facts: &mut FnFacts, hx: &Handlers, rows: &ClauseRows) {
+fn copy_group_vars(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, rows: &ClauseRows) {
+    if hx.copy_groups.is_empty() {
+        return;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    let copies = copies(t);
     for cg in &hx.copy_groups {
         let groups: BTreeSet<weft_facts::RootId> =
             cg.groups.iter().map(|g| facts.place(g.root).root).collect();
@@ -2932,7 +3064,20 @@ fn copy_group_vars(facts: &mut FnFacts, hx: &Handlers, rows: &ClauseRows) {
         let span = facts.node(cg.main).span;
         let copy = format!("copy of the frame that `{}` runs", cg.label);
         let v = group_var(facts, (&cg.groups, &copy_rows), (copy, span));
-        facts.rebound_at.extend(cg.binds.iter().map(|&n| (v, n)));
+        // The copies share the groups: for a re-entry through a handler of a
+        // caller, the value is not new at the `Return` nodes, and a loop can
+        // have the `handle` in it ([`frame_vars`]).
+        let starts = if cg.row_returns.is_empty() {
+            handle_starts(t, cg.root)
+        } else {
+            BTreeSet::new()
+        };
+        let after = while_waiting(cg.main, &succ, &starts, &copies);
+        let binds = new_at((cg.main, &cg.rets), &after, &starts, &facts.cfg_edge);
+        // A node that changes a group leaves the value invalid.
+        let changes: HashSet<NodeId> = copy_rows.iter().map(|&(n, _, _)| n).collect();
+        let binds = binds.into_iter().filter(|n| !changes.contains(n));
+        facts.rebound_at.extend(binds.map(|n| (v, n)));
         facts.uses.push((v, cg.copy));
         if !wait_rows.is_empty() && !cg.rets.is_empty() {
             let wait = format!("frame that `{}` runs while it waits", cg.label);
@@ -3086,6 +3231,338 @@ fn rc_shadows(facts: &mut FnFacts, roots: &Roots, hx: &Handlers) {
         facts.writes_via.extend(via);
         facts.uses.extend(uses.into_iter().map(|n| (w, n)));
     }
+}
+
+/// The references of the copied frames that the previous run replaces.
+///
+/// A later `resume` runs a copy of the frames of the time of the operation.
+/// A variable `V` that points into a shared place keeps its state at the
+/// `Copy` node, but only while the previous run does not give `V` a new
+/// value (or ends the value: a version of a part binds where the part does
+/// not hold it):
+///
+/// ```text
+/// let h = &v[0]
+/// if pick() { v.push(1); h = q } else { print(h) }
+/// ```
+///
+/// The first run changes `v`, then binds `h` again. The second run starts
+/// with the old value of `h`. So `V` gets a variable `W` for the value at the
+/// operation. `W` points into the shared places of `V` at the operation. It
+/// gets the new values of `V` that the operation cannot reach, and a new
+/// value at the start of the `handle`, but no value that a run after the
+/// operation gives. A write through `V` is a write through `W`. The use of
+/// `W` is the `Copy` node, if the copy can use `V` before a new value.
+pub fn replaced_refs(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) {
+    if hx.frame_refs.is_empty() {
+        return;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    let mut pred: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+        pred.entry(b).or_default().push(a);
+    }
+    let mut rebound: HashMap<VarId, BTreeSet<NodeId>> = HashMap::new();
+    for &(v, n) in &facts.rebound_at {
+        rebound.entry(v).or_default().insert(n);
+    }
+    let mut used: HashMap<VarId, HashSet<NodeId>> = HashMap::new();
+    for &(v, n) in &facts.uses {
+        used.entry(v).or_default().insert(n);
+    }
+    let mut points: HashMap<VarId, BTreeSet<PlaceId>> = HashMap::new();
+    for &(v, q) in &facts.points_into {
+        points.entry(v).or_default().insert(q);
+    }
+    // The variables with a shadow variable for their group part.
+    let with_rc: HashSet<(String, weft_facts::Span)> = facts
+        .vars
+        .iter()
+        .filter(|x| x.name.starts_with(RC_SHADOW))
+        .map(|x| (x.name.clone(), x.span))
+        .collect();
+    let none = BTreeSet::new();
+    let no_uses = HashSet::new();
+    let mut seen: BTreeSet<(VarId, NodeId, bool)> = BTreeSet::new();
+    let copies = copies(t);
+    for fr in &hx.frame_refs {
+        let starts = handle_starts(t, fr.root);
+        // The re-entry through a handler of a caller copies all the frames
+        // of the function, up to the entry.
+        let row = !fr.row_returns.is_empty();
+        let paths = [(starts, false), (BTreeSet::new(), true)];
+        for (starts, outer) in paths.iter().filter(|(_, outer)| row || !outer) {
+            // The nodes after the operation and before a new start of the
+            // `handle`, from which a path leads to the `Copy` node.
+            let after = while_waiting(fr.main, &succ, starts, &copies);
+            let before = reach_until(fr.copy, &pred, starts);
+            for (part, refs) in &fr.vars {
+                let one = [*part];
+                let vars = hx.versions.get(part).map_or(&one[..], Vec::as_slice);
+                for &v in vars {
+                    let places: Vec<PlaceId> = points
+                        .get(&v)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|q| refs.as_ref().is_none_or(|r| r.contains(q)))
+                        .filter(|&q| !outer || outside_the_function(t, facts, q))
+                        .collect();
+                    let binds = rebound.get(&v).unwrap_or(&none);
+                    let replaced =
+                        |n: &NodeId| *n != fr.copy && after.contains(n) && before.contains(n);
+                    // The `Copy` node itself binds a part that holds a
+                    // reference through a copied `Rc` handle.
+                    let info = facts.var(v).clone();
+                    let lost = binds.contains(&fr.copy)
+                        && !with_rc.contains(&(rc_shadow_name(&info.name), info.span));
+                    if places.is_empty()
+                        || !(lost || binds.iter().any(replaced))
+                        || !live_after(fr.copy, &succ, used.get(&v).unwrap_or(&no_uses), binds)
+                        || !seen.insert((v, fr.copy, *outer))
+                    {
+                        continue;
+                    }
+                    let name = if info.name.contains('`') {
+                        format!("{FRAME_COPY} the {}", info.name)
+                    } else {
+                        format!("{FRAME_COPY} `{}`", info.name)
+                    };
+                    let w = facts.add_var(weft_facts::VarInfo::plain(
+                        name,
+                        weft_facts::VarKind::Temp,
+                        info.span,
+                        &info.ty,
+                    ));
+                    facts.points_into.extend(places.into_iter().map(|q| (w, q)));
+                    let news = binds
+                        .iter()
+                        .filter(|n| !after.contains(n))
+                        .chain(starts)
+                        .copied();
+                    facts.rebound_at.extend(news.map(|n| (w, n)));
+                    if !outer {
+                        let row = fr.row_returns.iter().map(|&n| (w, n));
+                        facts.rebound_at.extend(row);
+                    }
+                    let via: Vec<(NodeId, VarId)> = facts
+                        .writes_via
+                        .iter()
+                        .filter(|(_, x)| *x == v)
+                        .map(|&(n, _)| (n, w))
+                        .collect();
+                    facts.writes_via.extend(via);
+                    facts.uses.push((w, fr.copy));
+                }
+            }
+        }
+    }
+}
+
+/// The nodes where the value at an operation is new ([`frame_vars`],
+/// [`replaced_refs`]).
+///
+/// The operation of node `main` runs again in a loop, or after a path that
+/// does not run it. A later run of the operation makes a new frame, but the
+/// copy of the frame of the first run stays: a change after the first run
+/// reaches it, also if the operation runs again after the change. So the
+/// value is not new at a node that `main` reaches, up to a new start of the
+/// `handle` (`starts`). It is new at each start, at each last node before
+/// the nodes that `main` reaches (not at `main`, which can change the
+/// places), and at the nodes `rets` after the operation if the operation
+/// does not reach itself.
+fn new_at(
+    (main, rets): (NodeId, &[NodeId]),
+    after: &HashSet<NodeId>,
+    starts: &BTreeSet<NodeId>,
+    edges: &[(NodeId, NodeId)],
+) -> BTreeSet<NodeId> {
+    let mut out: BTreeSet<NodeId> = starts.clone();
+    if !after.contains(&main) {
+        out.extend(rets.iter().copied());
+    }
+    out.extend(
+        edges
+            .iter()
+            .filter(|(a, b)| *a != main && !after.contains(a) && after.contains(b))
+            .map(|(a, _)| *a),
+    );
+    out
+}
+
+/// The nodes where the variables "the copy of the frame that `f` runs" get a
+/// new value (`new_at`), after the edges of the facts are made.
+///
+/// A re-entry through a handler of a caller (`row_returns`) copies all the
+/// frames of the function. The places of these frames are new on that path:
+/// the variable gets a new value at the `Return` nodes. A second variable
+/// keeps the other places (the places of a parameter): a change of one after
+/// the `handle` reaches the copy.
+pub fn frame_vars(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) {
+    if hx.frame_vars.is_empty() {
+        return;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    let copies = copies(t);
+    for fv in &hx.frame_vars {
+        let starts = handle_starts(t, fv.root);
+        let after = while_waiting(fv.main, &succ, &starts, &copies);
+        let binds = new_at((fv.main, &fv.rets), &after, &starts, &facts.cfg_edge);
+        let row = fv.row_returns.iter().copied();
+        facts
+            .rebound_at
+            .extend(binds.into_iter().chain(row).map(|n| (fv.var, n)));
+        let shared: Vec<PlaceId> = fv
+            .places
+            .iter()
+            .copied()
+            .filter(|&q| outside_the_function(t, facts, q))
+            .collect();
+        if fv.row_returns.is_empty() || shared.is_empty() {
+            continue;
+        }
+        let none = BTreeSet::new();
+        let after = while_waiting(fv.main, &succ, &none, &copies);
+        let binds = new_at((fv.main, &fv.rets), &after, &none, &facts.cfg_edge);
+        let info = facts.var(fv.var).clone();
+        let w = facts.add_var(info);
+        facts.points_into.extend(shared.into_iter().map(|q| (w, q)));
+        facts.rebound_at.extend(binds.into_iter().map(|n| (w, n)));
+        facts.uses.push((w, fv.copy));
+    }
+}
+
+/// True if place `q` is not in a frame of the function.
+fn outside_the_function(t: &Tables<'_>, facts: &FnFacts, q: PlaceId) -> bool {
+    !matches!(
+        t.roots.role(facts.place(q).root),
+        Some(Role::Local(_) | Role::Cell(_) | Role::Frame(_))
+    )
+}
+
+/// The first words of the name of a variable of [`replaced_refs`].
+pub const FRAME_COPY: &str = "copy of the frame that holds";
+
+/// The `Main` nodes of the `handle` whose handled body is `root` (none for
+/// another body).
+fn handle_starts(t: &Tables<'_>, root: BodyId) -> BTreeSet<NodeId> {
+    let Some(BodyKind::Handled(h)) = t.p.body(root).map(|b| b.kind) else {
+        return BTreeSet::new();
+    };
+    t.table
+        .iter()
+        .filter(|(k, _)| {
+            k.at == super::nodes::TERM
+                && k.phase == Phase::Main
+                && t.p
+                    .body(k.body)
+                    .and_then(|b| b.blocks.get(k.block.index()))
+                    .is_some_and(
+                        |b| matches!(b.term.kind, TermKind::Handle { handler, .. } if handler == h),
+                    )
+        })
+        .map(|(_, &n)| n)
+        .collect()
+}
+
+/// Each `Copy` node of a node that waits at a `multi` operation, with the
+/// `Main` node of that node.
+fn copies(t: &Tables<'_>) -> Vec<(NodeId, NodeId)> {
+    t.table
+        .iter()
+        .filter(|(k, _)| k.at == super::nodes::TERM && k.phase == Phase::Copy)
+        .filter(|(k, _)| {
+            t.p.body(k.body)
+                .and_then(|b| b.blocks.get(k.block.index()))
+                .is_some_and(|b| !matches!(b.term.kind, TermKind::Handle { .. }))
+        })
+        .filter_map(|(k, &c)| {
+            let main = NodeKey {
+                phase: Phase::Main,
+                dest: super::nodes::NORMAL,
+                ..*k
+            };
+            t.table.get(main).map(|n| (c, n))
+        })
+        .collect()
+}
+
+/// The nodes that run while the copy of the frame of the operation at `main`
+/// can still run: [`reach_until`] from `main`.
+///
+/// A clause ends each run of the rest of the handled body before the clause
+/// of an earlier operation resumes again. So after the `Copy` node of an
+/// operation that `main` does not reach, no copy of the frame of `main`
+/// runs: a path stops there.
+fn while_waiting(
+    main: NodeId,
+    succ: &HashMap<NodeId, Vec<NodeId>>,
+    starts: &BTreeSet<NodeId>,
+    copies: &[(NodeId, NodeId)],
+) -> HashSet<NodeId> {
+    let mut stop = starts.clone();
+    stop.extend(copies.iter().filter(|(_, m)| *m != main).map(|(c, _)| *c));
+    loop {
+        let after = reach_until(main, succ, &stop);
+        let len = stop.len();
+        for (c, m) in copies {
+            if after.contains(m) && !starts.contains(c) {
+                stop.remove(c);
+            }
+        }
+        if stop.len() == len {
+            return after;
+        }
+    }
+}
+
+/// The nodes that a path of one edge or more from `from` reaches in the
+/// graph `next`, with no path through a node of `stop`.
+fn reach_until(
+    from: NodeId,
+    next: &HashMap<NodeId, Vec<NodeId>>,
+    stop: &BTreeSet<NodeId>,
+) -> HashSet<NodeId> {
+    let mut seen: HashSet<NodeId> = HashSet::new();
+    let mut work = vec![from];
+    while let Some(n) = work.pop() {
+        for &x in next.get(&n).into_iter().flatten() {
+            if !stop.contains(&x) && seen.insert(x) {
+                work.push(x);
+            }
+        }
+    }
+    seen
+}
+
+/// True if a path from `from` reaches a node of `used` before a node after
+/// one of `binds` (a node uses the old value, then binds the new one).
+fn live_after(
+    from: NodeId,
+    succ: &HashMap<NodeId, Vec<NodeId>>,
+    used: &HashSet<NodeId>,
+    binds: &BTreeSet<NodeId>,
+) -> bool {
+    let mut seen: HashSet<NodeId> = HashSet::new();
+    let mut work = vec![from];
+    while let Some(n) = work.pop() {
+        for &x in succ.get(&n).into_iter().flatten() {
+            if !seen.insert(x) {
+                continue;
+            }
+            if used.contains(&x) {
+                return true;
+            }
+            if !binds.contains(&x) {
+                work.push(x);
+            }
+        }
+    }
+    false
 }
 
 /// The name of the shadow variable of the `rc` group part of a variable
@@ -4923,7 +5400,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         },
     );
     rc_shadows(facts, t.roots, hx);
-    copy_group_vars(facts, hx, &rows);
+    copy_group_vars(t, facts, hx, &rows);
     // The handler of the first run of each clause.
     let mut first_handler: HashMap<BodyId, HandlerId> = HashMap::new();
     for r in &hx.runs {

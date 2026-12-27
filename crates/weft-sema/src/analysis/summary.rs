@@ -872,6 +872,10 @@ pub struct Summary {
     /// (plan stage F15): a local clause that a call runs can get a
     /// reference into the callee frame (`clause::given`).
     pub gives_frame: bool,
+    /// In a closure body: the places below a parameter that the body can give
+    /// to an operation through a captured capability. The clause that a run
+    /// of the closure runs gets them (`clause::given`).
+    pub gives: Vec<IPlace>,
     /// The interface places that the references in the frame of the body
     /// can point into, where a run of a value of the interface gets a
     /// place of the frame (issue #171: `let s = [u]; f(&s)`). A run node
