@@ -8307,6 +8307,7 @@ ee72e237e6ff26ea51f806a35d51dc58bc436d63220726d01981a5afa339bbfa	clean		tests/pr
 f45cf5c2126319e5a72a858a098c2b04024f7f385ee7a72eab3e278fa124cdfa	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/380_callback_replaces_handle.wf:12:5	tests/programs/380_callback_replaces_handle.wf
 cb34d48466e6235a226e037546f1d1dd8199d0c80ae72f6652522b347b8e9af7	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/381_clause_changes_kept_object.wf:13:5	tests/programs/381_clause_changes_kept_object.wf
 8afae331ad045901fbf78d7dd0f36e9b8c3f6d049cacad1c68228fe1bbaa80e2	clean		tests/programs/383_frames_that_a_callee_runs.wf
+dd74591c662a0f93ca407d0adfc59206e2d37615903c9a12621dd07c4c5bd606	clean		tests/programs/384_reentered_calls.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf
 a88d1ef18be7c184b443715016f00ae9eac920ccc730c38f9c34e3efbffefb32	clean		tests/programs/390_slice_methods.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf

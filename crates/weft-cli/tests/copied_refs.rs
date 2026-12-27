@@ -313,11 +313,14 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// In about 850 of these it is the same variable. In 476 of them, the new
 /// `CallRet` node of a re-entry of a call with a result
 /// (`embed::reentered_rets`) reads the arguments of the call again, where
-/// they are invalid or not bound.
+/// they are invalid or not bound. The callee does not read them again on
+/// the re-entry: the new node reads a new variable that the re-entry
+/// gives the value of the copy of the frame (`embed::reentry_value`,
+/// program 384).
 /// A closure that gives a captured reference to an operation gives the clause
 /// only the place of the reference (`Given::exact`, corpus program 376): the
 /// checker accepts one more function, and one body of it has no borrowing
-/// proof: 1668.
+/// proof: COUNT.
 const GAP_BODIES: usize = 1668;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
