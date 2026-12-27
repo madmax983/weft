@@ -2257,8 +2257,9 @@ fn closure_place(
             )
         }
         // A local of a handled body or a clause inside the closure body is
-        // a local of its frame too (stage R0d).
-        Role::Local((b, _))
+        // a local of its frame too (stage R0d). So is the cell of a local
+        // that a closure of the body captures.
+        Role::Local((b, _)) | Role::Cell((b, _))
             if frame && (b == body || crate::factgen::alpha::unit_root(ir, b) == body) =>
         {
             return Some((IPlace::wild(IRoot::Frame), 0))

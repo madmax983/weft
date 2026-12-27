@@ -19182,6 +19182,21 @@ operation, and if the clause gives the function to another function. The program
 The test `frame_refs.rs` makes such programs too: the checker before this change accepts 13 bad
 programs of 3,000.
 
+Round 16 looked at closures that code keeps in a place that lives longer than the locals that the
+closures read. The checker accepted three forms with a read of a local that is gone:
+
+```
+let k = || { let u = [1]; g = || print(u[0]) }; k(); g()
+fn hold(f: fn(fn())) { let u = [1]; f(|| print(u[0])) }    // hold(|h| { g = h }); g()
+handle Keep { fn keep(k) { g = || k(); resume(()) } } in { keep(h) }    // in such a callback
+```
+
+These are W0301 now, also if the place is a list, an option, a struct or an `Rc` object. The
+program 396 has the cases. The test `kept_closures.rs` makes such programs: the checker before
+this change accepts 52 bad programs of 2,500. A closure that a callback keeps and then replaces
+in the same run (`|h| { g = h; g = || print(0) }`) is a false W0301: the summary of the callback
+does not know the order of its stores. References have the same limit.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

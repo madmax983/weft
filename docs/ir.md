@@ -4039,6 +4039,23 @@ As built (hole hunt round 15, a function value that a clause runs after its `res
   places in these frames, and in a callee frame, are not places of the parameter
   (`in_copied_frames`).
 
+As built (hole hunt round 16, a closure that outlives the locals that it reads).
+
+- A place of the summary of a closure can be in the cell of a captured local (`Role::Cell`), as
+  it can be in a local. If the closure ends the local, the place is in its frame
+  (`IRoot::Frame`): `|| { let u = [1]; g = || print(u[0]) }` puts a place that is gone into `g`.
+- A callee can give a run of its function parameter a function value of its own
+  (`f(|| print(u[0]))`). If the run stores the value (`put_fns`), the value is unknown to the
+  caller (`FnVal::Unknown`), but its environment points into the places that the callee gives
+  to the run, also into places of the frame of the callee (`opaque_env`). A weak store of a
+  function value by a closure (`l.push(h)`) gives these places too.
+- A callee runs a function argument itself, not the function values that its environment holds
+  (`run_fns`): `hold(|h| l.push(h))` does not run what the list `l` holds.
+- A function value that a clause puts into a place of its maker can hold a parameter or a local
+  of the clause (`fn keep(k) { g = || k() }`). The part `made` has the states of the clauses.
+- A closure that puts only known closures with no linear value into a list or a struct
+  (`l[0] = || print(2)`) does not make it linear (`known_fn_slot`).
+
 As built (hole hunt round 14, one value with two references into one place).
 
 - A body has one root for all references of a parameter (`Param` of a by-value parameter,

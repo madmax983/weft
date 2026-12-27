@@ -1338,6 +1338,7 @@ pub fn emit_parts(
     if let Some(u) = union {
         unions.insert(entry, u);
     }
+    let mut made_in_clauses = crate::analysis::State::new();
     let mut closure_entries = Vec::new();
     let mut closure_runs: Vec<crate::analysis::clause::ClauseRun> = Vec::new();
     let mut closure_escapes: Vec<(weft_ir::HandlerId, crate::analysis::clause::Escape)> =
@@ -1414,6 +1415,10 @@ pub fn emit_parts(
         fn_clause_inherited.extend((n.4).1 .1);
         // A closure that the clause makes starts from the states of the
         // clause (plan stage F16).
+        // A function value that the clause puts into a place of the function
+        // can hold a parameter or a local of the clause (`fn keep(k) { g = ||
+        // k() }`): the part `made` has their values too.
+        made_in_clauses.join(&n.2);
         unions.insert(cb, n.2);
     }
     let escapes = hx.escapes.clone();
@@ -1782,6 +1787,7 @@ pub fn emit_parts(
         row_only_at: hx.row_only_at.clone(),
         caller_muts: hx.caller_muts_at.iter().any(|n| n.index() < entry_nodes),
         made: unions.remove(&entry).map(|mut u| {
+            u.join(&made_in_clauses);
             if let Some(l) = &last {
                 u.join(l);
             }
@@ -3685,7 +3691,7 @@ fn closure_summary(
             ),
         )
     };
-    let mut runs = runs;
+    let (mut runs, mut made) = (runs, made);
     let mut clause_started: Vec<u32> = Vec::new();
     let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
     let mut clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
@@ -3706,7 +3712,7 @@ fn closure_summary(
         let (mut stored, mut cruns, mut escs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut w0314, mut ends, mut frames_of) = (Vec::new(), Vec::new(), Vec::new());
         for c in clauses {
-            let (_, _, _, r, (st, (c_at, c_during))) = emit_clause(
+            let (_, _, u, r, (st, (c_at, c_during))) = emit_clause(
                 &ClosureCx {
                     a,
                     p,
@@ -3735,6 +3741,12 @@ fn closure_summary(
                 c,
             )
             .map_err(|e| unsupported(&e))?;
+            // A function value that the clause puts into a place of a maker
+            // can hold a parameter or a local of the clause, as in
+            // [`emit_parts`].
+            if let Some(m) = made.as_mut() {
+                m.join(&u);
+            }
             // A run of a value of the interface in a clause is `many`: the
             // clause runs at each perform of its operation.
             clause_hows.extend(crate::analysis::tasks::clause_tasks(
