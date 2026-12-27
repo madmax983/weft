@@ -654,17 +654,17 @@ pub(crate) fn step_error(
     }
 }
 
-/// Returns true if `e` is a place whose evaluation runs no code: names and
-/// fields, with names and literals as indexes.
-fn is_plain_place(e: &Expr) -> bool {
+/// Returns true if no code that runs later can change which place `e` is:
+/// names, fields, and indexes that are literals.
+fn is_fixed_place(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Name(_) => true,
-        ExprKind::Field { base, .. } => is_plain_place(base),
+        ExprKind::Field { base, .. } => is_fixed_place(base),
         ExprKind::Index { base, index } => {
-            is_plain_place(base)
+            is_fixed_place(base)
                 && index
                     .as_ref()
-                    .is_none_or(|i| matches!(i.kind, ExprKind::Name(_) | ExprKind::Lit(_)))
+                    .is_none_or(|i| matches!(i.kind, ExprKind::Lit(_)))
         }
         _ => false,
     }
@@ -1009,6 +1009,8 @@ impl Expand {
     fn split(&mut self, s: Source, n: u32, k: usize, out: &mut Vec<Stmt>) -> Act {
         let at = s.at.span;
         let chunk = s.size.is_some();
+        let runs_code = (s.size.as_ref())
+            .is_some_and(|x| !matches!(x.kind, ExprKind::Lit(_) | ExprKind::Name(_)));
         let size = format!("size'{n}.{k}");
         let mut range = false;
         let from = if let ExprKind::Range { lo, hi } = s.from.kind {
@@ -1030,8 +1032,8 @@ impl Expand {
             let span = s.from.span;
             out.push(self.bind(&[&local], s.from));
             self.name(local, span)
-        } else if chunk && !is_plain_place(&s.from) {
-            // The code in the place runs before the code of the size.
+        } else if runs_code && !is_fixed_place(&s.from) {
+            // The place is found before the code of the size runs.
             let local = format!("range'{n}.{k}");
             let slice = self.method(s.from, "par_iter'", None, at);
             out.push(self.bind(&[&local], slice));

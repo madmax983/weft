@@ -108,6 +108,17 @@ fn the_parts_of_a_chain_run_from_left_to_right() {
     );
 }
 
+#[test]
+fn the_size_of_the_chunks_does_not_change_the_source() {
+    let src = "fn main() {
+        let vs = [[10], [20]]
+        let i: usize = 0
+        let r = vs[i].par_chunks({ i = 1; 1 }).map(|c| c[0] + 0).collect()
+        print(\"{r[0]} {i}\")
+    }";
+    assert_eq!(run(src, 0).stdout, "10 1\n");
+}
+
 /// The oracles check each access of each task: the facts of the two branches
 /// cover what the items do.
 #[test]
