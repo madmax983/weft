@@ -317,9 +317,12 @@ const VALUES: &[&str] = &[
 
 /// The statements of a step.
 fn step(rng: &mut Rng) -> String {
-    (0..rng.below(4))
-        .map(|_| format!("{}; ", rng.pick(STEPS)))
-        .collect()
+    let mut code = String::new();
+    for _ in 0..rng.below(4) {
+        code.push_str(rng.pick(STEPS));
+        code.push_str("; ");
+    }
+    code
 }
 
 /// A chain that gives the local `a` a list or a reference, or no local. Also
