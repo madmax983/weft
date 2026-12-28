@@ -5,6 +5,7 @@
 //! order of V16:
 //!
 //! ```text
+//! UnwindValue(s, Drop)                      // a scope body: cancel the tasks first
 //! UnwindKont(k); Dead(k)                    // a clause: the continuation first
 //! [UnwindValue(_0, a)]; Dead(_0)            // only after `_0` gets its value
 //! [UnwindValue(t, a)]; Dead(t) ...          // the temporaries, the newest first
@@ -15,9 +16,11 @@
 //! ```
 //!
 //! A value that is not plain data gets `UnwindValue` before its `Dead`.
-//! Plain data gets only its `Dead`, but for the scope capability of a scope
-//! body: its `UnwindValue(s, Drop)` cancels and joins the tasks of the
-//! scope. The action comes from the type
+//! Plain data gets only its `Dead`. The scope capability `s` of a scope
+//! body is plain data too, but each chain of the body starts with its
+//! `UnwindValue(s, Drop)`: it cancels and joins the tasks of the scope
+//! before the chain frees a value, as the unwinder does. The action comes
+//! from the type
 //! ([`Builder::unwind_parts`]).
 //!
 //! Two chains with the same suffix share the blocks of the suffix: the
@@ -118,7 +121,41 @@ impl Builder<'_> {
         if let Some(k) = self.kont {
             next = self.chain_node(k, next, origin);
         }
+        if let Some(s) = self.scope_cap() {
+            next = self.cancel_node(s, next, origin);
+        }
         BlockId(id_of(next))
+    }
+
+    /// Returns the scope capability of a scope body, or `None` in another
+    /// body.
+    fn scope_cap(&self) -> Option<LocalId> {
+        self.params
+            .iter()
+            .copied()
+            .find(|p| self.locals.get(p.index()).map(|d| d.kind) == Some(LocalKind::ScopeCap))
+    }
+
+    /// Returns the cleanup block that cancels the tasks of the scope at the
+    /// scope capability `s` and goes to block `next`: `UnwindValue(s, Drop)`.
+    /// It is the first block of each chain of a scope body. The unwinder
+    /// cancels the children of the scope and waits for them before it
+    /// frees a value of a frame (the prepass of `unwind_step`, ADR 0006).
+    /// `Dead(s)` stays with the parameters.
+    fn cancel_node(&mut self, s: LocalId, next: usize, origin: Origin) -> usize {
+        if let Some(&b) = self.chains.get(&(s, next)) {
+            return b;
+        }
+        let stmts = vec![StmtKind::UnwindValue(Place::local(s), UnwindAction::Drop)];
+        let b = self.cleanup_block(stmts, origin);
+        if let Some(d) = self.blocks.get_mut(b) {
+            d.term = Some(weft_ir::Term {
+                kind: TermKind::Goto(BlockId(id_of(next))),
+                origin,
+            });
+        }
+        self.chains.insert((s, next), b);
+        b
     }
 
     /// Returns the cleanup block that finishes local `l` and goes to block
@@ -173,7 +210,12 @@ impl Builder<'_> {
             if Some(p) == self.kont || env {
                 continue;
             }
-            self.finish_value(p, &mut stmts);
+            // The cancel at the scope capability is the first block of the
+            // chain (`cancel_node`).
+            let cap = self.locals.get(p.index()).map(|d| d.kind) == Some(LocalKind::ScopeCap);
+            if !cap {
+                self.finish_value(p, &mut stmts);
+            }
             stmts.push(StmtKind::Dead(p));
         }
         let b = self.cleanup_block(stmts, origin);
@@ -209,12 +251,6 @@ impl Builder<'_> {
         let Some(d) = self.locals.get(l.index()) else {
             return;
         };
-        // The scope capability is plain data, but its `UnwindValue` cancels
-        // the tasks of the scope and waits for them (5.1.6).
-        if d.kind == LocalKind::ScopeCap {
-            out.push(StmtKind::UnwindValue(Place::local(l), UnwindAction::Drop));
-            return;
-        }
         // A plain-data value needs no `UnwindValue`. A local of a function
         // type that can hold a linear closure gets one (its `copy` comes from
         // its type, its `linear` from the analysis: `irbuild/mod.rs`).

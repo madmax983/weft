@@ -767,11 +767,12 @@ const SCOPE_VALUE: &str = "linear struct Tx { id: u64 }\n    on abort = rollback
 
 #[test]
 fn the_value_of_a_scope_body_is_finished_when_scope_wait_aborts() {
-    // `docs/ir.md` 5.1.6: the chain of `ScopeWait` starts with `_0`.
+    // `docs/ir.md` 5.1.6: the chain of `ScopeWait` starts with the cancel
+    // of the tasks at the scope capability, then `_0`.
     let o = run_with(SCOPE_VALUE);
     assert_eq!(o.stdout, "rollback 1\ncaught child\n");
-    // The landing pad of `ScopeWait` starts with the `UnwindValue` of `_0`
-    // (slot 1: the scope capability is slot 0).
+    // The landing pad of `ScopeWait` starts with the `UnwindValue` of the
+    // scope capability (slot 0), then of `_0` (slot 1).
     let code = compiled(SCOPE_VALUE);
     let unit = code
         .codes
@@ -785,7 +786,12 @@ fn the_value_of_a_scope_body_is_finished_when_scope_wait_aborts() {
         .expect("a `ScopeWait`");
     let pad = unit.pad(at).expect("a landing pad");
     assert!(
-        matches!(&unit.ops[pad], Op::UnwindValue { var: VarRef::Local(1), path } if path.is_empty()),
+        matches!(&unit.ops[pad], Op::UnwindValue { var: VarRef::Local(0), path } if path.is_empty()),
+        "{:?}",
+        &unit.ops[pad..]
+    );
+    assert!(
+        matches!(&unit.ops[pad + 1], Op::UnwindValue { var: VarRef::Local(1), path } if path.is_empty()),
         "{:?}",
         &unit.ops[pad..]
     );

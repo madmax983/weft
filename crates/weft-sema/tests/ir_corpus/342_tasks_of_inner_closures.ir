@@ -48,7 +48,7 @@ body b1: fn later; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b2: scope s0; parent b1; cap_env e0; unwind_exit bb8
+body b2: scope s0; parent b1; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: fn() -> () (Temp(Operand))
@@ -56,7 +56,7 @@ body b2: scope s0; parent b1; cap_env e0; unwind_exit bb8
   bb0:
     Live(_2)
     _2 = closure c0(copy _1, copy _3)
-    _0 = call apply(move _2) / e0 -> [bb1, unwind: bb6]
+    _0 = call apply(move _2) / e0 -> [bb1, unwind: bb7]
   bb1:
     scope_wait _1 -> [bb2, unwind: bb3]
   bb2:
@@ -64,24 +64,28 @@ body b2: scope s0; parent b1; cap_env e0; unwind_exit bb8
     Dead(_1)
     Return
   bb3 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_2)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb8)
-  bb6 (cleanup):
     Dead(_2)
-    Goto(bb7)
-  bb7 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb6)
+  bb6 (cleanup):
     Dead(_1)
+    Goto(bb10)
+  bb7 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb8)
   bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
     UnwindExit
 
 body b3: closure c0; parent b2; cap_env e0; unwind_exit bb7
@@ -146,7 +150,7 @@ body b5: fn in_order; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b6: scope s1; parent b5; cap_env e0; unwind_exit bb8
+body b6: scope s1; parent b5; cap_env e0; unwind_exit bb10
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: fn() -> () (Temp(Operand))
@@ -154,7 +158,7 @@ body b6: scope s1; parent b5; cap_env e0; unwind_exit bb8
   bb0:
     Live(_2)
     _2 = closure c2(copy _1, copy _3)
-    _0 = call apply(move _2) / e0 -> [bb1, unwind: bb6]
+    _0 = call apply(move _2) / e0 -> [bb1, unwind: bb7]
   bb1:
     scope_wait _1 -> [bb2, unwind: bb3]
   bb2:
@@ -162,24 +166,28 @@ body b6: scope s1; parent b5; cap_env e0; unwind_exit bb8
     Dead(_1)
     Return
   bb3 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_2)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb8)
-  bb6 (cleanup):
     Dead(_2)
-    Goto(bb7)
-  bb7 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb6)
+  bb6 (cleanup):
     Dead(_1)
+    Goto(bb10)
+  bb7 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb8)
   bb8 (cleanup):
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
     UnwindExit
 
 body b7: closure c2; parent b6; cap_env e0; unwind_exit bb5

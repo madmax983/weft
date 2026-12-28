@@ -254,7 +254,10 @@ use weft_sema::Options;
 /// the frames) adds 10.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 493.
-const BORROWING_BODIES: usize = 8098;
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 23.
+const BORROWING_BODIES: usize = 8153;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -378,7 +381,10 @@ const BORROWING_BODIES: usize = 8098;
 /// the frames) adds 11.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 483.
-const EFFECTS_BODIES: usize = 8321;
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 32.
+const EFFECTS_BODIES: usize = 8385;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -573,7 +579,10 @@ const EFFECTS_ON_FACTS: usize = 2;
 /// the frames) adds 10.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 443.
-const PROVED_BODIES: usize = 7606;
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 23.
+const PROVED_BODIES: usize = 7661;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -712,7 +721,10 @@ const PROVED_BODIES: usize = 7606;
 /// the frames) adds 6.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 224.
-const PROVED_FUNCTIONS: usize = 3612;
+/// The program 386 (the cancel first in the chain of a scope body) adds 12.
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 8.
+const PROVED_FUNCTIONS: usize = 3632;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

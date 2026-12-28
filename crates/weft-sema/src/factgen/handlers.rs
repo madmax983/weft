@@ -2240,16 +2240,13 @@ pub fn copy_node(
             .filter(|(v, _)| used.contains(v))
             .map(|(_, q)| *q)
             .collect();
-        // The references in the arguments. An argument that is a part of a
-        // local which later gets a new value (`h.r = f(h.r)`) has a variable
-        // of its own, and the facts get its uses only at the end
-        // (`Holders::finish`), so `uses` does not have them here (hole hunt
-        // round 20).
-        if let TermKind::Call { args, .. } = t {
-            for a in args {
-                if let Ok(v) = transfer::operand(&mut em.cx(), body, st, a) {
-                    places.extend(v.flat().refs);
-                }
+        // A part of a local (a field of an aggregate, an element, a payload)
+        // or a heap slot gets its `points_into` facts only when the
+        // component is complete ([`super::holders::Holders::finish`]): take
+        // the places that it can hold before the node from the holders.
+        for &v in &used {
+            if let Some(refs) = em.holders.refs_at(v, main, st) {
+                places.extend(refs);
             }
         }
         // A closure that captures a local by reference points into the cell

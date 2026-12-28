@@ -2983,17 +2983,27 @@ fn a_spawn_in_statement_position_gives_a_task_result_that_scope_wait_fills() {
 fn the_value_of_a_scope_body_is_first_in_the_chain_of_scope_wait() {
     let b = golden_built("scope_wait");
     let s = one_scope_body(&b);
+    let cap = s.params[0];
     let (_, unwind) = scope_wait(s);
     let c = chain(s, unwind);
+    // The cancel of the tasks comes first (`docs/ir.md` 5.1.6), then `_0`.
     assert_eq!(
         c.first(),
+        Some(&StmtKind::UnwindValue(
+            Place::local(cap),
+            weft_ir::UnwindAction::Drop
+        )),
+        "{c:?}"
+    );
+    assert_eq!(
+        c.get(1),
         Some(&StmtKind::UnwindValue(
             Place::local(LocalId(0)),
             weft_ir::UnwindAction::Drop
         )),
         "{c:?}"
     );
-    assert_eq!(c.get(1), Some(&StmtKind::Dead(LocalId(0))), "{c:?}");
+    assert_eq!(c.get(2), Some(&StmtKind::Dead(LocalId(0))), "{c:?}");
 }
 
 #[test]
@@ -3007,15 +3017,25 @@ fn the_scope_capability_is_finished_on_each_chain() {
         assert!(!us.is_empty(), "{name}: the scope body has chains");
         for u in us {
             let c = chain(s, u);
-            let at = c
+            // The chain cancels and joins the tasks at `s` before it
+            // finishes a value: the order of the unwinder (ADR 0006).
+            assert_eq!(
+                c.first(),
+                Some(&StmtKind::UnwindValue(
+                    Place::local(cap),
+                    weft_ir::UnwindAction::Drop
+                )),
+                "{name}: the chain starts with the cancel at `s`: {c:?}"
+            );
+            let cancels = c
                 .iter()
-                .position(|x| *x == StmtKind::Dead(cap))
-                .unwrap_or_else(|| panic!("{name}: the chain does not end `s`: {c:?}"));
-            assert!(
-                at > 0
-                    && c[at - 1]
-                        == StmtKind::UnwindValue(Place::local(cap), weft_ir::UnwindAction::Drop),
-                "{name}: the chain cancels and joins the tasks at `s`: {c:?}"
+                .filter(|x| matches!(x, StmtKind::UnwindValue(p, _) if p.local == cap))
+                .count();
+            assert_eq!(cancels, 1, "{name}: one cancel on each chain: {c:?}");
+            assert_eq!(
+                c.last(),
+                Some(&StmtKind::Dead(cap)),
+                "{name}: the chain ends `s` with the parameters: {c:?}"
             );
         }
     }
