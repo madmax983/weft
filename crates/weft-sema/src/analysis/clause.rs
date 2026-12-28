@@ -4001,8 +4001,10 @@ fn must_written(cx: &Cx<'_>, h: HandlerId) -> Result<BTreeSet<super::domain::Key
 
 /// The transfer of a `handle` of handler `h` in body `body`: the run of the
 /// handled body and of the clauses ([`handle_run`]), then the destination
-/// gets the value of the `handle`. The abort edge of the `handle` gets the
-/// states where an abort leaves the handled body or a clause.
+/// gets the value of the `handle`.
+///
+/// The abort edge of the `handle` gets the states where an abort leaves the
+/// handled body or a clause.
 ///
 /// # Errors
 ///

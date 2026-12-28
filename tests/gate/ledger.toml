@@ -11651,3 +11651,12 @@ files = [
 codes = ["W0301"]
 reason = "The object can hold a reference that its caller put there (issue #41, `alpha::group_refs`), so a read after a change of the group is W0301. The program has another error and stays rejected"
 stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/r3/oracle/probes/y9_rc_store_task.wf",
+]
+codes = ["W0204", "W0301"]
+reason = "The task of a scope stores a reference to its own local in an object, and the code after the scope reads it. The `FrameEnd` node of a `scope` now has the state after the scope body. The program keeps its error W0204"
+stage = "Soundness hunt, round 21"

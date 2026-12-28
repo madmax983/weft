@@ -254,7 +254,7 @@ use weft_sema::Options;
 /// the frames) adds 10.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 493.
-const BORROWING_BODIES: usize = 8058;
+const BORROWING_BODIES: usize = 8098;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -378,7 +378,7 @@ const BORROWING_BODIES: usize = 8058;
 /// the frames) adds 11.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 483.
-const EFFECTS_BODIES: usize = 8276;
+const EFFECTS_BODIES: usize = 8321;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -402,11 +402,11 @@ const EFFECTS_BODIES: usize = 8276;
 const EFFECTS_BY_MODEL: usize = 297;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
-/// at the last count. The model does not prove these rejections. The body is
-/// `landing_moves` of program 302: a clause moves a value at a node of the
-/// handled body, and the site uses it later. The mirror has no token for a
-/// value with a fact at a node of a handled body.
-const EFFECTS_ON_FACTS: usize = 1;
+/// at the last count. The model does not prove these rejections. The bodies are
+/// `landing_moves` of program 302 and `bad_move` of program 450: a clause moves
+/// a value at a node of the handled body, and the site uses it later. The
+/// mirror has no token for a value with a fact at a node of a handled body.
+const EFFECTS_ON_FACTS: usize = 2;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
@@ -573,7 +573,7 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// the frames) adds 10.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 443.
-const PROVED_BODIES: usize = 7569;
+const PROVED_BODIES: usize = 7606;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -712,7 +712,7 @@ const PROVED_BODIES: usize = 7569;
 /// the frames) adds 6.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 224.
-const PROVED_FUNCTIONS: usize = 3602;
+const PROVED_FUNCTIONS: usize = 3612;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

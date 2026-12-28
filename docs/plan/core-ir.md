@@ -19381,6 +19381,39 @@ again, and calls that run the clauses of more than one handler. They found six h
   (`handlers::use_lost_reads`; W0301, program 441). The reader must be able to run after the store
   and after the change. A function value counts as a reader that can always do so.
 
+### Failures that leave the code in the middle as built (hole hunt round 21)
+
+One generator made the programs (`crates/weft-cli/tests/failure_paths.rs`): `handle`, `scope`,
+closures, branches and loops in each other, with a change and a failure at each place. The normal
+path often gives the variable a new value, so only the path of the failure has the old one. The
+generator and variants made by hand found six holes. Program 450 has each of them.
+
+- **The state after a scope body.** The `FrameEnd` node of a `scope` had the state before the
+  `scope`. A part of a local that got a reference in the scope body was not current there, so the
+  version bound again and lost its invalid state (W0301). The node now has the state after the
+  scope body (`factgen::scope_splice`).
+- **The state of an abort out of a `handle`.** The abort edge of a `handle` had the state before
+  the `handle`. It now has the join of the states where an abort leaves the handled body or the
+  code of a clause after its `resume` (`HandleOut::unwind`), as for a `scope` (W0301).
+- **A clause that stores a reference, changes the referent and aborts past its handler.** The
+  store and the change are at one node of the site. `handlers::clause_stale` gave the change again
+  only on the normal path and at the `Landing` of the handler of the clause. It now gives it also
+  where the site goes on after the abort (`handlers::abort_nodes_of`): at the last node of the
+  terminator for the destination, or else at the first node of the cleanup copy (W0301).
+- **An abort of a clause out of a `scope`.** `Frames::clause_aborts` adds the aborts of the
+  clauses to the nodes that run them, and then to each `handle` around them. It did not add them to
+  a `scope`, so the path had no edges after the cleanup of the inner body. It now adds them to a
+  `scope` too, and to a `join`, a `fork` and a wait for a scope, whose failure runs a `fail` clause
+  (W0601, W0301).
+- **A clause that runs in another clause.** The change that `clause_stale` gives again is a change
+  of the clause around it too. So `clause_stale` runs again while it gives a change to the code of
+  a clause (W0301).
+- **A clause that moves a value, aborts, and would give a new value after that.** Each normal path
+  of the clause ends with a new value, so the run node does not move the variable
+  (`handlers::renew`). The path of the abort lost the move. `kept_on_a_path` now has the values of
+  the variable where an abort leaves the clause (`PathEnds::aborts`), and the site gets the move
+  where it goes on after the abort (W0302, and W0502 for a `once` closure).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
