@@ -8008,3 +8008,126 @@ fn a_store_into_a_place_field_of_an_element_or_an_object_is_in() {
         embed_errors(&bad)
     );
 }
+
+/// The copy of the frames binds the value of the time of the operation
+/// (program 387). The facts give a reference through an `Rc` handle of the
+/// frame a shadow variable ("`rc` object behind `h`") with the object only.
+/// A `Copy` node that binds `h` ends it too, and no node invalidates it,
+/// so the mirror has no variable for it (`free_aliases`). A part with two
+/// versions (`h.r = q`, then `h.r = &w[0]`) gets a copy of the copy of the
+/// frame into the version that holds its groups, and a reference that
+/// gets its value in a loop gets a borrow of the group of the copy of the
+/// frame at its first binding (`frame_copy_binds`, `Retry::part_versions`).
+/// Before, each body was out ("a kill that is not a binding or the end of a
+/// version"). Mutation: with no binding of the copy, a read is unbound.
+#[test]
+fn a_copy_of_the_frames_binds_the_value_of_the_operation() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/387_copied_part_versions.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case.
+    let (head, rest) = all
+        .split_once("// The first run changes `w`")
+        .expect("the bad case");
+    let (_, tail) = rest.split_once("fn main()").expect("main");
+    let (tail, _) = tail
+        .rsplit_once("    handle Choice")
+        .expect("the handle of the bad case");
+    let src = format!("{head}fn main(){tail}}}\n");
+    let names = [
+        "rebound_through_a_handle",
+        "part_through_a_handle",
+        "part_rebound_through_a_handle",
+        "two_versions_of_a_part",
+        "bound_in_a_loop",
+    ];
+    for f in names {
+        assert_proved(&src, f);
+    }
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let mirror_of = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        let one = ms.into_iter().next().expect("a body");
+        (comp, one)
+    };
+    // The shadow variable of `h` has no mirror variable.
+    let (comp, one) = mirror_of("rebound_through_a_handle");
+    let shadows = comp
+        .facts
+        .vars
+        .iter()
+        .filter(|v| v.name.starts_with("`rc` object behind"))
+        .count();
+    assert!(shadows > 0, "a shadow variable");
+    assert!(
+        one.vars
+            .keys()
+            .all(|v| !comp.facts.var(*v).name.starts_with("`rc` object behind")),
+        "no mirror variable for the shadow"
+    );
+    // The mirror variables of the copies of the frame.
+    let copies = |comp: &weft_sema::factgen::Component,
+                  one: &weft_sema::factgen::embed::Mirrored| {
+        one.vars
+            .iter()
+            .filter(|(v, _)| {
+                comp.facts
+                    .var(**v)
+                    .name
+                    .starts_with("copy of the frame that holds")
+            })
+            .map(|(_, &i)| i)
+            .collect::<BTreeSet<usize>>()
+    };
+    // Two versions: a copy of the copy of the frame into the version.
+    let (comp, one) = mirror_of("two_versions_of_a_part");
+    let ws = copies(comp, &one);
+    let m = one.mirror.expect("in");
+    let binds: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { src, .. } if ws.contains(&src)))
+        .collect();
+    assert!(!binds.is_empty(), "a copy of the copy of the frame");
+    let mut bad = m;
+    for &n in &binds {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+        bad.nodes[n].uses.clear();
+    }
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { .. })),
+        "no copy of the old version: {:?}",
+        embed_errors(&bad)
+    );
+    // A loop: a borrow of the group of the copy of the frame.
+    let (comp, one) = mirror_of("bound_in_a_loop");
+    let ws = copies(comp, &one);
+    let m = one.mirror.expect("in");
+    let binds: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| {
+            matches!(
+                m.nodes[n].instr,
+                EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } if ws.contains(&dst)
+            )
+        })
+        .collect();
+    assert_eq!(binds.len(), 1, "a borrow into the copy of the frame");
+    let mut bad = m;
+    bad.nodes[binds[0]].instr = EmbedInstr::Nop;
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { .. })),
+        "no borrow at the first binding: {:?}",
+        embed_errors(&bad)
+    );
+}
