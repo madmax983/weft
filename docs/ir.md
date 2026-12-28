@@ -833,9 +833,10 @@ How the builder applies the table (`irbuild/cleanup.rs`, plan stage B8):
   before it runs the value (an operation of a local handler with no `escapes_at` does
   not count: it aborts only its handled body), and a linear closure in the argument is
   then live across the call (W0602, `templates::held_closures`), as a value of a type
-  parameter in `holds` is. Only the abort of the call goes to that variable: a `multi`
-  operation of the callee after the run does not hold the closure, and the variable is
-  not `once`, so it gets no W0503.
+  parameter in `holds` is. The variable gets the abort and the `multi` of the call
+  (`generic::copy_held`), but it is not `once`, so W0503 does not apply to it: a `multi`
+  operation after the run gives no error (`once` closures have their checks in
+  `templates::given_out` and `Run::after`).
 - `_0` has a value from the write of the frame value (the frame end) or of a `return`
   value, to the `Return`. In a scope body `ScopeWait` comes between (5.29), so its chain
   starts with the cancel and then `_0`. `Dead(_0)` with no value has no `UnwindValue`.
