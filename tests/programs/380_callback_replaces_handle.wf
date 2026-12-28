@@ -1,0 +1,62 @@
+// A callback gives a new value to an `Rc` handle, while the function that
+// runs it has a reference into the object behind the handle. The old object
+// can have no other handle, so the reference is not valid after the run.
+
+struct Item { v: Vec<u64> }
+struct Shelf { item: Rc<Item>, log: Vec<u64> }
+
+fn item(n: u64) -> Rc<Item> { Rc.new(Item { v: [n] }) }
+
+fn run_and_print(f: fn(), x: &u64) {
+    f()
+    print(x)
+}
+
+fn deeper(f: fn(), x: &u64) { run_and_print(f, x) }
+
+fn give(g: fn(&u64), x: &u64) { g(x) }
+
+fn field_handle(shelf: Rc<Shelf>) / mut(Shelf.item) {
+    run_and_print(|| { shelf.item = item(2) }, &shelf.item.v[0])   //~ W0312
+}
+
+fn local_handle() {
+    let k = item(1)
+    deeper(|| { k = item(2) }, &k.v[0])   //~ W0312
+}
+
+fn list_handle() {
+    let l = [item(1)]
+    run_and_print(|| { l[0] = item(2) }, &l[0].v[0])   //~ W0312
+}
+
+// The callback gets the reference itself.
+fn own_argument() {
+    let k = item(1)
+    give(|x| {   //~ W0312
+        k = item(2)
+        print(x)
+    }, &k.v[0])
+}
+
+// Clean: the reference points into the object of another handle.
+fn other_object() {
+    let k = item(1)
+    let other = item(3)
+    run_and_print(|| { k = item(2) }, &other.v[0])
+}
+
+// Clean: the reference points into another field.
+fn other_field(shelf: Rc<Shelf>) / mut(Shelf.item) {
+    run_and_print(|| { shelf.item = item(2) }, &shelf.log[0])
+}
+
+fn main() {
+    let shelf = Rc.new(Shelf { item: item(1), log: [0] })
+    field_handle(shelf.clone())
+    local_handle()
+    list_handle()
+    own_argument()
+    other_object()
+    other_field(shelf)
+}

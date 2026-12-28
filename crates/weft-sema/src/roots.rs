@@ -73,6 +73,13 @@ pub const KEPT: u32 = 6 * KIND;
 /// `call_mut` of the value.
 pub const KEPT_CHANGE: u32 = 6 * KIND + 1;
 
+/// The root of the places that a clause must not change at a call.
+///
+/// The callee performs an operation of the handler while it keeps a reference
+/// into such a place (`OpPlaces::kept`), or it gives the clause a reference
+/// into it (W0312).
+pub const KEPT_OP: u32 = 6 * KIND + 2;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,7 +99,10 @@ mod tests {
         assert_eq!(TASK / KIND, 5);
         assert_eq!(KEPT / KIND, 6);
         assert_eq!(KEPT_CHANGE / KIND, 6);
+        assert_eq!(KEPT_OP / KIND, 6);
         assert_ne!(KEPT, KEPT_CHANGE);
+        assert_ne!(KEPT_OP, KEPT);
+        assert_ne!(KEPT_OP, KEPT_CHANGE);
         // The first roots: the old numbers 800 + i, 810 + i, 900 + a and
         // 1000 + c could be equal for two kinds.
         assert_ne!(fn_arg(0), STORED);
