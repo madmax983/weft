@@ -1700,19 +1700,15 @@ pub fn emit_parts(
         .copied()
         .chain(fn_clause_at.iter().map(|&(_, x)| x))
         .collect();
-    // A task that a clause starts runs while the clause runs a value: the
-    // clause has nodes of its own, and the places of its parameters are the
-    // places of the arguments now.
-    let in_clauses: Vec<(u32, bool, weft_facts::NodeId)> =
-        fn_clause_at.iter().map(|&(_, x)| x).collect();
+    // The facts have the code of the clauses at the nodes that run them now
+    // (hole hunt round 25): a change of a clause runs while a task of a value
+    // runs, and a task that a clause starts runs while the body or the clause
+    // runs a value. The clause has nodes of its own too.
+    let more = crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &[]);
+    crate::analysis::tasks::add_inner(&mut task_hows, &more);
     let fn_during = crate::analysis::tasks::add_during(
         fn_during,
-        crate::analysis::tasks::run_during(
-            facts,
-            &in_clauses,
-            &[],
-            &clause_task_ids(&hx.wait_tasks),
-        ),
+        crate::analysis::tasks::run_during(facts, &fn_after, &[], &clause_task_ids(&hx.wait_tasks)),
     );
     let fn_during = crate::analysis::tasks::places_after(
         facts,
@@ -3846,6 +3842,7 @@ fn closure_summary(
     let mut closure_waits: crate::analysis::tasks::WaitRaw;
     let run_multi: Vec<weft_facts::NodeId>;
     let mut closure_hows: Vec<crate::analysis::tasks::RawHow>;
+    let closure_plain_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inner_hows: Vec<crate::analysis::tasks::RawHow>;
     let closure_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let closure_maker_runs: Vec<crate::analysis::tasks::MakerRun>;
@@ -3922,10 +3919,11 @@ fn closure_summary(
         if has_tasks {
             templates::task_ends(&mut em);
         }
+        closure_plain_at = plain_at(&em.run_at, &em.maker_at);
         closure_hows = crate::analysis::tasks::task_hows(
             em.facts,
             &em.task_runs,
-            &plain_at(&em.run_at, &em.maker_at),
+            &closure_plain_at,
             &em.task_with,
         );
         closure_inner_hows = std::mem::take(&mut em.inner_hows);
@@ -4190,6 +4188,10 @@ fn closure_summary(
         &hx.cap_performs,
         &perform_sites(&hx, &facts, &table),
     );
+    // The code of the clauses, as in the function (hole hunt round 25).
+    let more =
+        crate::analysis::tasks::task_hows(&facts, &closure_task_runs, &closure_plain_at, &[]);
+    crate::analysis::tasks::add_inner(&mut closure_hows, &more);
     closure_hows.extend(crate::analysis::tasks::maker_hows(
         &facts,
         &closure_maker_runs,
