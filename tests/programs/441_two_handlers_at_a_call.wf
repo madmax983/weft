@@ -8,8 +8,10 @@
 // too, not only the performs of the callee.
 effect A { fn a(k: u64) -> u64 }
 effect B { fn b(k: u64) -> u64 }
+effect C { fn c(k: u64) -> u64, fn d(k: u64) -> u64 }
 linear struct Tx { id: u64 } on abort = commit
 fn commit(t: Tx) { let Tx(id) = t; print(id) }
+struct Held<T> { r: T, n: u64 }
 fn take(v: Vec<u64>) { print(v.len()) }
 fn twice(f: fn()) { f(); f() }
 
@@ -80,6 +82,71 @@ fn bad_after_resume_callback() {
     }
 }
 
+// A clause stores a reference into a list in a field. Other code of the same
+// call then changes the list: the clause itself, the clause of another
+// handler, a function value that the callee runs, a clause that fails, or a
+// clause that performs the operation.
+fn b_then_run(f: fn()) { print(b(1)); f() }
+fn b_then_fail() { print(b(1)); fail("x") }
+fn c_then_d() { print(c(1)); print(d(1)) }
+fn bad_own_change() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { b_one_time() }
+    print(h.r)   //~ W0301
+}
+fn bad_other_clause() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { u.clear(); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { b_then_a() }
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_function_value() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { b_then_run(|| u.clear()) }
+    print(h.r)   //~ W0301
+}
+fn bad_failure() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle Fail { fn fail(m) { u.clear() } } in {
+        handle B { fn b(k) { t.0 = &u[0]; resume(1) } } in { b_then_fail() }
+    }
+    print(t.0)   //~ W0301
+}
+fn bad_clause_that_performs() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; resume(1) } } in {
+        handle A { fn a(k) { print(b(1)); u.clear(); resume(1) } } in { print(a(1)) }
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_other_operation() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle C { fn c(k) { t.0 = &u[0]; resume(1) } fn d(k) { u.clear(); resume(1) } } in { c_then_d() }
+    print(t.0)   //~ W0301
+}
+
+// Clean: the store comes after the change.
+fn other_operation_before() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle C {
+        fn c(k) { u.clear(); u.push(3); resume(1) }
+        fn d(k) { t.0 = &u[0]; resume(1) }
+    } in { c_then_d() }
+    print(t.0)
+}
+fn change_then_store() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { u.clear(); u.push(3); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { a_then_b() }
+    }
+    print(h.r)
+}
+fn change_then_store_in_a_clause() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { u.clear(); u.push(3); h.r = &u[0]; resume(1) } } in { b_one_time() }
+    print(h.r)
+}
 // Clean: the read comes before the move.
 fn read_then_move() {
     let v = [1]
@@ -114,4 +181,7 @@ test "the clean cases run" {
     only_one()
     new_value()
     after_resume()
+    other_operation_before()
+    change_then_store()
+    change_then_store_in_a_clause()
 }

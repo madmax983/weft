@@ -245,6 +245,12 @@ pub struct SlotHolds {
     /// For each slot of [`SlotHolds::before`]: the nodes that give the whole
     /// slot a new value, if the body knows them.
     replaced: Vec<BTreeSet<NodeId>>,
+    /// The parts of locals after the heap slots of [`SlotHolds::before`]: the
+    /// key of the local of each ([`Holders::clause_holds`]).
+    locals: Vec<Key>,
+    /// The variable of each entry of [`SlotHolds::before`], before
+    /// [`Holders::finish`] makes its versions.
+    vars: Vec<VarId>,
 }
 
 /// The nodes that a path from a node of `from` reaches with no node of `stop`
@@ -275,23 +281,61 @@ impl SlotHolds {
         self.before.values().flatten().any(|held| !held.is_empty())
     }
 
+    /// The key of the local of entry `i` of [`SlotHolds::before`], if it is
+    /// a part of a local.
+    fn local(&self, i: usize) -> Option<Key> {
+        self.locals
+            .get(i.checked_sub(self.replaced.len())?)
+            .copied()
+    }
+
+    /// The variable of entry `i` of [`SlotHolds::before`].
+    pub fn var(&self, i: usize) -> Option<VarId> {
+        self.vars.get(i).copied()
+    }
+
+    /// The references in each slot before a node of `at`, but not in the parts
+    /// of the locals that `skip` has.
+    pub fn held(&self, at: &[NodeId], skip: &dyn Fn(Key) -> bool) -> BTreeSet<(usize, PlaceId)> {
+        at.iter()
+            .filter_map(|n| self.before.get(n))
+            .flat_map(|c| c.iter().enumerate())
+            .filter(|(i, _)| self.local(*i).is_none_or(|k| !skip(k)))
+            .flat_map(|(i, held)| held.iter().map(move |&r| (i, r)))
+            .collect()
+    }
+
+    /// Whether slot `i` can hold reference `r` before node `n`.
+    pub fn holds(&self, n: NodeId, i: usize, r: PlaceId) -> bool {
+        let c = self.before.get(&n).and_then(|c| c.get(i));
+        c.is_some_and(|held| held.contains(&r))
+    }
+
     /// The references that the body leaves in a heap slot at a node of
     /// `returns` and that a change of `changes` can make invalid after the
     /// body puts them there (the part `stale` of a summary, hole hunt round
-    /// 19).
+    /// 19). The parts of the locals that `skip` has do not count.
     pub fn stale(
         &self,
         facts: &FnFacts,
         returns: &[NodeId],
         changes: &[(NodeId, PlaceId)],
+        skip: &dyn Fn(Key) -> bool,
     ) -> BTreeSet<PlaceId> {
+        let all = self.stale_slots(facts, returns, changes, skip);
+        all.into_iter().map(|x| x.1).collect()
+    }
+
+    /// The references of [`SlotHolds::stale`], each with its slot.
+    pub fn stale_slots(
+        &self,
+        facts: &FnFacts,
+        returns: &[NodeId],
+        changes: &[(NodeId, PlaceId)],
+        skip: &dyn Fn(Key) -> bool,
+    ) -> BTreeSet<(usize, PlaceId)> {
         let mut out = BTreeSet::new();
-        let mut left: BTreeSet<(usize, PlaceId)> = BTreeSet::new();
-        for c in returns.iter().filter_map(|n| self.before.get(n)) {
-            for (i, held) in c.iter().enumerate() {
-                left.extend(held.iter().map(|&r| (i, r)));
-            }
-        }
+        let left = self.held(returns, skip);
         if left.is_empty() || changes.is_empty() {
             return out;
         }
@@ -301,9 +345,6 @@ impl SlotHolds {
         }
         let mut seen: BTreeSet<NodeId> = BTreeSet::new();
         for (i, r) in left {
-            if out.contains(&r) {
-                continue;
-            }
             // The slot holds the reference before the node. A node with no
             // record can hold it.
             let holds = |n: NodeId| {
@@ -325,7 +366,7 @@ impl SlotHolds {
                 }
             }
             if returns.iter().any(|n| seen.contains(n)) {
-                out.insert(r);
+                out.insert((i, r));
             }
         }
         out
@@ -349,8 +390,7 @@ impl SlotHolds {
             return out;
         }
         let none = BTreeSet::new();
-        let slots = self.before.values().map(Vec::len).max().unwrap_or(0);
-        for i in 0..slots {
+        for i in 0..self.replaced.len() {
             let refs: BTreeSet<PlaceId> = returns
                 .iter()
                 .filter_map(|n| self.before.get(n)?.get(i))
@@ -717,7 +757,26 @@ impl Holders {
                 .iter()
                 .map(|s| s.param.clone().unwrap_or_default())
                 .collect(),
+            locals: Vec::new(),
+            vars: self.slots.iter().map(|s| s.var).collect(),
         }
+    }
+
+    /// As [`Holders::slot_holds`], with the parts of locals after the slots:
+    /// `h.r` of a local struct `h` (hole hunt round 20). A clause can put a
+    /// reference into a part of a local of the site.
+    pub fn clause_holds(&self, facts: &FnFacts) -> SlotHolds {
+        let mut out = self.slot_holds(facts);
+        for (n, parts) in &self.before {
+            let c = out.before.entry(*n).or_default();
+            c.resize(self.slots.len(), BTreeSet::new());
+            c.extend(parts.iter().cloned());
+        }
+        for p in self.partial.iter().filter_map(|&i| self.parts.get(i)) {
+            out.locals.push(p.key);
+            out.vars.push(p.var);
+        }
+        out
     }
 
     /// The part `var` gets a new value that points into `refs`. Returns

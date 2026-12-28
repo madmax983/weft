@@ -4861,6 +4861,11 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         handlers: Vec::new(),
         op_changes: HashMap::new(),
         own_post: HashMap::new(),
+        call_changes: HashMap::new(),
+        run_rows: HashMap::new(),
+        clause_rows: HashMap::new(),
+        site_uses: facts.uses.clone(),
+        landings: HashMap::new(),
     };
     // The `Main` nodes of the `Resume`s (their aborts are of the handled
     // body), and the variables that `spared_at` can matter for: a linear or
@@ -5026,6 +5031,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             *k += 1;
         }
     }
+    other_changes(t, facts, hx, &mut late);
     let mut touched: BTreeMap<(VarId, NodeId), (usize, bool)> = BTreeMap::new();
     let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
     for (k, &n) in t.table.iter() {
@@ -5299,6 +5305,15 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             );
         }
         let main = main_of.get(&r.node).copied().unwrap_or(r.node);
+        if !r.post {
+            let all = new.mutates_at.iter().chain(&new.lends_mut);
+            let all: BTreeSet<PlaceId> = all.chain(&new.releases_at).map(|x| x.1).collect();
+            let rows = late.clause_rows.entry(r.node).or_default();
+            let rows = rows.entry((r.handler, r.clause)).or_default();
+            rows.extend(all.iter().copied());
+            let rows = late.run_rows.entry(main).or_default();
+            rows.entry(r.handler).or_default().extend(all);
+        }
         if paired.contains(&main) && !r.post {
             let site_uses: Vec<(VarId, NodeId)> = new
                 .uses
@@ -7138,6 +7153,21 @@ pub struct LateUses {
     /// `post` part at `Post`), by the node and the clause (plan stage R0z
     /// Z5, [`OwnRows`]).
     own_post: HashMap<(NodeId, BodyId), OwnRows>,
+    /// For each `Main` node of a terminator that runs a clause: the places
+    /// that the other code there changes (the callee, function values).
+    call_changes: HashMap<NodeId, BTreeSet<PlaceId>>,
+    /// For the same nodes and each handler: the places that the first parts
+    /// of its clauses change.
+    run_rows: HashMap<NodeId, BTreeMap<HandlerId, BTreeSet<PlaceId>>>,
+    /// The uses of the variables before the clauses come: the site, the
+    /// callees and the function values that they run.
+    site_uses: Vec<VarAt>,
+    /// For each node that runs a clause: the places that the first part of
+    /// each clause changes there.
+    clause_rows: HashMap<NodeId, BTreeMap<(HandlerId, BodyId), BTreeSet<PlaceId>>>,
+    /// For the same nodes: the `AbortValue` nodes of their aborts, each with
+    /// its handler.
+    landings: HashMap<NodeId, BTreeSet<(HandlerId, NodeId)>>,
 }
 
 impl LateUses {
@@ -7671,6 +7701,151 @@ pub fn map_stored(
     out
 }
 
+/// The clause `c` and the clauses that its code runs: at a perform or a call
+/// in it, and in the clauses that run there.
+fn clauses_run_by(
+    ix: &Index,
+    hx: &Handlers,
+    key_of: &HashMap<NodeId, NodeKey>,
+    c: BodyId,
+) -> BTreeSet<BodyId> {
+    let mut out = BTreeSet::from([c]);
+    let mut todo = vec![c];
+    while let Some(c) = todo.pop() {
+        let bodies: BTreeSet<BodyId> = ix.subtree(c).into_iter().collect();
+        for r in &hx.runs {
+            let here = key_of
+                .get(&r.node)
+                .is_some_and(|k| bodies.contains(&k.body));
+            if here && out.insert(r.clause) {
+                todo.push(r.clause);
+            }
+        }
+    }
+    out
+}
+
+/// The locals of the site that the code of clause `c` names. `None`: the code
+/// can write any local, because it gets a function value or a reference.
+fn written_locals(t: &Tables<'_>, ix: &Index, c: BodyId) -> Option<BTreeSet<crate::analysis::Key>> {
+    let mut out = BTreeSet::new();
+    for b in ix.subtree(c) {
+        for (i, d) in t.p.body(b)?.locals.iter().enumerate() {
+            let outside = matches!(d.kind, weft_ir::LocalKind::Upvar(_));
+            if !outside && !(b == c && matches!(d.kind, weft_ir::LocalKind::Param(_))) {
+                continue;
+            }
+            if crate::props::ir_has_fns(t.tys, d.ty)
+                || matches!(t.tys.try_get(d.ty), Some(weft_ir::Ty::Ref(x))
+                    if crate::props::ir_has_refs(t.tys, *x))
+            {
+                return None;
+            }
+            if outside {
+                let l = weft_ir::LocalId(u32::try_from(i).ok()?);
+                out.insert(super::alpha::owner_local(t.p, b, l).ok()?);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Sets [`LateUses::call_changes`] and [`LateUses::landings`]. `facts` has no
+/// changes of the clauses yet.
+fn other_changes(t: &Tables<'_>, facts: &FnFacts, hx: &Handlers, late: &mut LateUses) {
+    let at: HashSet<NodeId> = hx.runs.iter().filter(|r| !r.post).map(|r| r.node).collect();
+    if at.is_empty() {
+        return;
+    }
+    let mut mains: HashMap<(BodyId, BlockId), NodeId> = HashMap::new();
+    for (k, n) in t
+        .table
+        .iter()
+        .filter(|(k, n)| k.at == TERM && at.contains(n))
+    {
+        let main = NodeKey {
+            phase: Phase::Main,
+            dest: NORMAL,
+            ..*k
+        };
+        mains.insert((k.body, k.block), t.table.get(main).unwrap_or(*n));
+    }
+    // A late run of a function value has its changes at a later node of the
+    // call (`emit_apps`).
+    let nodes: HashMap<NodeId, NodeId> = t
+        .table
+        .iter()
+        .filter(|(k, _)| k.at == TERM && k.dest == NORMAL)
+        .filter_map(|(k, &n)| Some((n, *mains.get(&(k.body, k.block))?)))
+        .collect();
+    let rows = facts.mutates_at.iter().chain(&facts.lends_mut);
+    for &(n, q) in rows.chain(&facts.releases_at) {
+        if let Some(&main) = nodes.get(&n) {
+            late.call_changes.entry(main).or_default().insert(q);
+        }
+    }
+    for (k, &n) in t.table.iter() {
+        if k.at != TERM || k.phase != Phase::AbortValue {
+            continue;
+        }
+        let h = k.dest.checked_sub(super::frames::FIRST_HANDLER);
+        if let (Some(&main), Some(h)) = (mains.get(&(k.body, k.block)), h) {
+            let all = late.landings.entry(main).or_default();
+            all.insert((HandlerId(h), n));
+        }
+    }
+}
+
+/// The changes that can come after a run of clause `c` of handler `h` at the
+/// call with the nodes `main` and `ret` ([`clause_stale`]): the place of the
+/// change, the handler that makes it (`None`: other code of the call), and a
+/// node after the call where it comes again. `end` is the last node of the
+/// call on its normal path.
+fn later_changes(
+    p: &Program,
+    late: &LateUses,
+    hx: &Handlers,
+    (main, ret): (NodeId, Option<NodeId>),
+    (h, c): (HandlerId, BodyId),
+    end: Option<NodeId>,
+) -> Vec<(PlaceId, Option<HandlerId>, NodeId)> {
+    let mut out = Vec::new();
+    let clauses_of = |g: &HandlerId| {
+        let d = p.handlers.get(g.index());
+        d.into_iter().flat_map(|d| d.clauses.iter().map(|x| x.1))
+    };
+    let landed = late.landings.get(&main).into_iter().flatten();
+    for &q in late.call_changes.get(&main).into_iter().flatten() {
+        let to = end.iter().copied().chain(landed.clone().map(|x| x.1));
+        out.extend(to.map(|x| (q, None, x)));
+    }
+    let resumes = |x: BodyId| hx.resumes.iter().any(|r| r.2 == x);
+    let others = late.run_rows.get(&main).into_iter().flatten();
+    let others = others
+        .filter(|(g, _)| hx.after_runs.contains_key(&(main, h, **g)))
+        .map(|(g, rows)| (*g, clauses_of(g).any(resumes), rows));
+    // The next run of the same handler, at `Ret`, can be of another clause.
+    // The next run of `c` is in `SlotHolds::stale_again`.
+    let next = ret.and_then(|r| late.clause_rows.get(&r));
+    let next = next.into_iter().flatten();
+    let next = next
+        .filter(|((g, x), _)| *g == h && *x != c)
+        .map(|((g, x), rows)| (*g, resumes(*x), rows));
+    for (g, goes_on, rows) in others.chain(next) {
+        // A clause with no `resume` runs only on the path to its handler.
+        let to = end
+            .iter()
+            .copied()
+            .filter(|_| goes_on)
+            .chain(landed.clone().filter(|x| goes_on || x.0 == g).map(|x| x.1));
+        let to: Vec<NodeId> = to.collect();
+        for &q in rows {
+            out.extend(to.iter().map(|&x| (q, Some(g), x)));
+        }
+    }
+    out
+}
+
 /// The references that the clauses leave and that a clause makes invalid
 /// (hole hunt round 19).
 ///
@@ -7686,9 +7861,11 @@ pub fn clause_stale(
     facts: &mut FnFacts,
     hx: &Handlers,
     holds: &super::holders::SlotHolds,
-) {
+    late: &LateUses,
+) -> BTreeSet<LostRead> {
+    let mut lost: BTreeSet<LostRead> = BTreeSet::new();
     if hx.runs.is_empty() || !holds.any() {
-        return;
+        return lost;
     }
     let ix = Index::new(t.p, t.table);
     let joined = joined_sigma(hx);
@@ -7696,13 +7873,28 @@ pub fn clause_stale(
     for (k, &n) in t.table.iter() {
         key_of.entry(n).or_insert(*k);
     }
+    // A move of a local ends its places.
+    let mut roots_of: HashMap<VarId, Vec<PlaceId>> = HashMap::new();
+    for (k, r) in t.roots.local_roots() {
+        if let Some(v) = t.vars.get(&VarKey::S(k.0, k.1)) {
+            roots_of.entry(v).or_default().push(r);
+        }
+    }
+    let moves = facts.moved_at.iter().flat_map(|(v, n)| {
+        let all = roots_of.get(v).into_iter().flatten();
+        all.map(move |&q| (*n, q))
+    });
     let changes: Vec<(NodeId, PlaceId)> = facts
         .mutates_at
         .iter()
         .chain(&facts.lends_mut)
+        .chain(&facts.releases_at)
         .copied()
+        .chain(moves)
         .collect();
+    let readers = slot_readers(t.table, hx, late);
     let mut new: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
+    let mut after: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
     let clauses: BTreeSet<(HandlerId, BodyId)> =
         hx.runs.iter().map(|r| (r.handler, r.clause)).collect();
     for (h, c) in clauses {
@@ -7712,6 +7904,26 @@ pub fn clause_stale(
         let in_part = |part: &HashSet<NodeId>| -> Vec<(NodeId, PlaceId)> {
             let rows = changes.iter().filter(|x| part.contains(&x.0));
             rows.copied().collect()
+        };
+        // A clause that cannot write a local of the site leaves no reference
+        // there: the analysis can have the store of another clause of the same
+        // call in the state of this one ([`later_changes`] has the changes
+        // that come after that store). A clause with no `resume` runs after
+        // each other clause of the call: the reference is there before it.
+        let resumed = hx.resumes.iter().any(|x| x.2 == c);
+        let all = resumed.then(|| clauses_run_by(&ix, hx, &key_of, c));
+        let writes: Option<BTreeSet<_>> = all.and_then(|all| {
+            let each = all.into_iter().map(|x| written_locals(t, &ix, x));
+            let sets: Option<Vec<_>> = each.collect();
+            sets.map(|x| x.into_iter().flatten().collect())
+        });
+        let skip = |k: crate::analysis::Key| {
+            ix.subtree(c).contains(&k.0)
+                || writes.as_ref().is_some_and(|w| {
+                    // The key can be an upvar local of a handled body.
+                    let owner = super::alpha::owner_local(t.p, k.0, k.1);
+                    owner.is_ok_and(|o| !w.contains(&o))
+                })
         };
         // The nodes where the code of the site goes on: each `resume` (the
         // first part), and each `Return` (the second part, or a clause with
@@ -7747,7 +7959,7 @@ pub fn clause_stale(
         // The references that are invalid at a node of `ends` of the part.
         let stale = |facts: &mut FnFacts, part: &HashSet<NodeId>, ends: &[NodeId], again| {
             let own = in_part(part);
-            let mut refs = holds.stale(facts, ends, &own);
+            let mut refs = holds.stale(facts, ends, &own, &skip);
             if again {
                 refs.extend(holds.stale_again(facts, &entries(facts, part), ends, &own));
             }
@@ -7765,6 +7977,8 @@ pub fn clause_stale(
         let site = |r: &ClauseRun| key_of.get(&r.node).map(|k| (k.body, k.block, k.at));
         let first: Vec<&ClauseRun> = runs().filter(|r| !r.post).collect();
         let node = |k: &NodeKey, phase| t.table.get(NodeKey { phase, ..*k });
+        let same_site =
+            |a: &NodeKey, b: &NodeKey| (a.body, a.block, a.at) == (b.body, b.block, b.at);
         let mut add = |facts: &FnFacts, from: &[NodeId], end: NodeId, refs: &BTreeSet<PlaceId>| {
             for &(n, m) in &changes {
                 let hit = |&r: &PlaceId| crate::analysis::apply::may_invalidate(facts, m, r);
@@ -7799,6 +8013,76 @@ pub fn clause_stale(
                 add(facts, &[r.node], end, &refs);
             }
         }
+        // Other code of the same call can run after the clause: the callee, a
+        // function value, a clause of another handler. The facts have its
+        // changes at the node of the store, so they come again after it.
+        let left = holds.held(&resumes, &skip);
+        let own_stale = holds.stale_slots(facts, &resumes, &in_part(&pre), &skip);
+        let m_places = |facts: &mut FnFacts, q: PlaceId| m.places(facts, &s, q);
+        for r in first.iter().filter(|_| !left.is_empty()) {
+            let Some(k) = key_of.get(&r.node) else {
+                continue;
+            };
+            let Some(main) = node(k, Phase::Main) else {
+                continue;
+            };
+            let end = [Phase::FrameEnd, Phase::Ret]
+                .into_iter()
+                .find_map(|x| node(k, x));
+            let mut refs: BTreeSet<PlaceId> = BTreeSet::new();
+            for &(i, q) in &left {
+                let all = m.places(facts, &s, q);
+                refs.extend(all.into_iter().filter(|&q| !holds.holds(r.node, i, q)));
+            }
+            let at = (main, node(k, Phase::Ret));
+            let later = later_changes(t.p, late, hx, at, (h, c), end);
+            for &(m, _, to) in &later {
+                let hit = |&r: &PlaceId| crate::analysis::apply::may_invalidate(facts, m, r);
+                if main != to && refs.iter().any(hit) {
+                    after.insert((to, m));
+                }
+            }
+            // Another run of the call can read the reference after the
+            // change (hole hunt round 20).
+            let mut ended: Vec<(usize, PlaceId, PlaceId, Option<HandlerId>)> = Vec::new();
+            let mut end_at = |slots: &BTreeSet<(usize, PlaceId)>, m, g| {
+                for &(i, q) in slots {
+                    let all = m_places(facts, q);
+                    let hit = |q: &PlaceId| crate::analysis::apply::may_invalidate(facts, m, *q);
+                    ended.extend(all.into_iter().filter(hit).map(|q| (i, q, m, g)));
+                }
+            };
+            for &(_, m) in changes.iter().filter(|x| x.0 == r.node) {
+                end_at(&own_stale, m, None);
+            }
+            for &(m, g, _) in &later {
+                end_at(&left, m, g);
+            }
+            for (i, q, m, g) in ended {
+                let Some(var) = holds.var(i) else { continue };
+                let reads = |x: &(NodeId, Option<HandlerId>)| {
+                    let (n, Some(by)) = *x else { return true };
+                    let follows = |a: HandlerId| {
+                        if a == by {
+                            Some(n) == at.1
+                        } else {
+                            hx.after_runs.contains_key(&(main, a, by))
+                        }
+                    };
+                    follows(h) && g.is_none_or(follows)
+                };
+                let here = |n: &NodeId| key_of.get(n).is_some_and(|x| same_site(x, k));
+                let mut all = readers.get(&var).into_iter().flatten();
+                if all.any(|x| here(&x.0) && reads(x)) {
+                    after.insert((main, m));
+                    lost.insert(LostRead {
+                        var,
+                        to: q,
+                        at: main,
+                    });
+                }
+            }
+        }
         // The code after the `resume` runs at `Post`.
         for r in runs().filter(|r| r.post) {
             let refs = stale(facts, &post, &ends(&post), first.len() > 1);
@@ -7831,7 +8115,68 @@ pub fn clause_stale(
     let muts: HashSet<(NodeId, PlaceId)> = facts.mutates_at.iter().copied().collect();
     facts
         .mutates_at
-        .extend(new.into_iter().filter(|x| !muts.contains(x)));
+        .extend(new.union(&after).filter(|x| !muts.contains(x)));
+    lost
+}
+
+/// A read of a reference by a run of a call after another run of the same
+/// call ends the reference ([`clause_stale`]). The facts have the runs at one
+/// node, and the new value of the variable comes after the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LostRead {
+    /// The variable of the slot that holds the reference, before its versions.
+    var: VarId,
+    /// The place that the reference points into.
+    to: PlaceId,
+    /// The `Main` node of the call.
+    at: NodeId,
+}
+
+/// The nodes that read each variable: the runs of clauses, with the handler,
+/// and the other code at the node.
+fn slot_readers(
+    table: &NodeTable,
+    hx: &Handlers,
+    late: &LateUses,
+) -> HashMap<VarId, BTreeSet<(NodeId, Option<HandlerId>)>> {
+    // The code of a function value can be at each node of the call.
+    let runs: BTreeSet<NodeId> = hx.runs.iter().map(|r| r.node).collect();
+    let nodes = call_nodes(table, &runs);
+    let mut out: HashMap<VarId, BTreeSet<(NodeId, Option<HandlerId>)>> = HashMap::new();
+    let clauses = late.uses.iter().zip(&late.handlers);
+    for ((v, n, _), h) in clauses {
+        out.entry(*v).or_default().insert((*n, Some(*h)));
+    }
+    for &(v, n) in late.site_uses.iter().filter(|x| nodes.contains_key(&x.1)) {
+        out.entry(v).or_default().insert((n, None));
+    }
+    out
+}
+
+/// The uses of the reads `lost`, after [`super::holders::Holders::finish`]
+/// makes the versions `versions` of the variables: the use is at the nodes
+/// after the change (W0301), as in [`use_after_runs`].
+pub fn use_lost_reads<'a>(
+    facts: &mut FnFacts,
+    lost: &BTreeSet<LostRead>,
+    versions: impl Iterator<Item = &'a Vec<VarId>>,
+) {
+    if lost.is_empty() {
+        return;
+    }
+    let of: HashMap<VarId, &Vec<VarId>> =
+        versions.filter_map(|vs| Some((*vs.first()?, vs))).collect();
+    let mut out: BTreeSet<VarAt> = BTreeSet::new();
+    for x in lost {
+        let own = vec![x.var];
+        let all = of.get(&x.var).copied().unwrap_or(&own);
+        let holds = |v: &&VarId| facts.points_into.contains(&(**v, x.to));
+        for &v in all.iter().filter(holds) {
+            let next = facts.cfg_edge.iter().filter(|e| e.0 == x.at);
+            out.extend(next.map(|e| (v, e.1)));
+        }
+    }
+    facts.uses.extend(out);
 }
 
 /// The `resume` nodes of the clauses of handler `h` (capability `cap`,

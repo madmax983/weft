@@ -6,7 +6,8 @@
 //! in a branch, in a loop, in a clause, through a function value, before a
 //! failure. The clauses move, read or bind again one value of the site. A
 //! value that a run uses after an earlier run took it must be an error of the
-//! checker.
+//! checker. In the second test, the clauses put a reference into a list in a
+//! variable or in a part of a variable, and change the list.
 //!
 //! `TWO_HANDLERS_FROM` and `TWO_HANDLERS_COUNT` select other seeds
 //! (`differential/seeded.rs`).
@@ -26,6 +27,9 @@ fn take(v: Vec<u64>) { print(v.len()) }
 fn call(f: fn()) { f() }
 fn twice(f: fn()) { f(); f() }
 ";
+
+/// The types of the programs of the second test.
+const PAIR: &str = "struct H<T> { r: T, n: u64 }\n";
 
 /// The operations.
 const OPS: [&str; 4] = ["a(1)", "b(1)", "c(1)", "d(1)"];
@@ -79,6 +83,33 @@ const KINDS: [Kind; 5] = [
         moves: &["take(x.0)", "take(x.1)"],
         reads: &["print(x.0.len())", "print(x.1.len())"],
         binds: &["x = ([1], [2])", "x.0 = [4]"],
+    },
+];
+
+/// The changes of the list `u`.
+const CHANGES: &[&str] = &["u.clear()", "u.push(1)", "u = [6]", "take(u); u = [6]"];
+
+const REFS: [Kind; 3] = [
+    Kind {
+        name: "a reference",
+        made: "let u = [1]; let w = [2]; let x = &w[0]",
+        moves: CHANGES,
+        reads: &["print(x)"],
+        binds: &["x = &u[0]"],
+    },
+    Kind {
+        name: "a reference in a field",
+        made: "let u = [1]; let w = [2]; let x = H { r: &w[0], n: 1 }",
+        moves: CHANGES,
+        reads: &["print(x.r)"],
+        binds: &["x.r = &u[0]"],
+    },
+    Kind {
+        name: "a reference in a tuple",
+        made: "let u = [1]; let w = [2]; let x = (&w[0], 1)",
+        moves: CHANGES,
+        reads: &["print(x.0)"],
+        binds: &["x.0 = &u[0]"],
     },
 ];
 
@@ -215,8 +246,18 @@ impl Writer<'_> {
 
 /// The program of `seed` and its kind.
 fn program(seed: u64) -> (String, String) {
+    program_of(&KINDS, "", seed)
+}
+
+/// The program of `seed` for the references, and its kind.
+fn reference_program(seed: u64) -> (String, String) {
+    program_of(&REFS, PAIR, seed)
+}
+
+/// The program of `seed` with a kind of `kinds` and the types `types`.
+fn program_of(kinds: &'static [Kind], types: &str, seed: u64) -> (String, String) {
     let mut rng = Rng(seed);
-    let kind = KINDS.get(rng.below(KINDS.len())).unwrap();
+    let kind = kinds.get(rng.below(kinds.len())).unwrap();
     let (multi, fails) = (rng.chance(25), rng.chance(35));
     let mut writer = Writer {
         rng: &mut rng,
@@ -234,11 +275,12 @@ fn program(seed: u64) -> (String, String) {
     let end = match writer.rng.below(5) {
         0 => writer.rng.pick(kind.moves),
         1 => writer.rng.pick(kind.reads),
+        _ if !types.is_empty() => writer.rng.pick(kind.reads),
         _ => "print(5)",
     };
     let how = if multi { "multi " } else { "" };
     let text = format!(
-        "{HEAD}effect B {{ {how}fn b(k: u64) -> u64 }}\n{}fn go() {{\n  {}\n  {code}\n  {end}\n}}\n\
+        "{HEAD}{types}effect B {{ {how}fn b(k: u64) -> u64 }}\n{}fn go() {{\n  {}\n  {code}\n  {end}\n}}\n\
          fn main() {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ \
          handle A {{ fn a(k) {{ resume(4) }} }} in {{ handle B {{ fn b(k) {{ resume(4) }} }} in {{ \
          handle C {{ fn c(k) {{ resume(4) }} fn d(k) {{ resume(5) }} }} in {{ go() }} }} }} }} }}\n",
@@ -252,4 +294,16 @@ fn program(seed: u64) -> (String, String) {
 fn a_value_that_an_earlier_clause_took_is_an_error() {
     let results = outcomes("TWO_HANDLERS", 8000, program);
     assert_faults("TWO_HANDLERS", &results);
+}
+
+#[test]
+fn a_reference_that_a_later_change_ends_is_an_error() {
+    let results = outcomes("TWO_HANDLER_REFS", 6000, reference_program);
+    assert_faults("TWO_HANDLER_REFS", &results);
+    // The checker accepts a good part of the programs of each kind.
+    for k in &REFS {
+        let of_kind = || results.iter().filter(|x| x.0.kind == k.name);
+        let accepted = of_kind().filter(|x| !x.1.rejected).count();
+        assert!(accepted * 5 > of_kind().count(), "{}: {accepted}", k.name);
+    }
 }
