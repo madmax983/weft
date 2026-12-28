@@ -1,5 +1,5 @@
 hash	verdict	detail	path
-interp	ff494291d559b8762ab1ba8ab6bf8f3f277af893bb9b144de94ad9891955dc36
+interp	902bc725764d5e624986691ee8e63e6cd7cd9dbfabb7e1d35838c73717e3da68
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	clean		crates/weft-interp/tests/programs/abort_block_cells.wf
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	clean		crates/weft-interp/tests/programs/abort_cancelled_start.wf
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	clean		crates/weft-interp/tests/programs/abort_closure_cells.wf
@@ -48,7 +48,9 @@ c1cf63cc1e6eabdbd6d08bfa39b49e7c34505d92f88738f48199f1b10516062e	clean		crates/w
 9e48d0f92251c7c7305098a25bd94f691e88d88e211d30450f365ceaded717ec	fault	seed 1, workers 1: runtime error: a `once` continuation was resumed twice at crates/weft-interp/tests/programs/once_twice.wf:6:46	crates/weft-interp/tests/programs/once_twice.wf
 e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	clean		crates/weft-interp/tests/programs/op_named_args.wf
 6fbe911bc96e2ec0921cff00d82ae77e31f16863d93ec6f8bc965a4ec8f45c44	fail	seed 1, workers 1: test `an item fails`: failed: two	crates/weft-interp/tests/programs/parallel_chains.wf
+91afb3da387e4fc7000c30b57c2feb574b739fbe0791e41fe4a98a6e13244187	benign	seed 1, workers 1: runtime error: `zip` of 3 and 2 items at crates/weft-interp/tests/programs/parallel_fault.wf:7:36	crates/weft-interp/tests/programs/parallel_fault.wf
 3634ee8d6f4f4c6a903d8c589ee4b131603e4c1a33dfd897553268a00ef0512c	fail	seed 1, workers 1: test `the function of reduce fails`: failed: three	crates/weft-interp/tests/programs/parallel_joins.wf
+f9d3b4fce9c2a69c35455a6ce7fddcefe468cd95fe923ec4e59ebc406021283d	clean		crates/weft-interp/tests/programs/parallel_runs.wf
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	clean		crates/weft-interp/tests/programs/place_statements.wf
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	clean		crates/weft-interp/tests/programs/places.wf
 ccf2dad62588751ddddf25639be1c277064fb276506ab1b67d8dd7a979180493	clean		crates/weft-interp/tests/programs/preempt.wf
@@ -70,9 +72,10 @@ d31301d94c3c5b1b88041035e21108f83a03734de2eae7c3e42511c0a5b7c696	clean		crates/w
 b133b03789c140f972858539939bde5f254dc774cafaa30ee022ec9611e5be7d	clean		crates/weft-interp/tests/programs/stealable_refs.wf
 adf65505ea848adf19b6232f0be3e59dc9f9d11b90d012b4d4838cb444cd36f1	clean		crates/weft-interp/tests/programs/task_fail_embedded.wf
 593c7d4975aac97850d028675ba38003375f3b8c18f1ae86ba80bf493831db0c	clean		crates/weft-interp/tests/programs/timeout.wf
-5b7a77f4718fa6a1cf35da85a37715f8bed7a66d3cdf65d6326d2248afbda7dd	clean		crates/weft-interp/tests/programs/timeout_advance.wf
-76106795ecdaf9cbaf639a2915b98545335d06c23e46aea3ceeefa8ae3de7ce9	clean		crates/weft-interp/tests/programs/timeout_continuation.wf
+b09b48a48ab4ef220c3aabc174f6c263ba0b19850eac964691724fc471ecccbb	clean		crates/weft-interp/tests/programs/timeout_advance.wf
+47624ac956b985e8322a3699ec1464bd13bc5948929703ecdea3ca8685ef2950	clean		crates/weft-interp/tests/programs/timeout_continuation.wf
 3177f42e4a0e2f3586c47ac45f6bcc412abc367012cae1ad9c71e71593ab535c	clean		crates/weft-interp/tests/programs/timeout_local_resume.wf
+01b8364a90d97886c2aad89d78ab47fe28e435b2ff34e948e6377b506123bdec	clean		crates/weft-interp/tests/programs/timeout_resume_linear.wf
 6dc4f7fe707fd8a58ee1abb9f98ca461d972d5609b90bd65dca61f017c3c2a1b	clean		crates/weft-interp/tests/programs/timeout_same_deadline.wf
 cd9ad51833c5ef016d087b0242922d0384f836c8f1db7a73bbfe38925d30b987	clean		crates/weft-interp/tests/programs/values.wf
 d2d83493cd119adca4ea48aaca24c83700c61ad8d98f44402d61f5672f4c303d	clean		examples/ecs/ecs.wf
@@ -3672,8 +3675,8 @@ c647a2c46bbf31f5c13c3838f88795ecabc7ee916c98f1b4a91ad7b7d6423a97	clean		tests/ga
 869b10170a9462a302bcffda04743c7e4ed7df6bf3afd04ac668d4530a9beef8	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/fixes/r0z4pb/a14_no_resume_after_bad.wf:19:11	tests/gate/probes/fixes/r0z4pb/a14_no_resume_after_bad.wf
 ed670062619b0734b348411b6ab32a00faa2197a889cd11bc527a80687e4ec28	clean		tests/gate/probes/fixes/r0z4pb/a14_no_resume_after_ok.wf
 b23aec26ff02ed1d2946b508a28abf1e6d40e4126e623b2908e9850aff76eb89	clean		tests/gate/probes/fixes/r0z4pb/a14_no_resume_quiet_ok.wf
-c381d74f6bad50f96299502a7ef4b0c2aaae316e3aba5e3d32cc640198ad4423	fault	seed 1, workers 1: runtime error: a linear value of type `T` has no `on abort`, so the unwinder cannot finish it at tests/gate/probes/fixes/r0z4pb/a15_late_timeout_bad.wf:11:17	tests/gate/probes/fixes/r0z4pb/a15_late_timeout_bad.wf
-665b6a4737f033be0559cab5c117f71281d79f36825ab223486453ead537426a	fail	seed 1, workers 1: failed: timeout at tests/gate/probes/fixes/r0z4pb/a15_late_timeout_ok.wf:12:9	tests/gate/probes/fixes/r0z4pb/a15_late_timeout_ok.wf
+c381d74f6bad50f96299502a7ef4b0c2aaae316e3aba5e3d32cc640198ad4423	clean		tests/gate/probes/fixes/r0z4pb/a15_late_timeout_bad.wf
+665b6a4737f033be0559cab5c117f71281d79f36825ab223486453ead537426a	clean		tests/gate/probes/fixes/r0z4pb/a15_late_timeout_ok.wf
 20f75a784bafa4e2a675cfb58ac539032f80b03b2655a1b1b13df45607ab80b3	clean		tests/gate/probes/fixes/r0z4pb/a15b_timeout_inside_ok.wf
 f7ff00cf4d2820654a0ff00f34af265b4dd91266b86a5da076d9635f3bfbeffa	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/fixes/r0z4pb/a15c_timeout_in_rest_bad.wf:7:19	tests/gate/probes/fixes/r0z4pb/a15c_timeout_in_rest_bad.wf
 952e7cf1534340530aa541d473311e5765bf63ff7fc57ca35c4ee2339634c69c	clean		tests/gate/probes/fixes/r0z4pb/a15c_timeout_in_rest_ok.wf
@@ -3715,7 +3718,7 @@ e00fb0f3d314f2cc50a2af38e8278bd130f146357ac33ce706db88163bbdca43	clean		tests/ga
 9659b075de9c6b9388b3b59d5bec9beadf9ac8cf2f485a5ce9c4b3e66785f392	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/fixes/r0z4pb/a33_fail_callee_bad.wf:20:11	tests/gate/probes/fixes/r0z4pb/a33_fail_callee_bad.wf
 fdbbea5d5c2f13d22eee7a7971780a01b79a2ed3695a33b04a92215af2c38da8	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a local at [0], and task 0 wrote it at [0] with no join between at tests/gate/probes/fixes/r0z4pb/h01_twin_a10_item_clause_bad.wf:12:12	tests/gate/probes/fixes/r0z4pb/h01_twin_a10_item_clause_bad.wf
 566d34a38587cdf5355217b774eaeb959f76e8fce727e848159a42be98ffbf5b	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 writes a local at [0], and task 0 read it at [0] with no join between at tests/gate/probes/fixes/r0z4pb/h02_twin_a15_clause_k_task_bad.wf:12:12	tests/gate/probes/fixes/r0z4pb/h02_twin_a15_clause_k_task_bad.wf
-f5a37927e2e1974196e9a1e4b0b7f462740c964f6f0d4d33f9a66707beaa5831	fault	seed 1, workers 1: runtime error: a linear value of type `T` has no `on abort`, so the unwinder cannot finish it at tests/gate/probes/fixes/r0z4pb/h03_twin_s01d_late_linear_bad.wf:8:24	tests/gate/probes/fixes/r0z4pb/h03_twin_s01d_late_linear_bad.wf
+f5a37927e2e1974196e9a1e4b0b7f462740c964f6f0d4d33f9a66707beaa5831	clean		tests/gate/probes/fixes/r0z4pb/h03_twin_s01d_late_linear_bad.wf
 dd8e6395a3ebc108407b3832cfecde647319369f00578b4aab52e2d9e2712185	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a local at [0], and task 0 wrote it at [0] with no join between at tests/gate/probes/fixes/r0z5/a1_local_bad.wf:10:16	tests/gate/probes/fixes/r0z5/a1_local_bad.wf
 5b68e59a0710f7e222511b81b754a4a54a00504a997e4906156308d7e9e30c97	clean		tests/gate/probes/fixes/r0z5/a1_local_ok.wf
 52f10c41ad8de2f6a4f9a0b3a0d0501bf61622566c1b73992007386e1a595d93	fault	seed 1, workers 1: runtime error: oracle: data race: task 1 reads a local at [0], and task 0 wrote it at [0] with no join between at tests/gate/probes/fixes/r0z5/b1_branch_bad.wf:9:16	tests/gate/probes/fixes/r0z5/b1_branch_bad.wf
@@ -8319,10 +8322,10 @@ cfa3a87b68e30aabbafa7f13bdaa31d51f34820ad36b4ba9b7fd41bf819621e4	not-runnable	no
 b19187a8813719390703168153868aed983f3595e7685a5665a355cdeeb087fd	not-runnable	no `main` and no test block	tests/programs/392_parallel_joins.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
+e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/programs/410_field_frame_copies.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	not-runnable	no `main` and no test block	tests/programs/43_loops.wf
-4b45544a3ca0aad853086a7f15f159671ce4a8151985132646d540639f258d47	clean		tests/programs/442_fn_param_cleanup.wf
 47f52323eb6ded7383be74325afb86f5957f0b02b54a4326782b2019d85f6dc9	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf

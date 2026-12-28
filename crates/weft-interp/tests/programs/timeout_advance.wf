@@ -1,6 +1,6 @@
 // sim.clock.advance passes the deadline of a with_timeout while the block
 // runs. Then the block performs an operation whose handler is outside it, and
-// the clause sleeps. The deadline holds when the clause resumes (ADR 0010,
+// the clause sleeps. The deadline holds at the first check after the resume (ADR 0010,
 // review round 3, I3-4).
 effect Ask { fn ask() -> u64 }
 

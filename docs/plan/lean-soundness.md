@@ -4491,6 +4491,17 @@ a mark below the resumed frames can now be expired. No proof used that conjunct.
 `safe_lateTimeoutFromF` is the safety lemma of the resume. `diff-run` cannot run the
 program of the hole (`timeout_local_resume.wf`), because it uses the native `advance`.
 
+**Machine change (a resume is no check, 2026-12-28).** The hole hunt found a second hole:
+a resume that put back an expired block timed it out before the block got the value of
+the operation, so a linear value with no `on abort` in that value was lost
+(`h03_twin_s01d_late_linear_bad.wf`, issue #78). The new rule (ADR 0010): a resume is no
+check. The block gets the value, and the deadline holds at the next check of the task, as
+for a deadline that passes while the task runs. The Lean machine loses `lateTimeoutFrom`:
+`resume` ends with `deliver`. Its proofs get shorter (`run_resume_fresh`,
+`run_resume_multi`, `run_resume_again` and `deliver_parked` end at `deliver`;
+`safe_lateTimeoutFromF` is gone). The post-conditions keep their `LateFire` case, which no
+resume makes now.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |
@@ -4501,6 +4512,46 @@ program of the hole (`timeout_local_resume.wf`), because it uses the native `adv
 | `FactsOf` vs the fact generator | the decision procedure on the facts of the corpus | a factgen change that leaves the templates |
 | Lean models vs Verus models | `MODELS.md`, the simulation proofs, and the Verus vacuity examples exported as JSON and run on both | a change of a Verus model |
 | IR syntax | `weft ir --json` and a JSON schema test in Rust and in Lean | a change of `docs/ir.md` 3 |
+
+### 4.4v Stage F3: parallel chains (ADR 0029, 2026-12-28)
+
+A chain `v.par_iter().map(f).collect()` is a `Fork` whose `SpawnDecl`s have a `Fan`
+(`docs/ir.md` 5.29). The checker sees a `fork` of two branches over a split of the source.
+The machine runs one task for each item.
+
+**F3a, the machine.** The Lean machine now runs a chain as the interpreter does
+(`Machine.lean`): the natives `Vec.par_iter`, `Vec.par_chunks`, `Vec.par_range`,
+`Vec.par_any`, `Vec.par_item` and `Vec.append`; a `Fork` with a `Fan` takes the closure of
+the last branch and starts one task for each item (`fanItems`, `copyClosure`, `setCapture`,
+`startFork`). The scope record of the `fork` holds the join (`ScopeRec.fan`, `FanWait`):
+`Unit` gives a pair of units, `List` joins the lists of the tasks in the order of the
+items, and `Tree` runs the levels of a `reduce` (`treeLevel`). Two new interpreter
+programs run chains from `main`, so that the differential test runs them:
+`parallel_runs.wf` (each join, `zip`, `enumerate`, ranges, chunks, a chain in a chain, a
+`fail` in an item and in the function of `reduce`, tasks that sleep in `sim.run`) and
+`parallel_fault.wf` (two sources with other numbers of items). `diff-run`: 242 of 242 the
+same. The program fragment has no `fork`, so the safety proofs change only where they write
+all fields of a scope record (`Wait.lean`).
+
+**F3b, the claim.** `Weft/Sem/Fan.lean`. Item `i` is `itemRange lo hi size i`, and there are
+`itemCount lo hi size` items; the machine uses these two functions. The proofs:
+
+- the items are not empty, lie in `[lo, hi)`, are disjoint, and cover `[lo, hi)`
+  (`itemRange_sub`, `itemRange_disjoint`, `itemRange_cover`);
+- for items `i < k ≤ j`, the split point `lo + k * size` has item `i` on its low side and
+  item `j` on its high side (`split_sides`, `split_between`);
+- a race of the `n` tasks is a race of two of them (`ChainRace`). If no item of the low side
+  conflicts with an item of the high side, in either order, for each split point
+  (`SplitsOk`), then no two tasks race (`no_race_of_splits`). The facts of the `fork` do
+  not read the split point, so they give `SplitsOk`;
+- the same holds for each level of the tree of a `reduce` (`treePairs`, `no_race_tree`),
+  and the tree ends (`treeNext_lt`).
+
+The access function `acc` is a hypothesis: the accesses of a task depend only on its item
+index. This is the second point of ADR 0029: each task runs a copy of the closure of the
+last branch, and only its slice captures and its index change (`setCapture`). Mutations
+mfn1-mfn3. A link of `acc` to the steps of the machine, and of `SplitsOk` to the facts of
+the checker, needs a model of races in the machine, which it does not have yet.
 
 ## 5. Stages
 
