@@ -124,6 +124,19 @@ pub struct Unwind {
     pub children: Vec<TaskId>,
 }
 
+/// The tree of a `reduce` while one level of it runs.
+#[derive(Clone, Debug)]
+pub struct TreeLevel {
+    /// The closure that combines the two values of its captured list.
+    closure: Rc<crate::value::ClosureVal>,
+    /// The task argument.
+    span: Span,
+    fan: weft_ir::Fan,
+    /// The buffer of the list. While the level runs, it holds the last value if
+    /// that one has no neighbour.
+    list: CellId,
+}
+
 /// One frame of a task stack.
 #[derive(Clone, Debug)]
 pub enum Frame {
@@ -143,6 +156,10 @@ pub enum Frame {
     },
     /// A `fork` that waits for its branches.
     Fork {
+        /// The tasks are the items of a parallel chain with this join.
+        join: Option<weft_ir::FanJoin>,
+        /// The level of the tree of a `reduce` that the tasks run.
+        again: Option<Box<TreeLevel>>,
         /// The implicit scope.
         scope: ScopeId,
         /// The branches, in order.

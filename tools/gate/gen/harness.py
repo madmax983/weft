@@ -22,7 +22,8 @@ W = os.environ.get("WEFT", "/tmp/claude-0/-home-user-weft/da0e5bf6-1701-54dd-be3
 RUNS = [(1, 1), (2, 4), (3, 2), (7, 4), (11, 1), (42, 3)]
 
 BENIGN = ["out of bounds", "integer overflow", "unsigned underflow", "integer underflow", "does not fit in", "cannot listen on", "division by zero", "duration underflow",
-          "split point is out of bounds"]
+          "split point is out of bounds",
+          "a chunk needs at least 1 element", "`zip` of "]
 
 
 def check(path):

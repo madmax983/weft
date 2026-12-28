@@ -118,8 +118,8 @@ flush. They also cover the effect and buffer errors in the next section: W0601,
 W0302, W0602, W0702 and W0312. They require checker/spec agreement for the positive
 program and each negative case. A conflicting pair of tasks must produce W0405.
 
-`heal_moving` shows data parallelism in one column. It splits the Health column
-with `split_mut` and gives each `fork` branch a unique slice. The parallel schedule
+`heal_moving` shows data parallelism in one column. It gives each chunk of 64
+elements of the Health column a task of its own (`par_chunks`). The parallel schedule
 below shows parallelism across systems. The interpreter uses virtual workers.
 
 Structural function signatures conservatively name both tables. A call can

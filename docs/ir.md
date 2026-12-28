@@ -386,7 +386,10 @@ pub struct HandlerDecl {
     pub multi: bool,
 }
 pub struct ScopeDecl { pub body: BodyId, pub site: BodyId }
-pub struct SpawnDecl { pub scope: Option<ScopeId>, pub fork: bool, pub origin: Origin } // scope: None for a fork branch, or a capability that is not a scope binder; origin: the task argument or the fork branch
+pub struct SpawnDecl { pub scope: Option<ScopeId>, pub fork: bool, pub fan: Option<Fan>, pub origin: Origin } // scope: None for a fork branch, or a capability that is not a scope binder; origin: the task argument or the fork branch
+pub struct Fan { pub parts: Vec<FanPart>, pub index: Option<u32>, pub join: FanJoin } // a fork branch of a parallel chain (5.29): the sources, and the capture with the index of the item
+pub struct FanPart { pub part: u32, pub size: Option<u32> } // one source: the captures with the slice of the items and with the chunk size
+pub enum FanJoin { Unit, List, Tree }  // for_each, collect, reduce
 /// A static capability environment: handlers are lexical.
 pub struct CapEnv {
     pub parent: Option<CapEnvId>,      // None at the entry of a function or a test
@@ -589,7 +592,7 @@ to V17; the others need the type table.
 | V13 | A `Kept` capture is never borrowed: its aggregate operand is `copy` of its source, the source is a cell (a whole local, or a capture `env.j` or `(*env.j)` of a maker closure), and no `Ref` in the closure body (or an inner body) names a place at or below `env.k` that is not behind a further reference. The verifier also recomputes `capture_mode` and compares. It reads each environment view (5.1.7): `u.k` in a handled body, a clause or a scope body inside the closure is `env.k`, and a source `u.j` or `(*u.j)` is a cell. | F5 `kept`; the kept cell is outside the reference fragment of B1 |
 | V14 | Upvar locals exist only in clause, handled and scope bodies; each names a local of the parent body; none has `Live` or `Dead`. The environment local exists only in a closure body and has no `Live` or `Dead`; a `Move` of a place below it, or below an environment view of it (5.1.7), is valid only in a `once` closure. | splices share the cells of the site; the closure value outlives each run |
 | V15 | Each handled body and each scope body is named by exactly one terminator; each clause by exactly one handler; each closure body by one aggregate kind. | the splice assumes a once-run frame (machine risk R10) |
-| V16 | The cleanup chain of a clause starts with `UnwindKont` of its continuation. A cleanup chain lists `_0` if it has a value, then the live temporaries newest first, then the live locals from the highest index, then the parameters. (`Dead(_0)` with no value comes before the parameters.) | one unwind order for the interpreter, the facts and the effects model |
+| V16 | The cleanup chain of a clause starts with `UnwindKont` of its continuation. In a scope body, the `UnwindValue` of the `ScopeCap` local (the cancel of the tasks, 5.1.6) comes before each other value of a chain. A cleanup chain lists `_0` if it has a value, then the live temporaries newest first, then the live locals from the highest index, then the parameters. (`Dead(_0)` with no value comes before the parameters.) | one unwind order for the interpreter, the facts and the effects model |
 | V17 | `Drop(p)` only on a place with a `Deref`, and the next statement is `Assign(p, _)`. | the drop pair of W0601 behind a reference |
 | V18 | Each `Return` has the origin of the expression whose value it returns. | W0204 spans |
 | V19 | (Plan stage R0k-b1'.) Each copy region (`Program::regions`, 6.1) is in one body: its blocks and its value exist, only its entry has an edge from a block outside it, each edge out of it is a `Goto`, and two regions share no block. In a region, V11 reads the capability environment of the region: `Row(E)` is valid there if the region does not bind `E`, also in a handled body of `E`. (Plan stage R0k-b2.) The environment local of a region is a local of kind `CopyEnv` of the closure of the region, and the value of the region is a whole local; a `CopyEnv` local that no region of its body names breaks V14, and so does its `Live` or `Dead`; a move below it breaks V14 (`EnvMove`), but in a region of a `once` closure (plan stage R0z Z3). | the interpreter takes the handlers of the closure value at the entry and gives them back at each exit (8.4) |
@@ -743,12 +746,13 @@ Each terminator with `can_abort()` gets `unwind: C`. `C` is the cleanup chain of
 frame at that point. It finishes each value that has a cell there:
 
 ```text
-cleanup:     UnwindKont(k) ; Dead(k)                               // a clause: the fresh continuation first
+cleanup:     [UnwindValue(s, Drop)]                                // a scope body: cancel and join its tasks first
+             UnwindKont(k) ; Dead(k)                               // a clause: the fresh continuation first
              [UnwindValue(_0, a) ; Dead(_0)]                       // `_0`, only if it has a value
              UnwindValue(t_newest, a) ; Dead(t_newest) ; ...       // live temporaries, newest first (not a promoted one, 5.10)
              UnwindValue(l_highest, a) ; Dead(l_highest) ; ...     // live locals, highest index first
              [Dead(_0)]                                            // `_0` with no value
-             [UnwindValue(s, Drop)] ; Dead(params), Dead(cap)      // the parameters (a scope body cancels and joins its tasks at its ScopeCap), the capability
+             Dead(params), Dead(cap)                               // the parameters (also the ScopeCap `s`), the capability
              Goto(unwind_exit)
 unwind_exit: UnwindExit
 ```
@@ -773,7 +777,14 @@ unwind_exit: UnwindExit
 - A plain-data value needs no `UnwindValue`: its `Dead` is enough. The builder writes
   `UnwindValue` for each value that is not plain data.
 - `UnwindValue` of the `ScopeCap` local of a scope body cancels the tasks of the scope
-  and waits for them (the unwinder does this today, V084).
+  and waits for them (V084). It is the first statement of each chain of a scope body,
+  before `_0` and the locals: the unwinder cancels the children of each scope in the
+  frames of an unwinding and waits for them before it finishes a value of a frame (the
+  prepass of `unwind_step`, `machine/effects.rs`; ADR 0006). So a task of the scope
+  is not active when the chain frees a local that the task reads (`joined_at` at the
+  cancel, 6.4). The IR cancel is at the same time as the cancel of the unwinder or
+  later, never earlier: the prepass also runs before the chains of the frames above
+  the scope body (a callee, a handled body). `Dead(s)` stays with the parameters.
 - Two chains with the same suffix share the blocks of the suffix, as the drop trees of
   MIR do. The chain of a handled body and of a scope body ends at their own
   `UnwindExit`; the fact generator connects it to the site (section 6.5).
@@ -812,10 +823,10 @@ How the builder applies the table (`irbuild/cleanup.rs`, plan stage B8):
 - A parameter that is not plain data gets its `UnwindValue` too, before its `Dead`.
 - `_0` has a value from the write of the frame value (the frame end) or of a `return`
   value, to the `Return`. In a scope body `ScopeWait` comes between (5.29), so its chain
-  starts with `_0`. `Dead(_0)` with no value has no `UnwindValue`.
-- The `ScopeCap` local of a scope body is plain data, but it gets `UnwindValue(s, Drop)`
-  before its `Dead` in each chain: the unwinder cancels the tasks of the scope and waits
-  for them.
+  starts with the cancel and then `_0`. `Dead(_0)` with no value has no `UnwindValue`.
+- The `ScopeCap` local of a scope body is plain data, but each chain of the body starts
+  with its `UnwindValue(s, Drop)`: the unwinder cancels the tasks of the scope and waits
+  for them before it finishes a value. Its `Dead` stays with the parameters.
 - An `UnwindValue` of a local with a cell but with no value (a `let` local before its
   value, a moved value) finishes nothing at run time; the facts see the move first.
 
@@ -2083,6 +2094,49 @@ As built (`irbuild/task.rs`, plan stage B11):
   mark of the task by it (8.1). **Goes away:** `start_task`, `task_captures`, `task_ret`, `end_tasks`,
 `finish_task_values`, `finish_task_ends`, `finish_task_marks`, "task end" nodes,
 `restart_after`.
+
+#### Parallel chains (ADR 0029)
+
+`v.par_iter().map(f).for_each(g)` is one expression. Before the collector runs,
+`weft_sema::chain::expand` replaces it with a block of the constructs above:
+
+```text
+{ let part = v.par_iter()
+  let (low, high) = part.split_mut(0)
+  let (out, rest) = fan(|| { .. the steps, with an item of low .. },
+                        || { .. the steps, with an item of high .. })
+  out.append(rest); out }                                  // collect only
+```
+
+- The hidden names have a `'`, so no program can name them, and `chain::tidy` takes them
+  out of each message. Each branch gets its own copy of a step that is a closure
+  literal. Another step is a name, or a hidden local before the split.
+- `fan` is a `Fork` whose `SpawnDecl`s have a `Fan`. **The facts do not read the `Fan`**: they
+  are the facts of a `fork` over the two sides of a split. Any two items are on two
+  sides of some split, so these facts have each race of two items. No rule is new.
+- **The machine does not run the two branches.** `Op::Fork` with a `Fan` takes the closure of
+  the last branch and starts one task for each item, in order: a copy of the closure
+  whose capture `part` is the slice of this item (one element, or `size` elements). With `zip`,
+  there is one `part` for each source, and a fault if the sources have different numbers of
+  items. With `enumerate`, a capture of the closure gets the index of the item. No item
+  gives no task. The split is at 0, so the last branch has each item. The value is
+  the pair of an empty list and the list of the results (`collect`), or a pair of units.
+- A source that is a new value, such as `list().par_iter()`, goes to a hidden local first. It
+  lives to the end of the chain.
+- **A range** `(a..b).par_iter()` is a hidden list of its numbers, and each item is a copy
+  of one number.
+- **`reduce(start, g)`** is a `collect` and then a second `Fork` with `FanJoin::Tree`. It
+  starts one task for each pair of neighbours in the list, waits for them, puts the
+  results in the list, and does this again until one value is left. A last value with no
+  neighbour goes to the next level. This gives the tree that splits `n` items at the
+  largest power of two below `n`, so the shape comes from `n` only. `g(start, value)` runs
+  one time at the end, and no item gives `start`. The facts of the second fork are those
+  of two calls of `g` on any items of the list. A native backend can start a pair
+  before the last step ends, so each branch of the first fork also has a call of `g` that
+  no run reaches: `g` must be free of races with the steps too.
+- A chain with no join, or with a step that the pass does not know, stays a call of
+  `par_iter`. The type pass reports it (W0115). A chain can be inside three others: each
+  level makes two copies of the steps below it.
 
 ### 5.30 `sim.run` [2.29]
 
