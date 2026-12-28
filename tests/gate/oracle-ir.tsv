@@ -8327,6 +8327,7 @@ e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/pr
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	not-runnable	no `main` and no test block	tests/programs/43_loops.wf
+4b45544a3ca0aad853086a7f15f159671ce4a8151985132646d540639f258d47	clean		tests/programs/442_fn_param_cleanup.wf
 47f52323eb6ded7383be74325afb86f5957f0b02b54a4326782b2019d85f6dc9	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
