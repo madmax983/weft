@@ -52,6 +52,11 @@
 //!   move of a part also `moved_part` of the part.
 //! - **D4 (suspension cover).** An abort that unwinds a frame with a live
 //!   linear value has `may_abort` at the aborting node.
+//! - **C6 (fault cover, [`fault`]).** A read of a cell that an earlier op
+//!   freed (a dangling reference) has an error of memory safety in the
+//!   facts of a frame that was alive at the free, on the path of the run
+//!   of the frame from the free. Else the facts lose an event of the run,
+//!   and the message names the fact that is missing or wrong.
 //!
 //! - **A3 (summary cover, the summary oracle, stage F13).** An access of a
 //!   callee (a function, a closure, or a callee of these) is also an access
@@ -140,6 +145,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+mod fault;
 
 use weft_facts::{FnFacts, NodeId, PlaceId, TaskId, VarId};
 use weft_ir::{BodyId, DerefKind, FieldIdx, LocalId, Proj, VariantIdx};
@@ -255,6 +262,16 @@ pub struct FactReport {
     /// differ from the view of a copy at the same place (stage O95b). A test
     /// counter.
     pub wait_loc_mismatch: u64,
+    /// The checks of C6 (the fault cover): a tracked frame reads a cell
+    /// that an earlier op freed (a dangling reference).
+    pub faults: u64,
+    /// Such reads that C6 did not check: the time of the free is not known,
+    /// or no frame of the stack was alive at the free.
+    pub fault_skipped: u64,
+    /// Such reads of a program that the checker rejects, with no error in
+    /// the facts on the run: another check of the checker (for example a
+    /// rule of the summaries) rejects the program. C6 passes them.
+    pub fault_rejected: u64,
 }
 
 /// What the IR of a run gives the fact oracle: the IR and the components.
@@ -264,6 +281,10 @@ pub struct FactInput {
     pub built: Built,
     /// The components of the program, or why the oracle checks nothing.
     pub comps: Result<Vec<Component>, String>,
+    /// True if the checker rejects the program (an error diagnostic), false
+    /// if it accepts it, `None` if the run does not know (a run of an
+    /// analysis). C6 uses it ([`fault`]).
+    pub rejected: Option<bool>,
 }
 
 /// An access of a place that the heap records for the oracle.
@@ -661,6 +682,8 @@ pub struct FactOracle {
     parents: HashMap<usize, usize>,
     /// The tasks of the run that are done.
     done: HashSet<usize>,
+    /// The state of C6 (the fault cover, [`fault`]).
+    faults: fault::Faults,
     /// What the run saw.
     pub report: FactReport,
 }
@@ -1410,6 +1433,7 @@ impl FactOracle {
             ifaces: HashMap::new(),
             parents: HashMap::new(),
             done: HashSet::new(),
+            faults: fault::Faults::default(),
             report,
         }
     }
@@ -2001,6 +2025,8 @@ impl FactOracle {
         // The line of a clause frame comes from the last clause run, and only
         // the next frame can take it (stage O97).
         let clause_line = self.clause_line.take();
+        // C6: a clause frame takes the frames of the continuation of its run.
+        self.faults.take_site(uid);
         let Some(&ci) = code.locs.first().and_then(|l| self.by_body.get(&l.body)) else {
             return;
         };
@@ -2163,6 +2189,7 @@ impl FactOracle {
                 self.ifaces.insert(uid, f);
             }
         }
+        self.faults.moved(uid, ci, &comp.group(&[comp.entry]));
         self.frames.insert(
             uid,
             FrameFacts {
@@ -2497,6 +2524,7 @@ impl FactOracle {
     /// The frame `uid` ended.
     pub fn leave(&mut self, uid: u64) {
         self.frames.remove(&uid);
+        self.faults.left(uid);
         self.light.remove(&uid);
         self.lines.remove(&uid);
         self.activation.remove(&uid);
@@ -2932,6 +2960,15 @@ impl FactOracle {
         // The line of the next clause frame (stage O97): none unless this
         // run finds the handled body.
         self.clause_line.begin();
+        // C6: the next clause frame runs in the place of these frames.
+        self.faults.clause_run(
+            frames
+                .iter()
+                .rev()
+                .map(|f| f.uid)
+                .filter(|&u| tracked(u))
+                .collect(),
+        );
         // The handler comes from the mark (stage O95): the first code frame
         // above it is the handled body of the handler, a tracked frame or a
         // copy. The code of the clause names the handler too.
@@ -3750,6 +3787,7 @@ impl FactOracle {
         (uid, body): (u64, Option<u32>),
         events: &[HeapEvent],
     ) {
+        self.faults.note(events);
         self.reentry_events(task, events);
         if self.waits.is_empty() {
             return;
@@ -4092,6 +4130,7 @@ impl FactOracle {
         }
         let left = comp.left(&fr.cur, fr.at, to, &next);
         let ci = fr.comp;
+        self.faults.moved(uid, ci, &comp.group(&next));
         fr.cur = next;
         fr.at = Some(to);
         self.check_joined(uid, ci, &left, task)?;
@@ -4366,7 +4405,8 @@ impl FactOracle {
                 }
             };
             // A cell that the op freed (the old buffer of a `Vec` that the
-            // memory oracle moves): the write of its owner is the change.
+            // memory oracle moves): the write of its owner is the change. A
+            // read of a cell that an earlier op freed is for C6 (below).
             if heap
                 .slot(place.cell)
                 .is_ok_and(|x| x.kind == crate::heap::SlotKind::Free)

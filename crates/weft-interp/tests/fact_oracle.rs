@@ -3,7 +3,8 @@
 //! With `RunOptions::fact_oracle`, the IR engine checks the hypotheses of the
 //! proof link on the run: each step of a frame follows a `cfg_edge` of the
 //! facts (trace conformance), and the facts of each node cover what the run
-//! does there (C1, C2, C4, C5, D1, D4). The tests here check:
+//! does there (C1, C2, C4, C5, D1, D4). A read of a freed cell needs an
+//! error in the facts (C6, the fault cover). The tests here check:
 //!
 //! - a fact set that a test breaks by hand (a `scope_end`, a `points_into`,
 //!   an edge, a `uses`, a `moved_at`, a `mutates_at` or a `may_abort`
@@ -2756,4 +2757,106 @@ fn a_parameter_seed_gives_the_run_node_the_accesses_of_the_code() {
         };
         assert!(m.starts_with("summary oracle (A3)"), "{name}: {m}");
     }
+}
+
+/// The programs of `tests/fault_cover` that C6 (the fault cover) fails on
+/// now, with the reason. Each one is a defect of the fact generator. When a
+/// fix closes one, its run passes C6 and this test fails: remove the program
+/// from the list then. The list must only get shorter.
+const KNOWN_C6: &[(&str, &str)] = &[
+    (
+        "bad_one_clause_body_reads.wf",
+        "a clause stores `&u[0]` in `h.r` and then frees `u`; the facts put the store (`rebound_at` of `h.r`) after the free, at the `ret` phase of the perform. Hole-hunt round 20 (`factgen/handlers.rs`) closes it.",
+    ),
+    (
+        "bad_store_then_read_in_body.wf",
+        "as above; a clause of an outer handler reads `h.r`. Hole-hunt round 20 closes it.",
+    ),
+    (
+        "bad_one_clause_twice.wf",
+        "the same hole: the perform is in a callee that runs the clause twice. Hole-hunt round 20.",
+    ),
+    (
+        "bad_store_clear_in_other_clause.wf",
+        "the same hole: one clause stores, another frees, a third reads, all from a callee. Hole-hunt round 20.",
+    ),
+    (
+        "bad_store_then_read_in_callee.wf",
+        "the same hole: the performs are in a callee. Hole-hunt round 20.",
+    ),
+    (
+        "bad_store_then_read_outer_store.wf",
+        "the same hole: the handler that stores is the outer one. Hole-hunt round 20.",
+    ),
+];
+
+/// C6 (the fault cover): a run that reads a freed cell has an error in
+/// the facts of a frame that was alive at the free. Each program of
+/// `tests/fault_cover` that the checker accepts and that is not in
+/// [`KNOWN_C6`] passes the fact oracle (a clean program, or a fixed one).
+/// Each program in [`KNOWN_C6`] fails with C6, and the message names a fact.
+#[test]
+fn a_read_of_a_freed_cell_needs_an_error_in_the_facts() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fault_cover");
+    let files = programs(&dir);
+    assert!(files.len() >= 12);
+    for (name, _) in KNOWN_C6 {
+        assert!(
+            dir.join(name).exists(),
+            "{name} is in KNOWN_C6 but not in {}",
+            dir.display()
+        );
+    }
+    let mut faults = 0;
+    for p in files {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check_abcd(&src);
+        let r = run_main(&c, &opts());
+        let report = match &r {
+            Ok(o) => o.fact_oracle.clone(),
+            Err(e) => e.outcome.fact_oracle.clone(),
+        };
+        faults += report.map_or(0, |x| x.faults);
+        let known = KNOWN_C6.iter().any(|(n, _)| *n == name);
+        match failure(&r) {
+            Some(m) if known => {
+                assert!(m.starts_with("fact oracle (C6)"), "{name}: {m}");
+                assert!(
+                    m.contains("`invalidated_at(") || m.contains("`rebound_at("),
+                    "{name}: {m}"
+                );
+            }
+            None if known => panic!(
+                "{name} passes C6 now (its checker result: {} error(s)): remove it from KNOWN_C6",
+                c.diags.len()
+            ),
+            Some(m) => panic!("{name}: {m}"),
+            None => {}
+        }
+    }
+    assert!(faults >= KNOWN_C6.len() as u64, "{faults}");
+}
+
+/// C6 on a fact set that a test breaks by hand: the facts of a program that
+/// reads a freed cell, with the W0301 error that the checker gives. The test
+/// removes the diagnostics, so C6 cannot pass the read because the checker
+/// rejects the program: only the facts count. With the facts as the
+/// generator gives them, C6 passes (the error is on the path of the run).
+/// With no `uses` of the reference, the error goes, and C6 fails.
+#[test]
+fn a_lost_use_of_an_invalid_reference_fails_the_fault_cover() {
+    let src = "fn main() {\n let v = [1]\n let r = &v[0]\n v.clear()\n print(r)\n}\n";
+    let mut c = check(src);
+    assert!(!c.ok(), "the checker rejects the program");
+    c.diags.clear();
+    let ok = run_main_with_facts(&c, &opts(), |_| {});
+    assert!(failure(&ok).is_none(), "{:?}", failure(&ok));
+    let report = ok.err().and_then(|e| e.outcome.fact_oracle).unwrap();
+    assert!(report.faults > 0, "{report:?}");
+    assert_eq!(report.fault_rejected, 0, "{report:?}");
+    let bad = run_main_with_facts(&c, &opts(), |f| f.uses.clear());
+    let m = failure(&bad).unwrap_or_default();
+    assert!(m.starts_with("fact oracle (C6)"), "{m}");
+    assert!(m.contains("`invalidated_at("), "{m}");
 }

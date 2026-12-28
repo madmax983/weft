@@ -156,6 +156,12 @@ impl Heap {
         self.log_fact(|| HeapEvent::Deref(Place::new(p.cell, p.path.clone())));
     }
 
+    /// With the fact oracle on, records that the run frees cell `c` (the
+    /// old buffer of a `Vec` that the memory oracle moves).
+    pub fn log_free(&self, c: CellId) {
+        self.log_fact(|| HeapEvent::Free(c));
+    }
+
     /// With the oracle checks on, notes a violation if a reference to `p` is
     /// followed after the scope of its local ended.
     pub fn check_ref(&self, p: &Place) {

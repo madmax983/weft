@@ -7994,6 +7994,15 @@ table, the roots, the variables, the versions of the parts, the entry node).
   has `moved_at` of the variable of its local, and a part also `moved_part`. D4: an abort
   that unwinds a frame with a live linear value has `may_abort` at the aborting node. The
   checks of a node take the facts of each phase of its location.
+- C6 (fault cover, `oracle/facts/fault.rs`): a read of a cell that an earlier op freed
+  (a dangling reference) needs an error of memory safety (W0301 and the others) in the
+  facts of a frame that was alive at the free (the frame of the read, a frame below it,
+  or a frame of the continuation of a clause), at a node of its path from the free to
+  the read. For a rejected program, an error at a node that the run went through, or a
+  rejection by another check, is sufficient. The message names the fact that is missing
+  or wrong: no `invalidated_at` at the free, a `rebound_at` that ends the invalidation,
+  or no `uses` of the invalid variable. The memory oracle frees the old buffer of a
+  `Vec` whose length changes, and the log of the fact oracle gets that free.
 - Rules of the oracle: the read of `_0` at `Return` and a whole write of a temporary or of
   `_0` need no fact (the value goes to the caller; the facts rebind the variable); the
   read of the buffer handle of an array (the machine keeps the elements of an array in a

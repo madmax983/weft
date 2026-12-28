@@ -55,6 +55,31 @@ Each item has one of these risks:
   (`proofs/lean`, stage M4 part 2), which checks some templates of `docs/ir.md` 6.4 on
   the corpus. A mirror that passes `ir_embed::embed_errors` makes `facts_ok` a lemma
   for the facts of the mirror (L2-IR), but not for the IR.
+- **Dynamic check (the fact oracle)**: `--fact-oracle` (`crates/weft-interp/src/oracle/facts.rs`,
+  `docs/ir.md` 8.5) compares the facts with a run of the IR. The covers C1 to D4 and
+  A3 to A5 compare one event of the run with the facts of one node. C6, the fault cover
+  (`oracle/facts/fault.rs`), compares the result of the run with the result of the
+  checker. When a tracked frame reads a freed cell (a dangling reference), a frame
+  that was alive at the free must have an error of memory safety (W0301, W0302,
+  W0304, W0312, W0402, W0405, W0703, W0203, W0204) in its facts, at a node of its
+  path from the free to now. The frames are the frame of the read, the frames below
+  it, and, for a clause frame, the frames of the continuation of its run. For a
+  rejected program, an error at any node that the run went through is also
+  sufficient, and a program that another check rejects (a rule of the summaries)
+  passes too (`fault_rejected`). For an accepted program the facts have no error, so each read of a
+  freed cell is a failure. If no frame has the error, the facts lose an event that the run shows, and the message names
+  the fact: no `invalidated_at` at the free, a `rebound_at` that ends the
+  invalidation, or no `uses` of the invalid variable. C6 sees the class of defect that
+  a check of one node cannot see: an event at the wrong node or in the wrong order
+  (hole-hunt round 20: a clause stores `&u[0]` in `h.r` and then frees `u`, and the
+  facts put the store after the free). It sees only the runs that read a freed cell;
+  with `--oracle` a change of the length of a `Vec` frees the old buffer, so it sees
+  a read through a reference into it too. It does not check a read when no frame was
+  alive at the free (`fault_skipped`). The test
+  `a_read_of_a_freed_cell_needs_an_error_in_the_facts`
+  (`crates/weft-interp/tests/fact_oracle.rs`) runs the programs of
+  `crates/weft-interp/tests/fault_cover`. `KNOWN_C6` lists the programs that fail now,
+  with the reason; the list must only get shorter.
 - **To close it**: a semantics of the IR (the Lean machine of track M) and a proof that
   the facts of each template hold on the runs of the IR (`FactsOf` as a theorem, not
   as a check). This is the largest item. It is a track of its own.

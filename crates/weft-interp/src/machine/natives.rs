@@ -86,6 +86,7 @@ impl super::Machine<'_, '_> {
         if let Ok(s) = self.heap.slot_mut(old) {
             s.kind = SlotKind::Free;
         }
+        self.heap.log_free(old);
         Ok(())
     }
 
