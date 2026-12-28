@@ -7671,11 +7671,15 @@ pub fn map_stored(
     out
 }
 
-/// The references that the clauses leave behind a reference, in an `rc`
-/// object or in a capture and that a change of the clause after the store,
-/// or the next run of the clause, makes invalid (hole hunt round 19). The
-/// site has the store after the node that runs the clause and that has its
-/// changes ([`project`]): such a change is also at the last node of the
+/// The references that the clauses leave and that a clause makes invalid
+/// (hole hunt round 19).
+///
+/// The clause leaves them behind a reference, in an `rc` object or in a
+/// capture. A change of the clause after the store, or the next run of the
+/// clause, makes them invalid.
+///
+/// The site has the store after the node that runs the clause and that has
+/// its changes ([`project`]): such a change is also at the last node of the
 /// terminator, as for a call (`templates::stale_at_end`).
 pub fn clause_stale(
     t: &Tables<'_>,

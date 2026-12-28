@@ -144,13 +144,13 @@ fn program(seed: u64) -> (String, String) {
         made: 0,
         items: Vec::new(),
     };
-    let mut body = String::new();
+    let mut body = Vec::new();
     for x in ["x", "y"] {
-        body += &format!("  let {x} = {}\n", writer.rng.pick(&VALUES));
+        body.push(format!("  let {x} = {}\n", writer.rng.pick(&VALUES)));
     }
     let mut fns = vec!["x", "y"];
     if writer.rng.chance(40) {
-        body += &format!("  let z = || {}()\n", writer.rng.pick(&fns));
+        body.push(format!("  let z = || {}()\n", writer.rng.pick(&fns)));
         fns.push("z");
     }
     let rebinds = writer.rng.chance(30);
@@ -158,15 +158,18 @@ fn program(seed: u64) -> (String, String) {
         // A task gives a captured variable a new closure (issue #78).
         let (x, new) = (writer.rng.pick(&["x", "y"]), writer.rng.pick(&VALUES));
         let (run, rest) = (writer.rng.pick(&fns), writer.body(&fns, 1, false));
-        body += &format!("  scope {{ s => s.spawn(|| {{ {x} = {new}; {run}() }}); {rest}; () }}\n");
+        body.push(format!(
+            "  scope {{ s => s.spawn(|| {{ {x} = {new}; {run}() }}); {rest}; () }}\n"
+        ));
     }
-    body += &format!("  {}\n", writer.body(&fns, 0, false));
+    body.push(format!("  {}\n", writer.body(&fns, 0, false)));
     let kind = if rebinds { "a new value" } else { "calls" };
     let text = format!(
-        "{HEAD}{}fn go() {{\n  let c0 = true; let c = C {{ k: 0 }}; let e = C {{ k: 0 }}\n{body}}}\n\
+        "{HEAD}{}fn go() {{\n  let c0 = true; let c = C {{ k: 0 }}; let e = C {{ k: 0 }}\n{}}}\n\
          fn main() {{ handle M {{ fn m(k) {{ resume(4) }} }} in {{ \
          handle N {{ fn n(k) {{ resume(4) }} }} in {{ go() }} }} }}\n",
-        writer.items.concat()
+        writer.items.concat(),
+        body.concat()
     );
     (text, kind.to_string())
 }

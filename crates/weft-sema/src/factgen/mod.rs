@@ -1723,12 +1723,11 @@ pub fn emit_parts(
     // The parts `drops` and `holds` of a generic body.
     let found = if is_generic {
         let mut lost_at = caught_nodes(p, &table, facts);
-        lost_at.extend(
-            held.iter()
-                .filter(|(_, main)| lost_at.contains(main))
-                .map(|&(a, _)| a)
-                .collect::<Vec<_>>(),
-        );
+        for (at, main) in &held {
+            if lost_at.contains(main) {
+                lost_at.insert(*at);
+            }
+        }
         lost_at.extend(hx.lost_at.iter().copied());
         generic::finish(facts, &lost_at)
     } else {

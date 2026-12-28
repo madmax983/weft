@@ -224,10 +224,10 @@ fn program(seed: u64) -> (String, String) {
         multi,
         fails,
     };
-    let (mut fns, mut items) = (Vec::new(), String::new());
+    let (mut fns, mut items) = (Vec::new(), Vec::new());
     for i in 0..writer.rng.pick(&[1, 2, 3]) {
         let body = writer.body(&fns, 0);
-        items.push_str(&format!("fn h{i}() {{ {body}; () }}\n"));
+        items.push(format!("fn h{i}() {{ {body}; () }}\n"));
         fns.push(format!("h{i}"));
     }
     let code = writer.site(&fns);
@@ -238,10 +238,11 @@ fn program(seed: u64) -> (String, String) {
     };
     let how = if multi { "multi " } else { "" };
     let text = format!(
-        "{HEAD}effect B {{ {how}fn b(k: u64) -> u64 }}\n{items}fn go() {{\n  {}\n  {code}\n  {end}\n}}\n\
+        "{HEAD}effect B {{ {how}fn b(k: u64) -> u64 }}\n{}fn go() {{\n  {}\n  {code}\n  {end}\n}}\n\
          fn main() {{ handle Fail {{ fn fail(m) {{ print(m) }} }} in {{ \
          handle A {{ fn a(k) {{ resume(4) }} }} in {{ handle B {{ fn b(k) {{ resume(4) }} }} in {{ \
          handle C {{ fn c(k) {{ resume(4) }} fn d(k) {{ resume(5) }} }} in {{ go() }} }} }} }} }}\n",
+        items.concat(),
         kind.made
     );
     (text, kind.name.to_string())

@@ -3972,7 +3972,7 @@ pub fn call(
         let own = (em.p.body(em.body)).is_some_and(|b| !b.kind.has_upvars());
         let quiet = out.apps.is_empty() && sum.performs.is_empty() && sum.stale.is_empty();
         if own && quiet && sum.runs.is_empty() {
-            for v in first_stores(em, st, main, &out.stores)? {
+            for v in first_stores(em, st, main, &out.stores) {
                 em.facts.rebound_at.push((v, r));
             }
         }
@@ -7309,11 +7309,11 @@ fn grows_list(em: &Em<'_>, t: LocalId) -> bool {
 /// make the variable invalid
 /// (`fn set(p: &K) / mut(p) { p.one = Some(&p.e[0]) }`, hole hunt round 19).
 fn first_stores(
-    em: &mut Em<'_>,
+    em: &Em<'_>,
     st: &State,
     main: NodeId,
     stores: &[(PlaceId, Vec<PlaceId>)],
-) -> Result<std::collections::BTreeSet<VarId>, AlphaError> {
+) -> std::collections::BTreeSet<VarId> {
     let mut out = std::collections::BTreeSet::new();
     for (q, refs) in stores {
         let Some((k, _)) = em.roots.path_of(em.facts, *q) else {
@@ -7336,7 +7336,7 @@ fn first_stores(
             out.insert(v);
         }
     }
-    Ok(out)
+    out
 }
 
 /// The references that a callee leaves behind a reference, in an `rc` object
@@ -9051,7 +9051,7 @@ fn held_result(em: &mut Em<'_>, main: NodeId, what: &str, t: TyId, v: &crate::an
 ///
 /// `Main`: `escapes_at(Main, Par)`; `may_abort(Main)` (a cancel, a child
 /// failure). The `fork` can abort when a branch is done, so it holds the value of
-/// each branch ([`held_result`], F3-6). Branch `i` starts at its node (`branch_nodes[i]`): the start
+/// each branch (`held_result`, F3-6). Branch `i` starts at its node (`branch_nodes[i]`): the start
 /// of its task (`task_start`), so a branch that starts later runs at the
 /// same time as the branches before it (W0405 between two branches). Each
 /// task is a `fork_task` (W0401, W0403). The node `end` ends each task
@@ -9994,7 +9994,7 @@ fn made_nonportable(em: &mut Em<'_>, c: weft_ir::ClosureId) -> bool {
 /// that the handle must hold (`crate::analysis::tasks::must_join`);
 /// `may_abort` (a child failure, a cancel); `escapes_at(main, Async)`. The
 /// `join` can abort when the task is done, so it holds the result
-/// ([`held_result`], F3-6).
+/// (`held_result`, F3-6).
 /// `Ret`: the result binds. The writes of each task that ends there become
 /// `lends_mut` at the end of the component ([`task_ends`]).
 ///

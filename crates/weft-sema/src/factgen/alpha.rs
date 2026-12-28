@@ -1400,8 +1400,10 @@ pub fn group_fields(
 }
 
 /// The places in the objects of `Rc` type `inner` that hold references with
-/// no stated place (hole hunt round 19): each field of a struct with such a
-/// reference, or the whole object of another type. The caller of a body can
+/// no stated place (hole hunt round 19).
+///
+/// Each field of a struct with such a reference, or the whole object of
+/// another type. The caller of a body can
 /// put references there, and each points into its group
 /// ([`Roots::group_targets`]).
 pub fn group_refs(
@@ -1449,7 +1451,9 @@ pub fn group_refs(
 }
 
 /// The places behind the reference parameter `i` of body `body` that hold
-/// references with no stated place (hole hunt round 19): each field of a
+/// references with no stated place (hole hunt round 19).
+///
+/// Each field of a
 /// struct with such a reference, also in a field that is a struct, or the
 /// whole value of another type. The caller can put a reference there that
 /// points into the same value.

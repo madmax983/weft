@@ -82,7 +82,7 @@ struct Place<'a> {
 
 impl Place<'_> {
     /// The same place, one block deeper.
-    fn deeper(self) -> Self {
+    const fn deeper(self) -> Self {
         Self {
             depth: self.depth + 1,
             ..self
