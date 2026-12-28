@@ -57,11 +57,11 @@ fn copy_value(c: Rc<Cache>) / mut(Cache) { apply(|r| c.data.push(r + 0)) }
 
 test "ok_read_first" {
     let c = new()
-    read_and_push(c)
+    read_and_push(c.clone())
 }
 test "ok_data" {
     let c = new()
-    push_and_read_data(c)
+    push_and_read_data(c.clone())
 }
 test "ok_copy" {
     let c = new()

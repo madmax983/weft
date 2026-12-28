@@ -11521,7 +11521,6 @@ stage = "ADR 0029, F0"
 class = "changed"
 files = [
     "tests/gate/probes/fixes/r0e/m5_join_twice.wf",
-    "tests/gate/probes/fixes/r0e/m6_task_result_multi.wf",
 ]
 codes = ["W0302"]
 reason = "A closure that performs a `multi` operation of a handler outside it now has the edge of the second run of its body (`handlers::copy_node`, D-COPY-REFS in `docs/ir.md`). The second run joins the handle `h` again, so W0302 stands next to W0503. The program stays rejected"
@@ -11582,3 +11581,73 @@ files = [
 codes = ["W0601", "W0602"]
 reason = "The callee runs a function value before the closure that moved a linear value, and that value can abort. The type has no `on abort`, so W0602 stands at the call (hole hunt round 18, `Run::late` in `docs/ir.md`) next to W0502 and W0503. The `ir` pipeline had no W0601 there (stage C1). The program stays rejected"
 stage = "Soundness hunt, round 18"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/r3/fidelity/p/tk1.wf",
+    "tests/gate/probes/r3/fidelity/p/tk2.wf",
+    "tests/gate/probes/r3/oracle/probes/lt1_fork_stmt.wf",
+    "tests/gate/probes/r3/oracle/probes/ta5_fork_lin.wf",
+]
+codes = ["W0602"]
+reason = "A `join` or a `fork` can abort when a task is done, and the unwinder cannot finish a linear result with no `on abort` (issue #73, ADR 0007, `templates::held_result`). So W0602 stands there. The `ir` pipeline did not have it"
+stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0e/m6_task_result_multi.wf",
+]
+codes = ["W0302", "W0602"]
+reason = "A closure that performs a `multi` operation of a handler outside it has the edge of the second run of its body (`handlers::copy_node`), which joins the handle `h` again: W0302 next to W0503. A `join` or a `fork` can abort when a task is done, and the unwinder cannot finish a linear result with no `on abort` (issue #73, ADR 0007, `templates::held_result`). So W0602 stands at the `join` too. The program stays rejected"
+stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "moved"
+files = [
+    "tests/gate/probes/verify/s5/p/d7_task_handle_via_clause_noabort.wf",
+]
+codes = ["W0602"]
+reason = "A `join` or a `fork` can abort when a task is done, and the unwinder cannot finish a linear result with no `on abort` (issue #73, ADR 0007, `templates::held_result`). So W0602 stands at the `join` in the clause next to the other error. The program stays rejected"
+stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "new-fp"
+reason_class = "stricter"
+files = [
+    "tests/gate/probes/fixes/r0e/u04_ok.wf",
+    "tests/gate/probes/r3/fidelity/p/tk4.wf",
+    "tests/gate/probes/r3/oracle/probes/ta6_join_lin_ok.wf",
+]
+reason = "A `join` or a `fork` can abort when a task is done, and the unwinder cannot finish a linear result with no `on abort` (issue #73, ADR 0007, `templates::held_result`). The rule of ADR 0007 is now in the checker: W0602 at the `join` or the `fork`. No other task fails in these programs, so their runs are clean"
+signed_by = "independent review, Track P lead (not the author of round 19): checked by runs of the oracle on fork-under-deadline and join-under-owner-cancel twins, both fault on main"
+stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/f13/stored_stores_w0204.wf",
+    "tests/gate/probes/r3/oracle/probes/y9_rc_store_task.wf",
+]
+codes = ["W0204"]
+reason = "A callee gives a closure a reference into its own local, and the closure stores it in an `rc` object or behind a parameter of the maker (F3-2, `docs/ir.md` 6.9). It was W0204 only for a clause; now it is for a closure too"
+stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/r3/oracle/probes/p8_opref_store_caller.wf",
+]
+codes = ["W0301"]
+reason = "A clause that runs in a callee stores a reference that is gone when the caller reads it (`Summary::stale`, hole hunt round 19). The oracle finds a dangling reference at the line of the new W0301"
+stage = "Soundness hunt, round 19"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/verify/s5/R2b: closures, function values and stored references/fd3_localrc2.wf",
+]
+codes = ["W0301"]
+reason = "The object can hold a reference that its caller put there (issue #41, `alpha::group_refs`), so a read after a change of the group is W0301. The program has another error and stays rejected"
+stage = "Soundness hunt, round 19"

@@ -2994,6 +2994,14 @@ pub fn main(
             _ => None,
         })
         .collect();
+    // The effects of a summary that is at the node already: the order of its
+    // performs and the performs of this summary is not known.
+    let mut second = false;
+    let from = (n, String::new());
+    for (_, c) in (cx.hx.perform_counts.range_mut(from..)).take_while(|((x, _), _)| *x == n) {
+        c.after = None;
+        second = true;
+    }
     for pf in &sum.performs {
         match pf.cap {
             CapIface::Row => {
@@ -3008,6 +3016,13 @@ pub fn main(
                     early: sum.perform_early.contains(&pf.effect),
                     twice_early: sum.perform_twice_early.contains(&pf.effect),
                     order: sum.perform_order.get(&pf.effect).cloned(),
+                    after: (!second && !sum.perform_loose.contains(&pf.effect)).then(|| {
+                        let from = (pf.effect.clone(), String::new());
+                        (sum.perform_after.range(from..))
+                            .take_while(|(e, _)| *e == pf.effect)
+                            .map(|(_, f)| f.clone())
+                            .collect()
+                    }),
                     abort_by: abort_by.as_ref().map(|by| keep_abort_by(by, &pf.effect)),
                 };
                 cx.hx

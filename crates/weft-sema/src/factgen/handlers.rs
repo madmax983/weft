@@ -907,6 +907,7 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     // the abort edges from `Main` stay.
     let mut ret_runs = 0usize;
     let all_hs = hs.clone();
+    after_runs(em, nodes, t, &hs);
     for h in hs {
         let (_, cap) = ids(em, h);
         // The effect of the handler does not leave the function there: the
@@ -1172,6 +1173,48 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
     // After the local handlers: an operation that one of them passes on out
     // of the closure is a perform through a capture (stage R0d).
     captured_calls(em, nodes, st, t)
+}
+
+/// The pairs of `Handlers::after_runs` for the call `t` that runs the
+/// clauses of the handlers `hs`. A node that is not a call runs at most one
+/// clause.
+fn after_runs(em: &mut Em<'_>, nodes: &CallNodes, t: &TermKind, hs: &[HandlerId]) {
+    if hs.len() < 2 || !matches!(t, TermKind::Call { .. }) {
+        return;
+    }
+    let n = nodes.main;
+    // The effect of a handler with its count at `Main`. `None`: the order
+    // is not known (also if a run at `Ret` performs the effect).
+    let counts: Vec<_> = hs
+        .iter()
+        .map(|&h| {
+            let d = em.p.handlers.get(h.index())?;
+            let e = &em.tys.effects().get(d.effect.index())?.identity;
+            let at = |x: NodeId| em.hx.perform_counts.get(&(x, e.clone()));
+            if nodes.ret.is_some_and(|r| at(r).is_some()) {
+                return None;
+            }
+            Some((e.clone(), at(n)?.clone()))
+        })
+        .collect();
+    let next: Vec<NodeId> = nodes
+        .ret
+        .into_iter()
+        .chain(nodes.values.iter().map(|x| x.1))
+        .collect();
+    for (&g, a) in hs.iter().zip(&counts) {
+        for (&h, b) in hs.iter().zip(&counts).filter(|(&h, _)| h != g) {
+            let after = match (a, b) {
+                // Two handlers of one effect (one passes operations on).
+                (Some((e, c)), Some((f, _))) if e == f => !c.once,
+                (Some((_, c)), Some((f, d))) => c.can_precede(f, d),
+                _ => true,
+            };
+            if after {
+                em.hx.after_runs.insert((n, g, h), next.clone());
+            }
+        }
+    }
 }
 
 /// The first nodes of the abort paths of the call, if an abort of the call
@@ -2197,6 +2240,18 @@ pub fn copy_node(
             .filter(|(v, _)| used.contains(v))
             .map(|(_, q)| *q)
             .collect();
+        // The references in the arguments. An argument that is a part of a
+        // local which later gets a new value (`h.r = f(h.r)`) has a variable
+        // of its own, and the facts get its uses only at the end
+        // (`Holders::finish`), so `uses` does not have them here (hole hunt
+        // round 20).
+        if let TermKind::Call { args, .. } = t {
+            for a in args {
+                if let Ok(v) = transfer::operand(&mut em.cx(), body, st, a) {
+                    places.extend(v.flat().refs);
+                }
+            }
+        }
         // A closure that captures a local by reference points into the cell
         // of the local: the copy of its frame holds references into the
         // value of the local too.
@@ -4891,6 +4946,17 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // (`Handlers::land_uses`), and the moves of each run at its node.
     let mut land_cands: Vec<(VarId, NodeId, NodeId, HandlerId)> = Vec::new();
     let mut run_moves: Vec<(VarId, NodeId, HandlerId)> = Vec::new();
+    // For `Handlers::after_runs`: the uses of the runs of each second
+    // handler, and the moves of each run that a path of the run ends with.
+    let mut after_uses: BTreeSet<(NodeId, HandlerId, VarId)> = BTreeSet::new();
+    let mut gone: BTreeSet<(NodeId, HandlerId, VarId)> = BTreeSet::new();
+    let paired: HashSet<NodeId> = hx.after_runs.keys().map(|k| k.0).collect();
+    // The `Main` node of each node that follows one of `after_runs`.
+    let main_of: HashMap<NodeId, NodeId> = hx
+        .after_runs
+        .iter()
+        .flat_map(|(k, xs)| xs.iter().map(|&x| (x, k.0)))
+        .collect();
     // The pairs (variable, node) whose move or overwrite at the node does
     // not come only from such runs: a fact of the site itself, or a run of
     // another clause at the same node that does not renew the variable.
@@ -5111,6 +5177,13 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         let mut classed: Vec<VarId> = Vec::new();
         for (v, e) in ends {
             let moves = new.moved_at.iter().any(|&(w, _)| w == v);
+            if moves && e.moved && !r.post {
+                gone.insert((
+                    main_of.get(&r.node).copied().unwrap_or(r.node),
+                    r.handler,
+                    v,
+                ));
+            }
             // A run that gives the variable only empty values, each after a
             // move, overwrites no live value, and the variable holds no new
             // linear value after it: the overwrite at the run node goes.
@@ -5223,6 +5296,23 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 clause_uses((part, nodes, preds), &site_uses)
                     .into_iter()
                     .map(|(v, x, _)| (v, x, av, r.handler)),
+            );
+        }
+        let main = main_of.get(&r.node).copied().unwrap_or(r.node);
+        if paired.contains(&main) && !r.post {
+            let site_uses: Vec<(VarId, NodeId)> = new
+                .uses
+                .iter()
+                .filter(|&&(v, x)| x == r.node && locals.contains(&v) && !own.contains(&v))
+                .copied()
+                .collect();
+            let preds = clause_preds
+                .entry((r.clause, r.post))
+                .or_insert_with(|| preds_in(&all_preds, nodes));
+            after_uses.extend(
+                clause_uses((part, nodes, preds), &site_uses)
+                    .into_iter()
+                    .map(|(v, _, _)| (main, r.handler, v)),
             );
         }
         run_moves.extend(new.moved_at.iter().map(|&(v, x)| (v, x, r.handler)));
@@ -5583,6 +5673,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let certain = (&certain_at, &first_at);
     let full = moved_in_full(&certain_moves, &touched, &later_touch, certain);
     split_moves(facts, &runs_at, &touched, &full);
+    use_after_runs(facts, hx, &gone, &after_uses);
     // The rows that only a part of a clause of `z5` gives to a node that
     // runs it (the `pre` part at a run node, the `post` part at `Post`): no
     // row there before the projection, and no row of the projection of
@@ -6630,6 +6721,34 @@ fn moved_in_full(
         })
         .map(|(&(v, n, _), _)| (v, n))
         .collect()
+}
+
+/// The uses of the pairs of `Handlers::after_runs`. A run of handler `g` can
+/// end with a value of the site moved (`gone`), and a later run of `h` at the
+/// same call uses it (`uses`): the value moves at the `Main` node, and the use
+/// is at the nodes that follow it (W0302, W0502). The two runs are not
+/// alternatives there, as [`split_moves`] has them.
+fn use_after_runs(
+    facts: &mut FnFacts,
+    hx: &Handlers,
+    gone: &BTreeSet<(NodeId, HandlerId, VarId)>,
+    uses: &BTreeSet<(NodeId, HandlerId, VarId)>,
+) {
+    for ((n, g, h), next) in &hx.after_runs {
+        let from = (*n, *h, VarId(0));
+        for &(_, _, v) in (uses.range(from..)).take_while(|x| (x.0, x.1) == (*n, *h)) {
+            if !gone.contains(&(*n, *g, v)) {
+                continue;
+            }
+            // A value that a run gives the variable does not hide the use.
+            facts.rebound_at.retain(|&vn| vn != (v, *n));
+            facts.overwrites.retain(|&vn| vn != (v, *n));
+            if !facts.moved_at.contains(&(v, *n)) {
+                facts.moved_at.push((v, *n));
+            }
+            facts.uses.extend(next.iter().map(|&x| (v, x)));
+        }
+    }
 }
 
 /// A run node with more than one run of a clause: each run is a path

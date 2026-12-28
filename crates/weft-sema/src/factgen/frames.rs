@@ -3990,8 +3990,8 @@ impl Frames {
         }
         f.add_tasks(p, tys, sums, &order);
         f.clause_aborts(p, &order);
-        f.twice = f.twice_of(p);
         let (again, maybe) = f.call_counts(p, tys, sums);
+        f.twice = f.twice_of(p, &again);
         f.twice.extend(again);
         f.post_maybe = maybe;
         for (&(body, block), hs) in &f.runs {
@@ -4058,8 +4058,8 @@ impl Frames {
     /// The first set has each handler whose clause a node can run more than
     /// once: a call of a function whose summary can perform the effect more
     /// than once (not in `perform_once`), or a node of another kind than a
-    /// `perform` of the handler only. [`Self::twice_of`] counts each node one
-    /// time.
+    /// `perform` of the handler only. [`Self::twice_of`] counts each node of
+    /// the other handlers one time.
     ///
     /// The second set has each handler whose handled body can return with no
     /// run of a clause: a path of the handled body from its entry to a
@@ -4151,8 +4151,14 @@ impl Frames {
     /// The handlers whose clauses can run more than once in one run of the
     /// handled body: two nodes run a clause of the handler, or one node in
     /// a cycle of the handled body (also through the `handle`s on the way,
-    /// [`run_weight`]), or one node in a clause.
-    fn twice_of(&self, p: &Program) -> std::collections::BTreeSet<HandlerId> {
+    /// [`run_weight`]), or one node in a clause that itself can run more
+    /// than once. `again` has the handlers whose clause one node can run
+    /// more than once ([`Self::call_counts`]).
+    fn twice_of(
+        &self,
+        p: &Program,
+        again: &std::collections::BTreeSet<HandlerId>,
+    ) -> std::collections::BTreeSet<HandlerId> {
         let mut by: BTreeMap<HandlerId, Vec<(BodyId, BlockId)>> = BTreeMap::new();
         for (k, hs) in &self.runs {
             for &h in hs {
@@ -4166,7 +4172,7 @@ impl Frames {
             p,
             by,
             cyc: BTreeMap::new(),
-            count: BTreeMap::new(),
+            count: again.iter().map(|&h| (h, 2)).collect(),
             handles: BTreeMap::new(),
         };
         let hs: std::collections::BTreeSet<HandlerId> =

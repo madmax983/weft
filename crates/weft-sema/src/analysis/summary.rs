@@ -802,6 +802,14 @@ pub struct Summary {
     /// that is not here can perform each operation first, last and after
     /// another operation.
     pub perform_order: BTreeMap<String, OpOrder>,
+    /// The pairs `(e, f)` of different effects of [`Summary::performs`]
+    /// (through `CapIface::Row`): a path of the body can perform `f` after
+    /// it performs `e`. The effects of [`Summary::perform_loose`] have no
+    /// pair here.
+    pub perform_after: BTreeSet<(String, String)>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body can perform before and after each other effect.
+    pub perform_loose: BTreeSet<String>,
     /// The body never returns: each path performs `fail` (a clause of
     /// `Fail.fail` cannot resume, W0504) or calls a function that never
     /// returns. A call of the body has no normal successor.

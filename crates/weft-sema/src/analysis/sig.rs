@@ -400,6 +400,7 @@ fn body_worst_case(
         inf.skips.clone_from(&inf.named);
         inf.under_two.clone_from(&inf.named);
         inf.unordered.clone_from(&inf.named);
+        inf.loose.clone_from(&inf.named);
         inf.late.clone_from(&inf.named);
         inf.late_two.clone_from(&inf.named);
         inf.all_performed = true;
@@ -562,7 +563,7 @@ fn effect_multi(prog: &crate::Program, e: &str) -> bool {
 /// `perform_order`, `perform_early` and `perform_twice_early` come from the
 /// effects of the row of `inf` and its parts `again`, `skips`, `under_two`,
 /// `unordered`, `late`, `late_two`,
-/// `firsts`, `leads` and `follows`. `no_return` comes from `returns`.
+/// `firsts`, `leads`, `follows`, `afters` and `loose`. `no_return` comes from `returns`.
 pub fn count_parts(s: &mut Summary, inf: &Inferred) {
     s.no_return = !inf.returns;
     s.perform_early = inf
@@ -607,6 +608,8 @@ pub fn count_parts(s: &mut Summary, inf: &Inferred) {
         }
     }
     s.perform_order = orders.into_iter().map(|(e, o)| (e.clone(), o)).collect();
+    s.perform_after.clone_from(&inf.afters);
+    s.perform_loose.clone_from(&inf.loose);
     s.perform_once = inf
         .named
         .iter()
@@ -672,6 +675,10 @@ pub struct Inferred {
     pub leads: BTreeSet<(String, u32)>,
     /// The operations (an effect and an `OpIdx`) of `OpOrder::follow`.
     pub follows: BTreeSet<(String, u32)>,
+    /// The part `Summary::perform_after`.
+    pub afters: BTreeSet<(String, String)>,
+    /// The part `Summary::perform_loose`.
+    pub loose: BTreeSet<String>,
     /// The body can raise a failure that the runtime makes.
     pub raises: bool,
     /// The body can end with a failed `assert`, also in a callee (part
@@ -966,6 +973,12 @@ impl Inferred {
         for n in &o.follows {
             grew |= self.follows.insert(n.clone());
         }
+        for n in &o.afters {
+            grew |= self.afters.insert(n.clone());
+        }
+        for n in &o.loose {
+            grew |= self.loose.insert(n.clone());
+        }
         if o.returns && !self.returns {
             self.returns = true;
             grew = true;
@@ -1143,6 +1156,7 @@ impl Inferred {
         out.skips.clone_from(&e.named);
         out.under_two.clone_from(&e.named);
         out.unordered.clone_from(&e.named);
+        out.loose.clone_from(&e.named);
         out.late.clone_from(&e.named);
         out.late_two.clone_from(&e.named);
         // A row says nothing of the paths: the function can return.

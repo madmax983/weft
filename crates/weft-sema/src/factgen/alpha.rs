@@ -1410,7 +1410,7 @@ pub fn group_refs(
     roots: &mut Roots,
     inner: TyId,
 ) -> Vec<FieldSlot> {
-    if !holds_loose_ref(tys, roots, inner) {
+    if !holds_loose_ref(tys, roots, inner) || !can_point_inside(tys, inner) {
         return Vec::new();
     }
     let top = roots.group(tys, facts, inner);
@@ -1572,6 +1572,36 @@ fn holds_loose_ref(tys: &mut TyTable, roots: &Roots, t: TyId) -> bool {
         }
     }
     false
+}
+
+/// True if a reference in a value of type `t` can point into the same value:
+/// the value has a part of the type behind the reference. A type parameter
+/// can be each type, and a slice is a part of a list or of an array. So
+/// `(&Vec<u64>, &u64)` is false: the references point to places of a caller,
+/// and the caller checks them (W0312).
+fn can_point_inside(tys: &mut TyTable, t: TyId) -> bool {
+    let mut own: BTreeSet<TyId> = BTreeSet::new();
+    let mut behind: BTreeSet<TyId> = BTreeSet::new();
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(x) = at {
+            own.insert(x);
+            if let Some(&Ty::Ref(to)) = tys.try_get(x) {
+                behind.insert(to);
+                continue;
+            }
+        }
+        for pr in parts_of_ty(tys, at) {
+            if let Ok(Next::Step(_, _, to) | Next::Same(to)) = next(tys, at, &pr, None) {
+                todo.push(tys, to, &way, ());
+            }
+        }
+    }
+    let open = |x: &TyId| matches!(tys.try_get(*x), None | Some(Ty::Param(_)));
+    own.iter().any(open)
+        || behind.iter().any(|x| {
+            own.contains(x) || open(x) || matches!(tys.try_get(*x), Some(Ty::Slice(_) | Ty::Fn(_)))
+        })
 }
 
 /// The types `T` of the `Rc<T>` handles that type `t` can reach, also behind

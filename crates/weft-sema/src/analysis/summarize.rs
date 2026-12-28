@@ -399,6 +399,8 @@ pub fn summarize(
     out.firsts = counts.firsts;
     out.leads = counts.leads;
     out.follows = counts.follows;
+    out.afters = counts.afters;
+    out.loose = counts.loose;
     out.named.extend(made_named);
     // An effect that only a closure that the body gives performs: the body
     // does not perform it.
@@ -407,6 +409,7 @@ pub fn summarize(
     out.under_two.extend(made.iter().cloned());
     out.late.extend(made.iter().cloned());
     out.late_two.extend(made.iter().cloned());
+    out.loose.extend(made.iter().cloned());
     out.unordered.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
@@ -1144,6 +1147,62 @@ pub struct Counts {
     pub leads: std::collections::BTreeSet<(String, u32)>,
     /// The operations that can follow (`OpOrder::follow`).
     pub follows: std::collections::BTreeSet<(String, u32)>,
+    /// The part `Summary::perform_after`.
+    pub afters: std::collections::BTreeSet<(String, String)>,
+    /// The part `Summary::perform_loose`.
+    pub loose: std::collections::BTreeSet<String>,
+}
+
+/// The most effects of a body with known pairs in `Counts::afters`: the
+/// number of the pairs grows with the square of the effects.
+const MOST_AFTERS: usize = 16;
+
+/// The sites of one effect in a body ([`effect_pairs`]): the place of each
+/// site, its count and if it can run again (`cycle_nodes`), or `None` if a
+/// site is not known.
+type EffectSites<'a> = Option<Vec<EffectSite<'a>>>;
+
+/// One site of [`EffectSites`].
+struct EffectSite<'a> {
+    node: weft_facts::NodeId,
+    at: (BodyId, weft_ir::BlockId),
+    count: &'a super::clause::SiteCount,
+    again: bool,
+}
+
+/// The parts `Counts::afters` and `Counts::loose`, from the sites of each
+/// effect. Effect `f` can come after `e` if a path goes from a site of `e`
+/// to a site of `f`, or if one site can perform `f` after `e`.
+fn effect_pairs(ir: &weft_ir::Program, all: &BTreeMap<String, EffectSites<'_>>, out: &mut Counts) {
+    let many = all.len() > MOST_AFTERS;
+    let known: Vec<(&String, &Vec<_>)> = all
+        .iter()
+        .filter_map(|(e, s)| Some((e, s.as_ref().filter(|_| !many)?)))
+        .filter(|(_, s)| s.iter().all(|x| x.count.after.is_some() && !x.again))
+        .collect();
+    for e in all.keys() {
+        if !known.iter().any(|(k, _)| *k == e) {
+            out.loose.insert(e.clone());
+        }
+    }
+    for (e, xs) in &known {
+        for (f, ys) in known.iter().filter(|(f, _)| f != e) {
+            // Two nodes of one block (a call that runs again at its `Ret`)
+            // are two sites on one path.
+            let after = xs.iter().any(|x| {
+                ys.iter().any(|y| {
+                    if x.at == y.at {
+                        x.node != y.node || in_loop(ir, x.at) || x.count.can_precede(f, y.count)
+                    } else {
+                        before(ir, x.at, y.at)
+                    }
+                })
+            });
+            if after {
+                out.afters.insert(((*e).clone(), (*f).clone()));
+            }
+        }
+    }
 }
 
 /// The nodes of `escapes_at` that are on a cycle of `cfg_edge`.
@@ -1230,6 +1289,7 @@ pub fn perform_counts(
         return out;
     }
     let cycles = cycle_nodes(facts);
+    let mut all: BTreeMap<String, EffectSites<'_>> = BTreeMap::new();
     for e in names {
         let mut sites = Vec::new();
         let mut counts = Vec::new();
@@ -1238,6 +1298,7 @@ pub fn perform_counts(
         let mut known = true;
         let mut many = false;
         let mut again = Vec::new();
+        let mut site_nodes = Vec::new();
         // Two nodes of one block (a call that runs again at its `Ret`) are
         // two sites on one path.
         let at: std::collections::BTreeSet<weft_facts::NodeId> = facts
@@ -1256,6 +1317,7 @@ pub fn perform_counts(
             many |= !c.once;
             sites.push((*b, *blk));
             again.push(cycles.contains(&n));
+            site_nodes.push(n);
             counts.push(c);
             if c.sure {
                 sure.entry(*b).or_default().insert(*blk);
@@ -1263,6 +1325,18 @@ pub fn perform_counts(
         }
         // A task of the body can perform the effect too, at no site.
         known &= !fv.task_effects.contains(e);
+        let rows = sites
+            .iter()
+            .zip(&counts)
+            .zip(again.iter().zip(&site_nodes))
+            .map(|((&at, &count), (&again, &node))| EffectSite {
+                node,
+                at,
+                count,
+                again,
+            })
+            .collect();
+        all.insert(e.clone(), known.then_some(rows));
         if !known
             || many
             || one_path(ir, &sites)
@@ -1368,6 +1442,7 @@ pub fn perform_counts(
             }
         }
     }
+    effect_pairs(ir, &all, &mut out);
     out
 }
 
@@ -2748,6 +2823,8 @@ pub fn closure(
         firsts: counts.firsts,
         leads: counts.leads,
         follows: counts.follows,
+        afters: counts.afters,
+        loose: counts.loose,
         ..Inferred::default()
     };
     super::sig::count_parts(&mut out, &inf);

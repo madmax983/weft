@@ -3967,6 +3967,15 @@ pub fn call(
             args,
             (main, dest, at, &callee),
         )?);
+        // Only in the body that has the local: a new value of an upvar in a
+        // clause or a closure is a change of the local for the other bodies.
+        let own = (em.p.body(em.body)).is_some_and(|b| !b.kind.has_upvars());
+        let quiet = out.apps.is_empty() && sum.performs.is_empty() && sum.stale.is_empty();
+        if own && quiet && sum.runs.is_empty() {
+            for v in first_stores(em, st, main, &out.stores)? {
+                em.facts.rebound_at.push((v, r));
+            }
+        }
         for (q, refs) in &out.stores {
             // A store with no known handle (a `puts` of an `rc` object
             // through a by-value handle) keeps the rule of the old lowering.
@@ -7291,6 +7300,43 @@ fn grows_list(em: &Em<'_>, t: LocalId) -> bool {
             }
             _ => false,
         })
+}
+
+/// The variables of the locals that hold no reference in the state `st` before
+/// a call, and that get the first ones from the stores `stores` of the callee.
+/// The callee made its changes before the stores (no part `stale`), so the
+/// new references are valid after the call: the change of the call must not
+/// make the variable invalid
+/// (`fn set(p: &K) / mut(p) { p.one = Some(&p.e[0]) }`, hole hunt round 19).
+fn first_stores(
+    em: &mut Em<'_>,
+    st: &State,
+    main: NodeId,
+    stores: &[(PlaceId, Vec<PlaceId>)],
+) -> Result<std::collections::BTreeSet<VarId>, AlphaError> {
+    let mut out = std::collections::BTreeSet::new();
+    for (q, refs) in stores {
+        let Some((k, _)) = em.roots.path_of(em.facts, *q) else {
+            continue;
+        };
+        let Some(v) = em.s_var(k).filter(|_| em.h_below(k, &[]).is_empty()) else {
+            continue;
+        };
+        // Without a change of a place of a new reference, the variable stays
+        // valid, and a new version has no use.
+        let changed = em.facts.mutates_at.iter().any(|&(n, m)| {
+            n == main
+                && (refs.iter()).any(|&x| crate::analysis::apply::may_invalidate(em.facts, m, x))
+        });
+        let flags = &em.facts.var(v).flags;
+        if !changed || flags.linear || flags.once || flags.immovable {
+            continue;
+        }
+        if st.value(k, &[]).flat().refs.is_empty() {
+            out.insert(v);
+        }
+    }
+    Ok(out)
 }
 
 /// The references that a callee leaves behind a reference, in an `rc` object

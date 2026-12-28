@@ -235,6 +235,8 @@ fn stated(
     out.firsts.clone_from(&body.firsts);
     out.leads.clone_from(&body.leads);
     out.follows.clone_from(&body.follows);
+    out.afters.clone_from(&body.afters);
+    out.loose.clone_from(&body.loose);
     out
 }
 

@@ -90,7 +90,7 @@ fn bad_named_tail() {
 }
 fn bad_in_loop() {
     scope { s =>
-        for i in 0..2 { s.spawn(|| Tx { id: i }) }   //~ W0601
+        for i in 0..2 { s.spawn(|| Tx { id: i }) }   //~ W0601 W0601
     }
 }
 fn bad_tail_spawn() {
@@ -177,8 +177,8 @@ fn bad_join_cancel() / par, async {
     }
 }
 
-// Bad: a handle that `detach` drops, a handle that a pattern `_` drops, and a
-// generic body that detaches. A detached task has no owner that can abort, so
+// Bad: a handle that `detach` drops, and a handle that a pattern `_` drops (a
+// generic body: `generic_task_results.wf` of `weft-check`). A detached task has no owner that can abort, so
 // there is no W0602 at the scope.
 fn bad_control_detach() {
     scope { s =>
@@ -192,26 +192,8 @@ fn bad_control_pattern() {
         print(n)
     }
 }
-fn detach_drop<T>(f: fn() -> T) {
-    scope { s =>
-        let t = s.spawn(f)
-        t.detach()
-    }
-}
-fn bad_control_generic() {
-    detach_drop(mk_tx)   //~ W0601
-}
 
 // Bad: a generic body holds the result, and its caller gives the linear type.
-fn joined_by<T>(mk: fn() -> T, k: fn(T)) / async {
-    scope { s =>
-        let t = s.spawn(mk)
-        k(t.join())
-    }
-}
-fn bad_join_generic() / async {
-    joined_by(begin, unlock)   //~ W0602
-}
 fn forked_by<T>(mk: fn() -> T, k: fn(T)) / par {
     let (a, b) = fork(mk, || 1)
     k(a)
@@ -261,9 +243,7 @@ fn ok_fork() / par {
     commit(b)
 }
 fn ok_generic_results() / async, par {
-    joined_by(mk_tx, commit)
     forked_by(mk_tx, commit)
-    joined_by(mk_n, |n| print(n))
     forked_by(mk_n, |n| print(n))
 }
 

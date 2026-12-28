@@ -80,6 +80,10 @@ pub struct SiteCount {
     /// The order of the operations. `None`: each operation can lead and
     /// follow.
     pub order: Option<super::summary::OpOrder>,
+    /// The other effects that the node can perform after this one
+    /// (`Summary::perform_after`). `None`: the node can perform the effect
+    /// before and after each other effect.
+    pub after: Option<BTreeSet<String>>,
     /// The effects whose performs are the only aborts of the node. `None`:
     /// the node can abort in other ways too. For a callee, the set keeps
     /// only the effect of the count and one other effect
@@ -88,6 +92,13 @@ pub struct SiteCount {
 }
 
 impl SiteCount {
+    /// True if the node can perform effect `e` (with the count `other`)
+    /// after the effect of `self`.
+    #[must_use]
+    pub fn can_precede(&self, e: &str, other: &Self) -> bool {
+        other.after.is_none() || self.after.as_ref().is_none_or(|x| x.contains(e))
+    }
+
     /// The count of a node that performs operation `op` one time.
     #[must_use]
     pub fn perform(op: u32) -> Self {
@@ -102,6 +113,7 @@ impl SiteCount {
                 lead: BTreeSet::new(),
                 follow: BTreeSet::new(),
             }),
+            after: Some(BTreeSet::new()),
             abort_by: None,
         }
     }
@@ -120,6 +132,7 @@ impl SiteCount {
             (Some(a), Some(b)) => Some(a.both(b)),
             _ => None,
         };
+        self.after = None;
         self.abort_by = match (&self.abort_by, &other.abort_by) {
             (Some(a), Some(b)) => Some(a.union(b).cloned().collect()),
             _ => None,
@@ -405,6 +418,12 @@ pub struct Handlers {
     /// its uses of the values of the site are uses at that node too
     /// (`project`).
     pub land_uses: BTreeMap<(weft_facts::NodeId, HandlerId), weft_facts::NodeId>,
+    /// The pairs of handlers `(n, g, h)` whose clauses run at the `Main`
+    /// node `n` of one call, where the callee can perform the effect of `h`
+    /// after the effect of `g`. The nodes are the ones that follow `n`: a
+    /// use by a clause of `h` of a value that a clause of `g` moves is a use
+    /// there (`project`).
+    pub after_runs: BTreeMap<(weft_facts::NodeId, HandlerId, HandlerId), Vec<weft_facts::NodeId>>,
     /// The nodes of [`Self::cap_performs`] whose capture is a capture of a
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].

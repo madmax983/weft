@@ -1541,7 +1541,7 @@ pub fn emit_parts(
         &fn_task_runs,
         &fn_waits,
         &[],
-        &perform_sites(&hx, &table),
+        &perform_sites(&hx, facts, &table),
     );
     task_hows.append(&mut clause_hows);
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)> =
@@ -1821,7 +1821,7 @@ pub fn emit_parts(
         x => x.clone(),
     };
     let row_bounds = flows::finish(saved_bounds);
-    let perform_sites = perform_sites(&hx, &table);
+    let perform_sites = perform_sites(&hx, facts, &table);
     Ok(Emitted {
         perform_sites,
         row_bounds,
@@ -4094,7 +4094,7 @@ fn closure_summary(
         &closure_task_runs,
         &closure_waits,
         &hx.cap_performs,
-        &perform_sites(&hx, &table),
+        &perform_sites(&hx, &facts, &table),
     );
     closure_hows.extend(crate::analysis::tasks::maker_hows(
         &facts,
@@ -4174,7 +4174,7 @@ fn closure_summary(
             cap_callers: &hx.cap_callers,
             cap_given: &hx.cap_given,
             row_only_at: &hx.row_only_at,
-            perform_sites: &perform_sites(&hx, &table),
+            perform_sites: &perform_sites(&hx, &facts, &table),
             joins: &joins,
             abort_joins: &abort_joins,
             then_runs: &closure_then,
@@ -4679,6 +4679,7 @@ fn merge_handlers(
     into.early_aborts.append(&mut from.early_aborts);
     into.ret_aborts.append(&mut from.ret_aborts);
     into.land_uses.append(&mut from.land_uses);
+    into.after_runs.append(&mut from.after_runs);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);
@@ -8651,14 +8652,32 @@ fn worst_case(a: &Analysis, built: &Built, f: crate::FnId, sig: &mut crate::FnSi
 /// The body and the block of each node of `hx.perform_counts`, with its
 /// counts (`Handlers::perform_counts`). A node that `table` does not have is
 /// not there.
+///
+/// A node that runs a clause which performs the effect is not there too: the
+/// counts are only of the callee, and `escapes_at` at the node is also of the
+/// clause. `handle M { fn m(k) { m(1); m(1); resume(1) } } in { f() }`
+/// performs `M` two times, and `f` performs it one time (hole hunt round 19).
 fn perform_sites(
     hx: &crate::analysis::clause::Handlers,
+    facts: &weft_facts::FnFacts,
     table: &nodes::NodeTable,
 ) -> crate::analysis::summarize::PerformSites {
     let keys: std::collections::HashMap<weft_facts::NodeId, nodes::NodeKey> =
         table.iter().map(|(k, n)| (*n, *k)).collect();
+    let mut in_clauses: std::collections::BTreeMap<weft_facts::HandlerId, Vec<&String>> =
+        std::collections::BTreeMap::new();
+    for (h, e) in &facts.clause_performs {
+        in_clauses.entry(*h).or_default().push(e);
+    }
+    let of_clauses: std::collections::BTreeSet<(weft_facts::NodeId, &String)> = hx
+        .runs
+        .iter()
+        .filter_map(|r| Some((r.node, in_clauses.get(&hx.ids.get(&r.handler)?.0)?)))
+        .flat_map(|(n, es)| es.iter().map(move |e| (n, *e)))
+        .collect();
     hx.perform_counts
         .iter()
+        .filter(|((n, e), _)| !of_clauses.contains(&(*n, e)))
         .filter_map(|((n, e), c)| {
             keys.get(n)
                 .map(|k| ((*n, e.clone()), (k.body, k.block, c.clone())))

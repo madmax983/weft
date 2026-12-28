@@ -265,11 +265,17 @@ fn program(seed: u64) -> (String, String) {
         first = format!("handle N {{ fn n(k) {{ {clause} }} }} in {{ {first} }}");
         last = format!("handle N {{ fn n(k) {{ resume(()) }} }} in {{ {last} }}");
     }
+    // A clause can call a function that performs `N` too.
+    let start = if effect {
+        "handle N { fn n(k) { resume(()) } } in { go() }"
+    } else {
+        "go()"
+    };
     let make = kind.make;
     let second = if same { "a.clone()" } else { make };
     let text = format!(
         "{HEAD}{}fn go() {{\n  let a = {make}; let b = {second}\n  {first}\n  {last}\n}}\n\
-         fn main() {{ go() }}\n",
+         fn main() {{ {start} }}\n",
         writer.items.concat()
     );
     (text, kind.name.to_string())
