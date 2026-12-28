@@ -1073,14 +1073,13 @@ theorem run_resume_multi (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Va
     {fr : List SFrame} {sC : State}
     (hcp : StateT.run (ExceptT.run (copyFrames env r.frames)) (resumeM s k r) = (.ok fr, sC)) :
     StateT.run (ExceptT.run (resume env k v)) s =
-      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>=
-        fun _ => pure ())) { sC with frames := fr ++ sC.frames } := by
+      StateT.run (ExceptT.run (deliver env v)) { sC with frames := fr ++ sC.frames } := by
   obtain ⟨m, st, frs⟩ := r
   simp only at hm hst
   subst hm hst
   simp only [resumeM] at hcp
   unfold resume
-  simp only [run_bind, run_get, hk, ↓reduceIte, run_modify, run_pure]
+  simp only [run_bind, run_get, hk, ↓reduceIte, run_modify]
   rw [hcp]
 
 /-- A new `resume` of a `multi` continuation that has resumed: the record stays the same,
@@ -1090,8 +1089,7 @@ theorem run_resume_again (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Va
     {fr : List SFrame} {sC : State}
     (hcp : StateT.run (ExceptT.run (copyFrames env r.frames)) s = (.ok fr, sC)) :
     StateT.run (ExceptT.run (resume env k v)) s =
-      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>=
-        fun _ => pure ())) { sC with frames := fr ++ sC.frames } := by
+      StateT.run (ExceptT.run (deliver env v)) { sC with frames := fr ++ sC.frames } := by
   obtain ⟨m, st, frs⟩ := r
   simp only at hm hst
   subst hm hst
@@ -1103,7 +1101,7 @@ theorem run_resume_again (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Va
     rw [hset]
   unfold resume
   simp only [run_bind, run_get, hk, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-    run_modify, run_pure]
+    run_modify]
   rw [hs]
   simp only at hcp
   rw [hcp]
@@ -1224,7 +1222,7 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fr = (SFrame.code f0 :: (Q ++ [.handle i c o])).map
         (copyFr (tmM env sR (.code f0 :: (Q ++ [.handle i c o]))) []) ∧
       CopyOut sR sC (ownedOf env sR (.code f0 :: (Q ++ [.handle i c o])))) ∧
-    Safe (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>= fun _ => pure ())
+    Safe (deliver env v)
       { sC with frames := fr ++ sC.frames } fun _ s' => ∃ s4,
         ((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ PreMoveS env tys s4 ∧
           DelivOut (cpF (tmM env sR (.code f0 :: (Q ++ [.handle i c o]))) f0)
@@ -1476,7 +1474,7 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hDfr, ← hWd]; exact List.mem_cons_of_mem _ hw, l, ha⟩)
       (fun g hg => hcpG g (hQm _ hg)) (fun g hg => hlcG g (hQm _ hg))
       (fun g hg => hinjG g (hQm _ hg))
-  exact deliver_parked env tys B ann hP sD (cpF m f0) W W vk v sC.frames.length hDfr hpkD
+  exact deliver_parked env tys B ann hP sD (cpF m f0) W W vk v hDfr hpkD
     (fun w hw => hw) rfl hchD hdD hownD hksD hvv (fun p hp => by rw [hDnid]; exact hid0 p hp)
     (fun k r h => hNF k r (by rw [← hDconts]; exact h)) htys
 
@@ -1757,7 +1755,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨f0, Q, i, c, f.henv, _, rfl, hfl, hpkR, hid0R, hchR⟩ (hdfs.imp And.left) hinvR.ksz hinvR.own
   unfold Safe
   rw [run_resume_again env sR k r'' v hkR hs'' hRm (by rw [hRf]; exact hcp)]
-  change Safe (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>= fun _ => pure ())
+  change Safe (deliver env v)
     { sC with frames := fr ++ sC.frames } _
   obtain ⟨⟨hfrE, hco⟩, hsafe⟩ := copy_resume env tys B ann hP sR f1 ws f0 Q i c f.henv _ v hfl hpkR
     hid0R hchR hdfs hRfr hcellR hlvT hltR hdR hinvR.own hinvR.ksz (hnf.keep hcsR) hW (hf1b ▸ hcR) hvv
@@ -2516,7 +2514,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨fr, sC, hcp⟩ := copy_runs env tys B ann hP sR _ htpR (hdfs.imp And.left) hksR hownR
   unfold Safe
   rw [run_resume_multi env s2 k' r'' v hk'' hst'' hRm (by rw [hSR, hr''f]; exact hcp)]
-  change Safe (deliver env v >>= fun _ => lateTimeoutFrom sC.frames.length >>= fun _ => pure ())
+  change Safe (deliver env v)
     { sC with frames := fr ++ sC.frames } _
   obtain ⟨⟨hfrE, hco⟩, hsafe⟩ := copy_resume env tys B ann hP sR f1 ws f0 Q i c o vk v hflT hpkR
     hid0R hchR hdfs hRfr hcellR hlvT hltR hdR hownR hksR hNFR0 hW hcf1 hvv hat.tyEq fr sC hcp
