@@ -36,7 +36,7 @@ body b1: fn main; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b2: scope s0; parent b1; cap_env e0; unwind_exit bb17
+body b2: scope s0; parent b1; cap_env e0; unwind_exit bb18
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Vec<u64> (TaskResult(sp0))
@@ -101,25 +101,27 @@ body b2: scope s0; parent b1; cap_env e0; unwind_exit bb17
     Dead(_1)
     Return
   bb12 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb13)
   bb13 (cleanup):
-    UnwindValue(_4, Drop)
-    Dead(_4)
+    Dead(_0)
     Goto(bb14)
   bb14 (cleanup):
-    UnwindValue(_3, Drop)
-    Dead(_3)
+    UnwindValue(_4, Drop)
+    Dead(_4)
     Goto(bb15)
   bb15 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    UnwindValue(_3, Drop)
+    Dead(_3)
     Goto(bb16)
   bb16 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    UnwindValue(_2, Drop)
+    Dead(_2)
     Goto(bb17)
   bb17 (cleanup):
+    Dead(_1)
+    Goto(bb18)
+  bb18 (cleanup):
     UnwindExit
 
 body b3: closure c0; parent b2; cap_env e0; unwind_exit bb3
