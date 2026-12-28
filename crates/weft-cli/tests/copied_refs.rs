@@ -321,7 +321,7 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// place of the reference (`Given::exact`, corpus program 376): the checker
 /// accepts one more function, and one body of it has no borrowing proof:
 /// 1325, 887 of them with the same reason.
-const GAP_BODIES: usize = 1325;
+const GAP_BODIES: usize = 1324;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

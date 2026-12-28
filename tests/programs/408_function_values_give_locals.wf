@@ -59,6 +59,22 @@ fn value_in_a_closure() {
     }
 }
 
+// A closure in a closure that has the local, and a callee runs the value: the
+// local is a capture of the closure that makes the value.
+fn value_in_two_closures() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        let f = || {
+            let v = [5]
+            let g = || run(|| look(&v[0]))
+            g()
+        }
+        f()
+    }
+}
+
 // The row of the function has the effect. The function that runs the value has
 // no local of its own.
 fn runs_a_value() / Look { run(|| looks_at_local()) }
@@ -117,8 +133,22 @@ fn outer_local() {
         f(&w[0])
     }
 }
+fn outer_local_in_two_closures() {
+    let w = [4, 6]
+    handle Look { fn look(x) {
+        resume(())
+        print(x)
+    } } in {
+        let h = || {
+            let g = || run(|| look(&w[1]))
+            g()
+        }
+        h()
+    }
+}
 
 fn main() {
     reads_first()
     outer_local()
+    outer_local_in_two_closures()
 }

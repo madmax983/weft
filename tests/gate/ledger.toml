@@ -11557,3 +11557,28 @@ files = ["tests/gate/probes/verify/s5/S5a/x/p/c1_wrap_value.wf"]
 codes = ["W0805"]
 reason = "The clause of `reg` gives back `|| f()`, and `f` performs `Note`. The result of `clause_wraps` has the value of `f` now (hole hunt round 16 in `docs/ir.md`), so `g()` in `main` is W0805 next to the two W0313 that the program had. The program stays rejected"
 stage = "Soundness hunt, round 16"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/c1/h1_callee_of_callee_b.wf",
+    "tests/gate/probes/fixes/c1/h1_generic_b.wf",
+    "tests/gate/probes/fixes/c1/h1_item_row_b.wf",
+    "tests/gate/probes/fixes/c1/h1_min_b.wf",
+    "tests/gate/probes/fixes/c1/h1_nested_call_b.wf",
+    "tests/gate/probes/fixes/c1/h1_order_b.wf",
+]
+codes = ["W0301", "W0601", "W0602"]
+reason = "The callee runs a function value before the closure that moved a linear value, and that value can abort. The type has no `on abort`, so W0602 stands at the call (hole hunt round 18, `Run::late` in `docs/ir.md`) next to W0502 and W0503. The `ir` pipeline had no W0301 and no W0601 there (stage C1). The program stays rejected"
+stage = "Soundness hunt, round 18"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/c1/h1_helper_b.wf",
+    "tests/gate/probes/fixes/c1/h1_let_b.wf",
+    "tests/gate/probes/verify/s5/S5a/x/p/k5_linear_closure.wf",
+]
+codes = ["W0601", "W0602"]
+reason = "The callee runs a function value before the closure that moved a linear value, and that value can abort. The type has no `on abort`, so W0602 stands at the call (hole hunt round 18, `Run::late` in `docs/ir.md`) next to W0502 and W0503. The `ir` pipeline had no W0601 there (stage C1). The program stays rejected"
+stage = "Soundness hunt, round 18"
