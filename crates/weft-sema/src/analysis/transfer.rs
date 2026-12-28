@@ -6374,7 +6374,7 @@ fn via_kept(
                     continue;
                 }
                 let sigma = app.sigma.clone();
-                let kept = all_iplaces(cx, &sigma, &kept)?;
+                let kept = super::apply::kept_places(cx, &sigma, &kept)?;
                 let over = all_iplaces(cx, &sigma, &over)?;
                 for g in &vals {
                     apps.add_kept(g, &kept);
@@ -8116,13 +8116,16 @@ fn apply_runs(
             };
             others.extend(given.iter().copied());
             others.extend(sigma.helds.get(i).into_iter().flatten().copied());
+            // A new value of a handle on the way to the argument can free
+            // the object that the argument points into (ADR 0003).
+            others.extend(sigma.deps.get(i).into_iter().flatten().copied());
         }
         others.sort();
         others.dedup();
         // The places that a reference of the callee keeps across the run
         // (`Run::kept`, stage ALIASRUN): the value must not change them so
         // that the reference becomes invalid (W0312).
-        let kept = all_iplaces(cx, sigma, &run.kept)?;
+        let kept = super::apply::kept_places(cx, sigma, &run.kept)?;
         // The places that are gone at the run (`Run::lost`).
         let lost = all_iplaces(cx, sigma, &run.lost)?;
         // The places of each position of the run, at the caller.

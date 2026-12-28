@@ -2561,6 +2561,26 @@ the handle. So the first cut, one shape for all handles of the program (`RetAll`
 m10tra, msk1 and mxc are retargeted. 750 theorems. Yield on the 187 programs of stage Q:
 1020 scalar / 775 program (+4); `ir-corpus` (188 programs): 1026 / 776 (294 with a call).
 
+**The set search of `weftir` (2026-12-27).** `weftir frag` counts a set of bodies that
+`progFragB` accepts (`progSet` in `Main.lean`). The check of a body reads the set:
+`allAbortB` asks each body of the set to abort, and `innerOkB` asks the same of the whole
+set. Thus the check is not monotone: a smaller set can accept a body that a larger set
+refuses. The old search removed refused bodies until no body went, so a body that went
+only because of a body that went later did not come back. Now the search starts again,
+for some rounds, from the bodies that the last set accepts (`shrinkSet`), and keeps the
+largest set that `progFragB` accepts. `progFragB_sound` holds for each set, so this
+changes no proof. Yield on the 187 programs: 1020 scalar / 790 program (+15, 304 with a
+call); `ir-corpus` (188 programs): 1026 / 791 (304 with a call).
+
+Stage EL (references to the elements of a `Vec`, 2026-12-27) is parked. The full proof
+was built (a reference to an element is free at each terminator that is not flat), but it
+gives +0: each loop over struct elements in the corpus calls a function while the
+reference to the element is live, or gives the reference to the callee. A gain needs
+references to elements as call arguments and a frame rule for the callee (a callee
+changes only the buffers that its arguments reach). `weftir rwhy` gives, for each body
+out of the program fragment, the reason at the end of its chain of callees, handled
+bodies, scope bodies and spawned bodies that are out.
+
 Trials (checks only, 2026-12-25): a `spawn` of a closure whose captures are all `Cap`
 captures gives +6 program bodies. It needs the capture mode in `KeptOk`: a field of a kept
 capture is a cell of a frame of the parent, and a `Cap` field is a capture cell, but

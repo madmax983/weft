@@ -230,9 +230,17 @@ use weft_sema::Options;
 /// The program 375 (a closure that stores a plain function value) adds 17.
 /// The merge of program 375 (track P) with the count above: 6790.
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6801.
-/// The program 383 (the frames that a callee runs) adds 8: 6809.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6841.
-const BORROWING_BODIES: usize = 6841;
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 42.
+/// The program 383 (the frames that a callee runs) adds 8.
+/// The count of main at 848e2ff7 (with program 390, slice methods): 6874.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 14.
+/// The program 384 (the arguments of a re-entered call) adds 9.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5: 6902.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6934.
+const BORROWING_BODIES: usize = 6934;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -332,9 +340,17 @@ const BORROWING_BODIES: usize = 6841;
 /// The program 375 (a closure that stores a plain function value) adds 17.
 /// The merge of program 375 (track P) with the count above: 6964.
 /// The program 377 (the bindings of the copy of a frame) adds 12: 6976.
-/// The program 383 (the frames that a callee runs) adds 9: 6985.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7017.
-const EFFECTS_BODIES: usize = 7017;
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 44.
+/// The program 383 (the frames that a callee runs) adds 9.
+/// The count of main at 848e2ff7 (with program 390, slice methods): 7056.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 17.
+/// The program 384 (the arguments of a re-entered call) adds 10.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 7: 7090.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7122.
+const EFFECTS_BODIES: usize = 7122;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -505,9 +521,17 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 375 (a closure that stores a plain function value) adds 16.
 /// The merge of program 375 (track P) with the count above: 6374.
 /// The program 377 (the bindings of the copy of a frame) adds 11: 6385.
-/// The program 383 (the frames that a callee runs) adds 8: 6393.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6425.
-const PROVED_BODIES: usize = 6425;
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 42.
+/// The program 383 (the frames that a callee runs) adds 8.
+/// The count of main at 848e2ff7 (with program 390, slice methods): 6458.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 14.
+/// The program 384 (the arguments of a re-entered call) adds 9.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5: 6486.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6518.
+const PROVED_BODIES: usize = 6518;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -622,9 +646,17 @@ const PROVED_BODIES: usize = 6425;
 /// The program 375 (a closure that stores a plain function value) adds 7.
 /// The merge of program 375 (track P) with the count above: 3094.
 /// The program 377 (the bindings of the copy of a frame) adds 6: 3100.
-/// The program 383 (the frames that a callee runs) adds 6: 3106.
-/// The program 386 (the cancel first in the chain of a scope body) adds 12: 3118.
-const PROVED_FUNCTIONS: usize = 3118;
+/// The programs 380 and 381 (references into an `Rc` object that code of a
+/// caller changes) add 25.
+/// The program 383 (the frames that a callee runs) adds 6.
+/// The count of main at 848e2ff7 (with program 390, slice methods): 3144.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 4.
+/// The program 384 (the arguments of a re-entered call) adds 6.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5: 3159.
+/// The program 386 (the cancel first in the chain of a scope body) adds 12: 3171.
+const PROVED_FUNCTIONS: usize = 3171;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

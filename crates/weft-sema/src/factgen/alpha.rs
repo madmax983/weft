@@ -11,7 +11,7 @@
 //! | --- | --- |
 //! | `Field(f)` | a field step (stable) |
 //! | `Variant(v)` | a variant step (unstable); the payload of a variant with one field is the variant step itself |
-//! | `Index(_)`, `Elems` | the element step, with the stability of the type (`Vec`: unstable, array: stable); a slice names its elements, so it adds no step |
+//! | `Index(_)`, `Elems` | the element step, with the stability of the type (`Vec`: unstable, array and slice: stable); `FnFacts::child` joins the step of a slice with the element step or the split step before it |
 //! | `Split(s, side)` | the split step of split `s`, with the stability of the element step before it |
 //! | `Deref(Box)` | the deref step, with the stability of the type |
 //! | `Deref(Rc)` | the group root of the inner type; the handle place `h.*` joins |
@@ -1086,18 +1086,19 @@ fn local_ty(p: &Program, body: BodyId, l: LocalId) -> Result<TyId, AlphaError> {
         .ok_or_else(|| AlphaError::BadPlace(format!("no local _{} in b{}", l.0, body.0)))
 }
 
-/// The element step of a buffer type `t`, and the element type: `None` for a
-/// slice (it names its elements), and an error for a type with no elements.
-fn elem(tys: &TyTable, t: TyId) -> Result<(Option<bool>, TyId), AlphaError> {
+/// Whether the element step of a buffer type `t` is unstable, and the element
+/// type. An error for a type with no elements.
+fn elem(tys: &TyTable, t: TyId) -> Result<(bool, TyId), AlphaError> {
     let bad = || AlphaError::BadPlace(format!("`{}` has no elements", tys.show(t)));
     match tys.try_get(t).ok_or_else(bad)? {
-        Ty::Array(x, _) => Ok((Some(false), *x)),
-        Ty::Slice(x) => Ok((None, *x)),
+        // The parent of an element of a slice can name the elements: then
+        // `child` adds no step.
+        Ty::Array(x, _) | Ty::Slice(x) => Ok((false, *x)),
         Ty::Adt(a, args) => match tys.adts().get(a.index()).map(|d| &d.kind) {
             Some(AdtKind::Extern {
                 elem_unstable: Some(u),
                 ..
-            }) => Ok((Some(*u), args.first().copied().ok_or_else(bad)?)),
+            }) => Ok((*u, args.first().copied().ok_or_else(bad)?)),
             _ => Err(bad()),
         },
         _ => Err(bad()),
@@ -1170,32 +1171,20 @@ fn next(tys: &mut TyTable, at: At, pr: &Proj, last: Option<Step>) -> Result<Next
         }
         (At::Ty(t), Proj::Index(_)) => {
             let (unstable, x) = elem(tys, t)?;
-            Ok(match unstable {
-                Some(u) => Next::Step(
-                    Step {
-                        kind: StepKind::Elem,
-                        unstable: u,
-                    },
-                    "[]".to_string(),
-                    At::Ty(x),
-                ),
-                None => Next::Same(At::Ty(x)),
-            })
+            let step = Step {
+                kind: StepKind::Elem,
+                unstable,
+            };
+            Ok(Next::Step(step, "[]".to_string(), At::Ty(x)))
         }
         (At::Ty(t), Proj::Elems) => {
             let (unstable, x) = elem(tys, t)?;
             let slice = tys.intern(Ty::Slice(x));
-            Ok(match unstable {
-                Some(u) => Next::Step(
-                    Step {
-                        kind: StepKind::Elem,
-                        unstable: u,
-                    },
-                    "[]".to_string(),
-                    At::Ty(slice),
-                ),
-                None => Next::Same(At::Ty(slice)),
-            })
+            let step = Step {
+                kind: StepKind::Elem,
+                unstable,
+            };
+            Ok(Next::Step(step, "[]".to_string(), At::Ty(slice)))
         }
         (At::Ty(t), Proj::Split(s, side)) => {
             if !matches!(tys.try_get(t), Some(Ty::Slice(_))) {

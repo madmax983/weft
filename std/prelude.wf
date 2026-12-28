@@ -53,6 +53,14 @@ impl<T> Vec<T> {
     extern fn split_mut(self, mid: usize) -> (&[T] in self[..mid] @ uniq, &[T] in self[mid..] @ uniq)
 }
 
+// The methods of a slice: a program borrows one with `&v[]`, and each split gives two.
+impl<T> [T] {
+    extern fn len(self) -> usize
+    extern fn get(self, i: usize) -> &T in self[]
+    extern fn split_at(self, mid: usize) -> (&[T] in self[..mid], &[T] in self[mid..])
+    extern fn split_mut(self, mid: usize) -> (&[T] in self[..mid] @ uniq, &[T] in self[mid..] @ uniq)
+}
+
 impl<T> Box<T> {
     extern fn new(x: T) -> Box<T>
 }

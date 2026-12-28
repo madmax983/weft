@@ -1166,10 +1166,11 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         // Stage ALIASRUN: the place `a` is a place that a reference of the
         // callee (or of the closure that runs) keeps across the change
         // (`weft_sema::roots::KEPT`).
-        let kept = f
-            .call_arg
-            .iter()
-            .any(|&(p, q, r)| p == n && q == a && r == weft_sema::roots::KEPT);
+        let has = |root: u32| f.call_arg.contains(&(n, a, root));
+        let kept = has(weft_sema::roots::KEPT);
+        // The callee keeps `a`, or gives it to the clause, across an operation
+        // whose clause changes `m` (`weft_sema::roots::KEPT_OP`).
+        let kept_op = !kept && has(weft_sema::roots::KEPT_OP);
         // The error reports each pair of the call.
         let keys = v
             .alias_conflict
@@ -1193,6 +1194,14 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 at.label,
                 f.shown(a),
                 f.shown(m)
+            ));
+        }
+        if kept_op {
+            d = d.note(format!(
+                "a handler clause changes `{}` while `{}` performs its operation, and a reference into `{}` is in use there",
+                f.shown(m),
+                at.label,
+                f.shown(a)
             ));
         }
         out.push(d.with_facts(keys));

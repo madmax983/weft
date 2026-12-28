@@ -3503,8 +3503,8 @@ the parts of 6.7 (`rebound_at` in `rebinds`, `joined_at` in `tasks`); `nodes.rs`
 nodes of one body for a list of abort destinations (F2 knows one: past the function), with
 `Main` of a `handle` or a `scope` linked to its `Exit` until the splices (F14, F18), and no
 `Landing` or `Copy` node yet (F15, F16). In `alpha.rs` the payload of a variant with one
-field is the variant step itself (as the old lowering), a slice names its elements
-(`Index` or `Elems` of a slice adds no step), a split step has the stability of the
+field is the variant step itself (as the old lowering), the elements of a slice have one
+step with the elements of its buffer (`FnFacts::child`), a split step has the stability of the
 element step before it, a `Box` step has the text of the old lowering (none), and
 `Deref(Ref)` gives an error until F3, an environment field until F11 (see "As built (F11)"
 below). In `vars.rs` the `H`
@@ -5194,8 +5194,15 @@ As built (plan stage F15, `factgen/frames.rs`, `analysis/clause.rs`,
   operation stay (`Summary::code_lends`, the inferred `lends`). At a `resume` of such a
   clause, a change or a free of a place at or below the base of a given wildcard place
   frees the parameter (the argument can be below the changed place,
-  `handlers::through_param`). A store of such a clause of a reference into the callee
-  frame root behind a reference parameter or into an `rc` object is W0204 (the local of
+  `handlers::through_param`). A closure literal of the component that runs no function
+  value, performs only through captured capabilities and gives no reference to its
+  caller (no result with a reference, no store) gives a parameter with no function part
+  only the exact places that its performs read, not the wildcard places of its
+  environment (`Given::exact`, `clause::sealed_run`, corpus program 376). This holds
+  for a call of the closure and for a call of a callee that does not perform through
+  its row and gets the closure as an argument. A store of such a clause of a reference
+  into the callee frame root behind a reference parameter or into an `rc` object is
+  W0204 (the local of
   the callee ends at the end of the call; `Stored::clause`). Not in scope (stage
   F16, `clause::GIVES_BACK`): an operation with a function value or a value of a type
   parameter, and a result with a reference whose clause can resume (the continuation
@@ -6494,6 +6501,19 @@ in the default set):
 - The code of a caller can keep a reference that a run or an operation gives it, or have one of
   its own. So a summary says which of these places can be gone at a later run (`Run::lost`) or
   operation (`Summary::op_places`), and which places change before one.
+- A function can keep a reference while code of its caller runs. A run gives this in `Run::kept`,
+  an operation in `OpPlaces::kept` (with the effect of the operation). The caller compares these
+  places with what the callback or the clause changes at the call: W0312 (`roots::KEPT`,
+  `roots::KEPT_OP`; programs 380 and 381, test `kept_rc_refs.rs`).
+  - The handles on the way to an argument (`Sigma::deps`) are kept places too: a new value of an
+    `Rc` handle can free the object behind it (`apply::kept_places`).
+  - The code around a clause waits while the clause runs. So a run or an operation in a clause
+    also keeps the places of the code that performs (`factgen::Waiting`), and a parameter of the
+    clause stands for the places of the arguments (`handlers::argument_places`).
+  - A callee can give a clause a reference into an `rc` group, which is no argument of the call.
+    The clause must not change that place in another way. `OpNodes::at` says which parts of the
+    group the callee gives (`handlers::exact_places`).
+  - The variables of D-COPY-REFS find the changes at a `multi` operation: W0301, and no W0312.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

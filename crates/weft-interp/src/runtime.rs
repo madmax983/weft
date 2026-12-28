@@ -178,7 +178,7 @@ pub struct Runtime<'a> {
 pub fn qualified_name(prog: &Program, f: FnId) -> String {
     let def = &prog.fns[f];
     if let Some(o) = def.owner {
-        return format!("{}.{}", prog.adts[o].name, def.name);
+        return format!("{}.{}", prog.owner_name(o), def.name);
     }
     let mut names = vec![def.name.clone()];
     let mut m = def.module;
@@ -209,10 +209,10 @@ fn native_of(prog: &Program, sigs: &[FnSig], f: FnId) -> Option<Native> {
         "Vec.push" => Native::VecPush,
         "Vec.pop" => Native::VecPop,
         "Vec.clear" => Native::VecClear,
-        "Vec.len" => Native::VecLen,
-        "Vec.get" => Native::VecGet,
-        "Vec.split_at" => Native::VecSplitAt,
-        "Vec.split_mut" => Native::VecSplitMut,
+        "Vec.len" | "Slice.len" => Native::VecLen,
+        "Vec.get" | "Slice.get" => Native::VecGet,
+        "Vec.split_at" | "Slice.split_at" => Native::VecSplitAt,
+        "Vec.split_mut" | "Slice.split_mut" => Native::VecSplitMut,
         "Box.new" => Native::BoxNew,
         "Rc.new" => Native::RcNew,
         "Rc.clone" => Native::RcClone,

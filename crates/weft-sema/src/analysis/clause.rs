@@ -142,6 +142,10 @@ pub struct OpNodes {
     pub first: Vec<OpFirst>,
     /// The effects of the operations of each node of `at`.
     pub acts: Vec<(weft_facts::NodeId, String)>,
+    /// The places that a reference keeps across an operation of the node,
+    /// with the effect of the operation: of the callees (`OpPlaces::kept`),
+    /// and then of the body (`crate::factgen` `kept_ops`).
+    pub kept: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`
@@ -4742,6 +4746,7 @@ pub fn given(
     // its frame (plan stage F16).
     let app = cap_given(cx, (body, block), st)?;
     let app_places = app.places;
+    let closed = app.closed;
     let gives = app.frame || cx.sums.get(*f).map_or(true, |x| x.gives_frame);
     let frame = gives.then(|| cx.roots.frame(cx.facts, inst, &decl.name));
     // The `rc` objects that the arguments reach: a place in one is a place
@@ -4760,38 +4765,64 @@ pub fn given(
         .get(*f)
         .map(|x| x.params.iter().map(|q| q.root).collect())
         .unwrap_or_default();
+    // A closure literal argument gives an operation only the places that
+    // its performs read if each run of the call is sealed ([`cap_given`]):
+    // the callee cannot get a reference into the environment of the
+    // closure. A callee that performs through its row stays on the
+    // wildcard places.
+    let quiet = closed
+        && cx.sums.get(*f).is_ok_and(|x| {
+            x.performs
+                .iter()
+                .all(|pf| matches!(pf.cap, super::summary::CapIface::Cap(_)))
+        });
+    let mut sealed: Vec<bool> = Vec::new();
+    for a in args {
+        sealed.push(quiet && closure_literal(cx, body, st, a)?);
+    }
     let mut roots: Vec<(weft_facts::PlaceId, u32)> = Vec::new();
+    let mut exact: Vec<weft_facts::PlaceId> = Vec::new();
     for i in 0..args.len() {
         let root = sum_roots
             .get(i)
             .copied()
             .unwrap_or_else(|| crate::roots::param(i));
         let of = |v: &Vec<Vec<weft_facts::PlaceId>>| v.get(i).cloned().unwrap_or_default();
+        let env = sealed.get(i).copied().unwrap_or(false);
         for q in of(&s.args)
             .into_iter()
             .chain(of(&s.values))
             .chain(of(&s.helds))
         {
-            roots.push((cx.facts.wildcard(q), root));
+            let w = cx.facts.wildcard(q);
+            roots.push((w, root));
+            if !env {
+                exact.push(w);
+            }
         }
     }
     for &q in &app_places {
         roots.push((q, crate::roots::STORED));
+        exact.push(q);
     }
     roots.sort();
     roots.dedup();
+    let others: Vec<weft_facts::PlaceId> = groups
+        .into_iter()
+        .chain(frame)
+        .map(|q| cx.facts.wildcard(q))
+        .collect();
     let mut places: Vec<weft_facts::PlaceId> = roots
         .iter()
         .map(|&(q, _)| q)
-        .chain(
-            groups
-                .into_iter()
-                .chain(frame)
-                .map(|q| cx.facts.wildcard(q)),
-        )
+        .chain(others.iter().copied())
         .collect();
     places.sort();
     places.dedup();
+    exact.extend(others);
+    exact.sort();
+    exact.dedup();
+    let exact = (sealed.iter().any(|&x| x) && exact.len() < places.len()).then_some(exact);
     let mut deps: Vec<weft_facts::PlaceId> = s.deps.into_iter().flatten().collect();
     deps.sort();
     deps.dedup();
@@ -4802,7 +4833,31 @@ pub fn given(
         roots,
         plain: BTreeSet::new(),
         frame,
+        exact,
     })
+}
+
+/// True if operand `op` of body `body` in state `st` is a function value
+/// that can only be closure literals of the component.
+///
+/// # Errors
+///
+/// The errors of α.
+fn closure_literal(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    op: &Operand,
+) -> Result<bool, AlphaError> {
+    let ty = match op {
+        Operand::Copy(q) | Operand::Move(q) => transfer::place_ty(cx, body, q)?,
+        Operand::Const(_) => return Ok(false),
+    };
+    if !crate::props::ir_props(cx.tys, ty).callable {
+        return Ok(false);
+    }
+    let fns = transfer::operand(cx, body, st, op)?.flat().fns;
+    Ok(!fns.is_empty() && fns.iter().all(|x| matches!(x, super::FnVal::Closure(_))))
 }
 
 /// [`given`] for a call of a function value `f` with the arguments `args`
@@ -4810,6 +4865,12 @@ pub fn given(
 /// gives the clause a local of its frame (the frame root of the run node),
 /// or a place that its arguments or its environment reach (each as a
 /// wildcard place).
+///
+/// A closure literal of the component that runs no function value, and
+/// that performs only through captured capabilities, gives a reference
+/// parameter of a clause only the places that its performs read
+/// ([`cap_given`]), not each place below its environment
+/// ([`Given::exact`]).
 ///
 /// # Errors
 ///
@@ -4877,27 +4938,37 @@ fn given_value(
             }
         }
     }
-    for q in transfer::reach_refs(cx, body, st, f)? {
-        roots.push((cx.facts.wildcard(q), crate::roots::STORED));
-    }
     // The places of a perform of the closure are exact places: the perform
     // lends them (plan stage F16).
+    let closed = app.closed;
     for q in app.places {
         plain.remove(&q);
         roots.push((q, crate::roots::STORED));
     }
-    roots.sort();
-    roots.dedup();
     // The frame of the closure, if the closure can give a place of it.
     let frame = app.frame.then(|| {
         let frame = cx.roots.frame(cx.facts, inst, "the closure");
         cx.facts.wildcard(frame)
     });
+    let groups: Vec<weft_facts::PlaceId> =
+        groups.into_iter().map(|q| cx.facts.wildcard(q)).collect();
+    // The places without the environment of the closure ([`Given::exact`]).
+    let mut exact: Vec<weft_facts::PlaceId> = roots.iter().map(|&(q, _)| q).collect();
+    exact.extend(groups.iter().copied());
+    exact.extend(frame);
+    exact.sort();
+    exact.dedup();
+    for q in transfer::reach_refs(cx, body, st, f)? {
+        roots.push((cx.facts.wildcard(q), crate::roots::STORED));
+    }
+    roots.sort();
+    roots.dedup();
     let mut places: Vec<weft_facts::PlaceId> = roots.iter().map(|&(q, _)| q).collect();
-    places.extend(groups.into_iter().map(|q| cx.facts.wildcard(q)));
+    places.extend(groups);
     places.extend(frame);
     places.sort();
     places.dedup();
+    let literal = closure_literal(cx, body, st, f)?;
     let mut deps: Vec<weft_facts::PlaceId> = s.deps.into_iter().flatten().collect();
     deps.sort();
     deps.dedup();
@@ -4907,6 +4978,7 @@ fn given_value(
         roots,
         plain,
         frame,
+        exact: (closed && literal).then_some(exact),
     })
 }
 
@@ -4923,6 +4995,11 @@ struct CapGiven {
     /// The places below the arguments that a value can give
     /// (`Summary::gives`), each with the callee root of its parameter.
     args: Vec<(weft_facts::PlaceId, u32)>,
+    /// True if each value is not code of a caller, runs no function value
+    /// and performs only through a captured capability ([`sealed_run`]):
+    /// then `places` are all the places of the environments that they can
+    /// give to an operation.
+    closed: bool,
 }
 
 /// What the function values that the run node of block `block` applies
@@ -4958,6 +5035,7 @@ fn cap_given(
     let mut gives = false;
     let mut out = Vec::new();
     let mut given = Vec::new();
+    let closed = apps.iter().all(|a| !a.code && sealed_run(&a.summary));
     for a in &apps {
         // Code of a caller can give each place that it has.
         gives |= a.code;
@@ -5015,7 +5093,27 @@ fn cap_given(
         frame: gives,
         places: out,
         args: given,
+        closed,
     })
+}
+
+/// True if a run with summary `s` can give an operation only the places
+/// that its performs read: it runs no function value, it performs only
+/// through captured capabilities, and it gives no reference to its caller
+/// (no result with a reference, no store into a place of the caller).
+fn sealed_run(s: &super::summary::Summary) -> bool {
+    s.runs.is_empty()
+        && s.performs
+            .iter()
+            .all(|pf| matches!(pf.cap, super::summary::CapIface::Cap(_)))
+        && s.stores.is_empty()
+        && s.puts.is_empty()
+        && s.put_fns.is_empty()
+        && s.ret.places.is_empty()
+        && s.ret.parts.is_empty()
+        && s.ret.flows.is_empty()
+        && s.ret.fns.is_empty()
+        && !s.ret.given
 }
 
 /// The places that a call gives to the clauses that it runs ([`given`]).
@@ -5035,9 +5133,22 @@ pub struct Given {
     /// The wildcard place of the callee frame root, if the callee can give
     /// a place of its frame.
     pub frame: Option<weft_facts::PlaceId>,
+    /// The places for a parameter whose type has no function part, if they
+    /// are fewer than [`Given::places`]: a closure literal that runs no
+    /// function value gives only the places that its performs read, the
+    /// places that its arguments reach and the places of its frame (see
+    /// [`given`]). A function value in such a parameter is not possible, so
+    /// the environments of the closures are not necessary.
+    pub exact: Option<Vec<weft_facts::PlaceId>>,
 }
 
 impl Given {
+    /// The places for a parameter whose type can hold a reference but has
+    /// no function part ([`Given::exact`]).
+    fn plain_places(&self) -> &[weft_facts::PlaceId] {
+        self.exact.as_deref().unwrap_or(&self.places)
+    }
+
     /// The state `st` where the clauses run: a reference that the callee
     /// keeps in its frame can point into each given place (a parameter of
     /// a clause can point into a local of the callee that holds one).
@@ -5076,7 +5187,7 @@ impl Given {
                     v.fns.insert(super::FnVal::Unknown);
                     Tree::leaf(v)
                 } else if refs {
-                    Tree::leaf(AbsVal::refs(self.places.iter().copied()))
+                    Tree::leaf(AbsVal::refs(self.plain_places().iter().copied()))
                 } else {
                     Tree::leaf(AbsVal::plain())
                 }
@@ -5102,8 +5213,13 @@ impl Given {
             let refs = b
                 .local(l)
                 .is_some_and(|d| crate::props::ir_props(tys, d.ty).holds_refs);
-            args.push(if refs {
+            let fns = b.local(l).is_some_and(|d| {
+                crate::props::ir_props(tys, d.ty).callable || crate::props::ir_has_fns(tys, d.ty)
+            });
+            args.push(if refs && fns {
                 self.places.clone()
+            } else if refs {
+                self.plain_places().to_vec()
             } else {
                 Vec::new()
             });

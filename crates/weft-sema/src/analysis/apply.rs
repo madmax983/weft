@@ -2725,6 +2725,31 @@ pub fn main(
     Ok(changed)
 }
 
+/// σ of the places `ips` that a reference of the code keeps across a run
+/// (`Run::kept`) or an operation (`OpPlaces::kept`), with the handles on the
+/// way to the argument of a parameter: a new value of such a handle can free
+/// the object that the reference points into (ADR 0003, W0312).
+///
+/// # Errors
+///
+/// The errors of σ.
+pub(super) fn kept_places<'p>(
+    cx: &mut Cx<'_>,
+    s: &Sigma,
+    ips: impl IntoIterator<Item = &'p IPlace>,
+) -> Result<Vec<PlaceId>, AlphaError> {
+    let mut out = Vec::new();
+    for x in ips {
+        out.extend(places(cx, s, x, Base::Args)?);
+        if let IRoot::Param(i) | IRoot::Held(i) = x.root {
+            out.extend(s.deps.get(i as usize).into_iter().flatten().copied());
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 /// The places that the callee at node `n` gives to operations of a handler
 /// (`Summary::op_places`).
 ///
@@ -2768,6 +2793,17 @@ fn op_places(
         .extend(acts.iter().map(|e| (n, e.clone())));
     if !acts.is_empty() {
         cx.hx.op_places.at.push((n, given));
+    }
+    // The callee keeps references across its operations. A value that a
+    // callee runs performs while the callee keeps the places of the run.
+    for e in acts {
+        let own = sum.op_places.kept.iter().filter(|(x, _)| x == e);
+        let mut kept = kept_places(cx, s, own.map(|(_, q)| q))?;
+        kept.extend(s.kept.iter().copied());
+        cx.hx
+            .op_places
+            .kept
+            .extend(kept.into_iter().map(|q| (n, e.clone(), q)));
     }
     let mut before = Vec::new();
     for x in &sum.op_places.before {

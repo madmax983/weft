@@ -49,7 +49,7 @@ use weft_facts::{CapId, FnFacts, HandlerInfo, NodeId, PlaceId, VarId};
 use weft_ir::{BlockId, BodyId, BodyKind, HandlerId, Place, Program, TermKind, TyTable};
 
 use super::alpha::{AlphaError, Role, Roots};
-use super::nodes::{NodeKey, NodeTable, Phase, NORMAL, TERM};
+use super::nodes::{Instructions, NodeKey, NodeTable, Phase, NORMAL, TERM};
 use super::templates::{bind_dest, deep_uses, named_refs, operand_moves, CallNodes, Em, Stored};
 use super::vars::{VarKey, Vars};
 use crate::analysis::clause::{self, inside, ClauseRun, Handlers};
@@ -4131,6 +4131,68 @@ fn reroot(facts: &mut FnFacts, q: PlaceId, base: PlaceId) -> PlaceId {
     out
 }
 
+/// The places `ps` of the arguments of a clause that runs at node `n`. For
+/// a callee that performs, an argument in an `rc` group is the wildcard place
+/// of the group: the places that the callee gives (`OpNodes::at`) say which
+/// parts of the group it is (none, if the callee has the effect only in its
+/// row). A value that the callee runs can give them at another node of the
+/// call.
+fn exact_places<'a>(
+    facts: &FnFacts,
+    (hx, calls): (&Handlers, &Instructions),
+    n: NodeId,
+    ps: impl IntoIterator<Item = &'a PlaceId>,
+) -> BTreeSet<PlaceId> {
+    let at_node = hx.op_places.at.iter().filter(|x| calls.same(x.0, n));
+    let given: Vec<PlaceId> = at_node.flat_map(|x| x.1.iter().copied()).collect();
+    let mut out = BTreeSet::new();
+    for &q in ps {
+        let place = facts.place(q);
+        let wide = matches!(place.steps.as_slice(), [x] if weft_facts::is_wild_step(x));
+        if wide {
+            let parts = given.iter().copied();
+            out.extend(parts.filter(|&x| facts.place(x).root == place.root));
+        } else {
+            out.insert(q);
+        }
+    }
+    out
+}
+
+/// The places of the arguments for place `q` below a parameter of a clause.
+///
+/// They are the places of each run of the clause (`Handlers::runs`), with the
+/// handles on the way (ADR 0003), also through the clauses around a run. A
+/// place that is not below a parameter of a clause has none.
+pub fn argument_places(
+    facts: &mut FnFacts,
+    roots: &Roots,
+    (hx, calls): (&Handlers, &Instructions),
+    q: PlaceId,
+) -> BTreeSet<PlaceId> {
+    let mut out = BTreeSet::new();
+    let mut work = vec![q];
+    while let Some(q) = work.pop() {
+        let (b, i, held) = match roots.role(facts.place(q).root) {
+            Some(Role::Param(b, i)) => (b, i as usize, false),
+            Some(Role::Held(b, i)) => (b, i as usize, true),
+            _ => continue,
+        };
+        for r in hx.runs.iter().filter(|r| r.clause == b) {
+            let bases = if held { &r.helds } else { &r.args };
+            let bases = bases.get(i).into_iter().flatten();
+            for base in exact_places(facts, (hx, calls), r.node, bases) {
+                let x = reroot(facts, q, base);
+                if out.insert(x) {
+                    work.push(x);
+                }
+            }
+            out.extend(r.deps.get(i).into_iter().flatten().copied());
+        }
+    }
+    out
+}
+
 /// σ of one run of a clause: the places of each parameter and what the
 /// references behind it point into.
 #[derive(Clone, Debug, Default)]
@@ -4828,6 +4890,11 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let mut copy_at: HashSet<NodeId> = HashSet::new();
     let mut loud_posts: Vec<(NodeId, HandlerId)> = Vec::new();
     let mut spare_post: Vec<(NodeId, BodyId)> = Vec::new();
+    let calls = if hx.op_places.at.is_empty() {
+        Instructions::default()
+    } else {
+        t.table.instructions()
+    };
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
             abort_at.insert(r.node);
@@ -5132,6 +5199,66 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .handlers
             .get(r.handler.index())
             .and_then(|d| t.tys.effects().get(d.effect.index()));
+        // A call whose callee performs the operation: the clause gets a
+        // reference into a place that the callee gives (an `rc` group), and
+        // must not change that place in another way, as at a perform of the
+        // body (W0312). An argument of the call has its `call_arg` already.
+        if let Some(given) = r.given.as_deref().filter(|_| !r.post) {
+            let through: HashSet<u32> = given.iter().map(|x| x.1).collect();
+            let others: Vec<PlaceId> = new
+                .call_mut
+                .iter()
+                .filter(|x| !through.contains(&x.2))
+                .map(|x| x.1)
+                .collect();
+            let all = r.args.iter().chain(&r.helds).chain(&r.deps).flatten();
+            let all: BTreeSet<PlaceId> = exact_places(facts, (hx, &calls), r.node, all);
+            for q in all {
+                let hit = |&m: &PlaceId| at_or_below(facts, q, m) || at_or_below(facts, m, q);
+                if given_roots(facts, given, q).is_empty() && others.iter().any(hit) {
+                    facts.call_arg.push((r.node, q, crate::roots::KEPT_OP));
+                }
+            }
+        }
+        // The callee of the node keeps a reference across the operation
+        // (`OpNodes::kept`): the clause must not make it invalid (W0312).
+        let kept_here = hx
+            .op_places
+            .kept
+            .iter()
+            .filter(|(n, e, _)| {
+                !r.post && calls.same(*n, r.node) && effect.is_some_and(|d| d.identity == *e)
+            })
+            .map(|x| x.2);
+        for x in kept_here {
+            // The variables of the copies of the frame ([`copy_group_vars`])
+            // find a change of these places (W0301).
+            let root = facts.place(x).root;
+            let found = hx.copy_groups.iter().any(|g| {
+                let mut groups = g.groups.iter();
+                g.main == r.node
+                    && !g.rets.is_empty()
+                    && groups.any(|g| facts.place(g.root).root == root)
+            });
+            if found {
+                continue;
+            }
+            let n = r.node;
+            let bad: Vec<PlaceId> = new
+                .mutates_at
+                .iter()
+                .chain(&new.lends_mut)
+                .chain(&new.releases_at)
+                .map(|&(_, m)| m)
+                .filter(|&m| crate::analysis::apply::may_invalidate(facts, m, x))
+                .collect();
+            if !bad.is_empty() {
+                facts.call_arg.push((n, x, crate::roots::KEPT_OP));
+                facts
+                    .call_mut
+                    .extend(bad.iter().map(|&m| (n, m, crate::roots::KEPT_CHANGE)));
+            }
+        }
         if !r.post && effect.is_some_and(|e| op_first.contains(&(r.node, e.identity.as_str()))) {
             late.op_changes.entry(r.node).or_default().extend(
                 new.mutates_at
