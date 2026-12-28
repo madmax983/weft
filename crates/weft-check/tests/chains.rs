@@ -1,5 +1,5 @@
 //! Parallel chains (stages F1 and F2 of ADR 0029). The corpus programs 391 and
-//! 392 have the clean cases and the races. Here are the messages, the cases
+//! 392 (and 410, stage F4) have the clean cases and the races. Here are the messages, the cases
 //! with no proof yet, and the chains that have no join.
 
 use weft_check::check_source;
@@ -47,17 +47,78 @@ fn a_list_of_the_items_keeps_their_places() {
     assert!(codes(&src("v[0].x = 2")).is_empty());
 }
 
-/// Stage F4 of ADR 0029: the body does not know that two runs of `f` get
-/// different items.
+/// Stage F4 of ADR 0029: the body checks that each run of `g` gets an item
+/// of its own.
 #[test]
-fn a_step_that_is_a_parameter_can_get_values_only() {
+fn a_step_that_is_a_parameter_can_get_values_and_items() {
     let src = |step: &str| {
         format!("fn f(v: &Vec<u64>, g: fn({step}) -> u64) / par {{ let r = v.par_iter()")
     };
     let values = format!("{}.map(|x| x + 0).map(g).collect() }}", src("u64"));
     assert!(codes(&values).is_empty(), "{:?}", codes(&values));
     let items = format!("{}.map(g).collect() }}", src("&u64"));
-    assert_eq!(codes(&items), ["W0405"]);
+    assert!(codes(&items).is_empty(), "{:?}", codes(&items));
+    // Each task gives the same item.
+    let same = format!("{}.map(|x| g(v.get(0))).collect() }}", src("&u64"));
+    assert_eq!(codes(&same), ["W0403", "W0405"]);
+}
+
+/// The codes of a caller that gives `step` to `helper(v, w, step)`.
+fn step_codes(helper: &str, args: &str, step: &str) -> Vec<String> {
+    codes(&format!(
+        "{helper}
+         fn f(v: &Vec<P>, w: &Vec<P>) / par, mut(v[]), mut(w[]) {{
+             let n = 0
+             helper({args}, {step})
+         }}"
+    ))
+}
+
+/// The caller compares the captures of a step with the places of the other
+/// run, also through a second helper.
+#[test]
+fn a_caller_checks_the_captures_of_a_step() {
+    let chain = "fn helper(v: &Vec<P>, w: &Vec<P>, g: fn(&P)) / par { v.par_iter().for_each(g) }";
+    let nested = "fn inner(v: &Vec<P>, g: fn(&P)) / par { v.par_iter().for_each(g) }
+        fn helper(v: &Vec<P>, w: &Vec<P>, g: fn(&P)) / par { inner(v, |p| g(p)) }";
+    for helper in [chain, nested] {
+        for step in [
+            "|p| { p.x += 1 }",
+            "|p| { p.x += w[0].x }",
+            "|p| print(p.x + v[0].x)",
+        ] {
+            let e = step_codes(helper, "v, w", step);
+            assert!(e.is_empty(), "{helper} {step}: {e:?}");
+        }
+        for step in [
+            "|p| { n += p.x }",
+            "|p| { p.x += v[0].x }",
+            "|p| { w[0].x += p.x }",
+        ] {
+            let e = step_codes(helper, "v, w", step);
+            assert!(e.contains(&"W0405".to_string()), "{helper} {step}: {e:?}");
+        }
+    }
+}
+
+/// The body knows its parameters as separate places. A caller that gives one
+/// buffer to two of them gets the error.
+#[test]
+fn a_caller_checks_that_the_buffers_of_two_runs_are_separate() {
+    let ends = "fn helper(v: &Vec<P>, w: &Vec<P>, g: fn(&P)) / par {
+        let (a, _) = v.split_mut(1)
+        let (b, _) = w.split_mut(1)
+        fork(|| g(a.get(0)), || g(b.get(0)))
+        ()
+    }";
+    let reads = "fn helper(v: &Vec<P>, w: &Vec<P>, g: fn(&P)) / par {
+        v.par_iter().for_each(|p| { let x = w[0].x; g(p) })
+    }";
+    let step = "|p| { p.x += 1 }";
+    for helper in [ends, reads] {
+        assert!(step_codes(helper, "v, w", step).is_empty(), "{helper}");
+        assert_eq!(step_codes(helper, "v, v", step), ["W0405"], "{helper}");
+    }
 }
 
 #[test]

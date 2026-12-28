@@ -107,12 +107,12 @@ does not follow the values of an index. The message must name the correct form: 
 | a closure in a local that both tasks call; it changes its item or reads a capture | accepted |
 | the same, but it changes a captured counter | W0405, W0403 |
 | a parameter of the function, `f: fn(u64) -> u64`, that gets values | accepted. The caller checks what `f` captures. |
-| a parameter of the function, `f: fn(&P)`, that gets the items | W0405, also for a correct `f` |
+| a parameter of the function, `f: fn(&P)`, that gets the items | W0405, also for a correct `f`. Stage F4 accepts it. |
 
 Only the last row is a false error. The body must assume that `f` can change what it gets, and
 it sees one wide place for the items of both tasks. So a user cannot yet write a helper such as
 `fn each_enemy(w: &World, f: fn(&Enemy))` with a chain inside. To allow it, the `task_runs` part of the
-signature (ADR 0006) must say that two runs get different items. That is stage F4.
+signature (ADR 0006) must say that two runs get different items. That is stage F4 (section 8).
 
 ### 3. How many tasks: as many as allowed
 
@@ -168,7 +168,7 @@ chain says that it wants to run there.
 | F1 | `par_iter` and `par_chunks`, `map`, `for_each`, `collect`: the type pass, one new terminator in the IR, the two-task facts, the messages, the interpreter, corpus programs |
 | F2 | `zip`, `enumerate`, ranges, `reduce` |
 | F3 | Lean: a step for `n` children, and the lemma that a race of `n` items is a race of two |
-| F4 | Steps that are parameters and get a reference (section 2). Then chains as values, with a type `ParIter<T>`, if real programs need them. |
+| F4 | Steps that are parameters and get a reference (sections 2 and 8). Then chains as values, with a type `ParIter<T>`, if real programs need them. |
 | F5 | `limit(n)`; `filter` |
 | F6 | Native code: the splitting in `weft-rt`, after stage N5 (ADR 0022) |
 
@@ -197,13 +197,50 @@ on which item they get; and a race is always between two tasks.
 - Chains nest to four levels, because each level makes two copies of its steps.
 - `reduce` over linear values can give a false W0601.
 
+### 8. Stage F4, as built: steps that are parameters
+
+`fn each_enemy(w: &World, f: fn(&Enemy)) / par { w.enemies.par_iter().for_each(f) }` is accepted, and
+so is a call with a correct step. No rule of the spec changed. The facts of the body and of the call
+are more exact:
+
+- **The body** has two causes of the false error. It took the places that references in the elements
+  point into, also when an element holds no reference. And it said that `f` reads each parameter of the
+  body. The first one goes away when the type shows that there is no reference. The caller checks the
+  second one, because it knows what `f` captures.
+- **The signature** says that the runs of `f` at one time get separate places. The body proves it with
+  its own W0405 check. The signature also names the pairs of parameters that must then be separate.
+- **The caller** compares what the step captures with the whole footprint of the other run. It does not
+  compare the item of one run with the item of the other run.
+
+| A step at the caller | Result |
+| --- | --- |
+| changes its item; reads a captured number or another buffer | accepted |
+| reads the other items and changes none (`all(v, \|p\| p.x + v[0].x)`) | accepted |
+| `n += 1` on a captured counter | W0405, W0403 |
+| changes its item and reads another item of the buffer | W0405, W0403, W0312 |
+| changes both items of `both(v, v, step)` | W0405 |
+
+A helper can give its step to another helper. We compared 14,900 random callers with the same code
+written inline: no caller was accepted where the inline form has a race.
+
+These cases still give an error for a correct program:
+
+- An element type with a reference, a function value or a type parameter (`fn each<T>(v: &Vec<T>, ..)`).
+- Two steps that change parts of one item (`{ f(p); g(p) }`), if one reads or changes what the other
+  one changes.
+- A helper that is a closure value.
+- A helper that splits its slice, calls itself in two tasks and gives each call its step.
+
+Chains as values (`ParIter<T>`) are not built. No program has needed them.
+
 ## Options that we did not take
 
 - **A loop statement**, `par for c in v.chunks(1024) { ... }`. It was the recommendation: a body has
   no function values to follow. Mark chose the methods. Later tests showed that the checker
   follows the closures of a chain, so the price is small: only stage F4.
 - **`par_iter` as plain library code**, a function that splits and calls itself. The last
-  row of the closure table rejects it. The compiler must know the chain, at least until F4.
+  row of the closure table rejects it. The compiler must know the chain. F4 does not change this: a
+  function that calls itself in two tasks with the same step is still a false W0405.
 - **Partitions that the user sees**, "here is part 3 of 8". Then the number of parts can change the
   result. `par_chunks(n)` gives the same control with a fixed `n`.
 - **A new place step for "the element of this task"**. It gives the same answers with one
@@ -217,7 +254,8 @@ on which item they get; and a race is always between two tasks.
 
 - There is no new syntax and no new keyword. A function with a chain has the effect `par`
   in its row, as with `fork`.
-- The first version knows these methods by name. A user cannot add a step of their own until F4.
+- The first version knows these methods by name. With F4 a user can write a
+  helper that gets a step, but not a new method of a chain.
 - The facts have two copies of the steps, so a chain in a chain has four. Depth 3 and more must
   be measured. F1 sets a limit if it is slow.
 - The interpreter makes one task for each item. A recursive `fork` with 4096 leaves took 1.7 s

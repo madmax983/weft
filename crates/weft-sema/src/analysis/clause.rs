@@ -184,6 +184,10 @@ pub struct Handlers {
     info: BTreeMap<HandlerId, Info>,
     /// The nodes where the code of a clause runs (`crate::factgen::handlers`).
     pub runs: Vec<ClauseRun>,
+    /// The rows of `task_writes` that the templates add outside the node where
+    /// the task starts: they are changes of the body, also if a run of a
+    /// value of the interface makes them too (`super::apart::Aparts::add_own`).
+    pub own_writes: BTreeSet<(weft_facts::TaskId, weft_facts::PlaceId)>,
     /// The `Main` node of each `Resume` of a clause in the facts, with the
     /// handler and the clause body.
     pub resumes: Vec<(weft_facts::NodeId, HandlerId, BodyId)>,
