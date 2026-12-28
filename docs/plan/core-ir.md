@@ -19319,6 +19319,91 @@ copied local (an `Rc` handle) invalidates them, or they are not bound on that pa
 other bodies of this variable have a version of it that ends on the path of a re-entry through a
 handler of a caller (`split_rebinds`), or a new parameter with a root that a node starts.
 
+### The arguments of a call that a `multi` resume runs again (track P)
+
+A later `resume` of a `multi` operation in a callee runs the callee again from the operation, on
+a copy of its frame, and the call returns again. The mirror runs the call again in a new
+`CallRet` node before the `Ret` node (`embed::reentered_rets`). That node read the arguments of
+the call again. But on the re-entry an argument can be invalid (a temporary that ended, the
+restart of a copied local) or unbound (a `Copy` node kills it). The callee does not read the
+arguments again on the re-entry: the copy of its frame holds a copy of them. So correct bodies
+were out ("a kill that is not a binding or the end of a version").
+
+The glue (`embed::reentered_rets`, `reentry_value`, `frame_arg_binds`):
+
+- It applies to one argument that can be invalid or unbound right after a `Copy` node into the
+  `Ret` node (the least fixpoint of the facts of the mirror), when each such `Copy` node uses one
+  variable "the copy of the frame that `f` runs" (`handlers::frame_vars`). The facts use that
+  variable at the `Copy` node, so they check the copy of the frame at the re-entry. Each other
+  case stays as before.
+- The argument gets a new variable for the new `CallRet` node. A new node after the `Main` node
+  copies the argument into it.
+- The re-entry path (after the new starts of the copied locals, `reentry_starts`) gives it its
+  value. If the frame variable is valid after each `Copy` node and the result covers its groups,
+  it is a copy of the frame variable, and the new variable has the groups of the argument and of
+  the frame variable. Else it is a choice over the groups of the argument: a borrow of each group
+  whose root a node starts or ends (a copied local that starts again; through the `Rc` handle if
+  the handle place is a group of the argument, B1rc), and a copy of a new parameter with the
+  other groups. The copy in the callee frame holds the value of the argument at the call, so it
+  is in these groups. The facts bind the result again at the `Ret` node, and the caller checks
+  the copy of its frames, as for a result with no argument above it (`fresh_results`). The new
+  parameter must be valid from the entry to the re-entry, and the borrowed local must exist
+  there: this is stricter than the facts.
+
+The body is in only if `embed_errors`, `accepts` and `rc_ok` hold for the mirror, and if it
+refines the facts. Program 384 has the correct shapes and a bad case. The differential test
+`copied_refs` has 1324 bodies in its proof gap now (1667 before; "a kill that is not a binding
+or the end of a version": 1219 before, 886 after), and no new body. In a sample of the rest:
+about 220 bodies have a mirror that holds except `rc_ok` (a descent through an `Rc` object with
+no handle place in the groups), about 260 have a version of a part ("value in `x`", "the copy of
+the frame that holds the value in `x`") that a re-entry ends, 139 have a captured reference with
+no use at a run, about 100 have no version that fits a binding, and about 60 still have the
+variable of the callee frame unbound on a path.
+
+### A store into a place field of a list element or an `Rc` object as built (track P)
+
+`struct P: !Move { b: Vec<u64>, r: &u64 in self.b[] }` and `fn mk() -> P`. The checker accepts
+`let l = [mk()]; l[0].r = &l[0].b[0]; print(l[0].r)` and `let q = Rc.new(mk()); q.r =
+&q.b[0]; print(q.r)`. Before, these bodies had no borrowing proof:
+
+- The list: the facts bind `l` at the aggregate `[mk()]` with the groups of `l[].b[]`. The
+  operand `_2 = mk()` has no variable with a place, so the mirror read it as a value of the
+  caller: a new parameter that must be valid from the entry. But `l` starts in the body, so no
+  new parameter can point into it ("a result with no argument above it, with groups that the
+  entry does not give").
+- The object: the facts give the heap slot of `P.r` two versions (`holders::SlotVersions`), one
+  for the handle place `q.*` and one for `P.b[]`, because the two places do not overlap. The
+  store binds both and the read uses both. The mirror can copy the stored reference into only a
+  variable with all its groups, so the store bound neither ("a kill that is not a binding or the
+  end of a version").
+
+The glue (`embed.rs`):
+
+- `unset_temp`: an operand of an aggregate that is a temporary that only one call binds, of a
+  struct type with no type arguments, whose fields that can hold a reference are place fields,
+  with an `Uninit` of each place field at the start of the next block of the call (ADR 0007),
+  and with no write into a part of the temporary. Its value holds no reference. With
+  `Retry::empties` the aggregate is then a value with no reference (`More::Empty`): a borrow of
+  the groups of the destination at the node. For a value with no reference, a borrow is only
+  stricter.
+- `joined_versions`: the versions of one heap slot that one node uses together are one mirror
+  variable, as the versions of a local are (B1m). The joined variable has the groups, the kills,
+  the uses and the `gen` facts of each version, so the mirror is only stricter. The store is
+  then a copy of the stored reference (`stored_copy`).
+
+Each mirror is still decided by `embed_errors`, `accepts`, `refines` and `rc_ok`. Program 385
+has the clean shapes and two bad cases (W0301: a change of `b` after the store, in an element
+and in an object).
+
+The checker on main also accepts a read of the place field of an element or an object that no
+store gave a value (`let l = [mk(), mk()]; l[0].r = &l[0].b[0]; print(l[1].r)`, and
+`print(q.r)` with no store). That is a W0304 hole (round 12 of the hunt for holes closes it on
+its branch). The borrowing proof does not cover W0304, so these bodies have a proof of W0301
+only; program 385 does not have them. A read of `x.r` in the caller of a function that gives an
+`Rc<P>` back (`let x = g(); print(x.r)`) is still out: the slot of `P.r` gets its value in the
+callee, and no node of the caller binds its variable ("a kill that is not a binding or the end of
+a version").
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

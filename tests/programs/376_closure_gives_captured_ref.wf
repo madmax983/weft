@@ -1,0 +1,119 @@
+// A closure that gives a captured reference to an operation gives the clause
+// only the place that the reference points to. The clause can keep its
+// parameter across `resume`: the parameter stays valid if the handled body
+// does not change a place above it. A run of the closure lends the place to
+// the clause, and a write through the parameter keeps it valid.
+effect Put { fn put(x: &u64) }
+
+fn each(v: &Vec<u64>, f: fn(u64)) {
+    let i = 0
+    while i < v.len() {
+        f(v[i])
+        i = i + 1
+    }
+}
+
+// The closure runs in the handled body.
+fn direct() {
+    let a: Vec<u64> = Vec.new()
+    a.push(5)
+    let z = &a[0]
+    handle Put {
+        fn put(x) {
+            resume(())
+            print(x + 0)
+        }
+    } in {
+        let f = |p: u64| {
+            print(p)
+            put(z)
+        }
+        f(1)
+    }
+}
+
+// A callee runs the closure.
+fn through_a_callee() {
+    let a: Vec<u64> = Vec.new()
+    a.push(5)
+    let b: Vec<u64> = Vec.new()
+    b.push(1)
+    b.push(2)
+    let z = &a[0]
+    handle Put {
+        fn put(x) {
+            resume(())
+            print(x + 0)
+        }
+    } in {
+        each(&b, |p: u64| {
+            print(p)
+            put(z)
+        })
+    }
+}
+
+// The handled body changes the list after the run of the closure: the
+// parameter is not valid after the `resume`.
+fn change_after() {
+    let a: Vec<u64> = Vec.new()
+    a.push(5)
+    let z = &a[0]
+    handle Put {
+        fn put(x) {
+            resume(())
+            print(x + 0)   //~ W0301
+        }
+    } in {
+        let f = |p: u64| {
+            print(p)
+            put(z)
+        }
+        f(1)
+        a.push(6)
+    }
+}
+
+fn change_after_a_callee() {
+    let a: Vec<u64> = Vec.new()
+    a.push(5)
+    let b: Vec<u64> = Vec.new()
+    b.push(1)
+    let z = &a[0]
+    handle Put {
+        fn put(x) {
+            resume(())
+            print(x + 0)   //~ W0301
+        }
+    } in {
+        each(&b, |p: u64| {
+            print(p)
+            put(z)
+        })
+        a.clear()
+    }
+}
+
+// The closure changes the list after the perform.
+fn closure_changes() {
+    let a: Vec<u64> = Vec.new()
+    a.push(5)
+    let z = &a[0]
+    handle Put {
+        fn put(x) {
+            resume(())
+            print(x + 0)   //~ W0301
+        }
+    } in {
+        let f = |p: u64| {
+            put(z)
+            a.push(p)
+        }
+        f(1)
+    }
+}
+
+fn main() {
+    direct()
+    through_a_callee()
+}
