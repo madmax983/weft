@@ -1,0 +1,23 @@
+10 20 30
+14
+test zip: ok
+3 7 5
+test zip of chunks: ok
+1 2
+test collect of two items: ok
+3
+104
+205
+0
+test a range: ok
+115
+(s (((1 2) (3 4)) 5))
+7
+test reduce: ok
+6, 10 20 30
+test reduce of lists: ok
+6
+12
+test a source that is a new list: ok
+test the function of reduce fails: FAILED: failed: three
+test sources of two lengths: FAILED: runtime error: `zip` of 3 and 2 items

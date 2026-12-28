@@ -5,6 +5,7 @@
 //! The checker in `weft-check` runs the rules on these facts.
 
 pub mod analysis;
+pub mod chain;
 pub mod effects;
 pub mod factgen;
 pub mod fip;
@@ -164,6 +165,8 @@ pub struct BodyDecl {
 pub struct Analysis {
     /// The program.
     pub program: Program,
+    /// The parallel chains of the units.
+    pub chains: Vec<chain::Chains>,
     /// The final signatures, with inferred effects.
     pub sigs: Vec<FnSig>,
     /// The facts of every user body: the facts of the `ir` pipeline. Empty
@@ -312,6 +315,11 @@ pub fn analyze_with_emit(units: &[Unit], opts: Options, emit: factgen::Emit) -> 
 }
 
 fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis {
+    let expanded = chain::expand(units);
+    let (units, chains) = match &expanded {
+        Some((units, chains)) => (units.as_slice(), chains.clone()),
+        None => (units, Vec::new()),
+    };
     let (prog, mut diags) = program::Collector::collect(units, opts.library);
     // The diagnostics that the `ir` pipeline keeps (`docs/ir.md` 2.4).
     let mut kept = diags.clone();
@@ -364,6 +372,7 @@ fn analyze_inner(units: &[Unit], opts: Options, emit: factgen::Emit) -> Analysis
         thir,
         thir_tys,
         thir_decl_error,
+        chains,
         ir_scope: None,
         ir_facts: None,
     };

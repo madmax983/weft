@@ -1,0 +1,90 @@
+// Parallel chains (ADR 0029): one task for each item, and the results in the
+// order of the items.
+struct P { x: u64, tags: Vec<u64> }
+
+fn bump(p: &P) / mut(p.x) { p.x += 1 }
+fn double(x: &u64) -> u64 { x * 2 }
+
+fn sum(c: &[u64]) -> u64 {
+    let s = 0
+    for x in c[] { s += x }
+    s
+}
+
+test "for_each changes the items" {
+    let ps = [P { x: 1, tags: [] }, P { x: 2, tags: [7] }]
+    ps.par_iter().for_each(|p| {
+        p.x += 10
+        p.tags.push(p.x)
+    })
+    ps.par_iter().for_each(bump)
+    for p in ps[] { print("{p.x}, {p.tags.len()} tags") }
+}
+
+test "collect keeps the order" {
+    let v = [1, 2, 3, 4, 5]
+    let k = 3
+    let r = v.par_iter().map(double).map(|x| x + k).collect()
+    for x in r[] { print("{x}") }
+}
+
+test "chunks" {
+    let v = [1, 2, 3, 4, 5]
+    let r = v.par_chunks(2).map(sum).collect()
+    print("{r[0]} {r[1]} {r[2]}, {r.len()} chunks")
+    print("{v.par_chunks(99).map(|c| c.len()).collect().len()} chunk")
+    v.par_chunks(2).for_each(|c| { c[0] = 0 })
+    print("{v[0]} {v[1]} {v[2]} {v[3]} {v[4]}")
+}
+
+test "no items" {
+    let v: Vec<u64> = []
+    v.par_iter().for_each(|x| { print("never") })
+    print("{v.par_iter().map(|x| x + 1).collect().len()}")
+}
+
+test "a part of a buffer" {
+    let v = [1, 2, 3, 4]
+    let (l, r) = v.split_mut(1)
+    r.par_iter().for_each(|x| { print("{x}") })
+}
+
+test "a chain in a chain" {
+    let grid = [[1, 2], [3], []]
+    let k = 10
+    let g = grid.par_iter().map(|row| row.par_iter().map(|x| x * k).collect()).collect()
+    print("{g.len()} rows, {g[0][1]}, {g[1][0]}, {g[2].len()}")
+}
+
+test "return and closures" {
+    let v = [1, 2, 3]
+    let fs = v.par_iter().map(|x| {
+        if x > 2 { return 0 }
+        x * 2
+    }).map(|y| || y + 1).collect()
+    let f = fs[1]
+    let g = fs[2]
+    print("{f()} {g()}")
+}
+
+test "the tasks can wait" {
+    sim.run(seed: 7) {
+        let v = [30, 20, 10]
+        let r = v.par_iter().map(|x| {
+            sleep(1.ms)
+            x + 1
+        }).collect()
+        print("{r[0]} {r[1]} {r[2]}")
+    }
+}
+
+test "an item fails" {
+    let v = [1, 2, 3]
+    v.par_iter().for_each(|x| { if x == 2 { fail("two") } })
+    print("never")
+}
+
+test "a chunk of no elements" {
+    let v = [1, 2]
+    v.par_chunks(0).for_each(|c| { })
+}

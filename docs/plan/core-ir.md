@@ -19096,7 +19096,7 @@ performs through its row counts as a value that performs through a captured capa
 (`clause::cap_given`).
 
 No rule of the spec changed. The test `frame_refs.rs` (8000 programs) makes random programs with
-closures in closures, functions, functions as values and loops. The programs 391 and 397 have the
+closures in closures, functions, functions as values and loops. The programs 397 and 408 have the
 cases. No program of the repository got another result.
 
 Round 12 looked at structs with a reference into themselves (`r: &u64 in self.b[]`), which no
@@ -19109,7 +19109,7 @@ generator used before. The checker accepted these programs:
 
 Now the place field of a parameter is a heap slot with a value from the entry on, and a variable
 of its own follows a field with no value in lists and in objects (`docs/ir.md` 6.6). The test
-`self_refs.rs` (8000 programs) and the program 392 have the cases. In the repository, only two
+`self_refs.rs` (8000 programs) and the program 409 have the cases. In the repository, only two
 probes got another result: a W0304 at a read of a field with no value.
 
 Known limits of round 12:

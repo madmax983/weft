@@ -222,6 +222,9 @@ pub(super) struct Tc<'p> {
     /// The number of open bodies: the function, closures and clauses. A
     /// function value that a parameter of a body holds has this depth.
     bodies: usize,
+    /// The diagnostic of the last chain that has no join: the next step can
+    /// make it more precise.
+    open_chain: Option<usize>,
     /// The current code can run: the old lowering has a current node.
     live: bool,
     jumps: Vec<Jump>,
@@ -258,6 +261,7 @@ impl<'p> Tc<'p> {
             vars: 0,
             closures: Vec::new(),
             bodies: 0,
+            open_chain: None,
             live: true,
             jumps: Vec::new(),
             loops: Vec::new(),

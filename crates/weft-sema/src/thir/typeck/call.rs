@@ -12,6 +12,7 @@ use weft_syntax::diag::{Code, Diagnostic};
 
 use super::args::{slot_exprs, ParamNames};
 use super::{PathRef, Tc, Val};
+use crate::chain;
 use crate::effects;
 use crate::program::{AdtKind, EffectId, FnId, FnSig, ItemRef, OpDef, Owner};
 use crate::thir::record::{RawCallee, RawRes};
@@ -53,7 +54,7 @@ impl Tc<'_> {
                     self.rec_builtin(callee, Builtin::Print, args, None);
                     return self.print(args);
                 }
-                "fork" => {
+                "fork" | chain::FAN | chain::FAN_LIST | chain::FAN_TREE => {
                     self.rec_builtin(callee, Builtin::Fork, args, trailing);
                     return self.fork(args, trailing, span);
                 }
@@ -170,10 +171,35 @@ impl Tc<'_> {
             let open = self.rec_path(recv);
             return self.method_on_path((pr, open), method, args, trailing, span);
         }
+        self.open_chain = None;
         let rv = match self.place_expr(recv) {
             Some(lv) => Val::of(lv.ty),
             None => self.expr(recv),
         };
+        let open = self.open_chain.take().filter(|_| {
+            matches!(&recv.kind, ExprKind::MethodCall { method: m, .. }
+                if matches!(rv.ty, Ty::Error) && chain::in_chain(&m.name))
+        });
+        let (name, source) = chain::plain(&method.name);
+        if let Some(d) = open {
+            if chain::is_step(name) {
+                if let Some(e) = chain::step_error(name, args, trailing) {
+                    if let Some(d) = self.diags.get_mut(d) {
+                        e.clone_into(&mut d.message);
+                        d.span = method.span;
+                    }
+                }
+                self.lost_args(args);
+                self.open_chain = Some(d);
+                return Val::error();
+            }
+            if let Some(d) = self.diags.get_mut(d) {
+                d.message = format!("a parallel chain has no step `{name}`");
+                d.span = method.span;
+                self.lost_args(args);
+                return Val::error();
+            }
+        }
         self.rec.recv_expr = Some(recv.id);
         let rty = self.deref_ty(&rv.ty);
         let rty = self.inf.resolve(&rty);
@@ -209,12 +235,67 @@ impl Tc<'_> {
             Ty::Slice(_) => Some(Owner::Slice),
             _ => None,
         };
-        let Some(f) = owner.and_then(|a| self.prog.methods.get(&(a, method.name.clone())).copied())
+        let Some(f) = owner.and_then(|a| self.prog.methods.get(&(a, name.to_string())).copied())
         else {
             return self.no_method(&rty, method, args);
         };
+        if source != chain::Name::Source && self.prog.fns[f].is_std {
+            if chain::is_source(name) {
+                return self.open_chain(source, method.span, args);
+            }
+            if chain::is_hidden_method(name) {
+                return self.no_method(&rty, method, args);
+            }
+        }
         self.check_visible(ItemRef::Fn(f), &self.prog.fns[f].path, method.span);
         self.call_fn_as(f, Some(rv), None, args, trailing, span)
+    }
+
+    /// Checks the arguments of a call whose types are not known, because of an
+    /// error before it. The parameters of a closure get no second error.
+    fn lost_args(&mut self, args: &[Arg]) {
+        for a in args {
+            if let ExprKind::MethodCall { receiver, .. } = &a.value.kind {
+                // The other source of a `zip`: the chain has its error.
+                if chain::is_full_source(&a.value) {
+                    let _ = self.expr(receiver);
+                    continue;
+                }
+            }
+            let n = match &a.value.kind {
+                ExprKind::Closure { params, .. } => params.len(),
+                _ => 0,
+            };
+            let f = FnTy {
+                params: vec![Ty::Error; n],
+                ret: self.inf.fresh(),
+                effects: None,
+                summary: None,
+                item: None,
+            };
+            let _ = self.expr_with(&a.value, Some(&Ty::Fn(Arc::new(f))));
+        }
+    }
+
+    /// Reports a chain that `chain::expand` did not replace, at its source.
+    fn open_chain(&mut self, source: chain::Name, span: Span, args: &[Arg]) -> Val {
+        let d = if source == chain::Name::Deep {
+            Diagnostic::error(
+                Code::W0115,
+                "a parallel chain can be inside at most 3 other parallel chains",
+                span,
+            )
+            .note("move the inner chain to a function")
+        } else {
+            Diagnostic::error(Code::W0115, "this parallel chain does not end", span)
+                .note("write the chain as one expression that ends in `for_each(f)`, `collect()` or `reduce(start, f)`")
+                .note("between them it can have `map(f)`, `enumerate()` and `zip(other.par_iter())`")
+        };
+        let at = self.diags.len();
+        self.diags.push(d);
+        self.lost_args(args);
+        self.open_chain = Some(at);
+        Val::error()
     }
 
     /// Reports W0104 for a method that type `rty` does not have. The
@@ -224,7 +305,7 @@ impl Tc<'_> {
             let shown = self.show(rty);
             self.err(
                 Code::W0104,
-                format!("`{shown}` has no method `{}`", method.name),
+                format!("`{shown}` has no method `{}`", chain::plain(&method.name).0),
                 method.span,
             );
         }

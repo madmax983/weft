@@ -1467,11 +1467,13 @@ impl<'a> BodyCx<'a> {
                 ..
             } => {
                 let mut spans = Vec::with_capacity(sites.len());
+                let mut fan = None;
                 for s in sites {
                     let Some(decl) = self.p.spawns.get(s.index()) else {
                         return bad(format!("the spawn site s{} has no declaration", s.0));
                     };
                     spans.push(span_of(decl.origin));
+                    fan.clone_from(&decl.fan);
                 }
                 if spans.len() != branches.len() {
                     return bad("a `fork` has a wrong number of spawn sites");
@@ -1480,6 +1482,7 @@ impl<'a> BodyCx<'a> {
                 self.emit(Op::Fork {
                     n: u32_of(branches.len()),
                     spans,
+                    fan,
                 });
                 self.result(b, dest, Some(*to), next)?;
             }

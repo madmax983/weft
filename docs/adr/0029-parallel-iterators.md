@@ -1,8 +1,6 @@
 # ADR 0029: Parallel iterators (`par_iter`)
 
-Status: proposed. Date: 2026-12-26.
-
-This is a design only. Nothing is built.
+Status: stages F0 to F2 are built (section 7). The rest is proposed. Date: 2026-12-27.
 
 What Mark asked for (2026-12-26): "tasks should take partitions, having some sort of
 fanout par_iter primitive would be a huge dx win". It takes a set of work and partitions it
@@ -179,6 +177,25 @@ F0 to F5 do not need the native compiler. This replaces stage L2 of ADR 0028.
 **The proof is F3, and it is the one new claim.** The checker sees two items, and `n` run. Three
 things must be shown: each pair of items has a split point; the facts of the steps do not depend
 on which item they get; and a race is always between two tasks.
+
+### 7. F0 to F2 as built
+
+- **There is no new terminator and no new spec rule.** `weft_sema::chain` replaces a chain with
+  a two-branch `fork` over a split, before the type pass (`docs/ir.md` 5.29). The checker sees
+  that `fork`. The interpreter starts one task for each item instead.
+- The slices of `par_iter` and `par_chunks`, and the items, are `@ uniq`. So a step can be a
+  function that needs a unique reference.
+- `zip` gives the next function two arguments, `|x, y|`. `enumerate` puts the index first.
+  `collect` of more than one value gives tuples. The argument of `zip` is a source with no
+  steps. Two sources with different numbers of items are a run-time fault.
+- `reduce(start, g)` joins neighbours in a tree whose shape comes from the number of items only.
+  `g(start, value)` runs one time, at the end. No item gives `start`.
+- The checker treats `g` as concurrent with the steps, so a native backend can start a pair
+  before the last step ends. **The interpreter ends all steps before the first `g`**, so
+  `sim.run` does not try the orders in which the two overlap. This matters only if `g`
+  performs effects, such as `print`.
+- Chains nest to four levels, because each level makes two copies of its steps.
+- `reduce` over linear values can give a false W0601.
 
 ## Options that we did not take
 
