@@ -8367,9 +8367,6 @@ fn gets_linear_but(em: &mut Em<'_>, n: NodeId, st: &State, changed: &[PlaceId], 
 
 /// True if the part `path` of the local with key `k` has a function type.
 fn fn_typed(em: &mut Em<'_>, k: Key, path: &[crate::analysis::PathStep]) -> bool {
-    if k.0 != em.body {
-        return false;
-    }
     let proj: Vec<Proj> = path
         .iter()
         .map(|s| match s {
@@ -8377,7 +8374,9 @@ fn fn_typed(em: &mut Em<'_>, k: Key, path: &[crate::analysis::PathStep]) -> bool
             crate::analysis::PathStep::Variant(v) => Proj::Variant(weft_ir::VariantIdx(*v)),
         })
         .collect();
-    let t = em.place_ty(&Place { local: k.1, proj });
+    // The local can be one of a body around this one (`handle … in {
+    // calm(&cb) }`).
+    let t = super::alpha::place_ty(em.p, em.tys, k.0, &Place { local: k.1, proj });
     t.is_some_and(|t| matches!(em.tys.try_get(t), Some(Ty::Fn(..))))
 }
 

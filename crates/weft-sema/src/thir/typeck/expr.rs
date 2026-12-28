@@ -820,6 +820,7 @@ impl Tc<'_> {
     }
 
     fn match_pattern(&mut self, pat: &Pattern, ty: &Ty, by_ref: bool, sval: &Val) {
+        let ty = &self.open_fns(ty);
         self.rec.pat_ty(pat.id, ty);
         let refs = self.ref_depth(ty);
         self.rec

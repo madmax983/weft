@@ -1526,7 +1526,7 @@ pub fn emit_parts(
     let mut more = crate::analysis::tasks::clause_with(
         facts,
         &fn_task_runs,
-        &handlers::clause_perform_run_at(p, &table, &hx, &fn_clause_at),
+        &handlers::clause_perform_run_at((p, &tys, &table), &hx, &fn_clause_at),
     );
     let mut code = handlers::clause_slot_code(
         (p, &tys, &table),
@@ -4169,7 +4169,7 @@ fn closure_summary(
     let mut more = crate::analysis::tasks::clause_with(
         &facts,
         &closure_task_runs,
-        &handlers::clause_perform_run_at(p, &table, &hx, &clause_at),
+        &handlers::clause_perform_run_at((p, &tys, &table), &hx, &clause_at),
     );
     let mut code = handlers::clause_slot_code(
         (p, &tys, &table),
@@ -4717,9 +4717,9 @@ fn emit_closure(
             }
         }
     }
-    if nested {
-        merge_handlers(fhx, hx);
-    }
+    // A closure with no handler of its own has rows too: its calls run the
+    // clauses of the handlers of the maker (hole hunt round 25).
+    merge_handlers(fhx, hx);
     Ok((en, union, inner))
 }
 

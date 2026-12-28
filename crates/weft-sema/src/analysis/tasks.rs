@@ -1485,9 +1485,9 @@ pub fn add_inner(hows: &mut [RawHow], inner: &[RawHow]) {
 /// the clause runs if the node is in the window of the task (the rule
 /// `active` of the spec).
 ///
-/// A clause that runs at a call is not here: `handlers::clause_slot_code`
-/// finds it from the operations that the callee performs while the task runs
-/// ([`super::summary::TaskHow::waits`]).
+/// A clause that runs at a call while a task of the callee runs is not here:
+/// `handlers::clause_slot_code` finds it from the operations that the callee
+/// performs while the task runs ([`super::summary::TaskHow::waits`]).
 pub fn clause_with(
     facts: &weft_facts::FnFacts,
     task_runs: &[(weft_facts::TaskId, u32, bool, bool)],

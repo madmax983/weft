@@ -1141,6 +1141,21 @@ pub fn own_clause_handlers(
     handlers_of(reach(p, tys, sums, body, t, false))
 }
 
+/// The handlers of the maker that the capabilities that a closure captures
+/// can reach, if `body` is code of a closure: a call there can run a clause
+/// of each one.
+fn captured_handlers(p: &Program, tys: &TyTable, body: BodyId) -> Vec<HandlerId> {
+    let c = super::alpha::unit_closure(p, body).and_then(|cb| p.closure_of(cb));
+    let Some((c, decl)) = c else {
+        return Vec::new();
+    };
+    (0..)
+        .zip(&decl.captures)
+        .filter_map(|(k, _)| clause::capture_handler(p, c, k))
+        .flat_map(|h| clause::serving_all(p, tys, h).0)
+        .collect()
+}
+
 /// The handlers of the destinations `ds`, sorted, each one time.
 fn handlers_of(ds: Vec<Dest>) -> Vec<HandlerId> {
     let mut out: Vec<HandlerId> = ds
@@ -3905,7 +3920,12 @@ impl Frames {
                     _ => false,
                 };
                 if waits {
-                    let hs = clause_handlers(p, tys, sums, body, &blk.term.kind);
+                    let mut hs = clause_handlers(p, tys, sums, body, &blk.term.kind);
+                    // In a closure, the call can run a clause of a handler
+                    // of the maker too (`super::handlers`, `captured_calls`).
+                    hs.extend(captured_handlers(p, tys, body));
+                    hs.sort();
+                    hs.dedup();
                     if !hs.is_empty() {
                         self.waits.insert((body, block), hs);
                     }

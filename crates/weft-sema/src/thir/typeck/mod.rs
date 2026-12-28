@@ -412,7 +412,7 @@ impl<'p> Tc<'p> {
 
     fn unify(&mut self, a: &Ty, b: &Ty, span: Span) {
         let mut joins = Vec::new();
-        self.fn_joins(a, b, &mut joins, 0);
+        self.fn_joins(a, b, &mut joins, (0, false));
         if !self.inf.unify(a, b) {
             let (x, y) = (self.show(a), self.show(b));
             self.err(
@@ -424,7 +424,13 @@ impl<'p> Tc<'p> {
         }
         // A type variable of a function type that gets another function
         // value, as the element of a `Vec` does: it can be each of them.
-        for (v, old, new) in joins {
+        for FnJoin {
+            var: v,
+            old,
+            new,
+            row,
+        } in joins
+        {
             let a = (
                 FnInfo {
                     summary: old.summary,
@@ -441,12 +447,22 @@ impl<'p> Tc<'p> {
                 },
                 new.effects.clone(),
             );
-            let info = self.join_fn(&a, &b);
+            let known = old.summary.is_some() || old.item.is_some();
+            let info = if known && !self.fn_covers(&old, &new) {
+                self.join_fn(&a, &b)
+            } else {
+                a.0
+            };
             self.inf.rebind_fn(
                 v,
                 Arc::new(FnTy {
                     summary: info.summary,
                     item: info.item,
+                    effects: if row {
+                        join_rows(&old, &new)
+                    } else {
+                        old.effects.clone()
+                    },
                     ..(*old).clone()
                 }),
             );
@@ -456,31 +472,48 @@ impl<'p> Tc<'p> {
     /// Finds the type variables in `a` and `b` that are bound to a function
     /// type where the other type has a function type with another function
     /// value.
-    fn fn_joins(&self, a: &Ty, b: &Ty, out: &mut Vec<(u32, Arc<FnTy>, Arc<FnTy>)>, depth: usize) {
+    ///
+    /// The value of `b` goes to the place of `a`: a function type of `a` gets
+    /// the row of `b` too. With `both` (behind a reference, in a value that
+    /// can be shared) a later store through one of them reaches the other,
+    /// so a function type of `b` gets the row of `a`.
+    fn fn_joins(&self, a: &Ty, b: &Ty, out: &mut Vec<FnJoin>, (depth, both): (usize, bool)) {
         if depth > 16 {
             return;
         }
         let (sa, sb) = (self.inf.shallow(a), self.inf.shallow(b));
         if let (Ty::Fn(fa), Ty::Fn(fb)) = (&sa, &sb) {
-            for (var_side, other) in [(a, fb), (b, fa)] {
-                if let Some((v, bound)) = self.inf.bound_fn(var_side) {
-                    let known = bound.summary.is_some() || bound.item.is_some();
-                    if known && !self.fn_covers(&bound, other) {
-                        out.push((v, bound, Arc::clone(other)));
+            for (var_side, other, goes) in [(a, fb, true), (b, fa, both)] {
+                if let Some((var, old)) = self.inf.bound_fn(var_side) {
+                    let known = old.summary.is_some() || old.item.is_some();
+                    let row = goes && !row_covers(&old, other);
+                    if row || (known && !self.fn_covers(&old, other)) {
+                        out.push(FnJoin {
+                            var,
+                            old,
+                            new: Arc::clone(other),
+                            row,
+                        });
                     }
                 }
             }
             return;
         }
         match (&sa, &sb) {
-            (Ty::Tuple(xs), Ty::Tuple(ys)) | (Ty::Adt(_, xs), Ty::Adt(_, ys)) => {
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => {
                 for (x, y) in xs.iter().zip(ys) {
-                    self.fn_joins(x, y, out, depth + 1);
+                    self.fn_joins(x, y, out, (depth + 1, both));
                 }
             }
-            (Ty::Ref(x), Ty::Ref(y))
-            | (Ty::Slice(x), Ty::Slice(y))
-            | (Ty::Array(x, _), Ty::Array(y, _)) => self.fn_joins(x, y, out, depth + 1),
+            (Ty::Adt(_, xs), Ty::Adt(_, ys)) => {
+                for (x, y) in xs.iter().zip(ys) {
+                    self.fn_joins(x, y, out, (depth + 1, true));
+                }
+            }
+            (Ty::Ref(x), Ty::Ref(y)) | (Ty::Slice(x), Ty::Slice(y)) => {
+                self.fn_joins(x, y, out, (depth + 1, true));
+            }
+            (Ty::Array(x, _), Ty::Array(y, _)) => self.fn_joins(x, y, out, (depth + 1, both)),
             _ => {}
         }
     }
@@ -575,11 +608,12 @@ impl<'p> Tc<'p> {
             let ib = (self.fn_info(b), fb.effects.clone());
             let info = self.join_fn(&ia, &ib);
             return Val {
-                ty: Ty::Fn(Arc::new(FnTy {
+                ty: self.open_fn(FnTy {
                     summary: info.summary,
                     item: info.item,
+                    effects: join_rows(&fa, &fb),
                     ..(*fa).clone()
-                })),
+                }),
                 summary: info.summary,
                 item: info.item,
                 fn_param: info.param,
@@ -623,11 +657,12 @@ impl<'p> Tc<'p> {
                     param: None,
                 };
                 let info = self.join_fn(&(ia, fa.effects.clone()), &(ib, fb.effects.clone()));
-                Ty::Fn(Arc::new(FnTy {
+                self.open_fn(FnTy {
                     summary: info.summary,
                     item: info.item,
+                    effects: join_rows(&fa, &fb),
                     ..(*fa).clone()
-                }))
+                })
             }
             (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => Ty::Tuple(
                 xs.iter()
@@ -655,7 +690,34 @@ impl<'p> Tc<'p> {
         self.scope.get(name).and_then(|ls| ls.last().copied())
     }
 
+    /// Function type `f` as a bound type variable.
+    ///
+    /// A place of a local can get another function value later. The variable
+    /// is one type for each use of the place, so the row of the type can
+    /// grow then ([`Tc::unify`]).
+    fn open_fn(&mut self, f: FnTy) -> Ty {
+        let v = self.inf.fresh();
+        self.inf.unify(&v, &Ty::Fn(Arc::new(f)));
+        v
+    }
+
+    /// Type `t` with each function type in it as a bound type variable
+    /// ([`Tc::open_fn`]). A type variable in `t` stays: it is the type of
+    /// another place too.
+    fn open_fns(&mut self, t: &Ty) -> Ty {
+        match t {
+            Ty::Fn(f) => self.open_fn((**f).clone()),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.open_fns(t)).collect()),
+            Ty::Adt(i, ts) => Ty::Adt(*i, ts.iter().map(|t| self.open_fns(t)).collect()),
+            Ty::Array(t, n) => Ty::Array(Box::new(self.open_fns(t)), *n),
+            Ty::Ref(t) => Ty::Ref(Box::new(self.open_fns(t))),
+            Ty::Slice(t) => Ty::Slice(Box::new(self.open_fns(t))),
+            _ => t.clone(),
+        }
+    }
+
     fn new_local(&mut self, name: &str, ty: Ty) -> usize {
+        let ty = self.open_fns(&ty);
         let var = VarId(self.vars);
         self.vars = self.vars.saturating_add(1);
         self.locals.push(Local {
@@ -677,6 +739,14 @@ impl<'p> Tc<'p> {
 
     /// Gives a local the value `v`.
     fn assign_local(&mut self, l: usize, v: &Val) {
+        let info = self.fn_info(v);
+        self.assign_known(l, v, info);
+    }
+
+    /// [`Tc::assign_local`] with what the function value of `v` can be
+    /// (`info`): the type of `v` can have more values, if it joined the type
+    /// of the local.
+    fn assign_known(&mut self, l: usize, v: &Val, info: FnInfo) {
         // A function value. A new value of the local joins the old one: a
         // later call can call either.
         if let Ty::Fn(fty) = self.inf.shallow(&self.locals[l].ty) {
@@ -684,7 +754,7 @@ impl<'p> Tc<'p> {
                 Ty::Fn(f) => f.effects.clone(),
                 _ => None,
             };
-            let new = (self.fn_info(v), row);
+            let new = (info, row);
             let info = if self.locals[l].bound {
                 let old = (self.local_fn_info(l), fty.effects.clone());
                 self.join_fn(&old, &new)
@@ -735,6 +805,10 @@ impl<'p> Tc<'p> {
             let late_ops = self.late_ops.len();
             let (jumps, loops) = (self.jumps.clone(), self.loops.clone());
             let shapes: Vec<Ty> = (0..outer).map(|l| self.shape(&self.locals[l].ty)).collect();
+            // The keys now: the pass can change the function type of a local.
+            let keys: Vec<_> = (0..outer)
+                .map(|l| Self::fn_key(&self.local_fn_info(l)))
+                .collect();
             pass(self);
             passes += 1;
             // A type of an outer local that the pass makes more known: the
@@ -742,10 +816,7 @@ impl<'p> Tc<'p> {
             // local change. The decisions of the next pass see the type.
             let resolved = (0..outer).any(|l| self.shape(&self.locals[l].ty) != shapes[l]);
             let changed: Vec<usize> = (0..outer)
-                .filter(|&l| {
-                    let was = Self::fn_key(&self.info_of(&head[l]));
-                    was != Self::fn_key(&self.local_fn_info(l))
-                })
+                .filter(|&l| keys[l] != Self::fn_key(&self.local_fn_info(l)))
                 .collect();
             if (changed.is_empty() && !resolved) || passes >= LOOP_PASSES {
                 return;
@@ -791,19 +862,6 @@ impl<'p> Tc<'p> {
             }
         }
         strip(&self.inf.deep(t))
-    }
-
-    /// What the function value of the saved local `loc` can be.
-    fn info_of(&self, loc: &Local) -> FnInfo {
-        let fty = match self.inf.shallow(&loc.ty) {
-            Ty::Fn(f) => Some(f),
-            _ => None,
-        };
-        FnInfo {
-            summary: loc.summary.or_else(|| fty.as_ref().and_then(|f| f.summary)),
-            item: fty.as_ref().and_then(|f| f.item),
-            param: loc.fn_param,
-        }
     }
 
     /// The part of a function value that decides a call: one function item,
@@ -998,4 +1056,37 @@ pub fn check_bodies(
         out.push(typed);
     }
     out
+}
+
+/// A type variable that is bound to a function type and gets another function
+/// value ([`Tc::fn_joins`]).
+struct FnJoin {
+    /// The variable.
+    var: u32,
+    /// Its function type.
+    old: Arc<FnTy>,
+    /// The type of the other value.
+    new: Arc<FnTy>,
+    /// The variable gets the row of the other value too.
+    row: bool,
+}
+
+/// The row of a value that is of function type `a` or of `b`: each effect of
+/// the two rows, or no row if one of them has none.
+fn join_rows(a: &FnTy, b: &FnTy) -> Option<Vec<String>> {
+    let (Some(x), Some(y)) = (&a.effects, &b.effects) else {
+        return None;
+    };
+    let all: std::collections::BTreeSet<&String> = x.iter().chain(y).collect();
+    Some(all.into_iter().cloned().collect())
+}
+
+/// Returns true if the row of function type `a` has each effect of the row
+/// of `b`.
+fn row_covers(a: &FnTy, b: &FnTy) -> bool {
+    match (&a.effects, &b.effects) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(x), Some(y)) => y.iter().all(|e| x.contains(e)),
+    }
 }

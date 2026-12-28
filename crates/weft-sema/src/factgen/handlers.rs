@@ -1656,16 +1656,22 @@ fn captured_calls(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) 
     // through a capture of a capture of the closure body (stage R0d,
     // `apply::main`, at `Main` or at `Ret` for a late run of a callee): the
     // node runs the clauses of the handler of that capture.
-    let again: Vec<u32> = em
+    let again: Vec<(NodeId, u32)> = em
         .hx
         .cap_performs
         .iter()
         .filter(|(x, _, _)| at(x))
-        .map(|(_, j, _)| *j)
+        .map(|(x, j, _)| (*x, *j))
         .collect();
-    for j in again {
+    for (x, j) in again {
         if let Some(h) = clause::capture_handler(p, c, j) {
-            hs.extend(clause::serving_all(p, em.tys, h).0);
+            // The handler can pass an operation on to a caller here too
+            // (hole hunt round 25).
+            let (all, caller) = clause::serving_all(p, em.tys, h);
+            if caller {
+                em.hx.cap_callers.push(x);
+            }
+            hs.extend(all);
         }
     }
     // A capture of a capability of the maker (plan stage R0z Z8, part c):
@@ -2269,7 +2275,14 @@ pub fn copy_node(
         // `row_refs` of the summary of a known callee, or each group that
         // the node reads, changes, lends or frees. They get a variable of
         // their own ([`copy_group_vars`]).
-        let (groups, once) = held_groups(em, t, main);
+        let after: Vec<NodeId> = em
+            .facts
+            .cfg_edge
+            .iter()
+            .filter(|(a, _)| *a == c)
+            .map(|(_, b)| *b)
+            .collect();
+        let (groups, once) = held_groups(em, t, (main, &after));
         let only = if groups.is_empty() {
             None
         } else {
@@ -2290,13 +2303,7 @@ pub fn copy_node(
         // through a handler of a caller copies each frame of the function:
         // the copy of the frame is new on that path (the edges from the
         // `Return` nodes of the function).
-        let rets: Vec<NodeId> = em
-            .facts
-            .cfg_edge
-            .iter()
-            .filter(|(a, _)| *a == c)
-            .map(|(_, b)| *b)
-            .collect();
+        let rets = after;
         if !groups.is_empty() {
             let label = em.facts.node(main).label.clone();
             em.hx.copy_groups.push(CopyGroups {
@@ -2364,13 +2371,31 @@ pub fn copy_node(
     }
 }
 
+/// The groups of the part `row_refs` of the summary `s` of a callee, if it
+/// names each group that the copy of the callee frame can hold a reference
+/// into. A callee that runs a function value of its caller does not name the
+/// groups that the frames of that value hold a reference into.
+fn named_row_refs(
+    s: &crate::analysis::summary::Summary,
+) -> Option<(&crate::analysis::summary::RowGroups, bool)> {
+    if s.unknown_runs || !s.runs.is_empty() {
+        return None;
+    }
+    s.row_refs.known()
+}
+
 /// The root places of the `rc` groups that the copy of the callee frame of
 /// call `t` (its `Main` node `main`) can hold a reference into across the
 /// operation (plan stage R0z Z2, fix 1, [`copy_node`]): the part
 /// `row_refs` of the summary of a callee that is a function item, if it
-/// names the groups; else each group that the node reads, changes, lends or
-/// frees ([`call_groups`]).
-fn held_groups(em: &mut Em<'_>, t: &TermKind, main: NodeId) -> (Vec<GroupPlace>, bool) {
+/// names the groups; else each group that the node or a node of `rets` (the
+/// nodes after the copy, where a function value that the callee gets can
+/// run) reads, changes, lends or frees ([`call_groups`]).
+fn held_groups(
+    em: &mut Em<'_>,
+    t: &TermKind,
+    (main, rets): (NodeId, &[NodeId]),
+) -> (Vec<GroupPlace>, bool) {
     let known = match t {
         TermKind::Call {
             callee: weft_ir::Callee::Fn(f, _),
@@ -2379,7 +2404,8 @@ fn held_groups(em: &mut Em<'_>, t: &TermKind, main: NodeId) -> (Vec<GroupPlace>,
             .sums
             .get(*f)
             .ok()
-            .and_then(|s| s.row_refs.known().map(|(g, twice)| (g.clone(), twice))),
+            .and_then(named_row_refs)
+            .map(|(g, twice)| (g.clone(), twice)),
         _ => None,
     };
     match known {
@@ -2398,7 +2424,7 @@ fn held_groups(em: &mut Em<'_>, t: &TermKind, main: NodeId) -> (Vec<GroupPlace>,
             (out, !twice)
         }
         None => (
-            call_groups(&*em.facts, &*em.roots, main)
+            call_groups(&*em.facts, &*em.roots, |n| n == main || rets.contains(&n))
                 .into_iter()
                 .map(|root| GroupPlace { root, step: None })
                 .collect(),
@@ -2568,16 +2594,16 @@ fn safe_term(em: &Em<'_>, handled: &BTreeSet<&str>, t: &TermKind) -> bool {
     }
 }
 
-/// The root places of the `rc` groups that node `main` reads, changes,
-/// lends or frees (plan stage R0z Z2, [`copy_node`]).
-fn call_groups(facts: &FnFacts, roots: &Roots, main: NodeId) -> Vec<PlaceId> {
+/// The root places of the `rc` groups that the nodes `nodes` read, change,
+/// lend or free (plan stage R0z Z2, [`copy_node`]).
+fn call_groups(facts: &FnFacts, roots: &Roots, nodes: impl Fn(NodeId) -> bool) -> Vec<PlaceId> {
     let at = facts
         .reads_at
         .iter()
         .chain(&facts.mutates_at)
         .chain(&facts.lends_mut)
         .chain(&facts.releases_at)
-        .filter(|(n, _)| *n == main)
+        .filter(|(n, _)| nodes(*n))
         .map(|&(_, q)| q);
     let mut out: Vec<PlaceId> = at
         .filter(|&q| matches!(roots.role(facts.place(q).root), Some(Role::Group)))
@@ -2681,8 +2707,8 @@ pub fn note_row_refs(em: &mut Em<'_>, st: &State, t: &TermKind, (body, block): (
         TermKind::Call {
             callee: weft_ir::Callee::Fn(f, _),
             ..
-        } => match em.sums.get(*f).map(|s| &s.row_refs) {
-            Ok(r) => match r.known() {
+        } => match em.sums.get(*f) {
+            Ok(r) => match named_row_refs(r) {
                 Some((gs, twice)) => {
                     let mut add = RowRefs::Groups {
                         groups: gs.clone(),
@@ -4539,28 +4565,51 @@ pub fn clause_run_at(
     hx: &Handlers,
     clause_runs: &[(BodyId, (u32, bool, NodeId))],
 ) -> Vec<(u32, bool, NodeId)> {
-    runs_at(p, table, hx, clause_runs, false)
+    runs_at(p, table, hx, clause_runs, None)
 }
 
 /// The runs of [`clause_run_at`] at a perform of the operation of the clause.
 ///
 /// A run before the first resume point counts if its node performs the
-/// operation (a run with no `given` places: not at a call). A run after the
-/// resume points (at the `Post` node of the `handle`) counts only if the
-/// clause also has such a run at a perform: the facts give a `Post` run for
+/// operation. At a call the facts give a run for each clause of the handler
+/// whose effect the callee can perform, with no regard to the operation. Such a
+/// run counts if the callee can perform the operation
+/// ([`Handlers::perform_counts`]; each operation if their order is not known).
+/// A run after the resume points (at the `Post` node of the `handle`) counts
+/// only if the clause also has such a run: the facts give a `Post` run for
 /// each clause of the handler, also for an operation that the handled body
 /// does not perform (plan stage R0z Z9c-A, review rounds 2 and 3, B2 and
-/// B3). At a call the facts give a run for each clause of the handler whose
-/// effect the callee can perform, with no regard to the operation. So these
-/// runs are not exact enough for the `with` of a task
-/// (`analysis::tasks::clause_with`).
+/// B3).
+///
+/// Before hole hunt round 25, no run at a call counted. So a clause that ran a
+/// value of the interface there, while a task of the body ran, was not in the
+/// `with` of the task (`analysis::tasks::clause_with`).
 pub fn clause_perform_run_at(
-    p: &Program,
-    table: &NodeTable,
+    (p, tys, table): (&Program, &weft_ir::TyTable, &NodeTable),
     hx: &Handlers,
     clause_runs: &[(BodyId, (u32, bool, NodeId))],
 ) -> Vec<(u32, bool, NodeId)> {
-    runs_at(p, table, hx, clause_runs, true)
+    let performs = |r: &crate::analysis::clause::ClauseRun| {
+        if r.given.is_none() {
+            return true;
+        }
+        let Some(h) = p.handlers.get(r.handler.index()) else {
+            return true;
+        };
+        let op = h.clauses.iter().find(|(_, b)| *b == r.clause);
+        let effect = tys.effects().get(h.effect.index());
+        let (Some((op, _)), Some(effect)) = (op, effect) else {
+            return true;
+        };
+        hx.perform_counts
+            .get(&(r.node, effect.identity.clone()))
+            .and_then(|c| c.order.as_ref())
+            .is_none_or(|o| {
+                let mut all = o.first.iter().chain(&o.lead).chain(&o.follow);
+                all.any(|k| *k == op.0)
+            })
+    };
+    runs_at(p, table, hx, clause_runs, Some(&performs))
 }
 
 /// The code of clauses that runs at a call while a task of the callee runs.
@@ -4634,40 +4683,52 @@ pub fn clause_slot_code(
     out
 }
 
-/// [`clause_run_at`], or [`clause_perform_run_at`] if `performs` is true.
+/// [`clause_run_at`], or [`clause_perform_run_at`] with `performs`: true for a
+/// run whose node performs the operation of the clause.
+///
+/// The node of a run can be in another clause (a handler in a clause). The run
+/// is also at each node that runs that clause.
 fn runs_at(
     p: &Program,
     table: &NodeTable,
     hx: &Handlers,
     clause_runs: &[(BodyId, (u32, bool, NodeId))],
-    performs: bool,
+    performs: Option<&dyn Fn(&crate::analysis::clause::ClauseRun) -> bool>,
 ) -> Vec<(u32, bool, NodeId)> {
+    let mut out = BTreeSet::new();
+    let mut work: Vec<(BodyId, (u32, bool, NodeId))> = clause_runs.to_vec();
+    if work.is_empty() {
+        return Vec::new();
+    }
     let ix = Index::new(p, table);
-    let mut regions: HashMap<BodyId, (HashSet<NodeId>, HashSet<NodeId>)> = HashMap::new();
-    let mut out = Vec::new();
-    for &(c, (param, capture, m)) in clause_runs {
-        let (pre, post) = regions.entry(c).or_insert_with(|| clause_nodes(p, &ix, c));
-        // The clause runs at a perform of its operation (before its first
-        // resume point, not at a call).
-        let performed = hx
-            .runs
-            .iter()
-            .any(|r| r.clause == c && !r.post && r.given.is_none());
-        let exact =
-            |r: &crate::analysis::clause::ClauseRun| r.given.is_none() && (!r.post || performed);
-        for r in hx
-            .runs
-            .iter()
-            .filter(|r| r.clause == c && (!performs || exact(r)))
-        {
-            if (!r.post && pre.contains(&m)) || (r.post && post.contains(&m)) {
-                out.push((param, capture, r.node));
+    let clauses: BTreeSet<BodyId> = hx.runs.iter().map(|r| r.clause).collect();
+    let regions: BTreeMap<BodyId, (HashSet<NodeId>, HashSet<NodeId>)> = clauses
+        .into_iter()
+        .map(|c| (c, clause_nodes(p, &ix, c)))
+        .collect();
+    while let Some((c, (param, capture, m))) = work.pop() {
+        let Some((pre, post)) = regions.get(&c) else {
+            continue;
+        };
+        // The clause runs at a perform of its operation, before its first
+        // resume point.
+        let mut mine = hx.runs.iter().filter(|r| r.clause == c && !r.post);
+        let performed = performs.is_none_or(|f| mine.any(f));
+        for r in hx.runs.iter().filter(|r| r.clause == c) {
+            let runs = if r.post {
+                performed && post.contains(&m)
+            } else {
+                performs.is_none_or(|f| f(r)) && pre.contains(&m)
+            };
+            if runs && out.insert((param, capture, r.node)) {
+                let around = regions
+                    .iter()
+                    .filter(|(_, (a, b))| a.contains(&r.node) || b.contains(&r.node));
+                work.extend(around.map(|(&d, _)| (d, (param, capture, r.node))));
             }
         }
     }
-    out.sort_unstable();
-    out.dedup();
-    out
+    out.into_iter().collect()
 }
 
 /// True if the task of spawn site `site` starts and ends in a run of clause

@@ -67,7 +67,10 @@ impl Tc<'_> {
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Let { pat, ty, init } => {
-                let expected = ty.as_ref().map(|t| self.local_ty(t));
+                let expected = ty.as_ref().map(|t| {
+                    let t = self.local_ty(t);
+                    self.open_fns(&t)
+                });
                 let v = match init {
                     Some(e) => {
                         let step = self.chain_step(pat);
@@ -278,13 +281,14 @@ impl Tc<'_> {
         let lt = self.locals[l].ty.clone();
         self.rec_local(target, l, false);
         self.rec_store(target, op, &lt, value, &v.ty);
+        let info = self.fn_info(&v);
         if op == AssignOp::Assign {
             self.unify(&lt, &v.ty, value.span);
         } else {
             self.arith(Oper::assign(op), &lt, &v.ty, value.span);
         }
         self.live = true;
-        self.assign_local(l, &v);
+        self.assign_known(l, &v, info);
         true
     }
 
@@ -360,6 +364,10 @@ impl Tc<'_> {
 
     /// Binds the pattern of a `let` or a `for` to value `v`.
     fn bind_pattern(&mut self, pat: &Pattern, v: &Val) {
+        let v = &Val {
+            ty: self.open_fns(&v.ty),
+            ..v.clone()
+        };
         self.rec.pat_ty(pat.id, &v.ty);
         match &pat.kind {
             PatternKind::Bind(id) => {
