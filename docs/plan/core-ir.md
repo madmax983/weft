@@ -19414,6 +19414,28 @@ generator and variants made by hand found six holes. Program 450 has each of the
   the variable where an abort leaves the clause (`PathEnds::aborts`), and the site gets the move
   where it goes on after the abort (W0302, and W0502 for a `once` closure).
 
+### Results with stated places as built (hole hunt round 22)
+
+A generator for parallel chains (`par_iter`) found no hole, but the checker was very slow. With six
+chains `ps.par_iter().for_each(|p| { p.r = &p.d[0] })` over one list, the check did not end in a
+minute.
+
+**The cause.** A result `&P<&u64> in v[]` held the stated place `v[]`, and also the places that flow
+from the argument: all that the items of `v` point into (`Held`). So the result `p` of the hidden
+method `par_item` pointed into `w`, a list of numbers, and `&p.d[0]` made a place `w[].d[]`. The
+store put it in the items, and the next chain made places below it. A `fork` with the two sides of
+the list multiplied the places with each chain.
+
+**The change.** If each reference of the result has a stated place, `sig::ret_of` adds no flow
+(`sig::has_unstated_part`). A body must give a reference into the stated place (W0204), so the
+references in the item stay behind the result. A caller finds them in the state of the place, as for
+`&v[0]`. The parts of a tuple with stated places had no flow before this change too. A value of a
+type parameter (`(&T in v[], T)`) and a reference with no stated place (`Option<&T>`) keep the flow.
+
+The change also removes a false W0301: `let p = f(&ps); w.push(1); print(p.x)`, where `ps[0].r`
+points into `w`. Program 451 has the forms. `crates/weft-cli/tests/stated_results.rs` makes programs
+with such results and with chains.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
