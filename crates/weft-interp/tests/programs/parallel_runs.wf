@@ -1,0 +1,213 @@
+// Parallel chains (ADR 0029) in a run of `main`, so that the Lean machine runs them too
+// (stage F3): one task for each item, the joins `for_each`, `collect` and `reduce`, two
+// sources, an index, a range, and the end of a source with no items.
+struct P { x: u64, tags: Vec<u64> }
+
+fn bump(p: &P) / mut(p.x) { p.x += 1 }
+fn double(x: &u64) -> u64 { x * 2 }
+
+fn sum(c: &[u64]) -> u64 {
+    let s = 0
+    for x in c[] { s += x }
+    s
+}
+
+struct Q { x: u64, y: u64 }
+
+fn add(a: u64, b: u64) -> u64 { a + b }
+fn evens(n: u64) -> Vec<u64> { [0, n] }
+
+
+// for_each changes the items
+fn t0() / io, par {
+    let ps = [P { x: 1, tags: [] }, P { x: 2, tags: [7] }]
+    ps.par_iter().for_each(|p| {
+        p.x += 10
+        p.tags.push(p.x)
+    })
+    ps.par_iter().for_each(bump)
+    for p in ps[] { print("{p.x}, {p.tags.len()} tags") }
+}
+
+// collect keeps the order
+fn t1() / io, par {
+    let v = [1, 2, 3, 4, 5]
+    let k = 3
+    let r = v.par_iter().map(double).map(|x| x + k).collect()
+    for x in r[] { print("{x}") }
+}
+
+// chunks
+fn t2() / io, par {
+    let v = [1, 2, 3, 4, 5]
+    let r = v.par_chunks(2).map(sum).collect()
+    print("{r[0]} {r[1]} {r[2]}, {r.len()} chunks")
+    print("{v.par_chunks(99).map(|c| c.len()).collect().len()} chunk")
+    v.par_chunks(2).for_each(|c| { c[0] = 0 })
+    print("{v[0]} {v[1]} {v[2]} {v[3]} {v[4]}")
+}
+
+// no items
+fn t3() / io, par {
+    let v: Vec<u64> = []
+    v.par_iter().for_each(|x| { print("never") })
+    print("{v.par_iter().map(|x| x + 1).collect().len()}")
+}
+
+// a part of a buffer
+fn t4() / io, par {
+    let v = [1, 2, 3, 4]
+    let (l, r) = v.split_mut(1)
+    r.par_iter().for_each(|x| { print("{x}") })
+}
+
+// a chain in a chain
+fn t5() / io, par {
+    let grid = [[1, 2], [3], []]
+    let k = 10
+    let g = grid.par_iter().map(|row| row.par_iter().map(|x| x * k).collect()).collect()
+    print("{g.len()} rows, {g[0][1]}, {g[1][0]}, {g[2].len()}")
+}
+
+// return and closures
+fn t6() / io, par {
+    let v = [1, 2, 3]
+    let fs = v.par_iter().map(|x| {
+        if x > 2 { return 0 }
+        x * 2
+    }).map(|y| || y + 1).collect()
+    let f = fs[1]
+    let g = fs[2]
+    print("{f()} {g()}")
+}
+
+// the tasks can wait
+fn t7() / io, par {
+    sim.run(seed: 7) {
+        let v = [30, 20, 10]
+        let r = v.par_iter().map(|x| {
+            sleep(1.ms)
+            x + 1
+        }).collect()
+        print("{r[0]} {r[1]} {r[2]}")
+    }
+}
+
+// an item fails
+fn t8() / io, par {
+    handle Fail { fn fail(m) { print("caught: {m}") } } in {
+        let v = [1, 2, 3]
+        v.par_iter().for_each(|x| { if x == 2 { fail("two") } })
+        print("never")
+    }
+}
+
+// zip
+fn t10() / io, par {
+    let a = [1, 2, 3]
+    let ps = [Q { x: 0, y: 1 }, Q { x: 0, y: 2 }, Q { x: 0, y: 3 }]
+    ps.par_iter().zip(a.par_iter()).for_each(|p, x| { p.x = x * 10 })
+    print("{ps[0].x} {ps[1].x} {ps[2].x}")
+    let t = a.par_iter().zip(ps.par_iter()).map(|x, p| x * p.y).reduce(0, add)
+    print("{t}")
+}
+
+// zip of chunks
+fn t11() / io, par {
+    let v = [1, 2, 3, 4, 5]
+    let out = [0, 0, 0]
+    out.par_chunks(1).zip(v.par_chunks(2)).for_each(|o, c| { for x in c[] { o[0] += x } })
+    print("{out[0]} {out[1]} {out[2]}")
+}
+
+// collect of two items
+fn t12() / io, par {
+    let a = [1, 2]
+    let r = a.par_iter().map(|x| x + 0).enumerate().collect()
+    let (i, x) = r[1]
+    print("{i} {x}")
+}
+
+// a range
+fn t13() / io, par {
+    let r = (3..6).par_iter().enumerate().map(|i, n| i * 100 + n).collect()
+    for x in r[] { print("{x}") }
+    print("{(3..3).par_iter().map(|n| n + 1).collect().len()}")
+}
+
+// reduce
+fn t14() / io, par {
+    let v = [1, 2, 3, 4, 5]
+    print("{v.par_iter().map(|x| x + 0).reduce(100, add)}")
+    print("{v.par_iter().map(|x| "{x}").reduce("s", |a, b| "({a} {b})")}")
+    let none: Vec<u64> = []
+    print("{none.par_iter().map(|x| x + 0).reduce(7, add)}")
+}
+
+// reduce of lists
+fn t15() / io, par {
+    let v = [1, 2, 3]
+    let r = v.par_iter().map(|x| [x + 0, x * 10]).reduce([], |a, b| {
+        a.append(b)
+        a
+    })
+    print("{r.len()}, {r[1]} {r[3]} {r[5]}")
+}
+
+// a source that is a new list
+fn t16() / io, par {
+    print("{evens(4).par_iter().map(|x| x + 1).reduce(0, add)}")
+    [1, 2].par_iter().zip(evens(6).par_iter()).for_each(|x, y| { assert x + y > 0 })
+    let g = [[1, 2], [3]]
+    print("{g.par_iter().map(|r| r.par_iter().map(|x| x + 0).reduce(0, add)).collect().par_iter().map(|x| x * 2).reduce(0, add)}")
+}
+
+// the function of reduce fails
+fn t17() / io, par {
+    handle Fail { fn fail(m) { print("caught: {m}") } } in {
+        let v = [1, 2, 3]
+        let t = v.par_iter().map(|x| x + 0).reduce(0, |a, b| {
+            if b == 3 { fail("three") }
+            a + b
+        })
+        print("never")
+    }
+}
+
+fn main() / io, par {
+    print("== for_each changes the items")
+    t0()
+    print("== collect keeps the order")
+    t1()
+    print("== chunks")
+    t2()
+    print("== no items")
+    t3()
+    print("== a part of a buffer")
+    t4()
+    print("== a chain in a chain")
+    t5()
+    print("== return and closures")
+    t6()
+    print("== the tasks can wait")
+    t7()
+    print("== an item fails")
+    t8()
+    print("== zip")
+    t10()
+    print("== zip of chunks")
+    t11()
+    print("== collect of two items")
+    t12()
+    print("== a range")
+    t13()
+    print("== reduce")
+    t14()
+    print("== reduce of lists")
+    t15()
+    print("== a source that is a new list")
+    t16()
+    print("== the function of reduce fails")
+    t17()
+    print("end")
+}

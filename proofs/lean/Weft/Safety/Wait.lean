@@ -117,7 +117,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (ScopesUp.prop s.scopes sid sc hsc how.1)
     have esc : ({ sc with propagated := true } : ScopeRec) =
         { owner := sc.owner, children := sc.children, failure := some m, propagated := true,
-          henv := f.henv } := by rw [← hm, ← how.2]
+          henv := f.henv, fan := sc.fan } := by rw [← hm, ← how.2]
     rw [esc] at h
     unfold Safe at h
     revert h
