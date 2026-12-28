@@ -139,6 +139,31 @@ fn heal_all(world: &World) / mut(world.entities[]), par {
 }
 ```
 
+### Parallel iterators
+
+`fork` runs a fixed number of tasks. A parallel chain gives each item of a buffer its own task, and the last method waits for all of them (ADR 0029):
+
+```weft
+fn heal_all(world: &World) / mut(world.entities[].hp), par {
+    world.entities.par_iter().for_each(|e| { e.hp += e.regen })
+}
+
+fn sums(v: &[u64]) -> Vec<u64> / par {
+    v.par_chunks(1024).map(|c| sum(c)).collect()    // in the order of the chunks
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 / par {
+    a.par_iter().zip(b.par_iter()).map(|x, y| x * y).reduce(0.0, |s, t| s + t)
+}
+```
+
+- The items are the elements (`par_iter`) or slices of `n` elements (`par_chunks(n)`; the last one can be shorter). `(a..b).par_iter()` gives the numbers of a range.
+- `map(f)` is a step. `a.par_iter().zip(b.par_iter())` gives the items of two buffers at the same index as two arguments; it is a fault if the two have different numbers of items. `enumerate()` puts the index in front of the arguments.
+- `for_each(f)`, `collect()` and `reduce(start, g)` end the chain. `reduce` joins neighbours in a tree whose shape comes from the number of items only, so a sum of floats is the same in each run. `g(start, value)` runs one time, at the end.
+- A step can change its own item. It can read what no item changes. `out[i]` with the index of `enumerate` is not its own item: use `zip`. The checker takes any two items as the two branches of a `fork` over the two sides of a split.
+- The runtime chooses how many threads run the tasks. The program cannot see it.
+- A step that is a parameter of the function, `f: fn(&T)`, cannot get the items yet (W0405).
+
 ## Linear and immovable types
 
 Values are affine by default: usable at most once, dropped automatically. Types that hold resources can be `linear`, which means they must be consumed, and each must say what happens if an effect aborts its scope.

@@ -680,9 +680,12 @@ fn gives_frame(
 /// The places below the parameters and the captures of a closure that `nodes`
 /// (each one performs an operation of a caller) can give to the operation (`Summary::gives`): the places that a variable of the node points
 /// into. A value that the node gives, or a closure that it gives, holds its
-/// references in such a variable.
+/// references in such a variable. `given` has what the values and callees that
+/// the nodes run give to the operation: a closure that `f` runs
+/// (`run(|| view(&y))`) gives a place of the captures of `f` too.
 fn given_params(
     facts: &FnFacts,
+    given: &GivenAt,
     nodes: &std::collections::HashSet<weft_facts::NodeId>,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> Vec<IPlace> {
@@ -705,8 +708,13 @@ fn given_params(
         .iter()
         .filter(|(n, _, _)| nodes.contains(n))
         .map(|&(_, q, _)| q);
+    let run = given
+        .iter()
+        .filter(|(n, _)| nodes.contains(n))
+        .filter_map(|&(_, q)| q);
     let mut out: Vec<IPlace> = used
         .chain(lent)
+        .chain(run)
         .filter_map(place)
         .filter(|x| {
             matches!(
@@ -2694,7 +2702,7 @@ pub fn closure(
         .chain(fv.cap_given.iter().copied())
         .any(|(n, q)| performs.contains(&n) && q.and_then(place).is_none());
     out.gives_frame = runs_code || gives;
-    out.gives = given_params(facts, &performs, &|q| place(q).map(|x| x.0));
+    out.gives = given_params(facts, fv.cap_given, &performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;

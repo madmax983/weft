@@ -1,0 +1,27 @@
+12, 1 tags
+13, 2 tags
+test for_each changes the items: ok
+5
+7
+9
+11
+13
+test collect keeps the order: ok
+3 7 5, 3 chunks
+1 chunk
+0 2 0 4 0
+test chunks: ok
+0
+test no items: ok
+2
+4
+3
+test a part of a buffer: ok
+3 rows, 20, 30, 0
+test a chain in a chain: ok
+5 1
+test return and closures: ok
+31 21 11
+test the tasks can wait: ok
+test an item fails: FAILED: failed: two
+test a chunk of no elements: FAILED: runtime error: a chunk needs at least 1 element

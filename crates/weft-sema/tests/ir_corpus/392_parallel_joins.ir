@@ -1,0 +1,7781 @@
+fn f0 add(u64, u64) -> u64: b0
+fn f1 copy(&Vec<u64>, &Vec<P>) -> () / Par: b1
+fn f2 sum_chunks(&[u64], &[P]) -> () / Par: b6
+fn f3 dot(&Vec<u64>, &Vec<u64>) -> u64 / Par: b11
+fn f4 number(&Vec<P>) -> () / Par: b18
+fn f5 squares(u64) -> Vec<u64> / Par: b23
+fn f6 total(&Vec<P>) -> u64 / Par: b28
+fn f7 largest(&Vec<P>) -> &P / Par: b40
+fn f8 join_lists(&Vec<u64>) -> Vec<u64> / Par: b50
+fn f9 same_buffer(&Vec<P>) -> () / Par: b62
+fn f10 by_index(&Vec<u64>, &Vec<P>) -> () / Par: b67
+fn f11 by_range(&Vec<P>) -> () / Par: b72
+fn f12 counts_the_joins(&Vec<P>) -> u64 / Par: b77
+fn f13 reads_the_items(&Vec<P>) -> u64 / Par: b89
+fn f14 changes_an_alias(&Vec<P>, &Vec<P>) -> () / Par: b101
+fn f15 no_mut(&Vec<u64>, &Vec<P>) -> () / Par: b113
+fn f16 no_par(&Vec<P>) -> u64 / Async, Blocking, Clock, Fs, Log, Net, Rand: b118
+fn f17 Vec.par_iter<T0>(&Vec<T0>) -> &[T0] / (): extern
+fn f18 Slice.split_mut<T0>(&[T0], usize) -> (&[T0], &[T0]) / (): extern
+fn f19 Slice.par_item<T0>(&[T0]) -> &T0 / (): extern
+fn f20 Slice.par_iter<T0>(&[T0]) -> &[T0] / (): extern
+fn f21 Slice.par_chunks<T0>(&[T0], usize) -> &[T0] / (): extern
+fn f22 Vec.par_any<T0>(&Vec<T0>) -> T0 / (): extern
+fn f23 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f24 Vec.append<T0>(&Vec<T0>, Vec<T0>) -> () / (): extern
+fn f25 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
+fn f26 Slice.len<T0>(&[T0]) -> usize / (): extern
+fn f27 Vec.par_range<T0>(&Vec<T0>) -> Vec<T0> / (): extern
+fn f28 Vec.get<T0>(&Vec<T0>, usize) -> &T0 / (): extern
+closure c0: body b2, maker b1, cap_env e0, captures [Kept _7, Kept _13]
+closure c1: body b3, maker b2, cap_env e0, captures []
+closure c2: body b4, maker b1, cap_env e0, captures [Kept _8, Kept _14]
+closure c3: body b5, maker b4, cap_env e0, captures []
+closure c4: body b7, maker b6, cap_env e0, captures [Kept _7, Kept _15, Kept _9]
+closure c5: body b8, maker b7, cap_env e0, captures []
+closure c6: body b9, maker b6, cap_env e0, captures [Kept _8, Kept _16, Kept _9]
+closure c7: body b10, maker b9, cap_env e0, captures []
+closure c8: body b12, maker b11, cap_env e0, captures [Kept _7, Kept _13, Kept _16]
+closure c9: body b13, maker b12, cap_env e0, captures []
+closure c10: body b14, maker b11, cap_env e0, captures [Kept _8, Kept _14, Kept _16]
+closure c11: body b15, maker b14, cap_env e0, captures []
+closure c12: body b16, maker b11, cap_env e0, captures [ByRef _20]
+closure c13: body b17, maker b11, cap_env e0, captures [ByRef _20]
+closure c14: body b19, maker b18, cap_env e0, captures [Kept _7, Kept _9, Kept _2]
+closure c15: body b20, maker b19, cap_env e0, captures [Kept _1.2]
+closure c16: body b21, maker b18, cap_env e0, captures [Kept _8, Kept _9, Kept _2]
+closure c17: body b22, maker b21, cap_env e0, captures [Kept _1.2]
+closure c18: body b24, maker b23, cap_env e0, captures [Kept _9]
+closure c19: body b25, maker b24, cap_env e0, captures []
+closure c20: body b26, maker b23, cap_env e0, captures [Kept _10]
+closure c21: body b27, maker b26, cap_env e0, captures []
+closure c22: body b29, maker b28, cap_env e0, captures [Kept _6, Kept _9]
+closure c23: body b30, maker b29, cap_env e0, captures []
+closure c24: body b31, maker b29, cap_env e0, captures []
+closure c25: body b32, maker b28, cap_env e0, captures [Kept _7, Kept _9]
+closure c26: body b33, maker b32, cap_env e0, captures []
+closure c27: body b34, maker b32, cap_env e0, captures []
+closure c28: body b35, maker b28, cap_env e0, captures [ByRef _13]
+closure c29: body b36, maker b35, cap_env e0, captures []
+closure c30: body b37, maker b28, cap_env e0, captures [ByRef _13]
+closure c31: body b38, maker b37, cap_env e0, captures []
+closure c32: body b39, maker b28, cap_env e0, captures []
+closure c33: body b41, maker b40, cap_env e0, captures [Kept _6, Kept _10]
+closure c34: body b42, maker b41, cap_env e0, captures []
+closure c35: body b43, maker b40, cap_env e0, captures [Kept _7, Kept _10]
+closure c36: body b44, maker b43, cap_env e0, captures []
+closure c37: body b45, maker b40, cap_env e0, captures [ByRef _14]
+closure c38: body b46, maker b45, cap_env e0, captures []
+closure c39: body b47, maker b40, cap_env e0, captures [ByRef _14]
+closure c40: body b48, maker b47, cap_env e0, captures []
+closure c41: body b49, maker b40, cap_env e0, captures []
+closure c42: body b51, maker b50, cap_env e0, captures [Kept _6, Kept _9]
+closure c43: body b52, maker b51, cap_env e0, captures []
+closure c44: body b53, maker b51, cap_env e0, captures []
+closure c45: body b54, maker b50, cap_env e0, captures [Kept _7, Kept _9]
+closure c46: body b55, maker b54, cap_env e0, captures []
+closure c47: body b56, maker b54, cap_env e0, captures []
+closure c48: body b57, maker b50, cap_env e0, captures [ByRef _13]
+closure c49: body b58, maker b57, cap_env e0, captures []
+closure c50: body b59, maker b50, cap_env e0, captures [ByRef _13]
+closure c51: body b60, maker b59, cap_env e0, captures []
+closure c52: body b61, maker b50, cap_env e0, captures []
+closure c53: body b63, maker b62, cap_env e0, captures [Kept _6, Kept _12]
+closure c54: body b64, maker b63, cap_env e0, captures []
+closure c55: body b65, maker b62, cap_env e0, captures [Kept _7, Kept _13]
+closure c56: body b66, maker b65, cap_env e0, captures []
+closure c57: body b68, maker b67, cap_env e0, captures [Kept _7, Kept _9, Kept _2]
+closure c58: body b69, maker b68, cap_env e0, captures [Kept _1.2]
+closure c59: body b70, maker b67, cap_env e0, captures [Kept _8, Kept _9, Kept _2]
+closure c60: body b71, maker b70, cap_env e0, captures [Kept _1.2]
+closure c61: body b73, maker b72, cap_env e0, captures [Kept _11, Kept _1]
+closure c62: body b74, maker b73, cap_env e0, captures [Kept _1.1]
+closure c63: body b75, maker b72, cap_env e0, captures [Kept _12, Kept _1]
+closure c64: body b76, maker b75, cap_env e0, captures [Kept _1.1]
+closure c65: body b78, maker b77, cap_env e0, captures [Kept _8, Kept _11, Kept _2]
+closure c66: body b79, maker b78, cap_env e0, captures []
+closure c67: body b80, maker b78, cap_env e0, captures [Kept _1.2]
+closure c68: body b81, maker b77, cap_env e0, captures [Kept _9, Kept _11, Kept _2]
+closure c69: body b82, maker b81, cap_env e0, captures []
+closure c70: body b83, maker b81, cap_env e0, captures [Kept _1.2]
+closure c71: body b84, maker b77, cap_env e0, captures [ByRef _15, Kept _2]
+closure c72: body b85, maker b84, cap_env e0, captures [Kept _1.1]
+closure c73: body b86, maker b77, cap_env e0, captures [ByRef _15, Kept _2]
+closure c74: body b87, maker b86, cap_env e0, captures [Kept _1.1]
+closure c75: body b88, maker b77, cap_env e0, captures [Kept _2]
+closure c76: body b90, maker b89, cap_env e0, captures [Kept _6, Kept _9, Kept _1]
+closure c77: body b91, maker b90, cap_env e0, captures []
+closure c78: body b92, maker b90, cap_env e0, captures [Kept _1.2]
+closure c79: body b93, maker b89, cap_env e0, captures [Kept _7, Kept _9, Kept _1]
+closure c80: body b94, maker b93, cap_env e0, captures []
+closure c81: body b95, maker b93, cap_env e0, captures [Kept _1.2]
+closure c82: body b96, maker b89, cap_env e0, captures [ByRef _13, Kept _1]
+closure c83: body b97, maker b96, cap_env e0, captures [Kept _1.1]
+closure c84: body b98, maker b89, cap_env e0, captures [ByRef _13, Kept _1]
+closure c85: body b99, maker b98, cap_env e0, captures [Kept _1.1]
+closure c86: body b100, maker b89, cap_env e0, captures [Kept _1]
+closure c87: body b102, maker b101, cap_env e0, captures [Kept _8, Kept _2, Kept _12]
+closure c88: body b103, maker b102, cap_env e0, captures [Kept _1.1]
+closure c89: body b104, maker b102, cap_env e0, captures []
+closure c90: body b105, maker b101, cap_env e0, captures [Kept _9, Kept _2, Kept _12]
+closure c91: body b106, maker b105, cap_env e0, captures [Kept _1.1]
+closure c92: body b107, maker b105, cap_env e0, captures []
+closure c93: body b108, maker b101, cap_env e0, captures [ByRef _16]
+closure c94: body b109, maker b108, cap_env e0, captures []
+closure c95: body b110, maker b101, cap_env e0, captures [ByRef _16]
+closure c96: body b111, maker b110, cap_env e0, captures []
+closure c97: body b112, maker b101, cap_env e0, captures []
+closure c98: body b114, maker b113, cap_env e0, captures [Kept _7, Kept _13]
+closure c99: body b115, maker b114, cap_env e0, captures []
+closure c100: body b116, maker b113, cap_env e0, captures [Kept _8, Kept _14]
+closure c101: body b117, maker b116, cap_env e0, captures []
+closure c102: body b119, maker b118, cap_env e0, captures [Kept _6, Kept _9]
+closure c103: body b120, maker b119, cap_env e0, captures []
+closure c104: body b121, maker b118, cap_env e0, captures [Kept _7, Kept _9]
+closure c105: body b122, maker b121, cap_env e0, captures []
+closure c106: body b123, maker b118, cap_env e0, captures [ByRef _13]
+closure c107: body b124, maker b118, cap_env e0, captures [ByRef _13]
+spawn sp0: fork, fan env.0 env.1
+spawn sp1: fork, fan env.0 env.1
+spawn sp2: fork, fan env.0 env.1 by env.2
+spawn sp3: fork, fan env.0 env.1 by env.2
+spawn sp4: fork, fan env.0 env.1, list
+spawn sp5: fork, fan env.0 env.1, list
+spawn sp6: fork, fan env.0, tree
+spawn sp7: fork, fan env.0, tree
+spawn sp8: fork, fan env.0, index env.1
+spawn sp9: fork, fan env.0, index env.1
+spawn sp10: fork, fan env.0, list
+spawn sp11: fork, fan env.0, list
+spawn sp12: fork, fan env.0, list
+spawn sp13: fork, fan env.0, list
+spawn sp14: fork, fan env.0, tree
+spawn sp15: fork, fan env.0, tree
+spawn sp16: fork, fan env.0, list
+spawn sp17: fork, fan env.0, list
+spawn sp18: fork, fan env.0, tree
+spawn sp19: fork, fan env.0, tree
+spawn sp20: fork, fan env.0, list
+spawn sp21: fork, fan env.0, list
+spawn sp22: fork, fan env.0, tree
+spawn sp23: fork, fan env.0, tree
+spawn sp24: fork, fan env.0 env.1
+spawn sp25: fork, fan env.0 env.1
+spawn sp26: fork, fan env.0, index env.1
+spawn sp27: fork, fan env.0, index env.1
+spawn sp28: fork, fan env.0
+spawn sp29: fork, fan env.0
+spawn sp30: fork, fan env.0, list
+spawn sp31: fork, fan env.0, list
+spawn sp32: fork, fan env.0, tree
+spawn sp33: fork, fan env.0, tree
+spawn sp34: fork, fan env.0, list
+spawn sp35: fork, fan env.0, list
+spawn sp36: fork, fan env.0, tree
+spawn sp37: fork, fan env.0, tree
+spawn sp38: fork, fan env.0, list
+spawn sp39: fork, fan env.0, list
+spawn sp40: fork, fan env.0, tree
+spawn sp41: fork, fan env.0, tree
+spawn sp42: fork, fan env.0 env.1
+spawn sp43: fork, fan env.0 env.1
+spawn sp44: fork, fan env.0, list
+spawn sp45: fork, fan env.0, list
+spawn sp46: fork, fan env.0, tree
+spawn sp47: fork, fan env.0, tree
+cap_env e0
+
+body b0: fn add; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: u64 (Param(0) `a`)
+  _2: u64 (Param(1) `b`)
+  bb0:
+    _0 = Add<u64>(copy _1, copy _2)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn copy; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `from`)
+  _2: &Vec<P> (Param(1) `to`)
+  _3: &[P] (User `part'0.0`)
+  _4: &Vec<P> (Temp(Receiver))
+  _5: (&[P], &[P]) (Temp(Scrutinee))
+  _6: &[P] (Temp(Receiver))
+  _7: &[P] (User `low'0.0`)
+  _8: &[P] (User `high'0.0`)
+  _9: &[u64] (User `part'0.1`)
+  _10: &Vec<u64> (Temp(Receiver))
+  _11: (&[u64], &[u64]) (Temp(Scrutinee))
+  _12: &[u64] (Temp(Receiver))
+  _13: &[u64] (User `low'0.1`)
+  _14: &[u64] (User `high'0.1`)
+  _15: ((), ()) (Temp(Scrutinee))
+  _16: fn() -> () (Temp(Operand))
+  _17: fn() -> () (Temp(Operand))
+  _18: () (User `out'0`)
+  _19: () (User `rest'0`)
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_2)
+    _3 = call Vec.par_iter<P>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_3)
+    _5 = call Slice.split_mut<P>(move _6, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_7)
+    _7 = copy _5.0
+    Live(_8)
+    _8 = copy _5.1
+    Dead(_6)
+    Dead(_5)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_1)
+    _9 = call Vec.par_iter<u64>(move _10) / e0 -> [bb3]
+  bb3:
+    Dead(_10)
+    Live(_11)
+    Live(_12)
+    _12 = &(*_9)
+    _11 = call Slice.split_mut<u64>(move _12, const 0usize) / e0 -> [bb4]
+  bb4:
+    Live(_13)
+    _13 = copy _11.0
+    Live(_14)
+    _14 = copy _11.1
+    Dead(_12)
+    Dead(_11)
+    Live(_15)
+    Live(_16)
+    _16 = closure c0(copy _7, copy _13)
+    Live(_17)
+    _17 = closure c2(copy _8, copy _14)
+    _15 = fork [sp0: move _16, sp1: move _17] -> [bb5, unwind: bb6]
+  bb5:
+    Live(_18)
+    _18 = copy _15.0
+    Live(_19)
+    _19 = copy _15.1
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    _0 = const ()
+    Dead(_19)
+    Dead(_18)
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_17)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_16)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_15)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_14)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_13)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_9)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_8)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_7)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_3)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b2: closure c0; parent b1; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'0.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &u64 (User `arg'0.1`)
+  _5: &[u64] (Temp(Receiver))
+  _6: fn(&P, &u64) -> () (User `step'0.0+1`)
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c1()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    _0 = const ()
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b3: closure c1; parent b2; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(&P, &u64) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &u64 (Param(1) `x`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_3), const 0u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b4: closure c2; parent b1; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'0.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &u64 (User `arg'0.1`)
+  _5: &[u64] (Temp(Receiver))
+  _6: fn(&P, &u64) -> () (User `step'0.0+1`)
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c3()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    _0 = const ()
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b5: closure c3; parent b4; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(&P, &u64) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &u64 (Param(1) `x`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_3), const 0u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b6: fn sum_chunks; cap_env e0; unwind_exit bb17
+  _0: () (Return)
+  _1: &[u64] (Param(0) `v`)
+  _2: &[P] (Param(1) `out`)
+  _3: &[P] (User `part'1.0`)
+  _4: &[P] (Temp(Receiver))
+  _5: (&[P], &[P]) (Temp(Scrutinee))
+  _6: &[P] (Temp(Receiver))
+  _7: &[P] (User `low'1.0`)
+  _8: &[P] (User `high'1.0`)
+  _9: usize (User `size'1.1`)
+  _10: &[u64] (User `part'1.1`)
+  _11: usize (Temp(Operand))
+  _12: &[u64] (Temp(Receiver))
+  _13: (&[u64], &[u64]) (Temp(Scrutinee))
+  _14: &[u64] (Temp(Receiver))
+  _15: &[u64] (User `low'1.1`)
+  _16: &[u64] (User `high'1.1`)
+  _17: ((), ()) (Temp(Scrutinee))
+  _18: fn() -> () (Temp(Operand))
+  _19: fn() -> () (Temp(Operand))
+  _20: () (User `out'1`)
+  _21: () (User `rest'1`)
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_2)
+    _3 = call Slice.par_iter<P>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_3)
+    _5 = call Slice.split_mut<P>(move _6, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_7)
+    _7 = copy _5.0
+    Live(_8)
+    _8 = copy _5.1
+    Dead(_6)
+    Dead(_5)
+    Live(_9)
+    _9 = const 64usize
+    Live(_10)
+    Live(_11)
+    _11 = copy _9
+    Live(_12)
+    _12 = &(*_1)
+    _10 = call Slice.par_chunks<u64>(move _12, move _11) / e0 -> [bb3]
+  bb3:
+    Dead(_12)
+    Dead(_11)
+    Live(_13)
+    Live(_14)
+    _14 = &(*_10)
+    _13 = call Slice.split_mut<u64>(move _14, const 0usize) / e0 -> [bb4]
+  bb4:
+    Live(_15)
+    _15 = copy _13.0
+    Live(_16)
+    _16 = copy _13.1
+    Dead(_14)
+    Dead(_13)
+    Live(_17)
+    Live(_18)
+    _18 = closure c4(copy _7, copy _15, copy _9)
+    Live(_19)
+    _19 = closure c6(copy _8, copy _16, copy _9)
+    _17 = fork [sp2: move _18, sp3: move _19] -> [bb5, unwind: bb6]
+  bb5:
+    Live(_20)
+    _20 = copy _17.0
+    Live(_21)
+    _21 = copy _17.1
+    Dead(_19)
+    Dead(_18)
+    Dead(_17)
+    _0 = const ()
+    Dead(_21)
+    Dead(_20)
+    Dead(_16)
+    Dead(_15)
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_19)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_18)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_17)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_16)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_15)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_10)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_9)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_7)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_3)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b7: closure c4; parent b6; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'1.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &[u64] (User `arg'1.1`)
+  _5: usize (Temp(Operand))
+  _6: &[u64] (Temp(Receiver))
+  _7: fn(&P, &[u64]) -> () (User `step'1.0+1`)
+  _8: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = copy _1.2
+    Live(_6)
+    _6 = &(*_1.1)
+    _4 = call Slice.par_chunks<u64>(move _6, move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    _7 = closure c5()
+    Live(_8)
+    _8 = call (copy _7)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_8)
+    _0 = const ()
+    Dead(_7)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_8)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_7)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b8: closure c5; parent b7; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn(&P, &[u64]) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &[u64] (Param(1) `c`)
+  _4: u64 (Temp(Operand))
+  _5: Iter<u64> (Iterator)
+  _6: u64 (Temp(Scrutinee))
+  _7: u64 (User `x`)
+  _8: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = const 0u64
+    (*_2).0 = move _4
+    Dead(_4)
+    Live(_5)
+    _5 = Iter(elems (*_3)[])
+    Goto(bb1)
+  bb1:
+    Live(_6)
+    _6 = next _5 -> [bb2, done: bb3]
+  bb2:
+    Live(_7)
+    _7 = copy _6
+    Live(_8)
+    _8 = Add<u64>(copy (*_2).0, copy _7)
+    (*_2).0 = move _8
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Goto(bb1)
+  bb3:
+    Dead(_6)
+    Goto(bb4)
+  bb4:
+    Dead(_5)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb5 (cleanup):
+    UnwindExit
+
+body b9: closure c6; parent b6; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'1.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &[u64] (User `arg'1.1`)
+  _5: usize (Temp(Operand))
+  _6: &[u64] (Temp(Receiver))
+  _7: fn(&P, &[u64]) -> () (User `step'1.0+1`)
+  _8: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = copy _1.2
+    Live(_6)
+    _6 = &(*_1.1)
+    _4 = call Slice.par_chunks<u64>(move _6, move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    _7 = closure c7()
+    Live(_8)
+    _8 = call (copy _7)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_8)
+    _0 = const ()
+    Dead(_7)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_8)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_7)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b10: closure c7; parent b9; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn(&P, &[u64]) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &[u64] (Param(1) `c`)
+  _4: u64 (Temp(Operand))
+  _5: Iter<u64> (Iterator)
+  _6: u64 (Temp(Scrutinee))
+  _7: u64 (User `x`)
+  _8: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = const 0u64
+    (*_2).0 = move _4
+    Dead(_4)
+    Live(_5)
+    _5 = Iter(elems (*_3)[])
+    Goto(bb1)
+  bb1:
+    Live(_6)
+    _6 = next _5 -> [bb2, done: bb3]
+  bb2:
+    Live(_7)
+    _7 = copy _6
+    Live(_8)
+    _8 = Add<u64>(copy (*_2).0, copy _7)
+    (*_2).0 = move _8
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Goto(bb1)
+  bb3:
+    Dead(_6)
+    Goto(bb4)
+  bb4:
+    Dead(_5)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb5 (cleanup):
+    UnwindExit
+
+body b11: fn dot; cap_env e0; unwind_exit bb47
+  _0: u64 (Return)
+  _1: &Vec<u64> (Param(0) `a`)
+  _2: &Vec<u64> (Param(1) `b`)
+  _3: &[u64] (User `part'2.0`)
+  _4: &Vec<u64> (Temp(Receiver))
+  _5: (&[u64], &[u64]) (Temp(Scrutinee))
+  _6: &[u64] (Temp(Receiver))
+  _7: &[u64] (User `low'2.0`)
+  _8: &[u64] (User `high'2.0`)
+  _9: &[u64] (User `part'2.1`)
+  _10: &Vec<u64> (Temp(Receiver))
+  _11: (&[u64], &[u64]) (Temp(Scrutinee))
+  _12: &[u64] (Temp(Receiver))
+  _13: &[u64] (User `low'2.1`)
+  _14: &[u64] (User `high'2.1`)
+  _15: u64 (User `start'2`)
+  _16: bool (User `never'2`)
+  _17: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _18: fn() -> Vec<u64> (Temp(Operand))
+  _19: fn() -> Vec<u64> (Temp(Operand))
+  _20: Vec<u64> (User `out'2`)
+  _21: Vec<u64> (User `rest'2`)
+  _22: () (Temp(Discarded))
+  _23: Vec<u64> (Temp(Operand))
+  _24: &Vec<u64> (Temp(Receiver))
+  _25: bool (Temp(Operand))
+  _26: usize (Temp(Operand))
+  _27: &Vec<u64> (Temp(Receiver))
+  _28: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _29: fn() -> Vec<u64> (Temp(Operand))
+  _30: &Vec<u64> (Temp(Operand))
+  _31: fn() -> Vec<u64> (Temp(Operand))
+  _32: &Vec<u64> (Temp(Operand))
+  _33: Vec<u64> (User `left'2`)
+  _34: Vec<u64> (User `right'2`)
+  _35: () (Temp(Discarded))
+  _36: Vec<u64> (Temp(Operand))
+  _37: &Vec<u64> (Temp(Receiver))
+  _38: Vec<u64> (User `ends'2`)
+  _39: () (Temp(Discarded))
+  _40: Vec<u64> (Temp(Operand))
+  _41: &Vec<u64> (Temp(Receiver))
+  _42: u64 (User `arg'2.0`)
+  _43: &Vec<u64> (Temp(Receiver))
+  _44: u64 (User `arg'2.1`)
+  _45: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1)
+    _3 = call Vec.par_iter<u64>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_3)
+    _5 = call Slice.split_mut<u64>(move _6, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_7)
+    _7 = copy _5.0
+    Live(_8)
+    _8 = copy _5.1
+    Dead(_6)
+    Dead(_5)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_2)
+    _9 = call Vec.par_iter<u64>(move _10) / e0 -> [bb3]
+  bb3:
+    Dead(_10)
+    Live(_11)
+    Live(_12)
+    _12 = &(*_9)
+    _11 = call Slice.split_mut<u64>(move _12, const 0usize) / e0 -> [bb4]
+  bb4:
+    Live(_13)
+    _13 = copy _11.0
+    Live(_14)
+    _14 = copy _11.1
+    Dead(_12)
+    Dead(_11)
+    Live(_15)
+    _15 = const 0u64
+    Live(_16)
+    _16 = const false
+    Live(_17)
+    Live(_18)
+    _18 = closure c8(copy _7, copy _13, copy _16)
+    Live(_19)
+    _19 = closure c10(copy _8, copy _14, copy _16)
+    _17 = fork [sp4: move _18, sp5: move _19] -> [bb5, unwind: bb35]
+  bb5:
+    Live(_20)
+    _20 = move _17.0
+    Live(_21)
+    _21 = move _17.1
+    Dead(_19)
+    Dead(_18)
+    Dead(_17)
+    Live(_22)
+    Live(_23)
+    _23 = move _21
+    Live(_24)
+    _24 = &_20
+    _22 = call Vec.append<u64>(move _24, move _23) / e0 -> [bb6]
+  bb6:
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Live(_25)
+    Live(_26)
+    Live(_27)
+    _27 = &_20
+    _26 = call Vec.len<u64>(move _27) / e0 -> [bb7]
+  bb7:
+    _25 = Eq(move _26, const 0usize)
+    switch move _25 -> [1: bb8, otherwise: bb9]
+  bb8:
+    _0 = copy _15
+    Goto(bb16)
+  bb9:
+    Live(_28)
+    Live(_29)
+    Live(_30)
+    _30 = &_20
+    _29 = closure c12(move _30)
+    Live(_31)
+    Live(_32)
+    _32 = &_20
+    _31 = closure c13(move _32)
+    _28 = fork [sp6: move _29, sp7: move _31] -> [bb10, unwind: bb25]
+  bb10:
+    Live(_33)
+    _33 = move _28.0
+    Live(_34)
+    _34 = move _28.1
+    Dead(_32)
+    Dead(_31)
+    Dead(_30)
+    Dead(_29)
+    Dead(_28)
+    Live(_35)
+    Live(_36)
+    _36 = move _34
+    Live(_37)
+    _37 = &_33
+    _35 = call Vec.append<u64>(move _37, move _36) / e0 -> [bb11]
+  bb11:
+    Dead(_37)
+    Dead(_36)
+    Dead(_35)
+    Live(_38)
+    _38 = vec[copy _15]
+    Live(_39)
+    Live(_40)
+    _40 = move _33
+    Live(_41)
+    _41 = &_38
+    _39 = call Vec.append<u64>(move _41, move _40) / e0 -> [bb12]
+  bb12:
+    Dead(_41)
+    Dead(_40)
+    Dead(_39)
+    Live(_42)
+    Live(_43)
+    _43 = &_38
+    _42 = call Vec.par_any<u64>(move _43) / e0 -> [bb13]
+  bb13:
+    Dead(_43)
+    Live(_44)
+    Live(_45)
+    _45 = &_38
+    _44 = call Vec.par_any<u64>(move _45) / e0 -> [bb14]
+  bb14:
+    Dead(_45)
+    _0 = call add(copy _42, copy _44) / e0 -> [bb15, unwind: bb17]
+  bb15:
+    Dead(_44)
+    Dead(_42)
+    Dead(_38)
+    Dead(_34)
+    Dead(_33)
+    Goto(bb16)
+  bb16:
+    Dead(_21)
+    Dead(_20)
+    Dead(_16)
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_3)
+    Dead(_27)
+    Dead(_26)
+    Dead(_25)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb17 (cleanup):
+    Dead(_27)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_26)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_25)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_44)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_42)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_38, Drop)
+    Dead(_38)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_34, Drop)
+    Dead(_34)
+    Goto(bb24)
+  bb24 (cleanup):
+    UnwindValue(_33, Drop)
+    Dead(_33)
+    Goto(bb33)
+  bb25 (cleanup):
+    Dead(_32)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_31)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_30)
+    Goto(bb28)
+  bb28 (cleanup):
+    Dead(_29)
+    Goto(bb29)
+  bb29 (cleanup):
+    UnwindValue(_28, Drop)
+    Dead(_28)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_27)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_26)
+    Goto(bb32)
+  bb32 (cleanup):
+    Dead(_25)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_21, Drop)
+    Dead(_21)
+    Goto(bb34)
+  bb34 (cleanup):
+    UnwindValue(_20, Drop)
+    Dead(_20)
+    Goto(bb38)
+  bb35 (cleanup):
+    Dead(_19)
+    Goto(bb36)
+  bb36 (cleanup):
+    Dead(_18)
+    Goto(bb37)
+  bb37 (cleanup):
+    UnwindValue(_17, Drop)
+    Dead(_17)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_16)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_15)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_14)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_13)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_9)
+    Goto(bb43)
+  bb43 (cleanup):
+    Dead(_8)
+    Goto(bb44)
+  bb44 (cleanup):
+    Dead(_7)
+    Goto(bb45)
+  bb45 (cleanup):
+    Dead(_3)
+    Goto(bb46)
+  bb46 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb47)
+  bb47 (cleanup):
+    UnwindExit
+
+body b12: closure c8; parent b11; cap_env e0; unwind_exit bb22
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &u64 (User `arg'2.0`)
+  _3: &[u64] (Temp(Receiver))
+  _4: &u64 (User `arg'2.1`)
+  _5: &[u64] (Temp(Receiver))
+  _6: fn(&u64, &u64) -> u64 (User `step'2.0+1`)
+  _7: u64 (User `arg'2.2`)
+  _8: Vec<u64> (User `one'2`)
+  _9: () (Temp(Discarded))
+  _10: u64 (User `arg'2.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: u64 (User `arg'2.4`)
+  _13: &Vec<u64> (Temp(Receiver))
+  _14: () (Temp(Discarded))
+  _15: u64 (Temp(Operand))
+  _16: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c9()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb17]
+  bb3:
+    Live(_8)
+    _8 = vec[copy _7]
+    Live(_9)
+    switch copy _1.2 -> [1: bb4, otherwise: bb15]
+  bb4:
+    Live(_10)
+    Live(_11)
+    _11 = &_8
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    Live(_13)
+    _13 = &_8
+    _12 = call Vec.par_any<u64>(move _13) / e0 -> [bb6]
+  bb6:
+    Dead(_13)
+    Live(_14)
+    Live(_15)
+    _15 = call add(copy _10, copy _12) / e0 -> [bb7, unwind: bb9]
+  bb7:
+    Live(_16)
+    _16 = &_8
+    _14 = call Vec.push<u64>(move _16, move _15) / e0 -> [bb8]
+  bb8:
+    Dead(_16)
+    Dead(_15)
+    Dead(_14)
+    _9 = const ()
+    Dead(_12)
+    Dead(_10)
+    Goto(bb16)
+  bb9 (cleanup):
+    Dead(_15)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_14)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_9)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_12)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_10)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_8, Drop)
+    Dead(_8)
+    Goto(bb17)
+  bb15:
+    _9 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_9)
+    _0 = move _8
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_7)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_6)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_4)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_2)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_0)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindExit
+
+body b13: closure c9; parent b12; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&u64, &u64) -> u64 (Env)
+  _2: &u64 (Param(0) `x`)
+  _3: &u64 (Param(1) `y`)
+  bb0:
+    _0 = Mul<u64>(copy (*_2), copy (*_3))
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b14: closure c10; parent b11; cap_env e0; unwind_exit bb22
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &u64 (User `arg'2.0`)
+  _3: &[u64] (Temp(Receiver))
+  _4: &u64 (User `arg'2.1`)
+  _5: &[u64] (Temp(Receiver))
+  _6: fn(&u64, &u64) -> u64 (User `step'2.0+1`)
+  _7: u64 (User `arg'2.2`)
+  _8: Vec<u64> (User `one'2`)
+  _9: () (Temp(Discarded))
+  _10: u64 (User `arg'2.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: u64 (User `arg'2.4`)
+  _13: &Vec<u64> (Temp(Receiver))
+  _14: () (Temp(Discarded))
+  _15: u64 (Temp(Operand))
+  _16: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c11()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb17]
+  bb3:
+    Live(_8)
+    _8 = vec[copy _7]
+    Live(_9)
+    switch copy _1.2 -> [1: bb4, otherwise: bb15]
+  bb4:
+    Live(_10)
+    Live(_11)
+    _11 = &_8
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    Live(_13)
+    _13 = &_8
+    _12 = call Vec.par_any<u64>(move _13) / e0 -> [bb6]
+  bb6:
+    Dead(_13)
+    Live(_14)
+    Live(_15)
+    _15 = call add(copy _10, copy _12) / e0 -> [bb7, unwind: bb9]
+  bb7:
+    Live(_16)
+    _16 = &_8
+    _14 = call Vec.push<u64>(move _16, move _15) / e0 -> [bb8]
+  bb8:
+    Dead(_16)
+    Dead(_15)
+    Dead(_14)
+    _9 = const ()
+    Dead(_12)
+    Dead(_10)
+    Goto(bb16)
+  bb9 (cleanup):
+    Dead(_15)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_14)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_9)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_12)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_10)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_8, Drop)
+    Dead(_8)
+    Goto(bb17)
+  bb15:
+    _9 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_9)
+    _0 = move _8
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_7)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_6)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_4)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_2)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_0)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindExit
+
+body b15: closure c11; parent b14; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&u64, &u64) -> u64 (Env)
+  _2: &u64 (Param(0) `x`)
+  _3: &u64 (Param(1) `y`)
+  bb0:
+    _0 = Mul<u64>(copy (*_2), copy (*_3))
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b16: closure c12; parent b11; cap_env e0; unwind_exit bb8
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'2.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'2.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = call add(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _6]
+    Dead(_4)
+    Dead(_2)
+    Dead(_6)
+    Return
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b17: closure c13; parent b11; cap_env e0; unwind_exit bb8
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'2.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'2.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = call add(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _6]
+    Dead(_4)
+    Dead(_2)
+    Dead(_6)
+    Return
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b18: fn number; cap_env e0; unwind_exit bb14
+  _0: () (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: u64 (User `k`)
+  _3: &[P] (User `part'3.0`)
+  _4: &Vec<P> (Temp(Receiver))
+  _5: (&[P], &[P]) (Temp(Scrutinee))
+  _6: &[P] (Temp(Receiver))
+  _7: &[P] (User `low'3.0`)
+  _8: &[P] (User `high'3.0`)
+  _9: usize (User `index'3`)
+  _10: &[P] (Temp(Receiver))
+  _11: ((), ()) (Temp(Scrutinee))
+  _12: fn() -> () (Temp(Operand))
+  _13: fn() -> () (Temp(Operand))
+  _14: () (User `out'3`)
+  _15: () (User `rest'3`)
+  bb0:
+    Live(_2)
+    _2 = const 10u64
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1)
+    _3 = call Vec.par_iter<P>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_3)
+    _5 = call Slice.split_mut<P>(move _6, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_7)
+    _7 = copy _5.0
+    Live(_8)
+    _8 = copy _5.1
+    Dead(_6)
+    Dead(_5)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_3)
+    _9 = call Slice.len<P>(move _10) / e0 -> [bb3]
+  bb3:
+    Dead(_10)
+    Live(_11)
+    Live(_12)
+    _12 = closure c14(copy _7, copy _9, copy _2)
+    Live(_13)
+    _13 = closure c16(copy _8, copy _9, copy _2)
+    _11 = fork [sp8: move _12, sp9: move _13] -> [bb4, unwind: bb5]
+  bb4:
+    Live(_14)
+    _14 = copy _11.0
+    Live(_15)
+    _15 = copy _11.1
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    _0 = const ()
+    Dead(_15)
+    Dead(_14)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    Dead(_13)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_12)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_11)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_9)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_8)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_3)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_2)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindExit
+
+body b19: closure c14; parent b18; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'3.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: usize (User `arg'3.1`)
+  _5: fn(usize, &P) -> () (User `step'3.1+0`)
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = copy _1.1
+    Live(_5)
+    _5 = closure c15(copy _1.2)
+    Live(_6)
+    _6 = call (copy _5)(copy _4, copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b20: closure c15; parent b19; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(usize, &P) -> () (Env)
+  _2: usize (Param(0) `i`)
+  _3: &P (Param(1) `p`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Mul<u64>(copy (*_3).0, copy _1.0)
+    (*_3).1 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b21: closure c16; parent b18; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'3.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: usize (User `arg'3.1`)
+  _5: fn(usize, &P) -> () (User `step'3.1+0`)
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = copy _1.1
+    Live(_5)
+    _5 = closure c17(copy _1.2)
+    Live(_6)
+    _6 = call (copy _5)(copy _4, copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b22: closure c17; parent b21; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(usize, &P) -> () (Env)
+  _2: usize (Param(0) `i`)
+  _3: &P (Param(1) `p`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Mul<u64>(copy (*_3).0, copy _1.0)
+    (*_3).1 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b23: fn squares; cap_env e0; unwind_exit bb14
+  _0: Vec<u64> (Return)
+  _1: u64 (Param(0) `n`)
+  _2: Vec<u64> (User `range'4.0`)
+  _3: Vec<u64> (Temp(Receiver))
+  _4: &Vec<u64> (Temp(Receiver))
+  _5: &[u64] (User `part'4.0`)
+  _6: &Vec<u64> (Temp(Receiver))
+  _7: (&[u64], &[u64]) (Temp(Scrutinee))
+  _8: &[u64] (Temp(Receiver))
+  _9: &[u64] (User `low'4.0`)
+  _10: &[u64] (User `high'4.0`)
+  _11: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _12: fn() -> Vec<u64> (Temp(Operand))
+  _13: fn() -> Vec<u64> (Temp(Operand))
+  _14: Vec<u64> (User `out'4`)
+  _15: Vec<u64> (User `rest'4`)
+  _16: () (Temp(Discarded))
+  _17: Vec<u64> (Temp(Operand))
+  _18: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = vec[const 0u64, copy _1]
+    Live(_4)
+    _4 = &_3
+    _2 = call Vec.par_range<u64>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    Live(_6)
+    _6 = &_2
+    _5 = call Vec.par_iter<u64>(move _6) / e0 -> [bb2]
+  bb2:
+    Dead(_6)
+    Live(_7)
+    Live(_8)
+    _8 = &(*_5)
+    _7 = call Slice.split_mut<u64>(move _8, const 0usize) / e0 -> [bb3]
+  bb3:
+    Live(_9)
+    _9 = copy _7.0
+    Live(_10)
+    _10 = copy _7.1
+    Dead(_8)
+    Dead(_7)
+    Live(_11)
+    Live(_12)
+    _12 = closure c18(copy _9)
+    Live(_13)
+    _13 = closure c20(copy _10)
+    _11 = fork [sp10: move _12, sp11: move _13] -> [bb4, unwind: bb6]
+  bb4:
+    Live(_14)
+    _14 = move _11.0
+    Live(_15)
+    _15 = move _11.1
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    Live(_16)
+    Live(_17)
+    _17 = move _15
+    Live(_18)
+    _18 = &_14
+    _16 = call Vec.append<u64>(move _18, move _17) / e0 -> [bb5]
+  bb5:
+    Dead(_18)
+    Dead(_17)
+    Dead(_16)
+    _0 = move _14
+    Dead(_15)
+    Dead(_14)
+    Dead(_10)
+    Dead(_9)
+    Dead(_5)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_13)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_12)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_11, Drop)
+    Dead(_11)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_10)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_9)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindExit
+
+body b24: closure c18; parent b23; cap_env e0; unwind_exit bb7
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'4.0`)
+  _3: &u64 (Temp(Operand))
+  _4: &[u64] (Temp(Receiver))
+  _5: fn(u64) -> u64 (User `step'4.0`)
+  _6: u64 (User `arg'4.1`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1.0)
+    _3 = call Slice.par_item<u64>(move _4) / e0 -> [bb1]
+  bb1:
+    _2 = Add<u64>(copy (*_3), const 0u64)
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    _5 = closure c19()
+    Live(_6)
+    _6 = call (copy _5)(copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    _0 = vec[copy _6]
+    Dead(_6)
+    Dead(_5)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b25: closure c19; parent b24; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64) -> u64 (Env)
+  _2: u64 (Param(0) `i`)
+  bb0:
+    _0 = Mul<u64>(copy _2, copy _2)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b26: closure c20; parent b23; cap_env e0; unwind_exit bb7
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'4.0`)
+  _3: &u64 (Temp(Operand))
+  _4: &[u64] (Temp(Receiver))
+  _5: fn(u64) -> u64 (User `step'4.0`)
+  _6: u64 (User `arg'4.1`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1.0)
+    _3 = call Slice.par_item<u64>(move _4) / e0 -> [bb1]
+  bb1:
+    _2 = Add<u64>(copy (*_3), const 0u64)
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    _5 = closure c21()
+    Live(_6)
+    _6 = call (copy _5)(copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    _0 = vec[copy _6]
+    Dead(_6)
+    Dead(_5)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b27: closure c21; parent b26; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64) -> u64 (Env)
+  _2: u64 (Param(0) `i`)
+  bb0:
+    _0 = Mul<u64>(copy _2, copy _2)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b28: fn total; cap_env e0; unwind_exit bb43
+  _0: u64 (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &[P] (User `part'5.0`)
+  _3: &Vec<P> (Temp(Receiver))
+  _4: (&[P], &[P]) (Temp(Scrutinee))
+  _5: &[P] (Temp(Receiver))
+  _6: &[P] (User `low'5.0`)
+  _7: &[P] (User `high'5.0`)
+  _8: u64 (User `start'5`)
+  _9: bool (User `never'5`)
+  _10: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _11: fn() -> Vec<u64> (Temp(Operand))
+  _12: fn() -> Vec<u64> (Temp(Operand))
+  _13: Vec<u64> (User `out'5`)
+  _14: Vec<u64> (User `rest'5`)
+  _15: () (Temp(Discarded))
+  _16: Vec<u64> (Temp(Operand))
+  _17: &Vec<u64> (Temp(Receiver))
+  _18: bool (Temp(Operand))
+  _19: usize (Temp(Operand))
+  _20: &Vec<u64> (Temp(Receiver))
+  _21: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _22: fn() -> Vec<u64> (Temp(Operand))
+  _23: &Vec<u64> (Temp(Operand))
+  _24: fn() -> Vec<u64> (Temp(Operand))
+  _25: &Vec<u64> (Temp(Operand))
+  _26: Vec<u64> (User `left'5`)
+  _27: Vec<u64> (User `right'5`)
+  _28: () (Temp(Discarded))
+  _29: Vec<u64> (Temp(Operand))
+  _30: &Vec<u64> (Temp(Receiver))
+  _31: Vec<u64> (User `ends'5`)
+  _32: () (Temp(Discarded))
+  _33: Vec<u64> (Temp(Operand))
+  _34: &Vec<u64> (Temp(Receiver))
+  _35: u64 (User `arg'5.0`)
+  _36: &Vec<u64> (Temp(Receiver))
+  _37: u64 (User `arg'5.1`)
+  _38: &Vec<u64> (Temp(Receiver))
+  _39: fn(u64, u64) -> u64 (User `step'5.0+1`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.par_iter<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_2)
+    _4 = call Slice.split_mut<P>(move _5, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_6)
+    _6 = copy _4.0
+    Live(_7)
+    _7 = copy _4.1
+    Dead(_5)
+    Dead(_4)
+    Live(_8)
+    _8 = const 0u64
+    Live(_9)
+    _9 = const false
+    Live(_10)
+    Live(_11)
+    _11 = closure c22(copy _6, copy _9)
+    Live(_12)
+    _12 = closure c25(copy _7, copy _9)
+    _10 = fork [sp12: move _11, sp13: move _12] -> [bb3, unwind: bb34]
+  bb3:
+    Live(_13)
+    _13 = move _10.0
+    Live(_14)
+    _14 = move _10.1
+    Dead(_12)
+    Dead(_11)
+    Dead(_10)
+    Live(_15)
+    Live(_16)
+    _16 = move _14
+    Live(_17)
+    _17 = &_13
+    _15 = call Vec.append<u64>(move _17, move _16) / e0 -> [bb4]
+  bb4:
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    Live(_20)
+    _20 = &_13
+    _19 = call Vec.len<u64>(move _20) / e0 -> [bb5]
+  bb5:
+    _18 = Eq(move _19, const 0usize)
+    switch move _18 -> [1: bb6, otherwise: bb7]
+  bb6:
+    _0 = copy _8
+    Goto(bb14)
+  bb7:
+    Live(_21)
+    Live(_22)
+    Live(_23)
+    _23 = &_13
+    _22 = closure c28(move _23)
+    Live(_24)
+    Live(_25)
+    _25 = &_13
+    _24 = closure c30(move _25)
+    _21 = fork [sp14: move _22, sp15: move _24] -> [bb8, unwind: bb24]
+  bb8:
+    Live(_26)
+    _26 = move _21.0
+    Live(_27)
+    _27 = move _21.1
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Dead(_21)
+    Live(_28)
+    Live(_29)
+    _29 = move _27
+    Live(_30)
+    _30 = &_26
+    _28 = call Vec.append<u64>(move _30, move _29) / e0 -> [bb9]
+  bb9:
+    Dead(_30)
+    Dead(_29)
+    Dead(_28)
+    Live(_31)
+    _31 = vec[copy _8]
+    Live(_32)
+    Live(_33)
+    _33 = move _26
+    Live(_34)
+    _34 = &_31
+    _32 = call Vec.append<u64>(move _34, move _33) / e0 -> [bb10]
+  bb10:
+    Dead(_34)
+    Dead(_33)
+    Dead(_32)
+    Live(_35)
+    Live(_36)
+    _36 = &_31
+    _35 = call Vec.par_any<u64>(move _36) / e0 -> [bb11]
+  bb11:
+    Dead(_36)
+    Live(_37)
+    Live(_38)
+    _38 = &_31
+    _37 = call Vec.par_any<u64>(move _38) / e0 -> [bb12]
+  bb12:
+    Dead(_38)
+    Live(_39)
+    _39 = closure c32()
+    _0 = call (copy _39)(copy _35, copy _37) / e0 -> [bb13, unwind: bb15]
+  bb13:
+    Dead(_39)
+    Dead(_37)
+    Dead(_35)
+    Dead(_31)
+    Dead(_27)
+    Dead(_26)
+    Goto(bb14)
+  bb14:
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_2)
+    Dead(_20)
+    Dead(_19)
+    Dead(_18)
+    Dead(_1)
+    Return
+  bb15 (cleanup):
+    Dead(_20)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_19)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_18)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_39)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_37)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_35)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindValue(_31, Drop)
+    Dead(_31)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_27, Drop)
+    Dead(_27)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_26, Drop)
+    Dead(_26)
+    Goto(bb32)
+  bb24 (cleanup):
+    Dead(_25)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_24)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_23)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_22)
+    Goto(bb28)
+  bb28 (cleanup):
+    UnwindValue(_21, Drop)
+    Dead(_21)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_20)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_19)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_18)
+    Goto(bb32)
+  bb32 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_13, Drop)
+    Dead(_13)
+    Goto(bb37)
+  bb34 (cleanup):
+    Dead(_12)
+    Goto(bb35)
+  bb35 (cleanup):
+    Dead(_11)
+    Goto(bb36)
+  bb36 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb37)
+  bb37 (cleanup):
+    Dead(_9)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_8)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_7)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_6)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_2)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb43)
+  bb43 (cleanup):
+    UnwindExit
+
+body b29: closure c22; parent b28; cap_env e0; unwind_exit bb21
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'5.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'5.0`)
+  _5: u64 (User `arg'5.1`)
+  _6: Vec<u64> (User `one'5`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'5.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'5.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: fn(u64, u64) -> u64 (User `step'5.2+3`)
+  _13: () (Temp(Discarded))
+  _14: u64 (Temp(Operand))
+  _15: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c23()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c24()
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<u64>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b30: closure c23; parent b29; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  bb0:
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b31: closure c24; parent b29; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  bb0:
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b32: closure c25; parent b28; cap_env e0; unwind_exit bb21
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'5.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'5.0`)
+  _5: u64 (User `arg'5.1`)
+  _6: Vec<u64> (User `one'5`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'5.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'5.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: fn(u64, u64) -> u64 (User `step'5.2+3`)
+  _13: () (Temp(Discarded))
+  _14: u64 (Temp(Operand))
+  _15: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c26()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c27()
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<u64>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b33: closure c26; parent b32; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  bb0:
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b34: closure c27; parent b32; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  bb0:
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b35: closure c28; parent b28; cap_env e0; unwind_exit bb9
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'5.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'5.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: fn(u64, u64) -> u64 (User `step'5.0+1`)
+  _7: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c29()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b36: closure c29; parent b35; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  bb0:
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b37: closure c30; parent b28; cap_env e0; unwind_exit bb9
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'5.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'5.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: fn(u64, u64) -> u64 (User `step'5.0+1`)
+  _7: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c31()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b38: closure c31; parent b37; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  bb0:
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b39: closure c32; parent b28; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  bb0:
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b40: fn largest; cap_env e0; unwind_exit bb44
+  _0: &P (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &[P] (User `part'6.0`)
+  _3: &Vec<P> (Temp(Receiver))
+  _4: (&[P], &[P]) (Temp(Scrutinee))
+  _5: &[P] (Temp(Receiver))
+  _6: &[P] (User `low'6.0`)
+  _7: &[P] (User `high'6.0`)
+  _8: &P (User `start'6`)
+  _9: &Vec<P> (Temp(Receiver))
+  _10: bool (User `never'6`)
+  _11: (Vec<&P>, Vec<&P>) (Temp(Scrutinee))
+  _12: fn() -> Vec<&P> (Temp(Operand))
+  _13: fn() -> Vec<&P> (Temp(Operand))
+  _14: Vec<&P> (User `out'6`)
+  _15: Vec<&P> (User `rest'6`)
+  _16: () (Temp(Discarded))
+  _17: Vec<&P> (Temp(Operand))
+  _18: &Vec<&P> (Temp(Receiver))
+  _19: bool (Temp(Operand))
+  _20: usize (Temp(Operand))
+  _21: &Vec<&P> (Temp(Receiver))
+  _22: (Vec<&P>, Vec<&P>) (Temp(Scrutinee))
+  _23: fn() -> Vec<&P> (Temp(Operand))
+  _24: &Vec<&P> (Temp(Operand))
+  _25: fn() -> Vec<&P> (Temp(Operand))
+  _26: &Vec<&P> (Temp(Operand))
+  _27: Vec<&P> (User `left'6`)
+  _28: Vec<&P> (User `right'6`)
+  _29: () (Temp(Discarded))
+  _30: Vec<&P> (Temp(Operand))
+  _31: &Vec<&P> (Temp(Receiver))
+  _32: Vec<&P> (User `ends'6`)
+  _33: () (Temp(Discarded))
+  _34: Vec<&P> (Temp(Operand))
+  _35: &Vec<&P> (Temp(Receiver))
+  _36: &P (User `arg'6.0`)
+  _37: &Vec<&P> (Temp(Receiver))
+  _38: &P (User `arg'6.1`)
+  _39: &Vec<&P> (Temp(Receiver))
+  _40: fn(&P, &P) -> &P (User `step'6.0+1`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.par_iter<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_2)
+    _4 = call Slice.split_mut<P>(move _5, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_6)
+    _6 = copy _4.0
+    Live(_7)
+    _7 = copy _4.1
+    Dead(_5)
+    Dead(_4)
+    Live(_8)
+    Live(_9)
+    _9 = &(*_1)
+    _8 = call Vec.get<P>(move _9, const 0usize) / e0 -> [bb3]
+  bb3:
+    Dead(_9)
+    Live(_10)
+    _10 = const false
+    Live(_11)
+    Live(_12)
+    _12 = closure c33(copy _6, copy _10)
+    Live(_13)
+    _13 = closure c35(copy _7, copy _10)
+    _11 = fork [sp16: move _12, sp17: move _13] -> [bb4, unwind: bb35]
+  bb4:
+    Live(_14)
+    _14 = move _11.0
+    Live(_15)
+    _15 = move _11.1
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    Live(_16)
+    Live(_17)
+    _17 = move _15
+    Live(_18)
+    _18 = &_14
+    _16 = call Vec.append<&P>(move _18, move _17) / e0 -> [bb5]
+  bb5:
+    Dead(_18)
+    Dead(_17)
+    Dead(_16)
+    Live(_19)
+    Live(_20)
+    Live(_21)
+    _21 = &_14
+    _20 = call Vec.len<&P>(move _21) / e0 -> [bb6]
+  bb6:
+    _19 = Eq(move _20, const 0usize)
+    switch move _19 -> [1: bb7, otherwise: bb8]
+  bb7:
+    _0 = copy _8
+    Goto(bb15)
+  bb8:
+    Live(_22)
+    Live(_23)
+    Live(_24)
+    _24 = &_14
+    _23 = closure c37(move _24)
+    Live(_25)
+    Live(_26)
+    _26 = &_14
+    _25 = closure c39(move _26)
+    _22 = fork [sp18: move _23, sp19: move _25] -> [bb9, unwind: bb25]
+  bb9:
+    Live(_27)
+    _27 = move _22.0
+    Live(_28)
+    _28 = move _22.1
+    Dead(_26)
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Live(_29)
+    Live(_30)
+    _30 = move _28
+    Live(_31)
+    _31 = &_27
+    _29 = call Vec.append<&P>(move _31, move _30) / e0 -> [bb10]
+  bb10:
+    Dead(_31)
+    Dead(_30)
+    Dead(_29)
+    Live(_32)
+    _32 = vec[copy _8]
+    Live(_33)
+    Live(_34)
+    _34 = move _27
+    Live(_35)
+    _35 = &_32
+    _33 = call Vec.append<&P>(move _35, move _34) / e0 -> [bb11]
+  bb11:
+    Dead(_35)
+    Dead(_34)
+    Dead(_33)
+    Live(_36)
+    Live(_37)
+    _37 = &_32
+    _36 = call Vec.par_any<&P>(move _37) / e0 -> [bb12]
+  bb12:
+    Dead(_37)
+    Live(_38)
+    Live(_39)
+    _39 = &_32
+    _38 = call Vec.par_any<&P>(move _39) / e0 -> [bb13]
+  bb13:
+    Dead(_39)
+    Live(_40)
+    _40 = closure c41()
+    _0 = call (copy _40)(copy _36, copy _38) / e0 -> [bb14, unwind: bb16]
+  bb14:
+    Dead(_40)
+    Dead(_38)
+    Dead(_36)
+    Dead(_32)
+    Dead(_28)
+    Dead(_27)
+    Goto(bb15)
+  bb15:
+    Dead(_15)
+    Dead(_14)
+    Dead(_10)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_2)
+    Dead(_21)
+    Dead(_20)
+    Dead(_19)
+    Dead(_1)
+    Return
+  bb16 (cleanup):
+    Dead(_21)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_20)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_19)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_40)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_38)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_36)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_32, Drop)
+    Dead(_32)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_28, Drop)
+    Dead(_28)
+    Goto(bb24)
+  bb24 (cleanup):
+    UnwindValue(_27, Drop)
+    Dead(_27)
+    Goto(bb33)
+  bb25 (cleanup):
+    Dead(_26)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_25)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_24)
+    Goto(bb28)
+  bb28 (cleanup):
+    Dead(_23)
+    Goto(bb29)
+  bb29 (cleanup):
+    UnwindValue(_22, Drop)
+    Dead(_22)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_21)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_20)
+    Goto(bb32)
+  bb32 (cleanup):
+    Dead(_19)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_15, Drop)
+    Dead(_15)
+    Goto(bb34)
+  bb34 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb38)
+  bb35 (cleanup):
+    Dead(_13)
+    Goto(bb36)
+  bb36 (cleanup):
+    Dead(_12)
+    Goto(bb37)
+  bb37 (cleanup):
+    UnwindValue(_11, Drop)
+    Dead(_11)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_10)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_8)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_7)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_6)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_2)
+    Goto(bb43)
+  bb43 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb44)
+  bb44 (cleanup):
+    UnwindExit
+
+body b41: closure c33; parent b40; cap_env e0; unwind_exit bb16
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'6.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: Vec<&P> (User `one'6`)
+  _5: () (Temp(Discarded))
+  _6: &P (User `arg'6.1`)
+  _7: &Vec<&P> (Temp(Receiver))
+  _8: &P (User `arg'6.2`)
+  _9: &Vec<&P> (Temp(Receiver))
+  _10: fn(&P, &P) -> &P (User `step'6.1+2`)
+  _11: () (Temp(Discarded))
+  _12: &P (Temp(Operand))
+  _13: &Vec<&P> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = vec[copy _2]
+    Live(_5)
+    switch copy _1.1 -> [1: bb2, otherwise: bb17]
+  bb2:
+    Live(_6)
+    Live(_7)
+    _7 = &_4
+    _6 = call Vec.par_any<&P>(move _7) / e0 -> [bb3]
+  bb3:
+    Dead(_7)
+    Live(_8)
+    Live(_9)
+    _9 = &_4
+    _8 = call Vec.par_any<&P>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    _10 = closure c34()
+    Live(_11)
+    Live(_12)
+    _12 = call (copy _10)(copy _6, copy _8) / e0 -> [bb5, unwind: bb7]
+  bb5:
+    Live(_13)
+    _13 = &_4
+    _11 = call Vec.push<&P>(move _13, move _12) / e0 -> [bb6]
+  bb6:
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    _5 = const ()
+    Dead(_10)
+    Dead(_8)
+    Dead(_6)
+    Goto(bb18)
+  bb7 (cleanup):
+    Dead(_12)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_11)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_5)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_10)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_8)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_6)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+  bb17:
+    _5 = const ()
+    Goto(bb18)
+  bb18:
+    Dead(_5)
+    _0 = move _4
+    Dead(_4)
+    Dead(_2)
+    Return
+
+body b42: closure c34; parent b41; cap_env e0; unwind_exit bb4
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: bool (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Gt(copy (*_2).0, copy (*_3).0)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    _0 = copy _2
+    Goto(bb3)
+  bb2:
+    _0 = copy _3
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    UnwindExit
+
+body b43: closure c35; parent b40; cap_env e0; unwind_exit bb16
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'6.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: Vec<&P> (User `one'6`)
+  _5: () (Temp(Discarded))
+  _6: &P (User `arg'6.1`)
+  _7: &Vec<&P> (Temp(Receiver))
+  _8: &P (User `arg'6.2`)
+  _9: &Vec<&P> (Temp(Receiver))
+  _10: fn(&P, &P) -> &P (User `step'6.1+2`)
+  _11: () (Temp(Discarded))
+  _12: &P (Temp(Operand))
+  _13: &Vec<&P> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = vec[copy _2]
+    Live(_5)
+    switch copy _1.1 -> [1: bb2, otherwise: bb17]
+  bb2:
+    Live(_6)
+    Live(_7)
+    _7 = &_4
+    _6 = call Vec.par_any<&P>(move _7) / e0 -> [bb3]
+  bb3:
+    Dead(_7)
+    Live(_8)
+    Live(_9)
+    _9 = &_4
+    _8 = call Vec.par_any<&P>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    _10 = closure c36()
+    Live(_11)
+    Live(_12)
+    _12 = call (copy _10)(copy _6, copy _8) / e0 -> [bb5, unwind: bb7]
+  bb5:
+    Live(_13)
+    _13 = &_4
+    _11 = call Vec.push<&P>(move _13, move _12) / e0 -> [bb6]
+  bb6:
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    _5 = const ()
+    Dead(_10)
+    Dead(_8)
+    Dead(_6)
+    Goto(bb18)
+  bb7 (cleanup):
+    Dead(_12)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_11)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_5)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_10)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_8)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_6)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+  bb17:
+    _5 = const ()
+    Goto(bb18)
+  bb18:
+    Dead(_5)
+    _0 = move _4
+    Dead(_4)
+    Dead(_2)
+    Return
+
+body b44: closure c36; parent b43; cap_env e0; unwind_exit bb4
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: bool (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Gt(copy (*_2).0, copy (*_3).0)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    _0 = copy _2
+    Goto(bb3)
+  bb2:
+    _0 = copy _3
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    UnwindExit
+
+body b45: closure c37; parent b40; cap_env e0; unwind_exit bb9
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'6.0`)
+  _3: &Vec<&P> (Temp(Receiver))
+  _4: &P (User `arg'6.1`)
+  _5: &Vec<&P> (Temp(Receiver))
+  _6: fn(&P, &P) -> &P (User `step'6.0+1`)
+  _7: &P (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<&P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<&P>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c38()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b46: closure c38; parent b45; cap_env e0; unwind_exit bb4
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: bool (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Gt(copy (*_2).0, copy (*_3).0)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    _0 = copy _2
+    Goto(bb3)
+  bb2:
+    _0 = copy _3
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    UnwindExit
+
+body b47: closure c39; parent b40; cap_env e0; unwind_exit bb9
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'6.0`)
+  _3: &Vec<&P> (Temp(Receiver))
+  _4: &P (User `arg'6.1`)
+  _5: &Vec<&P> (Temp(Receiver))
+  _6: fn(&P, &P) -> &P (User `step'6.0+1`)
+  _7: &P (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<&P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<&P>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c40()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b48: closure c40; parent b47; cap_env e0; unwind_exit bb4
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: bool (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Gt(copy (*_2).0, copy (*_3).0)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    _0 = copy _2
+    Goto(bb3)
+  bb2:
+    _0 = copy _3
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    UnwindExit
+
+body b49: closure c41; parent b40; cap_env e0; unwind_exit bb4
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: bool (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Gt(copy (*_2).0, copy (*_3).0)
+    switch move _4 -> [1: bb1, otherwise: bb2]
+  bb1:
+    _0 = copy _2
+    Goto(bb3)
+  bb2:
+    _0 = copy _3
+    Goto(bb3)
+  bb3:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    UnwindExit
+
+body b50: fn join_lists; cap_env e0; unwind_exit bb43
+  _0: Vec<u64> (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &[u64] (User `part'7.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: (&[u64], &[u64]) (Temp(Scrutinee))
+  _5: &[u64] (Temp(Receiver))
+  _6: &[u64] (User `low'7.0`)
+  _7: &[u64] (User `high'7.0`)
+  _8: Vec<u64> (User `start'7`)
+  _9: bool (User `never'7`)
+  _10: (Vec<Vec<u64>>, Vec<Vec<u64>>) (Temp(Scrutinee))
+  _11: fn() -> Vec<Vec<u64>> (Temp(Operand))
+  _12: fn() -> Vec<Vec<u64>> (Temp(Operand))
+  _13: Vec<Vec<u64>> (User `out'7`)
+  _14: Vec<Vec<u64>> (User `rest'7`)
+  _15: () (Temp(Discarded))
+  _16: Vec<Vec<u64>> (Temp(Operand))
+  _17: &Vec<Vec<u64>> (Temp(Receiver))
+  _18: bool (Temp(Operand))
+  _19: usize (Temp(Operand))
+  _20: &Vec<Vec<u64>> (Temp(Receiver))
+  _21: (Vec<Vec<u64>>, Vec<Vec<u64>>) (Temp(Scrutinee))
+  _22: fn() -> Vec<Vec<u64>> (Temp(Operand))
+  _23: &Vec<Vec<u64>> (Temp(Operand))
+  _24: fn() -> Vec<Vec<u64>> (Temp(Operand))
+  _25: &Vec<Vec<u64>> (Temp(Operand))
+  _26: Vec<Vec<u64>> (User `left'7`)
+  _27: Vec<Vec<u64>> (User `right'7`)
+  _28: () (Temp(Discarded))
+  _29: Vec<Vec<u64>> (Temp(Operand))
+  _30: &Vec<Vec<u64>> (Temp(Receiver))
+  _31: Vec<Vec<u64>> (User `ends'7`)
+  _32: () (Temp(Discarded))
+  _33: Vec<Vec<u64>> (Temp(Operand))
+  _34: &Vec<Vec<u64>> (Temp(Receiver))
+  _35: Vec<u64> (User `arg'7.0`)
+  _36: &Vec<Vec<u64>> (Temp(Receiver))
+  _37: Vec<u64> (User `arg'7.1`)
+  _38: &Vec<Vec<u64>> (Temp(Receiver))
+  _39: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (User `step'7.0+1`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.par_iter<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_2)
+    _4 = call Slice.split_mut<u64>(move _5, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_6)
+    _6 = copy _4.0
+    Live(_7)
+    _7 = copy _4.1
+    Dead(_5)
+    Dead(_4)
+    Live(_8)
+    _8 = vec[]
+    Live(_9)
+    _9 = const false
+    Live(_10)
+    Live(_11)
+    _11 = closure c42(copy _6, copy _9)
+    Live(_12)
+    _12 = closure c45(copy _7, copy _9)
+    _10 = fork [sp20: move _11, sp21: move _12] -> [bb3, unwind: bb34]
+  bb3:
+    Live(_13)
+    _13 = move _10.0
+    Live(_14)
+    _14 = move _10.1
+    Dead(_12)
+    Dead(_11)
+    Dead(_10)
+    Live(_15)
+    Live(_16)
+    _16 = move _14
+    Live(_17)
+    _17 = &_13
+    _15 = call Vec.append<Vec<u64>>(move _17, move _16) / e0 -> [bb4]
+  bb4:
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    Live(_20)
+    _20 = &_13
+    _19 = call Vec.len<Vec<u64>>(move _20) / e0 -> [bb5]
+  bb5:
+    _18 = Eq(move _19, const 0usize)
+    switch move _18 -> [1: bb6, otherwise: bb7]
+  bb6:
+    _0 = move _8
+    Goto(bb14)
+  bb7:
+    Live(_21)
+    Live(_22)
+    Live(_23)
+    _23 = &_13
+    _22 = closure c48(move _23)
+    Live(_24)
+    Live(_25)
+    _25 = &_13
+    _24 = closure c50(move _25)
+    _21 = fork [sp22: move _22, sp23: move _24] -> [bb8, unwind: bb24]
+  bb8:
+    Live(_26)
+    _26 = move _21.0
+    Live(_27)
+    _27 = move _21.1
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Dead(_21)
+    Live(_28)
+    Live(_29)
+    _29 = move _27
+    Live(_30)
+    _30 = &_26
+    _28 = call Vec.append<Vec<u64>>(move _30, move _29) / e0 -> [bb9]
+  bb9:
+    Dead(_30)
+    Dead(_29)
+    Dead(_28)
+    Live(_31)
+    _31 = vec[move _8]
+    Live(_32)
+    Live(_33)
+    _33 = move _26
+    Live(_34)
+    _34 = &_31
+    _32 = call Vec.append<Vec<u64>>(move _34, move _33) / e0 -> [bb10]
+  bb10:
+    Dead(_34)
+    Dead(_33)
+    Dead(_32)
+    Live(_35)
+    Live(_36)
+    _36 = &_31
+    _35 = call Vec.par_any<Vec<u64>>(move _36) / e0 -> [bb11]
+  bb11:
+    Dead(_36)
+    Live(_37)
+    Live(_38)
+    _38 = &_31
+    _37 = call Vec.par_any<Vec<u64>>(move _38) / e0 -> [bb12]
+  bb12:
+    Dead(_38)
+    Live(_39)
+    _39 = closure c52()
+    _0 = call (copy _39)(move _35, move _37) / e0 -> [bb13, unwind: bb15]
+  bb13:
+    Dead(_39)
+    Dead(_37)
+    Dead(_35)
+    Dead(_31)
+    Dead(_27)
+    Dead(_26)
+    Goto(bb14)
+  bb14:
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_2)
+    Dead(_20)
+    Dead(_19)
+    Dead(_18)
+    Dead(_1)
+    Return
+  bb15 (cleanup):
+    Dead(_20)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_19)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_18)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_39)
+    Goto(bb19)
+  bb19 (cleanup):
+    UnwindValue(_37, Drop)
+    Dead(_37)
+    Goto(bb20)
+  bb20 (cleanup):
+    UnwindValue(_35, Drop)
+    Dead(_35)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindValue(_31, Drop)
+    Dead(_31)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_27, Drop)
+    Dead(_27)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_26, Drop)
+    Dead(_26)
+    Goto(bb32)
+  bb24 (cleanup):
+    Dead(_25)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_24)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_23)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_22)
+    Goto(bb28)
+  bb28 (cleanup):
+    UnwindValue(_21, Drop)
+    Dead(_21)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_20)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_19)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_18)
+    Goto(bb32)
+  bb32 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_13, Drop)
+    Dead(_13)
+    Goto(bb37)
+  bb34 (cleanup):
+    Dead(_12)
+    Goto(bb35)
+  bb35 (cleanup):
+    Dead(_11)
+    Goto(bb36)
+  bb36 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb37)
+  bb37 (cleanup):
+    Dead(_9)
+    Goto(bb38)
+  bb38 (cleanup):
+    UnwindValue(_8, Drop)
+    Dead(_8)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_7)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_6)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_2)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb43)
+  bb43 (cleanup):
+    UnwindExit
+
+body b51: closure c42; parent b50; cap_env e0; unwind_exit bb21
+  _0: Vec<Vec<u64>> (Return)
+  _1: fn() -> Vec<Vec<u64>> (Env)
+  _2: &u64 (User `arg'7.0`)
+  _3: &[u64] (Temp(Receiver))
+  _4: fn(&u64) -> Vec<u64> (User `step'7.0`)
+  _5: Vec<u64> (User `arg'7.1`)
+  _6: Vec<Vec<u64>> (User `one'7`)
+  _7: () (Temp(Discarded))
+  _8: Vec<u64> (User `arg'7.2`)
+  _9: &Vec<Vec<u64>> (Temp(Receiver))
+  _10: Vec<u64> (User `arg'7.3`)
+  _11: &Vec<Vec<u64>> (Temp(Receiver))
+  _12: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (User `step'7.2+3`)
+  _13: () (Temp(Discarded))
+  _14: Vec<u64> (Temp(Operand))
+  _15: &Vec<Vec<u64>> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c43()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[move _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<Vec<u64>>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<Vec<u64>>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c44()
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(move _8, move _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<Vec<u64>>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_8, Drop)
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    UnwindValue(_5, Drop)
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b52: closure c43; parent b51; cap_env e0; unwind_exit bb1
+  _0: Vec<u64> (Return)
+  _1: fn(&u64) -> Vec<u64> (Env)
+  _2: &u64 (Param(0) `x`)
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Add<u64>(copy (*_2), const 1u64)
+    _0 = vec[move _3]
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b53: closure c44; parent b51; cap_env e0; unwind_exit bb2
+  _0: Vec<u64> (Return)
+  _1: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (Env)
+  _2: Vec<u64> (Param(0) `a`)
+  _3: Vec<u64> (Param(1) `b`)
+  _4: () (Temp(Discarded))
+  _5: Vec<u64> (Temp(Operand))
+  _6: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = move _3
+    Live(_6)
+    _6 = &_2
+    _4 = call Vec.append<u64>(move _6, move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    _0 = move _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b54: closure c45; parent b50; cap_env e0; unwind_exit bb21
+  _0: Vec<Vec<u64>> (Return)
+  _1: fn() -> Vec<Vec<u64>> (Env)
+  _2: &u64 (User `arg'7.0`)
+  _3: &[u64] (Temp(Receiver))
+  _4: fn(&u64) -> Vec<u64> (User `step'7.0`)
+  _5: Vec<u64> (User `arg'7.1`)
+  _6: Vec<Vec<u64>> (User `one'7`)
+  _7: () (Temp(Discarded))
+  _8: Vec<u64> (User `arg'7.2`)
+  _9: &Vec<Vec<u64>> (Temp(Receiver))
+  _10: Vec<u64> (User `arg'7.3`)
+  _11: &Vec<Vec<u64>> (Temp(Receiver))
+  _12: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (User `step'7.2+3`)
+  _13: () (Temp(Discarded))
+  _14: Vec<u64> (Temp(Operand))
+  _15: &Vec<Vec<u64>> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c46()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[move _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<Vec<u64>>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<Vec<u64>>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c47()
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(move _8, move _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<Vec<u64>>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_8, Drop)
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    UnwindValue(_5, Drop)
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b55: closure c46; parent b54; cap_env e0; unwind_exit bb1
+  _0: Vec<u64> (Return)
+  _1: fn(&u64) -> Vec<u64> (Env)
+  _2: &u64 (Param(0) `x`)
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Add<u64>(copy (*_2), const 1u64)
+    _0 = vec[move _3]
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b56: closure c47; parent b54; cap_env e0; unwind_exit bb2
+  _0: Vec<u64> (Return)
+  _1: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (Env)
+  _2: Vec<u64> (Param(0) `a`)
+  _3: Vec<u64> (Param(1) `b`)
+  _4: () (Temp(Discarded))
+  _5: Vec<u64> (Temp(Operand))
+  _6: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = move _3
+    Live(_6)
+    _6 = &_2
+    _4 = call Vec.append<u64>(move _6, move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    _0 = move _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b57: closure c48; parent b50; cap_env e0; unwind_exit bb9
+  _0: Vec<Vec<u64>> (Return)
+  _1: fn() -> Vec<Vec<u64>> (Env)
+  _2: Vec<u64> (User `arg'7.0`)
+  _3: &Vec<Vec<u64>> (Temp(Receiver))
+  _4: Vec<u64> (User `arg'7.1`)
+  _5: &Vec<Vec<u64>> (Temp(Receiver))
+  _6: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (User `step'7.0+1`)
+  _7: Vec<u64> (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<Vec<u64>>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<Vec<u64>>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c49()
+    Live(_7)
+    _7 = call (copy _6)(move _2, move _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    UnwindValue(_7, Drop)
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b58: closure c49; parent b57; cap_env e0; unwind_exit bb2
+  _0: Vec<u64> (Return)
+  _1: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (Env)
+  _2: Vec<u64> (Param(0) `a`)
+  _3: Vec<u64> (Param(1) `b`)
+  _4: () (Temp(Discarded))
+  _5: Vec<u64> (Temp(Operand))
+  _6: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = move _3
+    Live(_6)
+    _6 = &_2
+    _4 = call Vec.append<u64>(move _6, move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    _0 = move _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b59: closure c50; parent b50; cap_env e0; unwind_exit bb9
+  _0: Vec<Vec<u64>> (Return)
+  _1: fn() -> Vec<Vec<u64>> (Env)
+  _2: Vec<u64> (User `arg'7.0`)
+  _3: &Vec<Vec<u64>> (Temp(Receiver))
+  _4: Vec<u64> (User `arg'7.1`)
+  _5: &Vec<Vec<u64>> (Temp(Receiver))
+  _6: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (User `step'7.0+1`)
+  _7: Vec<u64> (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<Vec<u64>>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<Vec<u64>>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c51()
+    Live(_7)
+    _7 = call (copy _6)(move _2, move _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    UnwindValue(_7, Drop)
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b60: closure c51; parent b59; cap_env e0; unwind_exit bb2
+  _0: Vec<u64> (Return)
+  _1: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (Env)
+  _2: Vec<u64> (Param(0) `a`)
+  _3: Vec<u64> (Param(1) `b`)
+  _4: () (Temp(Discarded))
+  _5: Vec<u64> (Temp(Operand))
+  _6: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = move _3
+    Live(_6)
+    _6 = &_2
+    _4 = call Vec.append<u64>(move _6, move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    _0 = move _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b61: closure c52; parent b50; cap_env e0; unwind_exit bb2
+  _0: Vec<u64> (Return)
+  _1: fn(Vec<u64>, Vec<u64>) -> Vec<u64> (Env)
+  _2: Vec<u64> (Param(0) `a`)
+  _3: Vec<u64> (Param(1) `b`)
+  _4: () (Temp(Discarded))
+  _5: Vec<u64> (Temp(Operand))
+  _6: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_4)
+    Live(_5)
+    _5 = move _3
+    Live(_6)
+    _6 = &_2
+    _4 = call Vec.append<u64>(move _6, move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    _0 = move _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b62: fn same_buffer; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &[P] (User `part'8.0`)
+  _3: &Vec<P> (Temp(Receiver))
+  _4: (&[P], &[P]) (Temp(Scrutinee))
+  _5: &[P] (Temp(Receiver))
+  _6: &[P] (User `low'8.0`)
+  _7: &[P] (User `high'8.0`)
+  _8: &[P] (User `part'8.1`)
+  _9: &Vec<P> (Temp(Receiver))
+  _10: (&[P], &[P]) (Temp(Scrutinee))
+  _11: &[P] (Temp(Receiver))
+  _12: &[P] (User `low'8.1`)
+  _13: &[P] (User `high'8.1`)
+  _14: ((), ()) (Temp(Scrutinee))
+  _15: fn() -> () (Temp(Operand))
+  _16: fn() -> () (Temp(Operand))
+  _17: () (User `out'8`)
+  _18: () (User `rest'8`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.par_iter<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_2)
+    _4 = call Slice.split_mut<P>(move _5, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_6)
+    _6 = copy _4.0
+    Live(_7)
+    _7 = copy _4.1
+    Dead(_5)
+    Dead(_4)
+    Live(_8)
+    Live(_9)
+    _9 = &(*_1)
+    _8 = call Vec.par_iter<P>(move _9) / e0 -> [bb3]
+  bb3:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &(*_8)
+    _10 = call Slice.split_mut<P>(move _11, const 0usize) / e0 -> [bb4]
+  bb4:
+    Live(_12)
+    _12 = copy _10.0
+    Live(_13)
+    _13 = copy _10.1
+    Dead(_11)
+    Dead(_10)
+    Live(_14)
+    Live(_15)
+    _15 = closure c53(copy _6, copy _12)
+    Live(_16)
+    _16 = closure c55(copy _7, copy _13)
+    _14 = fork [sp24: move _15, sp25: move _16] -> [bb5, unwind: bb6]
+  bb5:
+    Live(_17)
+    _17 = copy _14.0
+    Live(_18)
+    _18 = copy _14.1
+    Dead(_16)
+    Dead(_15)
+    Dead(_14)
+    _0 = const ()
+    Dead(_18)
+    Dead(_17)
+    Dead(_13)
+    Dead(_12)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_16)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_15)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_12)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_8)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_7)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_6)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b63: closure c53; parent b62; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'8.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &P (User `arg'8.1`)
+  _5: &[P] (Temp(Receiver))
+  _6: fn(&P, &P) -> () (User `step'8.0+1`)
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<P>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c54()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    _0 = const ()
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b64: closure c54; parent b63; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(&P, &P) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &P (Param(1) `q`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = copy (*_3).0
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b65: closure c55; parent b62; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'8.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &P (User `arg'8.1`)
+  _5: &[P] (Temp(Receiver))
+  _6: fn(&P, &P) -> () (User `step'8.0+1`)
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<P>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c56()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    _0 = const ()
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b66: closure c56; parent b65; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(&P, &P) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &P (Param(1) `q`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = copy (*_3).0
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b67: fn by_index; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &Vec<P> (Param(1) `out`)
+  _3: &[u64] (User `part'9.0`)
+  _4: &Vec<u64> (Temp(Receiver))
+  _5: (&[u64], &[u64]) (Temp(Scrutinee))
+  _6: &[u64] (Temp(Receiver))
+  _7: &[u64] (User `low'9.0`)
+  _8: &[u64] (User `high'9.0`)
+  _9: usize (User `index'9`)
+  _10: &[u64] (Temp(Receiver))
+  _11: ((), ()) (Temp(Scrutinee))
+  _12: fn() -> () (Temp(Operand))
+  _13: fn() -> () (Temp(Operand))
+  _14: () (User `out'9`)
+  _15: () (User `rest'9`)
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1)
+    _3 = call Vec.par_iter<u64>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_3)
+    _5 = call Slice.split_mut<u64>(move _6, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_7)
+    _7 = copy _5.0
+    Live(_8)
+    _8 = copy _5.1
+    Dead(_6)
+    Dead(_5)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_3)
+    _9 = call Slice.len<u64>(move _10) / e0 -> [bb3]
+  bb3:
+    Dead(_10)
+    Live(_11)
+    Live(_12)
+    _12 = closure c57(copy _7, copy _9, copy _2)
+    Live(_13)
+    _13 = closure c59(copy _8, copy _9, copy _2)
+    _11 = fork [sp26: move _12, sp27: move _13] -> [bb4, unwind: bb5]
+  bb4:
+    Live(_14)
+    _14 = copy _11.0
+    Live(_15)
+    _15 = copy _11.1
+    Dead(_13)
+    Dead(_12)
+    Dead(_11)
+    _0 = const ()
+    Dead(_15)
+    Dead(_14)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb5 (cleanup):
+    Dead(_13)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_12)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_11)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_9)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_8)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_3)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+
+body b68: closure c57; parent b67; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &u64 (User `arg'9.0`)
+  _3: &[u64] (Temp(Receiver))
+  _4: usize (User `arg'9.1`)
+  _5: fn(usize, &u64) -> () (User `step'9.1+0`)
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = copy _1.1
+    Live(_5)
+    _5 = closure c58(copy _1.2)
+    Live(_6)
+    _6 = call (copy _5)(copy _4, copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b69: closure c58; parent b68; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(usize, &u64) -> () (Env)
+  _2: usize (Param(0) `i`)
+  _3: &u64 (Param(1) `x`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_3), const 0u64)
+    Live(_5)
+    _5 = copy _2
+    Bounds((*_1.0), copy _5)
+    (*_1.0)[_5].0 = move _4
+    Dead(_5)
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b70: closure c59; parent b67; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &u64 (User `arg'9.0`)
+  _3: &[u64] (Temp(Receiver))
+  _4: usize (User `arg'9.1`)
+  _5: fn(usize, &u64) -> () (User `step'9.1+0`)
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = copy _1.1
+    Live(_5)
+    _5 = closure c60(copy _1.2)
+    Live(_6)
+    _6 = call (copy _5)(copy _4, copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b71: closure c60; parent b70; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(usize, &u64) -> () (Env)
+  _2: usize (Param(0) `i`)
+  _3: &u64 (Param(1) `x`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_3), const 0u64)
+    Live(_5)
+    _5 = copy _2
+    Bounds((*_1.0), copy _5)
+    (*_1.0)[_5].0 = move _4
+    Dead(_5)
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b72: fn by_range; cap_env e0; unwind_exit bb14
+  _0: () (Return)
+  _1: &Vec<P> (Param(0) `out`)
+  _2: Vec<usize> (User `range'10.0`)
+  _3: Vec<usize> (Temp(Receiver))
+  _4: usize (Temp(Operand))
+  _5: &Vec<P> (Temp(Receiver))
+  _6: &Vec<usize> (Temp(Receiver))
+  _7: &[usize] (User `part'10.0`)
+  _8: &Vec<usize> (Temp(Receiver))
+  _9: (&[usize], &[usize]) (Temp(Scrutinee))
+  _10: &[usize] (Temp(Receiver))
+  _11: &[usize] (User `low'10.0`)
+  _12: &[usize] (User `high'10.0`)
+  _13: ((), ()) (Temp(Scrutinee))
+  _14: fn() -> () (Temp(Operand))
+  _15: fn() -> () (Temp(Operand))
+  _16: () (User `out'10`)
+  _17: () (User `rest'10`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1)
+    _4 = call Vec.len<P>(move _5) / e0 -> [bb1]
+  bb1:
+    _3 = vec[const 0usize, move _4]
+    Live(_6)
+    _6 = &_3
+    _2 = call Vec.par_range<usize>(move _6) / e0 -> [bb2]
+  bb2:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_7)
+    Live(_8)
+    _8 = &_2
+    _7 = call Vec.par_iter<usize>(move _8) / e0 -> [bb3]
+  bb3:
+    Dead(_8)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_7)
+    _9 = call Slice.split_mut<usize>(move _10, const 0usize) / e0 -> [bb4]
+  bb4:
+    Live(_11)
+    _11 = copy _9.0
+    Live(_12)
+    _12 = copy _9.1
+    Dead(_10)
+    Dead(_9)
+    Live(_13)
+    Live(_14)
+    _14 = closure c61(copy _11, copy _1)
+    Live(_15)
+    _15 = closure c63(copy _12, copy _1)
+    _13 = fork [sp28: move _14, sp29: move _15] -> [bb5, unwind: bb6]
+  bb5:
+    Live(_16)
+    _16 = copy _13.0
+    Live(_17)
+    _17 = copy _13.1
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _0 = const ()
+    Dead(_17)
+    Dead(_16)
+    Dead(_12)
+    Dead(_11)
+    Dead(_7)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_15)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_14)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_13)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_12)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_11)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_7)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindExit
+
+body b73: closure c61; parent b72; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: usize (User `arg'10.0`)
+  _3: &usize (Temp(Operand))
+  _4: &[usize] (Temp(Receiver))
+  _5: fn(usize) -> () (User `step'10.0`)
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1.0)
+    _3 = call Slice.par_item<usize>(move _4) / e0 -> [bb1]
+  bb1:
+    _2 = Add<usize>(copy (*_3), const 0usize)
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    _5 = closure c62(copy _1.1)
+    Live(_6)
+    _6 = call (copy _5)(copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b74: closure c62; parent b73; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(usize) -> () (Env)
+  _2: usize (Param(0) `i`)
+  _3: u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = const 0u64
+    Live(_4)
+    _4 = copy _2
+    Bounds((*_1.0), copy _4)
+    (*_1.0)[_4].0 = move _3
+    Dead(_4)
+    Dead(_3)
+    _0 = const ()
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b75: closure c63; parent b72; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: usize (User `arg'10.0`)
+  _3: &usize (Temp(Operand))
+  _4: &[usize] (Temp(Receiver))
+  _5: fn(usize) -> () (User `step'10.0`)
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = &(*_1.0)
+    _3 = call Slice.par_item<usize>(move _4) / e0 -> [bb1]
+  bb1:
+    _2 = Add<usize>(copy (*_3), const 0usize)
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    _5 = closure c64(copy _1.1)
+    Live(_6)
+    _6 = call (copy _5)(copy _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_6)
+    _0 = const ()
+    Dead(_5)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b76: closure c64; parent b75; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(usize) -> () (Env)
+  _2: usize (Param(0) `i`)
+  _3: u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = const 0u64
+    Live(_4)
+    _4 = copy _2
+    Bounds((*_1.0), copy _4)
+    (*_1.0)[_4].0 = move _3
+    Dead(_4)
+    Dead(_3)
+    _0 = const ()
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b77: fn counts_the_joins; cap_env e0; unwind_exit bb45
+  _0: u64 (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: u64 (User `n`)
+  _3: u64 (User `t`)
+  _4: &[P] (User `part'11.0`)
+  _5: &Vec<P> (Temp(Receiver))
+  _6: (&[P], &[P]) (Temp(Scrutinee))
+  _7: &[P] (Temp(Receiver))
+  _8: &[P] (User `low'11.0`)
+  _9: &[P] (User `high'11.0`)
+  _10: u64 (User `start'11`)
+  _11: bool (User `never'11`)
+  _12: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _13: fn() -> Vec<u64> (Temp(Operand))
+  _14: fn() -> Vec<u64> (Temp(Operand))
+  _15: Vec<u64> (User `out'11`)
+  _16: Vec<u64> (User `rest'11`)
+  _17: () (Temp(Discarded))
+  _18: Vec<u64> (Temp(Operand))
+  _19: &Vec<u64> (Temp(Receiver))
+  _20: bool (Temp(Operand))
+  _21: usize (Temp(Operand))
+  _22: &Vec<u64> (Temp(Receiver))
+  _23: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _24: fn() -> Vec<u64> (Temp(Operand))
+  _25: &Vec<u64> (Temp(Operand))
+  _26: fn() -> Vec<u64> (Temp(Operand))
+  _27: &Vec<u64> (Temp(Operand))
+  _28: Vec<u64> (User `left'11`)
+  _29: Vec<u64> (User `right'11`)
+  _30: () (Temp(Discarded))
+  _31: Vec<u64> (Temp(Operand))
+  _32: &Vec<u64> (Temp(Receiver))
+  _33: Vec<u64> (User `ends'11`)
+  _34: () (Temp(Discarded))
+  _35: Vec<u64> (Temp(Operand))
+  _36: &Vec<u64> (Temp(Receiver))
+  _37: u64 (User `arg'11.0`)
+  _38: &Vec<u64> (Temp(Receiver))
+  _39: u64 (User `arg'11.1`)
+  _40: &Vec<u64> (Temp(Receiver))
+  _41: fn(u64, u64) -> u64 (User `step'11.0+1`)
+  bb0:
+    Live(_2)
+    _2 = const 0u64
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1)
+    _4 = call Vec.par_iter<P>(move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Live(_6)
+    Live(_7)
+    _7 = &(*_4)
+    _6 = call Slice.split_mut<P>(move _7, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_8)
+    _8 = copy _6.0
+    Live(_9)
+    _9 = copy _6.1
+    Dead(_7)
+    Dead(_6)
+    Live(_10)
+    _10 = const 0u64
+    Live(_11)
+    _11 = const false
+    Live(_12)
+    Live(_13)
+    _13 = closure c65(copy _8, copy _11, copy _2)
+    Live(_14)
+    _14 = closure c68(copy _9, copy _11, copy _2)
+    _12 = fork [sp30: move _13, sp31: move _14] -> [bb3, unwind: bb34]
+  bb3:
+    Live(_15)
+    _15 = move _12.0
+    Live(_16)
+    _16 = move _12.1
+    Dead(_14)
+    Dead(_13)
+    Dead(_12)
+    Live(_17)
+    Live(_18)
+    _18 = move _16
+    Live(_19)
+    _19 = &_15
+    _17 = call Vec.append<u64>(move _19, move _18) / e0 -> [bb4]
+  bb4:
+    Dead(_19)
+    Dead(_18)
+    Dead(_17)
+    Live(_20)
+    Live(_21)
+    Live(_22)
+    _22 = &_15
+    _21 = call Vec.len<u64>(move _22) / e0 -> [bb5]
+  bb5:
+    _20 = Eq(move _21, const 0usize)
+    switch move _20 -> [1: bb6, otherwise: bb7]
+  bb6:
+    _3 = copy _10
+    Goto(bb14)
+  bb7:
+    Live(_23)
+    Live(_24)
+    Live(_25)
+    _25 = &_15
+    _24 = closure c71(move _25, copy _2)
+    Live(_26)
+    Live(_27)
+    _27 = &_15
+    _26 = closure c73(move _27, copy _2)
+    _23 = fork [sp32: move _24, sp33: move _26] -> [bb8, unwind: bb24]
+  bb8:
+    Live(_28)
+    _28 = move _23.0
+    Live(_29)
+    _29 = move _23.1
+    Dead(_27)
+    Dead(_26)
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Live(_30)
+    Live(_31)
+    _31 = move _29
+    Live(_32)
+    _32 = &_28
+    _30 = call Vec.append<u64>(move _32, move _31) / e0 -> [bb9]
+  bb9:
+    Dead(_32)
+    Dead(_31)
+    Dead(_30)
+    Live(_33)
+    _33 = vec[copy _10]
+    Live(_34)
+    Live(_35)
+    _35 = move _28
+    Live(_36)
+    _36 = &_33
+    _34 = call Vec.append<u64>(move _36, move _35) / e0 -> [bb10]
+  bb10:
+    Dead(_36)
+    Dead(_35)
+    Dead(_34)
+    Live(_37)
+    Live(_38)
+    _38 = &_33
+    _37 = call Vec.par_any<u64>(move _38) / e0 -> [bb11]
+  bb11:
+    Dead(_38)
+    Live(_39)
+    Live(_40)
+    _40 = &_33
+    _39 = call Vec.par_any<u64>(move _40) / e0 -> [bb12]
+  bb12:
+    Dead(_40)
+    Live(_41)
+    _41 = closure c75(copy _2)
+    _3 = call (copy _41)(copy _37, copy _39) / e0 -> [bb13, unwind: bb15]
+  bb13:
+    Dead(_41)
+    Dead(_39)
+    Dead(_37)
+    Dead(_33)
+    Dead(_29)
+    Dead(_28)
+    Goto(bb14)
+  bb14:
+    Dead(_16)
+    Dead(_15)
+    Dead(_11)
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Dead(_4)
+    Dead(_22)
+    Dead(_21)
+    Dead(_20)
+    _0 = Add<u64>(copy _3, copy _2)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb15 (cleanup):
+    Dead(_22)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_21)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_20)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_41)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_39)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_37)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindValue(_33, Drop)
+    Dead(_33)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_29, Drop)
+    Dead(_29)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_28, Drop)
+    Dead(_28)
+    Goto(bb32)
+  bb24 (cleanup):
+    Dead(_27)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_26)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_25)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_24)
+    Goto(bb28)
+  bb28 (cleanup):
+    UnwindValue(_23, Drop)
+    Dead(_23)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_22)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_21)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_20)
+    Goto(bb32)
+  bb32 (cleanup):
+    UnwindValue(_16, Drop)
+    Dead(_16)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_15, Drop)
+    Dead(_15)
+    Goto(bb37)
+  bb34 (cleanup):
+    Dead(_14)
+    Goto(bb35)
+  bb35 (cleanup):
+    Dead(_13)
+    Goto(bb36)
+  bb36 (cleanup):
+    UnwindValue(_12, Drop)
+    Dead(_12)
+    Goto(bb37)
+  bb37 (cleanup):
+    Dead(_11)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_10)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_9)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_8)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_4)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_3)
+    Goto(bb43)
+  bb43 (cleanup):
+    Dead(_2)
+    Goto(bb44)
+  bb44 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb45)
+  bb45 (cleanup):
+    UnwindExit
+
+body b78: closure c65; parent b77; cap_env e0; unwind_exit bb21
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'11.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'11.0`)
+  _5: u64 (User `arg'11.1`)
+  _6: Vec<u64> (User `one'11`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'11.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'11.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: fn(u64, u64) -> u64 (User `step'11.2+3`)
+  _13: () (Temp(Discarded))
+  _14: u64 (Temp(Operand))
+  _15: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c66()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c67(copy _1.2)
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<u64>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b79: closure c66; parent b78; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  bb0:
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b80: closure c67; parent b78; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _1.0, const 1u64)
+    _1.0 = move _4
+    Dead(_4)
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b81: closure c68; parent b77; cap_env e0; unwind_exit bb21
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'11.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'11.0`)
+  _5: u64 (User `arg'11.1`)
+  _6: Vec<u64> (User `one'11`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'11.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'11.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: fn(u64, u64) -> u64 (User `step'11.2+3`)
+  _13: () (Temp(Discarded))
+  _14: u64 (Temp(Operand))
+  _15: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c69()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c70(copy _1.2)
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<u64>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b82: closure c69; parent b81; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  bb0:
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b83: closure c70; parent b81; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _1.0, const 1u64)
+    _1.0 = move _4
+    Dead(_4)
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b84: closure c71; parent b77; cap_env e0; unwind_exit bb9
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'11.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'11.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: fn(u64, u64) -> u64 (User `step'11.0+1`)
+  _7: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c72(copy _1.1)
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b85: closure c72; parent b84; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _1.0, const 1u64)
+    _1.0 = move _4
+    Dead(_4)
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b86: closure c73; parent b77; cap_env e0; unwind_exit bb9
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'11.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'11.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: fn(u64, u64) -> u64 (User `step'11.0+1`)
+  _7: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c74(copy _1.1)
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b87: closure c74; parent b86; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _1.0, const 1u64)
+    _1.0 = move _4
+    Dead(_4)
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b88: closure c75; parent b77; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _1.0, const 1u64)
+    _1.0 = move _4
+    Dead(_4)
+    _0 = Add<u64>(copy _2, copy _3)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b89: fn reads_the_items; cap_env e0; unwind_exit bb43
+  _0: u64 (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &[P] (User `part'12.0`)
+  _3: &Vec<P> (Temp(Receiver))
+  _4: (&[P], &[P]) (Temp(Scrutinee))
+  _5: &[P] (Temp(Receiver))
+  _6: &[P] (User `low'12.0`)
+  _7: &[P] (User `high'12.0`)
+  _8: u64 (User `start'12`)
+  _9: bool (User `never'12`)
+  _10: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _11: fn() -> Vec<u64> (Temp(Operand))
+  _12: fn() -> Vec<u64> (Temp(Operand))
+  _13: Vec<u64> (User `out'12`)
+  _14: Vec<u64> (User `rest'12`)
+  _15: () (Temp(Discarded))
+  _16: Vec<u64> (Temp(Operand))
+  _17: &Vec<u64> (Temp(Receiver))
+  _18: bool (Temp(Operand))
+  _19: usize (Temp(Operand))
+  _20: &Vec<u64> (Temp(Receiver))
+  _21: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _22: fn() -> Vec<u64> (Temp(Operand))
+  _23: &Vec<u64> (Temp(Operand))
+  _24: fn() -> Vec<u64> (Temp(Operand))
+  _25: &Vec<u64> (Temp(Operand))
+  _26: Vec<u64> (User `left'12`)
+  _27: Vec<u64> (User `right'12`)
+  _28: () (Temp(Discarded))
+  _29: Vec<u64> (Temp(Operand))
+  _30: &Vec<u64> (Temp(Receiver))
+  _31: Vec<u64> (User `ends'12`)
+  _32: () (Temp(Discarded))
+  _33: Vec<u64> (Temp(Operand))
+  _34: &Vec<u64> (Temp(Receiver))
+  _35: u64 (User `arg'12.0`)
+  _36: &Vec<u64> (Temp(Receiver))
+  _37: u64 (User `arg'12.1`)
+  _38: &Vec<u64> (Temp(Receiver))
+  _39: fn(u64, u64) -> u64 (User `step'12.0+1`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.par_iter<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_2)
+    _4 = call Slice.split_mut<P>(move _5, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_6)
+    _6 = copy _4.0
+    Live(_7)
+    _7 = copy _4.1
+    Dead(_5)
+    Dead(_4)
+    Live(_8)
+    _8 = const 0u64
+    Live(_9)
+    _9 = const false
+    Live(_10)
+    Live(_11)
+    _11 = closure c76(copy _6, copy _9, copy _1)
+    Live(_12)
+    _12 = closure c79(copy _7, copy _9, copy _1)
+    _10 = fork [sp34: move _11, sp35: move _12] -> [bb3, unwind: bb34]
+  bb3:
+    Live(_13)
+    _13 = move _10.0
+    Live(_14)
+    _14 = move _10.1
+    Dead(_12)
+    Dead(_11)
+    Dead(_10)
+    Live(_15)
+    Live(_16)
+    _16 = move _14
+    Live(_17)
+    _17 = &_13
+    _15 = call Vec.append<u64>(move _17, move _16) / e0 -> [bb4]
+  bb4:
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    Live(_20)
+    _20 = &_13
+    _19 = call Vec.len<u64>(move _20) / e0 -> [bb5]
+  bb5:
+    _18 = Eq(move _19, const 0usize)
+    switch move _18 -> [1: bb6, otherwise: bb7]
+  bb6:
+    _0 = copy _8
+    Goto(bb14)
+  bb7:
+    Live(_21)
+    Live(_22)
+    Live(_23)
+    _23 = &_13
+    _22 = closure c82(move _23, copy _1)
+    Live(_24)
+    Live(_25)
+    _25 = &_13
+    _24 = closure c84(move _25, copy _1)
+    _21 = fork [sp36: move _22, sp37: move _24] -> [bb8, unwind: bb24]
+  bb8:
+    Live(_26)
+    _26 = move _21.0
+    Live(_27)
+    _27 = move _21.1
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Dead(_21)
+    Live(_28)
+    Live(_29)
+    _29 = move _27
+    Live(_30)
+    _30 = &_26
+    _28 = call Vec.append<u64>(move _30, move _29) / e0 -> [bb9]
+  bb9:
+    Dead(_30)
+    Dead(_29)
+    Dead(_28)
+    Live(_31)
+    _31 = vec[copy _8]
+    Live(_32)
+    Live(_33)
+    _33 = move _26
+    Live(_34)
+    _34 = &_31
+    _32 = call Vec.append<u64>(move _34, move _33) / e0 -> [bb10]
+  bb10:
+    Dead(_34)
+    Dead(_33)
+    Dead(_32)
+    Live(_35)
+    Live(_36)
+    _36 = &_31
+    _35 = call Vec.par_any<u64>(move _36) / e0 -> [bb11]
+  bb11:
+    Dead(_36)
+    Live(_37)
+    Live(_38)
+    _38 = &_31
+    _37 = call Vec.par_any<u64>(move _38) / e0 -> [bb12]
+  bb12:
+    Dead(_38)
+    Live(_39)
+    _39 = closure c86(copy _1)
+    _0 = call (copy _39)(copy _35, copy _37) / e0 -> [bb13, unwind: bb15]
+  bb13:
+    Dead(_39)
+    Dead(_37)
+    Dead(_35)
+    Dead(_31)
+    Dead(_27)
+    Dead(_26)
+    Goto(bb14)
+  bb14:
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_2)
+    Dead(_20)
+    Dead(_19)
+    Dead(_18)
+    Dead(_1)
+    Return
+  bb15 (cleanup):
+    Dead(_20)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_19)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_18)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_39)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_37)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_35)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindValue(_31, Drop)
+    Dead(_31)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_27, Drop)
+    Dead(_27)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_26, Drop)
+    Dead(_26)
+    Goto(bb32)
+  bb24 (cleanup):
+    Dead(_25)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_24)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_23)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_22)
+    Goto(bb28)
+  bb28 (cleanup):
+    UnwindValue(_21, Drop)
+    Dead(_21)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_20)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_19)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_18)
+    Goto(bb32)
+  bb32 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_13, Drop)
+    Dead(_13)
+    Goto(bb37)
+  bb34 (cleanup):
+    Dead(_12)
+    Goto(bb35)
+  bb35 (cleanup):
+    Dead(_11)
+    Goto(bb36)
+  bb36 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb37)
+  bb37 (cleanup):
+    Dead(_9)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_8)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_7)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_6)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_2)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb43)
+  bb43 (cleanup):
+    UnwindExit
+
+body b90: closure c76; parent b89; cap_env e0; unwind_exit bb21
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'12.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'12.0`)
+  _5: u64 (User `arg'12.1`)
+  _6: Vec<u64> (User `one'12`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'12.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'12.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: fn(u64, u64) -> u64 (User `step'12.2+3`)
+  _13: () (Temp(Discarded))
+  _14: u64 (Temp(Operand))
+  _15: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c77()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c78(copy _1.2)
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<u64>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b91: closure c77; parent b90; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _3
+    Dead(_3)
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b92: closure c78; parent b90; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _2, copy _3)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1.0), copy _5)
+    _0 = Add<u64>(move _4, copy (*_1.0)[_5].0)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b93: closure c79; parent b89; cap_env e0; unwind_exit bb21
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'12.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'12.0`)
+  _5: u64 (User `arg'12.1`)
+  _6: Vec<u64> (User `one'12`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'12.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'12.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: fn(u64, u64) -> u64 (User `step'12.2+3`)
+  _13: () (Temp(Discarded))
+  _14: u64 (Temp(Operand))
+  _15: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c80()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c81(copy _1.2)
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<u64>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b94: closure c80; parent b93; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_3)
+    _3 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _3
+    Dead(_3)
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b95: closure c81; parent b93; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _2, copy _3)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1.0), copy _5)
+    _0 = Add<u64>(move _4, copy (*_1.0)[_5].0)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b96: closure c82; parent b89; cap_env e0; unwind_exit bb9
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'12.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'12.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: fn(u64, u64) -> u64 (User `step'12.0+1`)
+  _7: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c83(copy _1.1)
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b97: closure c83; parent b96; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _2, copy _3)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1.0), copy _5)
+    _0 = Add<u64>(move _4, copy (*_1.0)[_5].0)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b98: closure c84; parent b89; cap_env e0; unwind_exit bb9
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'12.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'12.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: fn(u64, u64) -> u64 (User `step'12.0+1`)
+  _7: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c85(copy _1.1)
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b99: closure c85; parent b98; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _2, copy _3)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1.0), copy _5)
+    _0 = Add<u64>(move _4, copy (*_1.0)[_5].0)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b100: closure c86; parent b89; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(u64, u64) -> u64 (Env)
+  _2: u64 (Param(0) `a`)
+  _3: u64 (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy _2, copy _3)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*_1.0), copy _5)
+    _0 = Add<u64>(move _4, copy (*_1.0)[_5].0)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b101: fn changes_an_alias; cap_env e0; unwind_exit bb45
+  _0: () (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &Vec<P> (Param(1) `w`)
+  _3: &P (User `r`)
+  _4: &[P] (User `part'13.0`)
+  _5: &Vec<P> (Temp(Receiver))
+  _6: (&[P], &[P]) (Temp(Scrutinee))
+  _7: &[P] (Temp(Receiver))
+  _8: &[P] (User `low'13.0`)
+  _9: &[P] (User `high'13.0`)
+  _10: &P (User `start'13`)
+  _11: &Vec<P> (Temp(Receiver))
+  _12: bool (User `never'13`)
+  _13: (Vec<&P>, Vec<&P>) (Temp(Scrutinee))
+  _14: fn() -> Vec<&P> (Temp(Operand))
+  _15: fn() -> Vec<&P> (Temp(Operand))
+  _16: Vec<&P> (User `out'13`)
+  _17: Vec<&P> (User `rest'13`)
+  _18: () (Temp(Discarded))
+  _19: Vec<&P> (Temp(Operand))
+  _20: &Vec<&P> (Temp(Receiver))
+  _21: bool (Temp(Operand))
+  _22: usize (Temp(Operand))
+  _23: &Vec<&P> (Temp(Receiver))
+  _24: (Vec<&P>, Vec<&P>) (Temp(Scrutinee))
+  _25: fn() -> Vec<&P> (Temp(Operand))
+  _26: &Vec<&P> (Temp(Operand))
+  _27: fn() -> Vec<&P> (Temp(Operand))
+  _28: &Vec<&P> (Temp(Operand))
+  _29: Vec<&P> (User `left'13`)
+  _30: Vec<&P> (User `right'13`)
+  _31: () (Temp(Discarded))
+  _32: Vec<&P> (Temp(Operand))
+  _33: &Vec<&P> (Temp(Receiver))
+  _34: Vec<&P> (User `ends'13`)
+  _35: () (Temp(Discarded))
+  _36: Vec<&P> (Temp(Operand))
+  _37: &Vec<&P> (Temp(Receiver))
+  _38: &P (User `arg'13.0`)
+  _39: &Vec<&P> (Temp(Receiver))
+  _40: &P (User `arg'13.1`)
+  _41: &Vec<&P> (Temp(Receiver))
+  _42: fn(&P, &P) -> &P (User `step'13.0+1`)
+  bb0:
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1)
+    _4 = call Vec.par_iter<P>(move _5) / e0 -> [bb1]
+  bb1:
+    Dead(_5)
+    Live(_6)
+    Live(_7)
+    _7 = &(*_4)
+    _6 = call Slice.split_mut<P>(move _7, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_8)
+    _8 = copy _6.0
+    Live(_9)
+    _9 = copy _6.1
+    Dead(_7)
+    Dead(_6)
+    Live(_10)
+    Live(_11)
+    _11 = &(*_2)
+    _10 = call Vec.get<P>(move _11, const 0usize) / e0 -> [bb3]
+  bb3:
+    Dead(_11)
+    Live(_12)
+    _12 = const false
+    Live(_13)
+    Live(_14)
+    _14 = closure c87(copy _8, copy _2, copy _12)
+    Live(_15)
+    _15 = closure c90(copy _9, copy _2, copy _12)
+    _13 = fork [sp38: move _14, sp39: move _15] -> [bb4, unwind: bb35]
+  bb4:
+    Live(_16)
+    _16 = move _13.0
+    Live(_17)
+    _17 = move _13.1
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    Live(_18)
+    Live(_19)
+    _19 = move _17
+    Live(_20)
+    _20 = &_16
+    _18 = call Vec.append<&P>(move _20, move _19) / e0 -> [bb5]
+  bb5:
+    Dead(_20)
+    Dead(_19)
+    Dead(_18)
+    Live(_21)
+    Live(_22)
+    Live(_23)
+    _23 = &_16
+    _22 = call Vec.len<&P>(move _23) / e0 -> [bb6]
+  bb6:
+    _21 = Eq(move _22, const 0usize)
+    switch move _21 -> [1: bb7, otherwise: bb8]
+  bb7:
+    _3 = copy _10
+    Goto(bb15)
+  bb8:
+    Live(_24)
+    Live(_25)
+    Live(_26)
+    _26 = &_16
+    _25 = closure c93(move _26)
+    Live(_27)
+    Live(_28)
+    _28 = &_16
+    _27 = closure c95(move _28)
+    _24 = fork [sp40: move _25, sp41: move _27] -> [bb9, unwind: bb25]
+  bb9:
+    Live(_29)
+    _29 = move _24.0
+    Live(_30)
+    _30 = move _24.1
+    Dead(_28)
+    Dead(_27)
+    Dead(_26)
+    Dead(_25)
+    Dead(_24)
+    Live(_31)
+    Live(_32)
+    _32 = move _30
+    Live(_33)
+    _33 = &_29
+    _31 = call Vec.append<&P>(move _33, move _32) / e0 -> [bb10]
+  bb10:
+    Dead(_33)
+    Dead(_32)
+    Dead(_31)
+    Live(_34)
+    _34 = vec[copy _10]
+    Live(_35)
+    Live(_36)
+    _36 = move _29
+    Live(_37)
+    _37 = &_34
+    _35 = call Vec.append<&P>(move _37, move _36) / e0 -> [bb11]
+  bb11:
+    Dead(_37)
+    Dead(_36)
+    Dead(_35)
+    Live(_38)
+    Live(_39)
+    _39 = &_34
+    _38 = call Vec.par_any<&P>(move _39) / e0 -> [bb12]
+  bb12:
+    Dead(_39)
+    Live(_40)
+    Live(_41)
+    _41 = &_34
+    _40 = call Vec.par_any<&P>(move _41) / e0 -> [bb13]
+  bb13:
+    Dead(_41)
+    Live(_42)
+    _42 = closure c97()
+    _3 = call (copy _42)(copy _38, copy _40) / e0 -> [bb14, unwind: bb16]
+  bb14:
+    Dead(_42)
+    Dead(_40)
+    Dead(_38)
+    Dead(_34)
+    Dead(_30)
+    Dead(_29)
+    Goto(bb15)
+  bb15:
+    Dead(_17)
+    Dead(_16)
+    Dead(_12)
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Dead(_4)
+    Dead(_23)
+    Dead(_22)
+    Dead(_21)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb16 (cleanup):
+    Dead(_23)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_22)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_21)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_42)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_40)
+    Goto(bb21)
+  bb21 (cleanup):
+    Dead(_38)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_34, Drop)
+    Dead(_34)
+    Goto(bb23)
+  bb23 (cleanup):
+    UnwindValue(_30, Drop)
+    Dead(_30)
+    Goto(bb24)
+  bb24 (cleanup):
+    UnwindValue(_29, Drop)
+    Dead(_29)
+    Goto(bb33)
+  bb25 (cleanup):
+    Dead(_28)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_27)
+    Goto(bb27)
+  bb27 (cleanup):
+    Dead(_26)
+    Goto(bb28)
+  bb28 (cleanup):
+    Dead(_25)
+    Goto(bb29)
+  bb29 (cleanup):
+    UnwindValue(_24, Drop)
+    Dead(_24)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_23)
+    Goto(bb31)
+  bb31 (cleanup):
+    Dead(_22)
+    Goto(bb32)
+  bb32 (cleanup):
+    Dead(_21)
+    Goto(bb33)
+  bb33 (cleanup):
+    UnwindValue(_17, Drop)
+    Dead(_17)
+    Goto(bb34)
+  bb34 (cleanup):
+    UnwindValue(_16, Drop)
+    Dead(_16)
+    Goto(bb38)
+  bb35 (cleanup):
+    Dead(_15)
+    Goto(bb36)
+  bb36 (cleanup):
+    Dead(_14)
+    Goto(bb37)
+  bb37 (cleanup):
+    UnwindValue(_13, Drop)
+    Dead(_13)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_12)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_10)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_9)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_8)
+    Goto(bb42)
+  bb42 (cleanup):
+    Dead(_4)
+    Goto(bb43)
+  bb43 (cleanup):
+    Dead(_3)
+    Goto(bb44)
+  bb44 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb45)
+  bb45 (cleanup):
+    UnwindExit
+
+body b102: closure c87; parent b101; cap_env e0; unwind_exit bb21
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'13.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> &P (User `step'13.0`)
+  _5: &P (User `arg'13.1`)
+  _6: Vec<&P> (User `one'13`)
+  _7: () (Temp(Discarded))
+  _8: &P (User `arg'13.2`)
+  _9: &Vec<&P> (Temp(Receiver))
+  _10: &P (User `arg'13.3`)
+  _11: &Vec<&P> (Temp(Receiver))
+  _12: fn(&P, &P) -> &P (User `step'13.2+3`)
+  _13: () (Temp(Discarded))
+  _14: &P (Temp(Operand))
+  _15: &Vec<&P> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c88(copy _1.1)
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.2 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<&P>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<&P>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c89()
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<&P>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b103: closure c88; parent b102; cap_env e0; unwind_exit bb2
+  _0: &P (Return)
+  _1: fn(&P) -> &P (Env)
+  _2: &P (Param(0) `p`)
+  _3: &Vec<P> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = &(*_1.0)
+    _0 = call Vec.get<P>(move _3, const 0usize) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b104: closure c89; parent b102; cap_env e0; unwind_exit bb1
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = copy _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b105: closure c90; parent b101; cap_env e0; unwind_exit bb21
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'13.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> &P (User `step'13.0`)
+  _5: &P (User `arg'13.1`)
+  _6: Vec<&P> (User `one'13`)
+  _7: () (Temp(Discarded))
+  _8: &P (User `arg'13.2`)
+  _9: &Vec<&P> (Temp(Receiver))
+  _10: &P (User `arg'13.3`)
+  _11: &Vec<&P> (Temp(Receiver))
+  _12: fn(&P, &P) -> &P (User `step'13.2+3`)
+  _13: () (Temp(Discarded))
+  _14: &P (Temp(Operand))
+  _15: &Vec<&P> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c91(copy _1.1)
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb17]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.2 -> [1: bb3, otherwise: bb15]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<&P>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<&P>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    _12 = closure c92()
+    Live(_13)
+    Live(_14)
+    _14 = call (copy _12)(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_15)
+    _15 = &_6
+    _13 = call Vec.push<&P>(move _15, move _14) / e0 -> [bb7]
+  bb7:
+    Dead(_15)
+    Dead(_14)
+    Dead(_13)
+    _7 = const ()
+    Dead(_12)
+    Dead(_10)
+    Dead(_8)
+    Goto(bb16)
+  bb8 (cleanup):
+    Dead(_14)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_13)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_12)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_10)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_8)
+    Goto(bb14)
+  bb14 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb17)
+  bb15:
+    _7 = const ()
+    Goto(bb16)
+  bb16:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb17 (cleanup):
+    Dead(_5)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_4)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_2)
+    Goto(bb20)
+  bb20 (cleanup):
+    Dead(_0)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindExit
+
+body b106: closure c91; parent b105; cap_env e0; unwind_exit bb2
+  _0: &P (Return)
+  _1: fn(&P) -> &P (Env)
+  _2: &P (Param(0) `p`)
+  _3: &Vec<P> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = &(*_1.0)
+    _0 = call Vec.get<P>(move _3, const 0usize) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b107: closure c92; parent b105; cap_env e0; unwind_exit bb1
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = copy _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b108: closure c93; parent b101; cap_env e0; unwind_exit bb9
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'13.0`)
+  _3: &Vec<&P> (Temp(Receiver))
+  _4: &P (User `arg'13.1`)
+  _5: &Vec<&P> (Temp(Receiver))
+  _6: fn(&P, &P) -> &P (User `step'13.0+1`)
+  _7: &P (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<&P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<&P>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c94()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b109: closure c94; parent b108; cap_env e0; unwind_exit bb1
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = copy _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b110: closure c95; parent b101; cap_env e0; unwind_exit bb9
+  _0: Vec<&P> (Return)
+  _1: fn() -> Vec<&P> (Env)
+  _2: &P (User `arg'13.0`)
+  _3: &Vec<&P> (Temp(Receiver))
+  _4: &P (User `arg'13.1`)
+  _5: &Vec<&P> (Temp(Receiver))
+  _6: fn(&P, &P) -> &P (User `step'13.0+1`)
+  _7: &P (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<&P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<&P>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c96()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _7]
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Dead(_7)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b111: closure c96; parent b110; cap_env e0; unwind_exit bb1
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = copy _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b112: closure c97; parent b101; cap_env e0; unwind_exit bb1
+  _0: &P (Return)
+  _1: fn(&P, &P) -> &P (Env)
+  _2: &P (Param(0) `a`)
+  _3: &P (Param(1) `b`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_2).0, const 1u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = copy _2
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b113: fn no_mut; cap_env e0; unwind_exit bb16
+  _0: () (Return)
+  _1: &Vec<u64> (Param(0) `v`)
+  _2: &Vec<P> (Param(1) `out`)
+  _3: &[P] (User `part'14.0`)
+  _4: &Vec<P> (Temp(Receiver))
+  _5: (&[P], &[P]) (Temp(Scrutinee))
+  _6: &[P] (Temp(Receiver))
+  _7: &[P] (User `low'14.0`)
+  _8: &[P] (User `high'14.0`)
+  _9: &[u64] (User `part'14.1`)
+  _10: &Vec<u64> (Temp(Receiver))
+  _11: (&[u64], &[u64]) (Temp(Scrutinee))
+  _12: &[u64] (Temp(Receiver))
+  _13: &[u64] (User `low'14.1`)
+  _14: &[u64] (User `high'14.1`)
+  _15: ((), ()) (Temp(Scrutinee))
+  _16: fn() -> () (Temp(Operand))
+  _17: fn() -> () (Temp(Operand))
+  _18: () (User `out'14`)
+  _19: () (User `rest'14`)
+  bb0:
+    Live(_3)
+    Live(_4)
+    _4 = &(*_2)
+    _3 = call Vec.par_iter<P>(move _4) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_3)
+    _5 = call Slice.split_mut<P>(move _6, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_7)
+    _7 = copy _5.0
+    Live(_8)
+    _8 = copy _5.1
+    Dead(_6)
+    Dead(_5)
+    Live(_9)
+    Live(_10)
+    _10 = &(*_1)
+    _9 = call Vec.par_iter<u64>(move _10) / e0 -> [bb3]
+  bb3:
+    Dead(_10)
+    Live(_11)
+    Live(_12)
+    _12 = &(*_9)
+    _11 = call Slice.split_mut<u64>(move _12, const 0usize) / e0 -> [bb4]
+  bb4:
+    Live(_13)
+    _13 = copy _11.0
+    Live(_14)
+    _14 = copy _11.1
+    Dead(_12)
+    Dead(_11)
+    Live(_15)
+    Live(_16)
+    _16 = closure c98(copy _7, copy _13)
+    Live(_17)
+    _17 = closure c100(copy _8, copy _14)
+    _15 = fork [sp42: move _16, sp43: move _17] -> [bb5, unwind: bb6]
+  bb5:
+    Live(_18)
+    _18 = copy _15.0
+    Live(_19)
+    _19 = copy _15.1
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    _0 = const ()
+    Dead(_19)
+    Dead(_18)
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb6 (cleanup):
+    Dead(_17)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_16)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_15)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_14)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_13)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_9)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_8)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_7)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_3)
+    Goto(bb15)
+  bb15 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    UnwindExit
+
+body b114: closure c98; parent b113; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'14.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &u64 (User `arg'14.1`)
+  _5: &[u64] (Temp(Receiver))
+  _6: fn(&P, &u64) -> () (User `step'14.0+1`)
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c99()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    _0 = const ()
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b115: closure c99; parent b114; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(&P, &u64) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &u64 (Param(1) `x`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_3), const 0u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b116: closure c100; parent b113; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &P (User `arg'14.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: &u64 (User `arg'14.1`)
+  _5: &[u64] (Temp(Receiver))
+  _6: fn(&P, &u64) -> () (User `step'14.0+1`)
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.1)
+    _4 = call Slice.par_item<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = closure c101()
+    Live(_7)
+    _7 = call (copy _6)(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    _0 = const ()
+    Dead(_6)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b117: closure c101; parent b116; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn(&P, &u64) -> () (Env)
+  _2: &P (Param(0) `p`)
+  _3: &u64 (Param(1) `x`)
+  _4: u64 (Temp(Operand))
+  bb0:
+    Live(_4)
+    _4 = Add<u64>(copy (*_3), const 0u64)
+    (*_2).0 = move _4
+    Dead(_4)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b118: fn no_par; cap_env e0; unwind_exit bb42
+  _0: u64 (Return)
+  _1: &Vec<P> (Param(0) `v`)
+  _2: &[P] (User `part'15.0`)
+  _3: &Vec<P> (Temp(Receiver))
+  _4: (&[P], &[P]) (Temp(Scrutinee))
+  _5: &[P] (Temp(Receiver))
+  _6: &[P] (User `low'15.0`)
+  _7: &[P] (User `high'15.0`)
+  _8: u64 (User `start'15`)
+  _9: bool (User `never'15`)
+  _10: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _11: fn() -> Vec<u64> (Temp(Operand))
+  _12: fn() -> Vec<u64> (Temp(Operand))
+  _13: Vec<u64> (User `out'15`)
+  _14: Vec<u64> (User `rest'15`)
+  _15: () (Temp(Discarded))
+  _16: Vec<u64> (Temp(Operand))
+  _17: &Vec<u64> (Temp(Receiver))
+  _18: bool (Temp(Operand))
+  _19: usize (Temp(Operand))
+  _20: &Vec<u64> (Temp(Receiver))
+  _21: (Vec<u64>, Vec<u64>) (Temp(Scrutinee))
+  _22: fn() -> Vec<u64> (Temp(Operand))
+  _23: &Vec<u64> (Temp(Operand))
+  _24: fn() -> Vec<u64> (Temp(Operand))
+  _25: &Vec<u64> (Temp(Operand))
+  _26: Vec<u64> (User `left'15`)
+  _27: Vec<u64> (User `right'15`)
+  _28: () (Temp(Discarded))
+  _29: Vec<u64> (Temp(Operand))
+  _30: &Vec<u64> (Temp(Receiver))
+  _31: Vec<u64> (User `ends'15`)
+  _32: () (Temp(Discarded))
+  _33: Vec<u64> (Temp(Operand))
+  _34: &Vec<u64> (Temp(Receiver))
+  _35: u64 (User `arg'15.0`)
+  _36: &Vec<u64> (Temp(Receiver))
+  _37: u64 (User `arg'15.1`)
+  _38: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1)
+    _2 = call Vec.par_iter<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_2)
+    _4 = call Slice.split_mut<P>(move _5, const 0usize) / e0 -> [bb2]
+  bb2:
+    Live(_6)
+    _6 = copy _4.0
+    Live(_7)
+    _7 = copy _4.1
+    Dead(_5)
+    Dead(_4)
+    Live(_8)
+    _8 = const 0u64
+    Live(_9)
+    _9 = const false
+    Live(_10)
+    Live(_11)
+    _11 = closure c102(copy _6, copy _9)
+    Live(_12)
+    _12 = closure c104(copy _7, copy _9)
+    _10 = fork [sp44: move _11, sp45: move _12] -> [bb3, unwind: bb33]
+  bb3:
+    Live(_13)
+    _13 = move _10.0
+    Live(_14)
+    _14 = move _10.1
+    Dead(_12)
+    Dead(_11)
+    Dead(_10)
+    Live(_15)
+    Live(_16)
+    _16 = move _14
+    Live(_17)
+    _17 = &_13
+    _15 = call Vec.append<u64>(move _17, move _16) / e0 -> [bb4]
+  bb4:
+    Dead(_17)
+    Dead(_16)
+    Dead(_15)
+    Live(_18)
+    Live(_19)
+    Live(_20)
+    _20 = &_13
+    _19 = call Vec.len<u64>(move _20) / e0 -> [bb5]
+  bb5:
+    _18 = Eq(move _19, const 0usize)
+    switch move _18 -> [1: bb6, otherwise: bb7]
+  bb6:
+    _0 = copy _8
+    Goto(bb14)
+  bb7:
+    Live(_21)
+    Live(_22)
+    Live(_23)
+    _23 = &_13
+    _22 = closure c106(move _23)
+    Live(_24)
+    Live(_25)
+    _25 = &_13
+    _24 = closure c107(move _25)
+    _21 = fork [sp46: move _22, sp47: move _24] -> [bb8, unwind: bb23]
+  bb8:
+    Live(_26)
+    _26 = move _21.0
+    Live(_27)
+    _27 = move _21.1
+    Dead(_25)
+    Dead(_24)
+    Dead(_23)
+    Dead(_22)
+    Dead(_21)
+    Live(_28)
+    Live(_29)
+    _29 = move _27
+    Live(_30)
+    _30 = &_26
+    _28 = call Vec.append<u64>(move _30, move _29) / e0 -> [bb9]
+  bb9:
+    Dead(_30)
+    Dead(_29)
+    Dead(_28)
+    Live(_31)
+    _31 = vec[copy _8]
+    Live(_32)
+    Live(_33)
+    _33 = move _26
+    Live(_34)
+    _34 = &_31
+    _32 = call Vec.append<u64>(move _34, move _33) / e0 -> [bb10]
+  bb10:
+    Dead(_34)
+    Dead(_33)
+    Dead(_32)
+    Live(_35)
+    Live(_36)
+    _36 = &_31
+    _35 = call Vec.par_any<u64>(move _36) / e0 -> [bb11]
+  bb11:
+    Dead(_36)
+    Live(_37)
+    Live(_38)
+    _38 = &_31
+    _37 = call Vec.par_any<u64>(move _38) / e0 -> [bb12]
+  bb12:
+    Dead(_38)
+    _0 = call add(copy _35, copy _37) / e0 -> [bb13, unwind: bb15]
+  bb13:
+    Dead(_37)
+    Dead(_35)
+    Dead(_31)
+    Dead(_27)
+    Dead(_26)
+    Goto(bb14)
+  bb14:
+    Dead(_14)
+    Dead(_13)
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_2)
+    Dead(_20)
+    Dead(_19)
+    Dead(_18)
+    Dead(_1)
+    Return
+  bb15 (cleanup):
+    Dead(_20)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_19)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_18)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_37)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_35)
+    Goto(bb20)
+  bb20 (cleanup):
+    UnwindValue(_31, Drop)
+    Dead(_31)
+    Goto(bb21)
+  bb21 (cleanup):
+    UnwindValue(_27, Drop)
+    Dead(_27)
+    Goto(bb22)
+  bb22 (cleanup):
+    UnwindValue(_26, Drop)
+    Dead(_26)
+    Goto(bb31)
+  bb23 (cleanup):
+    Dead(_25)
+    Goto(bb24)
+  bb24 (cleanup):
+    Dead(_24)
+    Goto(bb25)
+  bb25 (cleanup):
+    Dead(_23)
+    Goto(bb26)
+  bb26 (cleanup):
+    Dead(_22)
+    Goto(bb27)
+  bb27 (cleanup):
+    UnwindValue(_21, Drop)
+    Dead(_21)
+    Goto(bb28)
+  bb28 (cleanup):
+    Dead(_20)
+    Goto(bb29)
+  bb29 (cleanup):
+    Dead(_19)
+    Goto(bb30)
+  bb30 (cleanup):
+    Dead(_18)
+    Goto(bb31)
+  bb31 (cleanup):
+    UnwindValue(_14, Drop)
+    Dead(_14)
+    Goto(bb32)
+  bb32 (cleanup):
+    UnwindValue(_13, Drop)
+    Dead(_13)
+    Goto(bb36)
+  bb33 (cleanup):
+    Dead(_12)
+    Goto(bb34)
+  bb34 (cleanup):
+    Dead(_11)
+    Goto(bb35)
+  bb35 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb36)
+  bb36 (cleanup):
+    Dead(_9)
+    Goto(bb37)
+  bb37 (cleanup):
+    Dead(_8)
+    Goto(bb38)
+  bb38 (cleanup):
+    Dead(_7)
+    Goto(bb39)
+  bb39 (cleanup):
+    Dead(_6)
+    Goto(bb40)
+  bb40 (cleanup):
+    Dead(_2)
+    Goto(bb41)
+  bb41 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb42)
+  bb42 (cleanup):
+    UnwindExit
+
+body b119: closure c102; parent b118; cap_env e0; unwind_exit bb20
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'15.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'15.0`)
+  _5: u64 (User `arg'15.1`)
+  _6: Vec<u64> (User `one'15`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'15.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'15.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: () (Temp(Discarded))
+  _13: u64 (Temp(Operand))
+  _14: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c103()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb16]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb14]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    Live(_13)
+    _13 = call add(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_14)
+    _14 = &_6
+    _12 = call Vec.push<u64>(move _14, move _13) / e0 -> [bb7]
+  bb7:
+    Dead(_14)
+    Dead(_13)
+    Dead(_12)
+    _7 = const ()
+    Dead(_10)
+    Dead(_8)
+    Goto(bb15)
+  bb8 (cleanup):
+    Dead(_13)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_12)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_10)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_8)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb16)
+  bb14:
+    _7 = const ()
+    Goto(bb15)
+  bb15:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb16 (cleanup):
+    Dead(_5)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_4)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_2)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_0)
+    Goto(bb20)
+  bb20 (cleanup):
+    UnwindExit
+
+body b120: closure c103; parent b119; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  bb0:
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b121: closure c104; parent b118; cap_env e0; unwind_exit bb20
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: &P (User `arg'15.0`)
+  _3: &[P] (Temp(Receiver))
+  _4: fn(&P) -> u64 (User `step'15.0`)
+  _5: u64 (User `arg'15.1`)
+  _6: Vec<u64> (User `one'15`)
+  _7: () (Temp(Discarded))
+  _8: u64 (User `arg'15.2`)
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: u64 (User `arg'15.3`)
+  _11: &Vec<u64> (Temp(Receiver))
+  _12: () (Temp(Discarded))
+  _13: u64 (Temp(Operand))
+  _14: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Slice.par_item<P>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    _4 = closure c105()
+    Live(_5)
+    _5 = call (copy _4)(copy _2) / e0 -> [bb2, unwind: bb16]
+  bb2:
+    Live(_6)
+    _6 = vec[copy _5]
+    Live(_7)
+    switch copy _1.1 -> [1: bb3, otherwise: bb14]
+  bb3:
+    Live(_8)
+    Live(_9)
+    _9 = &_6
+    _8 = call Vec.par_any<u64>(move _9) / e0 -> [bb4]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    Live(_11)
+    _11 = &_6
+    _10 = call Vec.par_any<u64>(move _11) / e0 -> [bb5]
+  bb5:
+    Dead(_11)
+    Live(_12)
+    Live(_13)
+    _13 = call add(copy _8, copy _10) / e0 -> [bb6, unwind: bb8]
+  bb6:
+    Live(_14)
+    _14 = &_6
+    _12 = call Vec.push<u64>(move _14, move _13) / e0 -> [bb7]
+  bb7:
+    Dead(_14)
+    Dead(_13)
+    Dead(_12)
+    _7 = const ()
+    Dead(_10)
+    Dead(_8)
+    Goto(bb15)
+  bb8 (cleanup):
+    Dead(_13)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_12)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_10)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_8)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_6, Drop)
+    Dead(_6)
+    Goto(bb16)
+  bb14:
+    _7 = const ()
+    Goto(bb15)
+  bb15:
+    Dead(_7)
+    _0 = move _6
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_2)
+    Return
+  bb16 (cleanup):
+    Dead(_5)
+    Goto(bb17)
+  bb17 (cleanup):
+    Dead(_4)
+    Goto(bb18)
+  bb18 (cleanup):
+    Dead(_2)
+    Goto(bb19)
+  bb19 (cleanup):
+    Dead(_0)
+    Goto(bb20)
+  bb20 (cleanup):
+    UnwindExit
+
+body b122: closure c105; parent b121; cap_env e0; unwind_exit bb1
+  _0: u64 (Return)
+  _1: fn(&P) -> u64 (Env)
+  _2: &P (Param(0) `p`)
+  bb0:
+    _0 = copy (*_2).0
+    Dead(_2)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b123: closure c106; parent b118; cap_env e0; unwind_exit bb8
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'15.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'15.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = call add(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _6]
+    Dead(_4)
+    Dead(_2)
+    Dead(_6)
+    Return
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b124: closure c107; parent b118; cap_env e0; unwind_exit bb8
+  _0: Vec<u64> (Return)
+  _1: fn() -> Vec<u64> (Env)
+  _2: u64 (User `arg'15.0`)
+  _3: &Vec<u64> (Temp(Receiver))
+  _4: u64 (User `arg'15.1`)
+  _5: &Vec<u64> (Temp(Receiver))
+  _6: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &(*_1.0)
+    _2 = call Vec.par_any<u64>(move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &(*_1.0)
+    _4 = call Vec.par_any<u64>(move _5) / e0 -> [bb2]
+  bb2:
+    Dead(_5)
+    Live(_6)
+    _6 = call add(copy _2, copy _4) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    _0 = vec[move _6]
+    Dead(_4)
+    Dead(_2)
+    Dead(_6)
+    Return
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit

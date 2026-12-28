@@ -44,13 +44,34 @@ impl Tc<'_> {
         last
     }
 
+    /// The expected type of a step of a parallel chain (`chain::expand`): the
+    /// parameters have the types of the hidden locals with the arguments.
+    fn chain_step(&mut self, pat: &ast::Pattern) -> Option<Ty> {
+        let ast::PatternKind::Bind(id) = &pat.kind else {
+            return None;
+        };
+        let params = crate::chain::args_of_step(&id.name)?
+            .iter()
+            .map(|a| Some(self.locals[self.lookup_local(a)?].ty.clone()))
+            .collect::<Option<Vec<Ty>>>()?;
+        let f = crate::types::FnTy {
+            params,
+            ret: self.inf.fresh(),
+            effects: None,
+            summary: None,
+            item: None,
+        };
+        Some(Ty::Fn(std::sync::Arc::new(f)))
+    }
+
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Let { pat, ty, init } => {
                 let expected = ty.as_ref().map(|t| self.local_ty(t));
                 let v = match init {
                     Some(e) => {
-                        let v = self.expr(e);
+                        let step = self.chain_step(pat);
+                        let v = self.expr_with(e, step.as_ref());
                         if let Some(t) = &expected {
                             self.unify(t, &v.ty, e.span);
                         }
@@ -192,8 +213,11 @@ impl Tc<'_> {
             };
             (v, true)
         } else {
-            let shown = self.show(&t);
-            self.err(Code::W0102, format!("cannot iterate over `{shown}`"), span);
+            // An error has its diagnostic already.
+            if !matches!(t, Ty::Error) {
+                let shown = self.show(&t);
+                self.err(Code::W0102, format!("cannot iterate over `{shown}`"), span);
+            }
             (Val::error(), false)
         }
     }
