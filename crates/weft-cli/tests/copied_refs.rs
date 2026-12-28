@@ -449,18 +449,18 @@ fn ask2<T>(x: T, y: u64) -> T / C { if pick() { print(y) }
 x }
 ";
 
-/// The holders of a reference `{e}` and the part that holds it. The part is
+/// The holders of a reference `@e` and the part that holds it. The part is
 /// a whole local, a field, a field of a field, a tuple field, a field of a
 /// tuple field, or a field of a struct in a struct.
 const PARTS: &[(&str, &str)] = &[
-    ("let h = {e}", "h"),
-    ("let h = H { r: {e}, n: 1 }", "h.r"),
-    ("let h = H { r: H { r: {e}, n: 2 }, n: 1 }", "h.r.r"),
-    ("let h = ({e}, 1)", "h.0"),
-    ("let h = (1, (2, {e}))", "h.1.1"),
-    ("let h = (H { r: {e}, n: 2 }, 1)", "h.0.r"),
+    ("let h = @e", "h"),
+    ("let h = H { r: @e, n: 1 }", "h.r"),
+    ("let h = H { r: H { r: @e, n: 2 }, n: 1 }", "h.r.r"),
+    ("let h = (@e, 1)", "h.0"),
+    ("let h = (1, (2, @e))", "h.1.1"),
+    ("let h = (H { r: @e, n: 2 }, 1)", "h.0.r"),
     (
-        "let g = H { r: {e}, n: 1 }\nlet h = H { r: g, n: 1 }",
+        "let g = H { r: @e, n: 1 }\nlet h = H { r: g, n: 1 }",
         "h.r.r",
     ),
 ];
@@ -496,7 +496,7 @@ fn part_program(seed: u64) -> (String, String) {
     writeln!(
         src,
         "fn main() {{\nlet z = [5]\nlet v = [6]\nlet u = [8]\nlet o = &z[0]\nlet q = &u[0]\nhandle C {{ fn pick() {{ {pick} }} }} in {{\n{}\n{body}\n}}\nprint(o)\n}}",
-        holder.replace("{e}", e)
+        holder.replace("@e", e)
     )
     .unwrap();
     (src, part.to_string())
