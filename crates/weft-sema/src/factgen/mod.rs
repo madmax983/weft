@@ -1995,36 +1995,107 @@ fn live_points(
     for &(v, q) in &facts.points_into {
         into.entry(v).or_default().push(q);
     }
-    let mut preds: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
-    for &(a, b) in &facts.cfg_edge {
-        preds.entry(b).or_default().push(a);
+    // A function can have as many references as nodes, so a visit of a node
+    // for one variable must cost little: the variables that point into the
+    // same places have one number.
+    let mut groups: BTreeMap<Vec<PlaceId>, usize> = BTreeMap::new();
+    let mut group_of: BTreeMap<weft_facts::VarId, usize> = BTreeMap::new();
+    for (v, mut places) in into {
+        places.sort();
+        places.dedup();
+        let next = groups.len();
+        group_of.insert(v, *groups.entry(places).or_insert(next));
     }
-    let rebound: BTreeSet<(weft_facts::VarId, weft_facts::NodeId)> =
-        facts.rebound_at.iter().copied().collect();
+    let edges = facts.cfg_edge.iter();
+    let nodes = edges
+        .map(|&(a, b)| a.max(b))
+        .chain(facts.uses.iter().map(|x| x.1))
+        .chain(at.iter().copied());
+    let count = nodes.map(|n| n.index() + 1).max().unwrap_or(0);
+    let mut preds: Vec<Vec<weft_facts::NodeId>> = vec![Vec::new(); count];
+    for &(a, b) in &facts.cfg_edge {
+        if let Some(ps) = preds.get_mut(b.index()) {
+            ps.push(a);
+        }
+    }
+    let mut rebound: BTreeMap<weft_facts::VarId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(v, n) in &facts.rebound_at {
+        rebound.entry(v).or_default().push(n);
+    }
     let mut uses: BTreeMap<weft_facts::VarId, Vec<weft_facts::NodeId>> = BTreeMap::new();
     for &(v, n) in &facts.uses {
-        if into.contains_key(&v) {
+        if group_of.contains_key(&v) {
             uses.entry(v).or_default().push(n);
         }
     }
-    let mut kept: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
-    for (v, starts) in &uses {
-        let mut live_in: BTreeSet<weft_facts::NodeId> = starts.iter().copied().collect();
-        let mut work: Vec<weft_facts::NodeId> = live_in.iter().copied().collect();
-        while let Some(q) = work.pop() {
-            for &p in preds.get(&q).into_iter().flatten() {
-                // `live_out(v, p)`, with the value that `v` has before the
-                // node (no `rebound_at` of `v` at the node).
-                let fresh = rebound.contains(&(*v, p));
-                if at.contains(&p) && !fresh {
-                    kept.entry(p)
-                        .or_default()
-                        .extend(into.get(v).into_iter().flatten().copied());
-                }
-                if !fresh && live_in.insert(p) {
-                    work.push(p);
+    // For each node of `at`: the numbers of the live variables.
+    let mut live: Vec<Option<Vec<bool>>> = vec![None; count];
+    for n in at {
+        if let Some(x) = live.get_mut(n.index()) {
+            *x = Some(vec![false; groups.len()]);
+        }
+    }
+    // One walk back over the nodes for 64 variables: a bit for each. `next`
+    // has the variables that are live before a node, `fresh` those that the
+    // node binds again, `after` those that are live after it.
+    let uses: Vec<_> = uses.into_iter().collect();
+    for some in uses.chunks(64) {
+        let (mut next, mut fresh) = (vec![0_u64; count], vec![0_u64; count]);
+        let mut after = vec![0_u64; count];
+        let mut work: BTreeSet<usize> = BTreeSet::new();
+        for (k, (v, starts)) in some.iter().enumerate() {
+            for n in rebound.get(v).into_iter().flatten() {
+                if let Some(x) = fresh.get_mut(n.index()) {
+                    *x |= 1 << k;
                 }
             }
+            for n in starts {
+                if let Some(x) = next.get_mut(n.index()) {
+                    *x |= 1 << k;
+                    work.insert(n.index());
+                }
+            }
+        }
+        // The last node first: most edges go to a later node.
+        while let Some(q) = work.pop_last() {
+            let here = next.get(q).copied().unwrap_or(0);
+            for p in preds.get(q).into_iter().flatten().map(|p| p.index()) {
+                // `live_out(v, p)`, with the value that `v` has before the
+                // node (no `rebound_at` of `v` at the node).
+                let out = here & !fresh.get(p).copied().unwrap_or(0);
+                if let Some(x) = after.get_mut(p) {
+                    *x |= out;
+                }
+                if let Some(x) = next.get_mut(p).filter(|x| out & !**x != 0) {
+                    *x |= out;
+                    work.insert(p);
+                }
+            }
+        }
+        for n in at {
+            let bits = after.get(n.index()).copied().unwrap_or(0);
+            let Some(Some(on)) = live.get_mut(n.index()).filter(|_| bits != 0) else {
+                continue;
+            };
+            for (k, (v, _)) in some.iter().enumerate() {
+                let group = group_of.get(v).filter(|_| bits >> k & 1 == 1);
+                if let Some(x) = group.and_then(|&g| on.get_mut(g)) {
+                    *x = true;
+                }
+            }
+        }
+    }
+    let mut kept: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
+    for n in at {
+        let here = live.get(n.index()).and_then(Option::as_ref);
+        let on = |g: usize| here.is_some_and(|x| x.get(g) == Some(&true));
+        let places: BTreeSet<PlaceId> = groups
+            .iter()
+            .filter(|x| on(*x.1))
+            .flat_map(|x| x.0.iter().copied())
+            .collect();
+        if !places.is_empty() {
+            kept.insert(*n, places);
         }
     }
     kept
