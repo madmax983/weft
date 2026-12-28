@@ -1,0 +1,64 @@
+// A later `resume` of a `multi` operation in a callee runs the callee
+// again from the operation, on a copy of its frame. The call then returns
+// again. The argument of the call can be invalid there (a temporary that
+// ended), but the copy of the frame holds its own copy of the argument.
+// The clean functions have a proof (track P).
+
+effect Choice { multi fn pick() -> bool }
+
+struct S { v: Vec<u64> }
+
+fn ask(x: &u64) -> &u64 in x.. / Choice { if pick() { x } else { x } }
+
+fn askg<T>(x: T) -> T / Choice { if pick() { x } else { x } }
+
+// Clean: the argument is a temporary through an `Rc` handle.
+fn through_a_handle(b: Rc<S>) / mut(S.v), Choice {
+    let r = ask(&b.v[0])
+    print(r)
+}
+
+// Clean: the function can change a list of the caller, so the copy of the
+// frame can be invalid after the re-entry.
+fn with_a_list(w: &Vec<u64>, b: Rc<S>) / mut(w), mut(S.v), Choice {
+    let r = ask(&b.v[0])
+    print(r)
+}
+
+// Clean: a generic callee gives back the reference with its own groups.
+fn generic_callee(w: &Vec<u64>, b: Rc<S>) / mut(w), mut(S.v), Choice {
+    let h = askg(&b.v[0])
+    let r = &b.v[0]
+    print(h)
+}
+
+// The list changes after the call: the copy of the frame of `ask` has the
+// old reference.
+fn changed_after(b: Rc<S>) / mut(S.v), Choice {
+    let r = ask(&b.v[0])   //~ W0301
+    print(r)
+    b.v.push(1)
+}
+
+fn main() {
+    let w = [1]
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        through_a_handle(b.clone())
+    }
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        with_a_list(&w, b.clone())
+    }
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        generic_callee(&w, b.clone())
+    }
+}
