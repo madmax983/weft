@@ -321,8 +321,13 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// gives a captured reference to an operation gives the clause only the
 /// place of the reference (`Given::exact`, corpus program 376): the checker
 /// accepts one more function, and one body of it has no borrowing proof:
-/// 1325, 887 of them with the same reason.
-const GAP_BODIES: usize = 1325;
+/// 1325, 887 of them with the same reason. A shadow variable of a reference
+/// through an `Rc` handle ("`rc` object behind `h`") that a `Copy` node
+/// ends has no mirror variable (`embed::free_aliases`), and a `Copy` node
+/// of a resume binds the version of a part of the time of the operation
+/// (`embed::frame_copy_binds`, `Retry::part_versions`, program 387): 1190,
+/// 755 of them with the same reason.
+const GAP_BODIES: usize = 1190;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

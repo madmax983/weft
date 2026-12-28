@@ -239,9 +239,11 @@ use weft_sema::Options;
 /// The program 384 (the arguments of a re-entered call) adds 9.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 5: 6902.
-/// The count of main at f1713a97: 7114. The program 410 (a reference in a
-/// part of a local that a call gives to a `multi` callee) adds 23: 7137.
-const BORROWING_BODIES: usize = 7137;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 10: 6912.
+/// The count of main at 7f76c5aa: 7124. The program 410 (a reference in a
+/// part of a local that a call gives to a `multi` callee) adds 23: 7147.
+const BORROWING_BODIES: usize = 7147;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -350,9 +352,11 @@ const BORROWING_BODIES: usize = 7137;
 /// The program 384 (the arguments of a re-entered call) adds 10.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 7: 7090.
-/// The count of main at f1713a97: 7302. The program 410 (a reference in a
-/// part of a local that a call gives to a `multi` callee) adds 32: 7334.
-const EFFECTS_BODIES: usize = 7334;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 11: 7101.
+/// The count of main at 7f76c5aa: 7313. The program 410 (a reference in a
+/// part of a local that a call gives to a `multi` callee) adds 32: 7345.
+const EFFECTS_BODIES: usize = 7345;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -532,9 +536,11 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 384 (the arguments of a re-entered call) adds 9.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 5: 6486.
-/// The count of main at f1713a97: 6697. The program 410 (a reference in a
-/// part of a local that a call gives to a `multi` callee) adds 23: 6720.
-const PROVED_BODIES: usize = 6720;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 10: 6496.
+/// The count of main at 7f76c5aa: 6707. The program 410 (a reference in a
+/// part of a local that a call gives to a `multi` callee) adds 23: 6730.
+const PROVED_BODIES: usize = 6730;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -658,9 +664,11 @@ const PROVED_BODIES: usize = 6720;
 /// The program 384 (the arguments of a re-entered call) adds 6.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 5: 3159.
-/// The count of main at f1713a97: 3191. The program 410 (a reference in a
-/// part of a local that a call gives to a `multi` callee) adds 8: 3199.
-const PROVED_FUNCTIONS: usize = 3199;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 6: 3165.
+/// The count of main at 7f76c5aa: 3197. The program 410 (a reference in a
+/// part of a local that a call gives to a `multi` callee) adds 8: 3205.
+const PROVED_FUNCTIONS: usize = 3205;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
