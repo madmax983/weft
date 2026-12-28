@@ -87,6 +87,23 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
             }
         }
     }
+    // A spawned task that captures such a value stays on its worker (the rule
+    // `pinned`): the task has one mode for each type argument (hole hunt
+    // round 24).
+    let pinned: BTreeSet<_> = facts
+        .captures
+        .iter()
+        .filter(|(t, v)| {
+            !forks.contains(&t.index())
+                && facts
+                    .vars
+                    .get(v.index())
+                    .is_some_and(|x| !x.generic.nonportable.is_empty())
+                && !facts.opaque.contains(t)
+        })
+        .map(|&(t, _)| t)
+        .collect();
+    facts.opaque.extend(pinned);
     let wanted: Vec<VarId> = facts
         .vars
         .iter()

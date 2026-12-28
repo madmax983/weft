@@ -19458,6 +19458,24 @@ code of a caller (`code_opaque`) pin the function if a clause starts them, which
 Program 452 has the forms. `crates/weft-cli/tests/clause_tasks.rs` makes programs with tasks in clauses,
 closures and callees. The check before this round accepts 278 of its 2,500 programs with a fault.
 
+### Values of type parameters that go to tasks as built (hole hunt round 24)
+
+A generic body does not know if a value of `T` holds an `Rc`. Two holes came from it:
+
+- **A task of a scope.** The facts of `fn g<T>(x: T) { scope { s => s.spawn(|| look(&x)); () } }` had no
+  nonportable capture, so the task was `stealable`. With `g(Rc.new(..))` it could move to another
+  worker. The interpreter has one mode for each spawn site, so `generic::finish` now makes such a
+  task `opaque` (the rule `pinned`), for each type argument. No program gets an error from it. The part
+  `pins` of the summary pins the tasks of the callers too.
+- **A branch of a `fork`.** The part `forks` gives W0401 for a type argument that is nonportable by its
+  type. The type of a closure does not say what it captures: `g(|| print(z.k))` had no error. Now the
+  call reads the function values in the arguments whose types name the type parameter
+  (`templates::held_fns`). The branch at the call gets their captures (`task_captures`), and a
+  function value of a caller goes to the part `runs` as a task (`kept_value`).
+
+Program 453 has the forms. `crates/weft-cli/tests/generic_tasks.rs` makes programs with such functions,
+and checks that a value with no `Rc` gets no W0401.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

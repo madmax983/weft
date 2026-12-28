@@ -3880,9 +3880,27 @@ pub fn call(
         let Some(&targ) = targs.get(j as usize) else {
             continue;
         };
-        let nonportable = ir_props(em.tys, targ).nonportable;
+        let mut nonportable = ir_props(em.tys, targ).nonportable;
         let generic = super::vars::generic_nonportable(em.tys, targ);
-        if !nonportable && generic.is_empty() {
+        // The type of a closure does not say what it captures, so the
+        // branch gets the captures of the closures in the arguments (hole
+        // hunt round 24).
+        let mut fns = std::collections::BTreeSet::new();
+        if crate::props::ir_has_fns(em.tys, targ) {
+            for (op, &pt) in args.iter().zip(&decl.params) {
+                if crate::props::ir_nonportable_params(em.tys, pt).contains(&j) {
+                    fns.extend(held_fns(em, body, st, op)?);
+                }
+            }
+            for f in &fns {
+                nonportable |= match f {
+                    FnVal::Unknown => true,
+                    FnVal::Closure(c) | FnVal::Made(c, _) => made_nonportable(em, *c),
+                    _ => false,
+                };
+            }
+        }
+        if !nonportable && generic.is_empty() && fns.is_empty() {
             continue;
         }
         let mut info = weft_facts::VarInfo::plain(
@@ -3896,6 +3914,10 @@ pub fn call(
         let v = em.facts.add_var(info);
         let t = em.facts.add_task(weft_facts::TaskKind::Fork, at);
         em.facts.captures.push((t, v));
+        task_captures(em, (st, block, main), t, &fns, &[])?;
+        for f in &fns {
+            kept_value(em, (block, main), (t, None), f);
+        }
     }
     // A linear closure that goes to a parameter of a type that is not
     // linear, and that the callee does not run (part `runs`): the callee can
