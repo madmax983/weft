@@ -1542,7 +1542,14 @@ fn one_body(
             if !info.flags.linear || result.contains(&v) {
                 continue;
             }
-            if !info.generic.is_empty() {
+            // A value whose `on abort` comes only from a type argument (a
+            // `Task<T>` handle) is in the mirror only without `on abort`:
+            // the proof (`weft_check::proof`) clears the flag first, so the
+            // mirror holds for each type argument. The mirror has no rule
+            // for the portability of a value.
+            if !info.generic.linear.is_empty()
+                || (info.flags.has_on_abort && !info.generic.on_abort.is_empty())
+            {
                 return Err("a linear value whose flags depend on a type parameter");
             }
             match home.get(&v) {
