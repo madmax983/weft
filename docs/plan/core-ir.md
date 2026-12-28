@@ -19347,7 +19347,7 @@ the oracle, and closed the reasons:
 ### Values across a second `resume` and two handlers at a call as built (hole hunt round 20)
 
 Three generators made the programs: parts of locals across a `multi` call, operations that run
-again, and calls that run the clauses of more than one handler. They found four holes:
+again, and calls that run the clauses of more than one handler. They found six holes:
 
 - **A part of a local gets the result of a call with the old part as its argument.** The callee
   of `h.r = f(h.r)` waits at a `multi` operation. The part has its own variable, and
@@ -19367,6 +19367,19 @@ again, and calls that run the clauses of more than one handler. They found four 
 - **The code after `resume` of a clause that another clause runs.** The clause of `B` performs `A`,
   and one call performs `B` two times. `Frames::twice_of` counted the clause of `A` one time
   (W0502, program 441).
+- **A clause stores a reference into a part of a local, and other code of the call changes the
+  referent.** `fn b(k) { h.r = &u[0]; resume(1) }`, and then the same clause, a clause of another
+  handler, another operation of the same handler, a function value or a failure clears `u`. The
+  part has versions, and the new version starts after the call. The change is at a node of the
+  call, so no fact showed that it comes after the store. `handlers::clause_stale` did this only
+  for the slots in the heap. It now has the parts of locals too (`Holders::clause_holds`), and the
+  later changes of the call (`handlers::later_changes`): each comes again at the last node of the
+  call. A clause that cannot write a local (`handlers::written_locals`) leaves no reference there
+  (W0301, program 441).
+- **Other code of the same call reads that reference.** `handlers::LostRead` has the variable, and
+  the use is at the nodes after `Main`, in the versions of the variable
+  (`handlers::use_lost_reads`; W0301, program 441). The reader must be able to run after the store
+  and after the change. A function value counts as a reader that can always do so.
 
 ### The copy of the frame that holds a reference as built (track P)
 
@@ -19555,7 +19568,7 @@ The glue (`embed.rs`):
 
 Each mirror is still decided by `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 387
 has the clean shapes and a bad case (W0301: the first run changes `w`, and the copy reads the
-old reference into `w`). The proof gap of `copied_refs` is 1190 bodies now (1325 before; "a kill
+old reference into `w`). The proof gap of `copied_refs` is 1055 bodies now (1325 before; "a kill
 that is not a binding or the end of a version": 887 before, 755 after), and no new body.
 
 In a sample of the rest, most of the remaining bodies of that reason have the variable "the copy

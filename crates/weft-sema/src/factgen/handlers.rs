@@ -7732,7 +7732,8 @@ fn written_locals(t: &Tables<'_>, ix: &Index, c: BodyId) -> Option<BTreeSet<crat
     for b in ix.subtree(c) {
         for (i, d) in t.p.body(b)?.locals.iter().enumerate() {
             let outside = matches!(d.kind, weft_ir::LocalKind::Upvar(_));
-            if !outside && !(b == c && matches!(d.kind, weft_ir::LocalKind::Param(_))) {
+            let param = b == c && matches!(d.kind, weft_ir::LocalKind::Param(_));
+            if !outside && !param {
                 continue;
             }
             if crate::props::ir_has_fns(t.tys, d.ty)
@@ -8119,9 +8120,11 @@ pub fn clause_stale(
     lost
 }
 
-/// A read of a reference by a run of a call after another run of the same
-/// call ends the reference ([`clause_stale`]). The facts have the runs at one
-/// node, and the new value of the variable comes after the call.
+/// A read of a reference by a run of a call, after another run of the same
+/// call ends the reference ([`clause_stale`]).
+///
+/// The facts have the runs at one node, and the new value of the variable
+/// comes after the call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LostRead {
     /// The variable of the slot that holds the reference, before its versions.

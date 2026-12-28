@@ -326,7 +326,7 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// of a resume binds the version of a part of the time of the operation
 /// (`embed::frame_copy_binds`, `Retry::part_versions`, program 387): 1190,
 /// 755 of them with the same reason.
-const GAP_BODIES: usize = 1190;
+const GAP_BODIES: usize = 1055;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

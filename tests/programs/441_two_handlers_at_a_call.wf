@@ -6,6 +6,9 @@
 //
 // Also: how many times a call runs a clause. The performs of a clause count
 // too, not only the performs of the callee.
+//
+// Also: a clause stores a reference into a part of a local, and later code of
+// the same call changes the referent or reads the reference (W0301).
 effect A { fn a(k: u64) -> u64 }
 effect B { fn b(k: u64) -> u64 }
 effect C { fn c(k: u64) -> u64, fn d(k: u64) -> u64 }
@@ -125,7 +128,34 @@ fn bad_other_operation() {
     handle C { fn c(k) { t.0 = &u[0]; resume(1) } fn d(k) { u.clear(); resume(1) } } in { c_then_d() }
     print(t.0)   //~ W0301
 }
+// The read is in the same call: in a clause that runs later, in the next run
+// of the clause, or in a function value.
+fn bad_read_in_a_clause() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { print(h.r); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { b_then_a() }   //~ W0301
+    }
+}
+fn bad_read_in_the_next_run() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { print(h.r); h.r = &u[0]; u.clear(); resume(1) } } in {
+        b_two_times()   //~ W0301
+    }
+}
+fn bad_read_in_a_function_value() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle B { fn b(k) { t.0 = &u[0]; u.clear(); resume(1) } } in {
+        b_then_run(|| print(t.0))   //~ W0301
+    }
+}
 
+// Clean: the read comes before the store.
+fn read_then_store() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { print(h.r); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { a_then_b() }
+    }
+}
 // Clean: the store comes after the change.
 fn other_operation_before() {
     let u = [1]; let w = [2]; let t = (&w[0], 1)
@@ -181,6 +211,7 @@ test "the clean cases run" {
     only_one()
     new_value()
     after_resume()
+    read_then_store()
     other_operation_before()
     change_then_store()
     change_then_store_in_a_clause()

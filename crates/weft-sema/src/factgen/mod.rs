@@ -3955,7 +3955,6 @@ fn closure_summary(
     let mut clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     // The clauses inside the closure body (stage R0d): their facts, then the
     // code of each clause at the nodes that run it, as in [`emit_parts`].
-    let mut late_uses = None;
     if nested {
         let tasks = std::collections::BTreeMap::new();
         let mut clauses: Vec<weft_ir::BodyId> = comp
@@ -4054,11 +4053,9 @@ fn closure_summary(
         )
         .map_err(|e| unsupported(&e))?;
         handlers::late_uses(&mut facts, &hx, &late);
-        late_uses = Some(late);
-    }
-    runs_after(&mut runs, &cycles);
-    let slot_holds = holders.slot_holds(&facts);
-    if let Some(late) = &late_uses {
+        // The summary has the places that a clause makes invalid. The reads
+        // that `clause_stale` gives back are errors of the body itself: the
+        // check of the item has them.
         let clause_holds = holders.clause_holds(&facts);
         handlers::clause_stale(
             &handlers::Tables {
@@ -4071,9 +4068,11 @@ fn closure_summary(
             &mut facts,
             &hx,
             &clause_holds,
-            late,
+            &late,
         );
     }
+    runs_after(&mut runs, &cycles);
+    let slot_holds = holders.slot_holds(&facts);
     let left = (&slot_holds, &return_nodes(&table, cb, body)[..]);
     kept_runs(
         &mut facts,

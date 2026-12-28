@@ -8338,7 +8338,7 @@ cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	not-runnable	no `main` and no test block	tests/programs/43_loops.wf
 5048cc2b272c2de15dd0d77521d01708a8769a5e62d2fa9fe51d255a72962423	clean		tests/programs/440_parts_across_resumes.wf
-32aebec6c668a419597e0ad9af7c2b2f5354522763ce372edf4ff97db441e545	clean		tests/programs/441_two_handlers_at_a_call.wf
+e2c3f945e8f0423280806b4c661d9775659627f71df9164b5259a25c8518094c	clean		tests/programs/441_two_handlers_at_a_call.wf
 47f52323eb6ded7383be74325afb86f5957f0b02b54a4326782b2019d85f6dc9	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf

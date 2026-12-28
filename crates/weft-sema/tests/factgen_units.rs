@@ -1517,7 +1517,12 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // end after `Ret` (follow-up F19.3, E-1).
         // A clause can read a reference into a place that a function value
         // changes at `Ret`, before the clause runs (`handlers::late_uses`).
-        "call frame end" => (&["cfg_edge", "scope_end", "lends_mut", "uses"], &[]),
+        // A change of the call that comes after a store of the call is there
+        // too (`templates::stale_at_end`, `handlers::clause_stale`).
+        "call frame end" => (
+            &["cfg_edge", "scope_end", "lends_mut", "uses", "mutates_at"],
+            &[],
+        ),
         // The same use goes to the abort successor of the run node too
         // (`handlers::late_uses`, program 372 `part_stores_cleared`). The
         // changes of a late run come before an abort of the callee
