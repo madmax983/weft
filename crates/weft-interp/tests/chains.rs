@@ -126,9 +126,11 @@ fn a_later_part_of_a_chain_does_not_change_an_earlier_step() {
         let r = (0..1).par_iter().map(f).map({ f = |x: u64| x + 10; |x: u64| x }).collect()
         let g = |x: u64| x + 1
         let t = (0..2).par_iter().map(g).reduce({ g = |x: u64| x + 10; 0 }, |a, b| a + b)
-        print(\"{r[0]} {t}\")
+        let h = |x: u64| \"a{x}\"
+        let s = (0..1).par_iter().map(h).reduce(\"{{ h = |x: u64| \"b{x}\"; 7 }}\", |a, b| \"{a}{b}\")
+        print(\"{r[0]} {t} {s}\")
     }";
-    assert_eq!(run(src, 0).stdout, "1 3\n");
+    assert_eq!(run(src, 0).stdout, "1 3 7a0\n");
 }
 
 /// The oracles check each access of each task: the facts of the two branches

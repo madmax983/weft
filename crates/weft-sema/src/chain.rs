@@ -632,7 +632,7 @@ impl Step {
 
 impl Join {
     /// Returns true if the arguments of the join run code before the tasks.
-    const fn runs_code(&self) -> bool {
+    fn runs_code(&self) -> bool {
         match self {
             Self::ForEach(f) => runs_code(f),
             Self::Collect => false,
@@ -642,12 +642,13 @@ impl Join {
 }
 
 /// Returns false if `e` is a name, a literal or a closure literal: its
-/// evaluation runs no code of the program.
-const fn runs_code(e: &Expr) -> bool {
-    !matches!(
-        e.kind,
-        ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Closure { .. }
-    )
+/// evaluation runs no code of the program. A string can have code in `{}`.
+fn runs_code(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Lit(Lit::Str(parts)) => parts.iter().any(|p| matches!(p, StrPart::Interp { .. })),
+        ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Closure { .. } => false,
+        _ => true,
+    }
 }
 
 /// The parts of a chain.
