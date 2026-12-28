@@ -5705,6 +5705,9 @@ fn call_tasks(
         let (writes, reads) = places_since(em.facts, marks, shared);
         em.facts.task_writes.extend(writes.iter().map(|&q| (t, q)));
         em.facts.task_reads.extend(reads.iter().map(|&q| (t, q)));
+        // An abort of the callee can come after the run of the task: its
+        // edge leaves from `Main`.
+        changes_before_abort(em, &nodes.aborts, &[s, d], marks.0);
         let fns = match (slot.key, args.get(slot.param as usize)) {
             // The values of a capture of the closure of the call (plan stage
             // R0z Z9c-B, part 1).
@@ -6291,6 +6294,29 @@ fn gives_linear(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> bool {
     true
 }
 
+/// The abort paths `aborts` of a call get the changes that
+/// `facts.mutates_at` has at the late nodes `runs` of the call from row
+/// `from` on.
+///
+/// The abort edges of a call leave from `Main`, before the late nodes. An
+/// abort after a change at such a node must see the change: a reference into
+/// the changed place is invalid after the `handle` too. The change is at the
+/// `FrameEnd` node of each path, and not at `Main`: the late nodes can give
+/// the reference a new value before they use it.
+fn changes_before_abort(em: &mut Em<'_>, aborts: &[NodeId], runs: &[NodeId], from: usize) {
+    let late: std::collections::BTreeSet<PlaceId> = em
+        .facts
+        .mutates_at
+        .iter()
+        .skip(from)
+        .filter(|(n, _)| runs.contains(n))
+        .map(|&(_, q)| q)
+        .collect();
+    for q in late {
+        em.facts.mutates_at.extend(aborts.iter().map(|&a| (a, q)));
+    }
+}
+
 /// The facts of the summaries `apps` that a run node applies (`Main`, and
 /// `Ret` for a run that happens again): the parts that act at the call
 /// (`crate::analysis::apply::main`); the variable of each `Kept` and `ByRef`
@@ -6544,6 +6570,12 @@ fn emit_apps(
                     }
                 }
             }
+            // The abort edges of the call leave from `Main`. A late run that
+            // aborts, or that comes before an abort of the callee, changes
+            // its places on these edges too (hole hunt, round 17).
+            if n != main && then {
+                changes_before_abort(em, &nodes.aborts, &[n], mutated);
+            }
             // The tasks of the callee that run while it runs the value
             // (`Run::during`, stage R0e fix, OR7).
             // A value that runs in a task of the call can also run in a task
@@ -6742,6 +6774,11 @@ fn emit_apps(
             ));
             if let Some(r) = app.sigma.frame {
                 em.facts.owner.push((r, v));
+                // A run again at the `Ret` node: the frame of the run at the
+                // `Main` node is gone then.
+                if app.again {
+                    em.facts.releases_at.push((main, r));
+                }
             }
             em.facts.rebound_at.push((v, main));
             frames.push(v);

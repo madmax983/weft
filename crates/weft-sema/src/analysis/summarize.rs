@@ -474,7 +474,7 @@ pub fn summarize(
     out.task_effects.extend(fv.task_effects.iter().cloned());
     // The tasks that run while the body waits at an operation of a handler
     // of a caller (follow-up F19.5, issue #50).
-    out.waits = super::tasks::waits_of(facts, nodes, fv.waits, &place);
+    out.waits = super::tasks::waits_of(facts, nodes, fv.waits, &[], &place);
     out
 }
 
@@ -2706,7 +2706,7 @@ pub fn closure(
     out.abort_joins = fv.abort_joins.iter().copied().collect();
     // The tasks that run while the closure waits at an operation of a
     // handler of a caller (follow-up F19.5, issue #50).
-    out.waits = super::tasks::waits_of(facts, usize::MAX, fv.waits, &|q| {
+    out.waits = super::tasks::waits_of(facts, usize::MAX, fv.waits, fv.cap_performs, &|q| {
         closure_place(ir, facts, roots, body, q, false).map(|x| x.0)
     })
     .into_iter()

@@ -1771,10 +1771,15 @@ pub type WaitPlaces = (
 /// places of `raw.places` at the node, are the places of the effect.
 /// `place` gives the interface place of a place of the facts; a place with
 /// none is not in the part, but the effect gets its key.
+///
+/// A closure can also wait for a handler of its maker: `caps` has each node
+/// that performs through a captured capability, with the effect
+/// (`Handlers::cap_performs`).
 pub fn waits_of(
     facts: &weft_facts::FnFacts,
     nodes: usize,
     raw: &WaitRaw,
+    caps: &[(weft_facts::NodeId, u32, String)],
     place: &dyn Fn(weft_facts::PlaceId) -> Option<super::summary::IPlace>,
 ) -> std::collections::BTreeMap<String, WaitPlaces> {
     use std::collections::{BTreeMap, HashMap};
@@ -1785,6 +1790,9 @@ pub fn waits_of(
         if n.index() < nodes && e != "Async" {
             at.entry(*n).or_default().insert(e.as_str());
         }
+    }
+    for (n, _, e) in caps {
+        at.entry(*n).or_default().insert(e.as_str());
     }
     if at.is_empty() {
         return out;

@@ -300,6 +300,11 @@ pub struct Handlers {
     /// `crate::factgen::handlers::frame_vars` gives the nodes where each one
     /// gets a new value.
     pub frame_vars: Vec<crate::factgen::handlers::FrameVar>,
+    /// The parts `first` and `run_changes` of [`OpNodes`] of the closure
+    /// bodies of the component. A clause runs at these nodes too, but they
+    /// are no part of the summary of the function: the summary of the
+    /// closure has them.
+    pub inner_ops: OpNodes,
     /// The variables of the versions of each part, by the variable that the
     /// templates use (`crate::factgen::holders::Holders::finish`).
     pub versions: std::collections::HashMap<weft_facts::VarId, Vec<weft_facts::VarId>>,

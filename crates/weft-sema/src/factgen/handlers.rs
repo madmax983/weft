@@ -4712,26 +4712,21 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let mut parts: HashMap<BodyId, FnFacts> = clause_rows(facts, &clause_of);
     // The nodes whose callee runs code of a caller before an operation, and
     // what this code changes ([`late_uses`]).
-    let first = &hx.op_places.first;
-    let op_first: HashSet<(NodeId, &str)> = first
-        .iter()
+    let first = || hx.op_places.first.iter().chain(&hx.inner_ops.first);
+    let op_first: HashSet<(NodeId, &str)> = first()
         .flat_map(|f| f.op_first.iter().map(|e| (f.node, e.as_str())))
         .collect();
-    let run_first: BTreeSet<NodeId> = first
-        .iter()
-        .filter(|f| f.run_first)
-        .map(|f| f.node)
-        .collect();
+    let run_first: BTreeSet<NodeId> = first().filter(|f| f.run_first).map(|f| f.node).collect();
     let mut run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
-    let mut run_nodes: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut run_nodes: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
     if !run_first.is_empty() {
         let calls = call_nodes(t.table, &run_first);
-        run_nodes.extend(&calls);
-        for &(n, q) in &hx.op_places.run_changes {
-            if let Some(&call) = calls.get(&n) {
+        for &(n, q) in (hx.op_places.run_changes.iter()).chain(&hx.inner_ops.run_changes) {
+            for &call in calls.get(&n).into_iter().flatten() {
                 run_changes.entry(call).or_default().push((n, q));
             }
         }
+        run_nodes = calls;
     }
     // The moves of the run nodes before the clauses come: the arguments that
     // a call or a perform moves at its `Main` node (follow-up F20.3, B-1).
@@ -6946,9 +6941,9 @@ pub struct LateUses {
     /// the places that the runs of the call change, each with its node of the
     /// call ([`call_nodes`]).
     run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>>,
-    /// The nodes of each such call, each with the `Main` node of the call.
-    /// The frame of the run ends at some of them.
-    run_nodes: HashMap<NodeId, NodeId>,
+    /// The nodes of these calls ([`call_nodes`]). The frame of the run ends
+    /// at some of them.
+    run_nodes: BTreeMap<NodeId, Vec<NodeId>>,
     /// The places that the clauses of each handler change at a node of
     /// `OpNodes::first` where an operation of its effect comes first.
     op_changes: HashMap<NodeId, Vec<(HandlerId, PlaceId)>>,
@@ -7161,20 +7156,21 @@ fn preds_in(all: &Preds, nodes: &HashSet<NodeId>) -> Preds {
 }
 
 /// Each node of the calls (or other instructions) with a node in `nodes`, and
-/// that node.
-pub fn call_nodes(table: &NodeTable, nodes: &BTreeSet<NodeId>) -> BTreeMap<NodeId, NodeId> {
-    let mut calls: HashMap<(BodyId, BlockId, u32), NodeId> = HashMap::new();
+/// the nodes of the call in `nodes`: a call can have more than one (the
+/// callee at `Main` and the value that it runs at `Ret`).
+pub fn call_nodes(table: &NodeTable, nodes: &BTreeSet<NodeId>) -> BTreeMap<NodeId, Vec<NodeId>> {
+    let mut calls: HashMap<(BodyId, BlockId, u32), Vec<NodeId>> = HashMap::new();
     if nodes.is_empty() {
         return BTreeMap::new();
     }
     for (k, n) in table.iter() {
         if nodes.contains(n) {
-            calls.insert((k.body, k.block, k.at), *n);
+            calls.entry((k.body, k.block, k.at)).or_default().push(*n);
         }
     }
     table
         .iter()
-        .filter_map(|(k, &n)| Some((n, *calls.get(&(k.body, k.block, k.at))?)))
+        .filter_map(|(k, &n)| Some((n, calls.get(&(k.body, k.block, k.at))?.clone())))
         .collect()
 }
 
@@ -7229,7 +7225,7 @@ pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
     let none: Vec<PlaceId> = Vec::new();
     let roots_of = |w: VarId| roots.get(&w).unwrap_or(&none);
     let mut firsts: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
-    for f in &hx.op_places.first {
+    for f in hx.op_places.first.iter().chain(&hx.inner_ops.first) {
         let to = firsts.entry(f.node).or_default();
         to.extend(f.before.iter().map(|&q| (f.node, q)));
         if f.run_first {
@@ -7240,9 +7236,9 @@ pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
     // where it ends.
     let mut ended: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
     for &(w, x) in &facts.scope_end {
-        if let Some(&call) = late.run_nodes.get(&x) {
+        for &call in late.run_nodes.get(&x).into_iter().flatten() {
             let ends = roots_of(w).iter().map(|&r| (x, r));
-            ended.entry(call).or_default().extend(ends);
+            ended.entry(call).or_default().extend(ends.clone());
         }
     }
     let rebound: HashSet<VarAt> = facts.rebound_at.iter().copied().collect();
@@ -7306,17 +7302,22 @@ pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
         if rebound.contains(&(v, n)) {
             kept.extend(gone.iter().map(|&(_, q)| (n, q)));
         }
+        for &(x, r) in ended.get(&n).into_iter().flatten() {
+            let targets = points.get(&v).into_iter().flatten().copied();
+            gone.extend(
+                targets
+                    .filter(|&q| at_or_below(facts, q, r))
+                    .map(|q| (x, q)),
+            );
+        }
+        // A callee that never returns, in a closure body: no node comes after
+        // the change, so no node can have the use.
+        let last = |x: &NodeId| succ.get(x).is_none_or(Vec::is_empty);
+        if gone.iter().all(|(x, _)| last(x)) {
+            kept.extend(gone.iter().map(|&(_, q)| (n, q)));
+        }
         // The use comes after each node that has the change.
         let mut at: BTreeSet<NodeId> = gone.iter().map(|&(x, _)| x).collect();
-        let targets = points.get(&v).unwrap_or(&none);
-        at.extend(
-            ended
-                .get(&n)
-                .into_iter()
-                .flatten()
-                .filter(|&&(_, r)| targets.iter().any(|&q| at_or_below(facts, q, r)))
-                .map(|&(x, _)| x),
-        );
         if moved || into {
             at.insert(n);
         }
