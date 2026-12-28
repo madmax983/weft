@@ -244,7 +244,9 @@ use weft_sema::Options;
 /// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
 /// iterators): 7124.
 /// The program 386 (the cancel first in the chain of a scope body) adds 32: 7156.
-const BORROWING_BODIES: usize = 7156;
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 23: 7179.
+const BORROWING_BODIES: usize = 7179;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -358,7 +360,9 @@ const BORROWING_BODIES: usize = 7156;
 /// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
 /// iterators): 7313.
 /// The program 386 (the cancel first in the chain of a scope body) adds 32: 7345.
-const EFFECTS_BODIES: usize = 7345;
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 32: 7377.
+const EFFECTS_BODIES: usize = 7377;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -543,7 +547,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
 /// iterators): 6707.
 /// The program 386 (the cancel first in the chain of a scope body) adds 32: 6739.
-const PROVED_BODIES: usize = 6739;
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 23: 6762.
+const PROVED_BODIES: usize = 6762;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -672,7 +678,9 @@ const PROVED_BODIES: usize = 6739;
 /// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
 /// iterators): 3197.
 /// The program 386 (the cancel first in the chain of a scope body) adds 12: 3209.
-const PROVED_FUNCTIONS: usize = 3209;
+/// The program 410 (a reference in a part of a local that a call gives
+/// to a `multi` callee) adds 8: 3217.
+const PROVED_FUNCTIONS: usize = 3217;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

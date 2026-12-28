@@ -292,6 +292,34 @@ impl Holders {
         self.slot_before.insert(n, cur);
     }
 
+    /// The places that the placeholder `var` of a part or of a heap slot can
+    /// hold before node `n` (or in state `st`, if the state before `n` has no
+    /// record). Returns `None` if `var` is not the placeholder of a part
+    /// that is not a whole local, or of a slot. The code that runs before
+    /// [`Holders::finish`] uses it: the placeholders get their
+    /// `points_into` facts only in `finish`.
+    pub fn refs_at(&self, var: VarId, n: NodeId, st: &State) -> Option<BTreeSet<PlaceId>> {
+        if let Some(&i) = self.by_var.get(&var) {
+            if self.parts.get(i).is_none_or(|p| p.whole) {
+                return None;
+            }
+            return Some(
+                self.before_of(n, i)
+                    .cloned()
+                    .unwrap_or_else(|| self.holds(i, st)),
+            );
+        }
+        let at = self.slots.iter().position(|s| s.var == var)?;
+        let key = self.slots.get(at)?.key;
+        Some(
+            self.slot_before
+                .get(&n)
+                .and_then(|c| c.get(at))
+                .cloned()
+                .unwrap_or_else(|| st.behind().get(&key).cloned().unwrap_or_default()),
+        )
+    }
+
     /// The placeholders of the heap slots whose places overlap fact place
     /// `q`: a read of `q` reads what the slot holds.
     pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId) -> Vec<VarId> {

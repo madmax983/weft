@@ -258,6 +258,7 @@ cfa3a87b68e30aabbafa7f13bdaa31d51f34820ad36b4ba9b7fd41bf819621e4	tests/programs/
 b19187a8813719390703168153868aed983f3595e7685a5665a355cdeeb087fd	tests/programs/392_parallel_joins.wf	corpus	file	0	0	
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	tests/programs/39_multi_params.wf	corpus	file	0	0	
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	tests/programs/40_library_values.wf	corpus	file	0	0	
+e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	tests/programs/410_field_frame_copies.wf	corpus	file	1	0	
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	tests/programs/41_perform_args.wf	corpus	file	0	0	
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	tests/programs/42_lends.wf	corpus	file	0	0	
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	tests/programs/43_loops.wf	corpus	file	0	0	
