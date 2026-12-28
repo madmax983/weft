@@ -8,7 +8,8 @@
 //!
 //! `COPIED_REFS_FROM` and `COPIED_REFS_COUNT` select other seeds, and
 //! `COPIED_REFS_GAP=1` prints each body of the proof gap
-//! (`differential/seeded.rs`).
+//! (`differential/seeded.rs`). The programs of a part of a local (a field or
+//! a tuple field) that a call gives to a `multi` callee use `COPIED_PARTS`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -428,4 +429,90 @@ fn a_correct_program_has_no_error() {
     assert_eq!(differential::check_text(&pkg, &checked), "");
     assert!(!differential::faults(&pkg, &checked));
     assert_eq!(differential::gap_of(&checked), Vec::<String>::new());
+}
+
+/// The head of the programs of [`part_program`].
+const PART_HEAD: &str = r"effect C { multi fn pick() -> bool }
+struct H<T> { r: T, n: u64 }
+fn askg<T>(x: T) -> T / C { if pick() { x } else { x } }
+fn ask2<T>(x: T, y: u64) -> T / C { if pick() { print(y) }
+x }
+";
+
+/// The holders of a reference `{e}` and the part that holds it. The part is
+/// a whole local, a field, a field of a field, a tuple field, a field of a
+/// tuple field, or a field of a struct in a struct.
+const PARTS: &[(&str, &str)] = &[
+    ("let h = {e}", "h"),
+    ("let h = H { r: {e}, n: 1 }", "h.r"),
+    ("let h = H { r: H { r: {e}, n: 2 }, n: 1 }", "h.r.r"),
+    ("let h = ({e}, 1)", "h.0"),
+    ("let h = (1, (2, {e}))", "h.1.1"),
+    ("let h = (H { r: {e}, n: 2 }, 1)", "h.0.r"),
+    (
+        "let g = H { r: {e}, n: 1 }\nlet h = H { r: g, n: 1 }",
+        "h.r.r",
+    ),
+];
+
+/// A program where a part of a local holds a reference that a call gives to
+/// a callee that can resume more than once (the hole of program 410). The
+/// copy of the callee frame holds the reference across the re-entry. A
+/// change of the list after the call makes the copy invalid.
+fn part_program(seed: u64) -> (String, String) {
+    let mut rng = Rng(seed);
+    let (holder, part) = rng.pick(PARTS);
+    let e = rng.pick(&["&v[0]", "&v[0]", "&z[0]", "q"]);
+    let call = match rng.below(3) {
+        0 => format!("{part} = askg({part})"),
+        1 => format!("{part} = ask2({part}, 4)"),
+        _ => format!("let y = askg({part})\nprint(y)"),
+    };
+    let change = rng.pick(&[
+        "v = [9]",
+        "v.clear()",
+        "v.pop()",
+        "v.push(3)",
+        "print(v.len())",
+        "z.clear()",
+    ]);
+    let body = if rng.chance(30) {
+        format!("if pick() {{\n{call}\n}}\nprint({part})\n{change}")
+    } else {
+        format!("{call}\nprint({part})\n{change}")
+    };
+    let pick = rng.pick(PICKS);
+    let mut src = PART_HEAD.to_string();
+    writeln!(
+        src,
+        "fn main() {{\nlet z = [5]\nlet v = [6]\nlet u = [8]\nlet o = &z[0]\nlet q = &u[0]\nhandle C {{ fn pick() {{ {pick} }} }} in {{\n{}\n{body}\n}}\nprint(o)\n}}",
+        holder.replace("{e}", e)
+    )
+    .unwrap();
+    (src, part.to_string())
+}
+
+/// The cases of [`part_program`] and their outcomes.
+fn part_outcomes() -> &'static [(Case, Outcome)] {
+    static ALL: OnceLock<Vec<(Case, Outcome)>> = OnceLock::new();
+    ALL.get_or_init(|| seeded::outcomes("COPIED_PARTS", 600, part_program))
+}
+
+#[test]
+fn a_fault_through_a_part_in_a_copied_frame_is_an_error() {
+    assert_faults("COPIED_PARTS", part_outcomes());
+}
+
+/// The most bodies of the cases of [`part_program`] in the soundness gap, at
+/// the last count. Before the fix of program 410, the copy of the frame had
+/// no variable for a part, 75 cases read a freed cell, and the gap was 200.
+const PART_GAP_BODIES: usize = 0;
+
+#[test]
+fn the_proof_gap_of_the_copied_parts_does_not_grow() {
+    let gap = seeded::gap("COPIED_PARTS", part_outcomes());
+    assert_eq!(
+        gap, PART_GAP_BODIES,
+        "the soundness gap of the copied parts changes: {gap}, at most {PART_GAP_BODIES}"
+    );
 }
