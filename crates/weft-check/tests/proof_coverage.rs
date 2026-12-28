@@ -239,8 +239,10 @@ use weft_sema::Options;
 /// The program 384 (the arguments of a re-entered call) adds 9.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 5: 6902.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6934.
-const BORROWING_BODIES: usize = 6934;
+/// The count of main at f1713a97 (with the programs 391 and 392, parallel
+/// iterators): 7114.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7146.
+const BORROWING_BODIES: usize = 7146;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -349,8 +351,10 @@ const BORROWING_BODIES: usize = 6934;
 /// The program 384 (the arguments of a re-entered call) adds 10.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 7: 7090.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7122.
-const EFFECTS_BODIES: usize = 7122;
+/// The count of main at f1713a97 (with the programs 391 and 392, parallel
+/// iterators): 7302.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7334.
+const EFFECTS_BODIES: usize = 7334;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -530,8 +534,10 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 384 (the arguments of a re-entered call) adds 9.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 5: 6486.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6518.
-const PROVED_BODIES: usize = 6518;
+/// The count of main at f1713a97 (with the programs 391 and 392, parallel
+/// iterators): 6697.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6729.
+const PROVED_BODIES: usize = 6729;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -655,8 +661,10 @@ const PROVED_BODIES: usize = 6518;
 /// The program 384 (the arguments of a re-entered call) adds 6.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
 /// 5: 3159.
-/// The program 386 (the cancel first in the chain of a scope body) adds 12: 3171.
-const PROVED_FUNCTIONS: usize = 3171;
+/// The count of main at f1713a97 (with the programs 391 and 392, parallel
+/// iterators): 3191.
+/// The program 386 (the cancel first in the chain of a scope body) adds 12: 3203.
+const PROVED_FUNCTIONS: usize = 3203;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
