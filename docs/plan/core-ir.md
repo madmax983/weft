@@ -19376,6 +19376,53 @@ only; program 385 does not have them. A read of `x.r` in the caller of a functio
 callee, and no node of the caller binds its variable ("a kill that is not a binding or the end of
 a version").
 
+### The versions of the time of the operation in a copy of the frames as built (track P)
+
+A later `resume` of a `multi` operation runs a copy of the frames of the time of the operation.
+In a sample of the proof gap of the differential test `copied_refs`, many correct bodies were out
+("a kill that is not a binding or the end of a version") for three reasons:
+
+- A reference through an `Rc` handle of the frame (`h = &b.v[0]`) has a shadow variable in the
+  facts, "`rc` object behind `h`", with the object only (`handlers::rc_shadows`). No node
+  invalidates it. When a `Copy` node binds `h` (`h = t`, after `t = &b.v[0]`), it ends the
+  shadow too, and the mirror had no binding for it.
+- A part with more versions (`h.r = q`, then `h.r = &w[0]` in the first run) has a copy of the
+  frame `w` for the version of the time of the operation. The versions of one part have the same
+  name, so the glue did not know which version `w` holds, and the `Copy` node did not bind the
+  version that a later node reads.
+- A reference that gets its value at the operation in a loop (`let r = q`, then `r = &z[0]` in
+  the loop) has a copy of the frame `w` with the places of `z` only. The facts kill `w` only at
+  `let r = q`, whose source has other places, so no copy or borrow of that node fit.
+
+The glue (`embed.rs`):
+
+- `free_aliases`: a `Copy` node that ends a variable next to the variable that it binds is an
+  end of the same kind as a borrow: the groups of the destination must hold each group of the
+  ended variable, the variable is not the source, and no node invalidates it. Then the mirror
+  has no variable for it (`ir_refine::refines` permits a variable with no `gen` fact). After
+  that, a `Copy` node whose only use was such a variable can borrow through the copy of the
+  handle (`copy_rc_binds`, again).
+- `frame_copy_binds` with `Retry::part_versions`: a `Copy` node binds the one version whose
+  groups hold each group of `w`, if a node binds `w`. All `Copy` nodes for that version get the
+  new copy, and the new nodes stay only if together they bind the version for each read. A
+  binding of `h` whose source has places that `w` does not have is a new borrow of the one
+  group of `w`, right after the binding. The facts kill `w` only there, so `w` is valid at the
+  `Copy` node only if that group does not change after the binding: the borrow is invalid at
+  least where the facts have `w` invalid.
+- `Retry::part_versions` runs only after a retry whose mirror is out, and only when the facts
+  have more than one variable "the copy of the frame that holds `h`" or more variables with the
+  name `h` (`shared_frame_copies`). A mirror that was in before does not change.
+
+Each mirror is still decided by `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 387
+has the clean shapes and a bad case (W0301: the first run changes `w`, and the copy reads the
+old reference into `w`). The proof gap of `copied_refs` is 1190 bodies now (1325 before; "a kill
+that is not a binding or the end of a version": 887 before, 755 after), and no new body.
+
+In a sample of the rest, most of the remaining bodies of that reason have the variable "the copy
+of the frame that `f` runs" of a callee. A version of it from `split_rebinds` ends on the edge
+into the `Copy` node, so the `Copy` node reads it unbound, or the descent into an `Rc` object
+for its new value has no handle place in its groups (`rc_ok`).
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

@@ -1154,6 +1154,11 @@ struct Retry {
     /// end of the variable: the variable keeps its value ([`idle_kills`],
     /// [`KILL_NOT_BOUND`]).
     idle: bool,
+    /// A `Copy` node that uses a copy of the frame that holds more versions
+    /// of one part binds the one version that holds each group of the copy
+    /// ([`frame_copy_binds`]). A retry whose mirror is out runs again with
+    /// it (`mirrors`).
+    part_versions: bool,
 }
 
 impl Retry {
@@ -1244,6 +1249,29 @@ impl Retry {
         }
         (r != self).then_some(r)
     }
+}
+
+/// True if the facts `f` have more than one variable "the copy of the
+/// frame that holds `h`" (more `Copy` nodes), or more than one variable
+/// with the name `h` (more versions of one part, [`Retry::part_versions`]).
+fn shared_frame_copies(f: &FnFacts) -> bool {
+    let fc = super::handlers::FRAME_COPY;
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for v in &f.vars {
+        *count.entry(v.name.as_str()).or_default() += 1;
+    }
+    f.vars.iter().any(|v| {
+        v.name.strip_prefix(fc).is_some_and(|rest| {
+            if count.get(v.name.as_str()).is_some_and(|&n| n > 1) {
+                return true;
+            }
+            let held = rest
+                .strip_prefix(" `")
+                .and_then(|x| x.strip_suffix('`'))
+                .or_else(|| rest.strip_prefix(" the "));
+            held.is_some_and(|h| count.get(h).is_some_and(|&n| n > 1))
+        })
+    })
 }
 
 /// [`one_body`] with the retry `retry`. If the mirror is out, the retry for
@@ -3616,7 +3644,7 @@ pub fn mirrors(
             one.keys = super::stores::node_keys(&fact_keys, &one);
             one
         };
-        let mut attempt = |retry: Retry, stacked: bool| -> Option<Mirrored> {
+        let mut attempt_with = |retry: Retry, stacked: bool| -> Option<Mirrored> {
             let run = if stacked { stacked_body } else { one_body };
             let x = run(
                 p,
@@ -3655,6 +3683,22 @@ pub fn mirrors(
                 _ => false,
             };
             holds.then_some(one)
+        };
+        // A retry whose mirror is out is tried again with the choice of the
+        // version of a part at a `Copy` node (`Retry::part_versions`).
+        let shared = shared_frame_copies(f);
+        let mut attempt = |retry: Retry, stacked: bool| -> Option<Mirrored> {
+            attempt_with(retry, stacked).or_else(|| {
+                (shared && !retry.part_versions)
+                    .then(|| {
+                        let r = Retry {
+                            part_versions: true,
+                            ..retry
+                        };
+                        attempt_with(r, stacked)
+                    })
+                    .flatten()
+            })
         };
         let mut one = match mirror {
             Err(why) => retried_mirror(why, &mut attempt).unwrap_or_else(|| finish(Err(why))),
@@ -7036,7 +7080,7 @@ fn one_body_with(
     // of the handle holds the same object, so the node borrows through the
     // new handle again (`copy_rc_binds`). The body is in only if
     // `embed_errors` and `accepts` hold (`copy_rc`).
-    let copy_rc = copy_rc_binds(
+    let mut copy_rc = copy_rc_binds(
         &mut out,
         &mut ends,
         &copy_nodes,
@@ -7200,7 +7244,7 @@ fn one_body_with(
         &mut out,
         &mut ends,
         (&is_frame_copy, &holds),
-        &copy_nodes,
+        (&copy_nodes, retry.part_versions),
         &group_of,
     );
     let joins = part_joins(&out, &ends, &params, &|i| {
@@ -7223,6 +7267,20 @@ fn one_body_with(
             .filter(|&(_, &j)| j == i)
             .all(|(v, _)| !gen.iter().any(|&(w, _)| w == *v))
     });
+    // A `Copy` node whose only use was such a variable can borrow through
+    // the copy of the handle now (`copy_rc_binds`).
+    if !dropped.is_empty() {
+        let more = copy_rc_binds(
+            &mut out,
+            &mut ends,
+            &copy_nodes,
+            &|i| is_clo(i),
+            &group_of,
+            (&rc_handles, &handle_places),
+        );
+        rc_borrows.extend(more.iter().copied());
+        copy_rc.extend(more);
+    }
     // The local of a variable, of a part too.
     let home = |i: usize| {
         let v = vars.get(i)?;
@@ -9635,7 +9693,15 @@ fn copy_rc_binds<'g>(
 ) -> Vec<(usize, usize)> {
     let mut res = Vec::new();
     for &c in copy_nodes {
-        if !matches!(out.get(c).map(|d| &d.instr), Some(EmbedInstr::Nop)) {
+        // A call with no arguments touches no reference, as a `Nop`: the
+        // `Copy` node of a variable with no mirror variable
+        // (`free_aliases`).
+        let quiet = out.get(c).is_some_and(|d| match &d.instr {
+            EmbedInstr::Nop => true,
+            EmbedInstr::Call { args } => args.is_empty(),
+            _ => false,
+        });
+        if !quiet {
             continue;
         }
         let read: Vec<usize> = ends
@@ -9671,6 +9737,12 @@ fn copy_rc_binds<'g>(
 /// no mirror variable when it has no `gen` fact in the body, and the facts
 /// of the checker can never make it invalid. A variable in another operand
 /// of an instruction stays. Gives the dropped variables.
+///
+/// A `Copy` node can also end the variable next to the variable that it
+/// binds (`h = t`, after `t = &b.v[0]`, for the shadow variable "`rc`
+/// object behind `h`", `handlers::rc_shadows`). The same rule applies: the
+/// groups of the destination must hold each group of the ended variable,
+/// and the variable is not the source.
 fn free_aliases<'g>(
     out: &mut [EmbedNode],
     ends: &mut Vec<(usize, usize)>,
@@ -9682,6 +9754,11 @@ fn free_aliases<'g>(
         gs.iter()
             .any(|x| x.root == g.root && x.path == g.path && x.wild == g.wild)
     };
+    // The groups of `dst` hold each group of `v`.
+    let holds_all = |dst: usize, v: usize| match (group_of(dst), group_of(v)) {
+        (Some(w), Some(gv)) => !gv.is_empty() && gv.iter().all(|g| has(w, g)),
+        _ => false,
+    };
     let in_args = |d: &EmbedNode, v: usize| match &d.instr {
         EmbedInstr::Call { .. }
         | EmbedInstr::Invoke { .. }
@@ -9691,6 +9768,12 @@ fn free_aliases<'g>(
         | EmbedInstr::Alloc { .. }
         | EmbedInstr::Free { .. } => true,
         EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => *dst != v,
+        EmbedInstr::Copy { dst, src } => {
+            *dst != v
+                && *src != v
+                && !d.uses.contains(&v)
+                && (!d.kill.contains(&v) || holds_all(*dst, v))
+        }
         _ => !d.uses.contains(&v) && !d.kill.contains(&v),
     };
     let cands: Vec<usize> = ends
@@ -9701,14 +9784,9 @@ fn free_aliases<'g>(
                 && !ends_unread(out, &[(n, v)])
                 && out.get(n).is_some_and(|d| match &d.instr {
                     EmbedInstr::Borrow { dst, .. } | EmbedInstr::BorrowPath { dst, .. } => {
-                        *dst != v
-                            && match (group_of(*dst), group_of(v)) {
-                                (Some(w), Some(gv)) => {
-                                    !gv.is_empty() && gv.iter().all(|g| has(w, g))
-                                }
-                                _ => false,
-                            }
+                        *dst != v && holds_all(*dst, v)
                     }
+                    EmbedInstr::Copy { dst, src } => *dst != v && *src != v && holds_all(*dst, v),
                     _ => false,
                 })
         })
@@ -9791,12 +9869,17 @@ type FrameHolds<'a> = dyn Fn(usize, usize) -> bool + 'a;
 /// facts gets no new node. The new node invalidates nothing. The caller
 /// uses the mirror only if `embed_errors` and `accepts` hold for it.
 ///
+/// With `versions` (`Retry::part_versions`), two more cases bind (program
+/// 387): a binding of `h` from a source with other places is a new borrow
+/// of the one group of `w`, and a `Copy` node of more versions of one part
+/// binds the version that holds each group of `w`.
+///
 /// Returns true if a node is new.
 fn frame_copy_binds<'g>(
     out: &mut Vec<EmbedNode>,
     ends: &mut Vec<(usize, usize)>,
     (is_frame_copy, holds): (&dyn Fn(usize) -> bool, &FrameHolds<'_>),
-    copy_nodes: &[usize],
+    (copy_nodes, versions): (&[usize], bool),
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
 ) -> bool {
     let read: Vec<(usize, usize)> = ends
@@ -9858,6 +9941,17 @@ fn frame_copy_binds<'g>(
             }
             _ => None,
         };
+        // With `versions` (`Retry::part_versions`): a binding of `h` whose
+        // source has places that `w` does not have (`h = q` before a loop
+        // that gives `h` its value at the operation, `h = &z[0]`). The
+        // facts kill `w` only at `n`, so `w` is valid at the `Copy` node
+        // only if its one group does not change after `n`. A new borrow of
+        // that group right after `n` states this: it is invalid at least
+        // where the facts have `w` invalid.
+        let bind = bind.or_else(|| match group_of(w) {
+            Some([g]) if versions && !g.wild => Some((borrow_of(w, g.root, g.path.clone()), None)),
+            _ => None,
+        });
         let Some((instr, src)) = bind else { continue };
         if let Some(d) = out.get_mut(n) {
             d.kill.retain(|&x| x != w);
@@ -9875,7 +9969,16 @@ fn frame_copy_binds<'g>(
     // reads: the copy holds the version of the time of the operation, and
     // its value is the value of `w`, which the `Copy` node uses. A new node
     // right before the `Copy` node copies `w` into `h` (before the new
-    // starts of the copied locals, `reentry_starts`).
+    // starts of the copied locals, `reentry_starts`). The new node stays
+    // only if it binds `h` for each read.
+    //
+    // With `versions` (`Retry::part_versions`): more versions of one part
+    // have the same name, so `w` can hold more than one of them. The copy binds
+    // the one version that holds each group of `w`, if a node binds `w`.
+    // Each `Copy` node that uses a copy of the frame for `h` gets its new
+    // node, and the new nodes stay only if together they bind `h` for each
+    // read.
+    let mut plan: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
     for &c in copy_nodes {
         let Some(d) = out.get(c) else { continue };
         let ws: Vec<usize> = d
@@ -9885,41 +9988,73 @@ fn frame_copy_binds<'g>(
             .filter(|&w| is_frame_copy(w))
             .collect();
         for w in ws {
-            let read: Vec<(usize, usize)> = ends
+            let read: BTreeSet<usize> = ends
                 .iter()
                 .copied()
                 .filter(|&(n, h)| holds(w, h) && !ends_unread(out, &[(n, h)]))
+                .map(|(_, h)| h)
                 .collect();
-            let Some(&(_, h)) = read.first() else {
-                continue;
+            let fits: Vec<usize> = read
+                .iter()
+                .copied()
+                .filter(|&h| all_in(h, w, &[]))
+                .collect();
+            let h = match fits[..] {
+                [h] if versions || read.len() == 1 => h,
+                _ => continue,
             };
             let killed = out
                 .get(c)
                 .is_some_and(|d| d.kill.contains(&h) || d.gen.contains(&h));
-            if killed || read.iter().any(|&(_, x)| x != h) || !all_in(h, w, &[]) {
+            // A copy of the frame that no node binds is not a source: the
+            // mirror can have no variable for it (`free_aliases`).
+            let bound = !versions || out.iter().any(|d| binds(&d.instr, w));
+            if killed || !bound {
                 continue;
             }
-            let k = out.len();
+            match plan.iter_mut().find(|(x, _)| versions && *x == h) {
+                Some((_, at)) => at.push((c, w)),
+                None => plan.push((h, vec![(c, w)])),
+            }
+            break;
+        }
+    }
+    for (h, at) in plan {
+        let read: Vec<(usize, usize)> = ends
+            .iter()
+            .copied()
+            .filter(|&(n, x)| x == h && !ends_unread(out, &[(n, x)]))
+            .collect();
+        if read.is_empty() {
+            continue;
+        }
+        let k = out.len();
+        for &(c, w) in &at {
+            let m = out.len();
             insert_before(out, c, EmbedInstr::Copy { dst: h, src: w });
-            if let Some(x) = out.get_mut(k) {
+            if let Some(x) = out.get_mut(m) {
                 x.kill = vec![h];
                 x.uses = vec![w];
             }
-            // Keep the new node only if it binds `h` for each read.
-            if read.iter().all(|&e| ends_unread(out, &[e])) {
-                ends.retain(|e| !read.contains(e));
-                any = true;
-            } else {
-                out.truncate(k);
-                for d in out.iter_mut() {
-                    for s in &mut d.succs {
-                        if *s == k {
-                            *s = c;
-                        }
+        }
+        // Keep the new nodes only if they bind `h` for each read.
+        if read.iter().all(|&e| ends_unread(out, &[e])) {
+            ends.retain(|e| !read.contains(e));
+            any = true;
+        } else {
+            let back: BTreeMap<usize, usize> = at
+                .iter()
+                .enumerate()
+                .map(|(i, &(c, _))| (k + i, c))
+                .collect();
+            out.truncate(k);
+            for d in out.iter_mut() {
+                for s in &mut d.succs {
+                    if let Some(&c) = back.get(s) {
+                        *s = c;
                     }
                 }
             }
-            break;
         }
     }
     any
