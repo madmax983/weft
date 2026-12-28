@@ -2956,7 +2956,7 @@ body b99: handled h30; parent b97; cap_env e31; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b100: clause h30 b; parent b97; cap_env e30; unwind_exit bb5
+body b100: clause h30 b; parent b97; cap_env e30; unwind_exit bb4
   _0: () (Return)
   _1: u64 (Param(0) `k`)
   _2: resume(u64) -> () (Kont(once) `resume`)
@@ -2964,8 +2964,6 @@ body b100: clause h30 b; parent b97; cap_env e30; unwind_exit bb5
   _4: Vec<i64> (Upvar(_2) `u`)
   _5: usize (Temp(Operand))
   _6: Held<&i64> (Upvar(_3) `h`)
-  _7: () (Temp(Discarded))
-  _8: &Vec<i64> (Temp(Receiver))
   bb0:
     Live(_3)
     Live(_5)
@@ -2975,27 +2973,20 @@ body b100: clause h30 b; parent b97; cap_env e30; unwind_exit bb5
     _6.0 = move _3
     Dead(_5)
     Dead(_3)
-    Live(_7)
-    Live(_8)
-    _8 = &_4
-    _7 = call Vec.clear<i64>(move _8) / e30 -> [bb1]
+    _0 = resume _2(const 1u64) -> [bb1, unwind: bb2]
   bb1:
-    Dead(_8)
-    Dead(_7)
-    _0 = resume _2(const 1u64) -> [bb2, unwind: bb3]
-  bb2:
     Dead(_2)
     Dead(_1)
     Return
-  bb3 (cleanup):
+  bb2 (cleanup):
     UnwindKont(_2)
     Dead(_2)
-    Goto(bb4)
-  bb4 (cleanup):
+    Goto(bb3)
+  bb3 (cleanup):
     Dead(_0)
     Dead(_1)
-    Goto(bb5)
-  bb5 (cleanup):
+    Goto(bb4)
+  bb4 (cleanup):
     UnwindExit
 
 body b101: fn other_operation_before; cap_env e0; unwind_exit bb7

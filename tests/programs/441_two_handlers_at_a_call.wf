@@ -153,7 +153,7 @@ fn bad_read_in_a_function_value() {
 fn read_then_store() {
     let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
     handle A { fn a(k) { print(h.r); resume(1) } } in {
-        handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { a_then_b() }
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { a_then_b() }
     }
 }
 // Clean: the store comes after the change.

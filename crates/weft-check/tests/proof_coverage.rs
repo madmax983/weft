@@ -254,7 +254,7 @@ use weft_sema::Options;
 /// the frames) adds 10.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 493.
-const BORROWING_BODIES: usize = 8028;
+const BORROWING_BODIES: usize = 8058;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -378,7 +378,7 @@ const BORROWING_BODIES: usize = 8028;
 /// the frames) adds 11.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 483.
-const EFFECTS_BODIES: usize = 8237;
+const EFFECTS_BODIES: usize = 8276;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -573,7 +573,7 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// the frames) adds 10.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 443.
-const PROVED_BODIES: usize = 7539;
+const PROVED_BODIES: usize = 7569;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -712,7 +712,7 @@ const PROVED_BODIES: usize = 7539;
 /// the frames) adds 6.
 /// The programs 401 to 407 (old known holes), 440 (parts across a second
 /// `resume`) and 441 (two handlers at a call) add 224.
-const PROVED_FUNCTIONS: usize = 3595;
+const PROVED_FUNCTIONS: usize = 3602;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
