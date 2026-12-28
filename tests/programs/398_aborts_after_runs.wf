@@ -1,0 +1,156 @@
+// A callee runs a function and then aborts, or performs an operation (hole
+// hunt round 17). The clause of the handler, and the code after the `handle`,
+// see what the run changed (W0301).
+effect Ask { fn ask() -> u64 }
+
+fn stop() / fail { fail("stop") }
+fn run(f: fn()) { f() }
+fn run_and_stop(f: fn()) / fail { f(); fail("stop") }
+fn run_and_ask(f: fn()) / Ask { f(); print(ask()) }
+fn run_twice(f: fn()) { f(); f() }
+fn run_in_clause(f: fn()) / fail {
+    handle Fail { fn fail(m) { f() } } in { stop() }
+    stop()
+}
+fn run_task(f: fn()) / fail, async {
+    scope { s => let t = s.spawn(f); t.join() }
+    stop()
+}
+
+// The value changes the list, and then it aborts. The abort jumps over the
+// new value of `e`.
+fn after_the_handle() {
+    let v = [1, 2]
+    let w = [3]
+    let e = &v[0]
+    handle Fail { fn fail(m) { } } in {
+        run(|| { v.clear(); stop() })
+        e = &w[0]
+    }
+    print(e)   //~ W0301
+}
+
+// The callee aborts after the run.
+fn callee_aborts() {
+    let v = [1, 2]
+    let w = [3]
+    let e = &v[0]
+    handle Fail { fn fail(m) { } } in {
+        run_and_stop(|| v.clear())
+        e = &w[0]
+    }
+    print(e)   //~ W0301
+}
+
+// The callee aborts after a task ran the value.
+fn a_task_changes_it() / async {
+    let v = [1, 2]
+    let w = [3]
+    let e = &v[0]
+    handle Fail { fn fail(m) { } } in {
+        run_task(|| v.clear())
+        e = &w[0]
+    }
+    print(e)   //~ W0301
+}
+
+// The time limit ends the run: the clause reads the reference.
+fn a_time_limit() / async, clock {
+    let v = [1, 2]
+    let e = &v[0]
+    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
+        with_timeout(5.ms, || { v.clear(); sleep(9.ms) })
+    }
+}
+
+// The reference points to a local of the run.
+fn a_local_of_the_run() {
+    let v = [1, 2]
+    let e = &v[0]
+    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
+        run_and_stop(|| { let u = [1]; e = &u[0] })
+    }
+}
+
+// The same, one function deeper.
+fn a_local_of_a_deeper_run() {
+    let v = [1, 2]
+    let e = &v[0]
+    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
+        run(|| run_and_stop(|| {
+            let u = [1]
+            e = &u[0]
+        }))
+    }   //~ W0301
+}
+
+// The change is in a nested run, and another operation comes after it.
+fn a_nested_run() / Ask {
+    let v = [1, 2]
+    let e = &v[0]
+    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
+        run_and_stop(|| { run_twice(|| v.clear()); print(ask()) })
+    }
+}
+
+// The callee runs the value in a clause of its own, and then it aborts.
+fn a_run_in_a_clause() {
+    let v = [1, 2]
+    let e = &v[0]
+    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
+        run_in_clause(|| v.clear())
+    }
+}
+
+// The second run reads a local of the first run.
+fn a_second_run() {
+    let v = [1, 2]
+    let e = &v[0]
+    run_twice(|| { print(e); let u = [1]; e = &u[0] })   //~ W0301
+}
+
+// Clean: no run changes the list that the reference points into.
+fn clean_another_list() / async, clock {
+    let v = [1, 2]
+    let w = [3]
+    let e = &w[0]
+    handle Fail { fn fail(m) { print(e) } } in {
+        run_and_stop(|| v.clear())
+    }
+    handle Fail { fn fail(m) { print(e) } } in {
+        run_in_clause(|| v.clear())
+    }
+    handle Fail { fn fail(m) { print(e) } } in {
+        run_task(|| v.clear())
+    }
+    handle Fail { fn fail(m) { print(e) } } in {
+        with_timeout(5.ms, || { v.clear(); sleep(9.ms) })
+    }
+    print(e)
+}
+
+// Clean: the reference gets a new value after the `handle`.
+fn clean_new_value() {
+    let v = [1, 2]
+    let w = [3]
+    let e = &v[0]
+    handle Fail { fn fail(m) { } } in {
+        run(|| { v.clear(); stop() })
+    }
+    e = &w[0]
+    print(e)
+}
+
+// Clean: the clause reads the list, not the reference.
+fn clean_no_reference() {
+    let v = [1, 2]
+    handle Ask { fn ask() { print(v.len()); resume(1) } } in {
+        run_and_ask(|| v.push(3))
+    }
+}
+
+fn main() {
+    clean_another_list()
+    clean_new_value()
+    clean_no_reference()
+}
