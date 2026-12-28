@@ -1,0 +1,9 @@
+// A chain over two sources with other numbers of items is a fault of the run (ADR 0029):
+// the Lean machine and the interpreter stop at the same point (stage F3).
+// expect-error: `zip` of 3 and 2 items
+fn main() / io, par {
+    let a = [1, 2, 3]
+    let b = [1, 2]
+    a.par_iter().zip(b.par_iter()).for_each(|x, y| { print("{x} {y}") })
+    print("never")
+}

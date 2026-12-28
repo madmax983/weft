@@ -48,7 +48,9 @@ c1cf63cc1e6eabdbd6d08bfa39b49e7c34505d92f88738f48199f1b10516062e	clean		crates/w
 9e48d0f92251c7c7305098a25bd94f691e88d88e211d30450f365ceaded717ec	fault	seed 1, workers 1: runtime error: a `once` continuation was resumed twice at crates/weft-interp/tests/programs/once_twice.wf:6:46	crates/weft-interp/tests/programs/once_twice.wf
 e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	clean		crates/weft-interp/tests/programs/op_named_args.wf
 6fbe911bc96e2ec0921cff00d82ae77e31f16863d93ec6f8bc965a4ec8f45c44	fail	seed 1, workers 1: test `an item fails`: failed: two	crates/weft-interp/tests/programs/parallel_chains.wf
+91afb3da387e4fc7000c30b57c2feb574b739fbe0791e41fe4a98a6e13244187	benign	seed 1, workers 1: runtime error: `zip` of 3 and 2 items at crates/weft-interp/tests/programs/parallel_fault.wf:7:36	crates/weft-interp/tests/programs/parallel_fault.wf
 3634ee8d6f4f4c6a903d8c589ee4b131603e4c1a33dfd897553268a00ef0512c	fail	seed 1, workers 1: test `the function of reduce fails`: failed: three	crates/weft-interp/tests/programs/parallel_joins.wf
+f9d3b4fce9c2a69c35455a6ce7fddcefe468cd95fe923ec4e59ebc406021283d	clean		crates/weft-interp/tests/programs/parallel_runs.wf
 ff00740cb253e3f1d36be3932484cbd3a90d70e464385539bd2c8b585d955c83	clean		crates/weft-interp/tests/programs/parallel_steps.wf
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	clean		crates/weft-interp/tests/programs/place_statements.wf
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	clean		crates/weft-interp/tests/programs/places.wf

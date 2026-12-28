@@ -112,7 +112,7 @@ does not follow the values of an index. The message must name the correct form: 
 Only the last row is a false error. The body must assume that `f` can change what it gets, and
 it sees one wide place for the items of both tasks. So a user cannot yet write a helper such as
 `fn each_enemy(w: &World, f: fn(&Enemy))` with a chain inside. To allow it, the `task_runs` part of the
-signature (ADR 0006) must say that two runs get different items. That is stage F4 (section 8).
+signature (ADR 0006) must say that two runs get different items. That is stage F4 (section 9).
 
 ### 3. How many tasks: as many as allowed
 
@@ -168,7 +168,7 @@ chain says that it wants to run there.
 | F1 | `par_iter` and `par_chunks`, `map`, `for_each`, `collect`: the type pass, one new terminator in the IR, the two-task facts, the messages, the interpreter, corpus programs |
 | F2 | `zip`, `enumerate`, ranges, `reduce` |
 | F3 | Lean: a step for `n` children, and the lemma that a race of `n` items is a race of two |
-| F4 | Steps that are parameters and get a reference (sections 2 and 8). Then chains as values, with a type `ParIter<T>`, if real programs need them. |
+| F4 | Steps that are parameters and get a reference (sections 2 and 9). Then chains as values, with a type `ParIter<T>`, if real programs need them. |
 | F5 | `limit(n)`; `filter` |
 | F6 | Native code: the splitting in `weft-rt`, after stage N5 (ADR 0022) |
 
@@ -197,7 +197,23 @@ on which item they get; and a race is always between two tasks.
 - Chains nest to four levels, because each level makes two copies of its steps.
 - `reduce` over linear values can give a false W0601.
 
-### 8. Stage F4, as built: steps that are parameters
+### 8. F3 as built
+
+- The Lean machine runs a chain as the interpreter does: one task for each item, and the
+  joins `Unit`, `List` and `Tree` (`proofs/lean/Weft/Sem/Machine.lean`, `fanItems`,
+  `treeLevel`). The differential test runs two new programs from `main`
+  (`crates/weft-interp/tests/programs/parallel_runs.wf`, `parallel_fault.wf`).
+- `proofs/lean/Weft/Sem/Fan.lean` proves the first and the third point above. Each pair of
+  items has a split point with one item on each side (`split_sides`); the items are disjoint
+  and cover the source; and if no item of the low side conflicts with an item of the high side
+  for each split point, then no two of the `n` tasks race (`no_race_of_splits`). The same holds
+  for the levels of the tree of `reduce` (`no_race_tree`).
+- The second point is a hypothesis of the proof: the accesses of a task depend only on the
+  number of its item. Each task runs a copy of the closure of the last branch, with only its
+  slices and its index changed. A proof against the facts needs a model of races in the Lean
+  machine (plan doc `docs/plan/lean-soundness.md` 4.4v).
+
+### 9. Stage F4, as built: steps that are parameters
 
 `fn each_enemy(w: &World, f: fn(&Enemy)) / par { w.enemies.par_iter().for_each(f) }` is accepted, and
 so is a call with a correct step. No rule of the spec changed. The facts of the body and of the call
