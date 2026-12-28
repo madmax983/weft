@@ -3358,6 +3358,9 @@ pub struct Applied {
     /// The places that the callee changes while it holds a result of the
     /// value (`Run::over`).
     pub over: Vec<PlaceId>,
+    /// The places that the callee itself changes after it runs the value
+    /// (`Run::later`).
+    pub later: Vec<PlaceId>,
     /// The callee only gives the value to code of a caller (`Run::via_only`),
     /// and that code can run it more than once (stage R0e fix 3, H19): the
     /// worst way unless the run node knows the code (`transfer::via_twice`).
@@ -3425,6 +3428,12 @@ pub struct Applied {
     pub unsure: bool,
     /// The sources in `once` that the closure moves on some paths only.
     pub once_unsure: Vec<(BodyId, Place)>,
+    /// The places behind the references of the captures that hold a `once`
+    /// closure, where the run takes it out (`let c = || rs(r); c()` with
+    /// `r = &fs`): the owner of the place moves (hole hunt round 25).
+    pub once_refs: Vec<PlaceId>,
+    /// The run takes a closure of `once_refs` out on some paths only.
+    pub once_refs_unsure: bool,
     /// The sources in `once` that the closure runs more than once.
     pub once_twice: Vec<(BodyId, Place)>,
     /// The operations of each effect that the value can perform to the
@@ -4021,7 +4030,12 @@ impl Apps {
 
     /// Adds the places that the callee accesses after a run (`Run::rest`)
     /// to the app of value `g` and to the apps of the values that it runs.
-    fn add_rest(&mut self, g: &FnVal, (writes, reads): (&[PlaceId], &[PlaceId]), caught: bool) {
+    fn add_rest(
+        &mut self,
+        g: &FnVal,
+        (writes, reads, later): (&[PlaceId], &[PlaceId], &[PlaceId]),
+        caught: bool,
+    ) {
         if writes.is_empty() && reads.is_empty() && !caught {
             return;
         }
@@ -4033,7 +4047,11 @@ impl Apps {
             }
             if let Some(a) = self.seen.get(&v).and_then(|&k| self.out.get_mut(k)) {
                 a.rest_caught |= caught;
-                for (have, more) in [(&mut a.rest_writes, writes), (&mut a.rest_reads, reads)] {
+                for (have, more) in [
+                    (&mut a.rest_writes, writes),
+                    (&mut a.rest_reads, reads),
+                    (&mut a.later, later),
+                ] {
                     have.extend(more.iter().copied());
                     have.sort();
                     have.dedup();
@@ -8286,6 +8304,7 @@ fn apply_runs(
         let rest_writes = all_iplaces(cx, sigma, &run.rest.writes)?;
         let rest_reads = all_iplaces(cx, sigma, &run.rest.reads)?;
         let over = all_iplaces(cx, sigma, &run.over)?;
+        let later = all_iplaces(cx, sigma, &run.later)?;
         // A value that the callee only gives to code of a caller that the
         // run node knows runs as that code runs it: two tasks at one time if
         // a value of the code runs the argument so (stage R0f).
@@ -8603,6 +8622,7 @@ fn apply_runs(
                     (&mut a.during_reads, &during_reads),
                     (&mut a.rest_writes, &rest_writes),
                     (&mut a.rest_reads, &rest_reads),
+                    (&mut a.later, &later),
                 ] {
                     have.extend(more.iter().copied());
                     have.sort();
@@ -8721,7 +8741,7 @@ fn apply_runs(
             // A value that the node applied before: its apps and the apps of
             // the values that it runs get the places after this run too.
             if !fresh {
-                apps.add_rest(g, (&rest_writes, &rest_reads), run.rest_caught);
+                apps.add_rest(g, (&rest_writes, &rest_reads, &later), run.rest_caught);
                 apps.add_maker(g, &maker_tasks, maker_how.as_ref());
             }
             if !fresh {
@@ -9697,6 +9717,7 @@ fn apply_value_at(
                 rest_reads: Vec::new(),
                 rest_caught: false,
                 over: Vec::new(),
+                later: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
                 maker_hows: Vec::new(),
@@ -9714,6 +9735,8 @@ fn apply_value_at(
                 open_row: row.is_none(),
                 unsure: false,
                 once_unsure: Vec::new(),
+                once_refs: Vec::new(),
+                once_refs_unsure: false,
                 once_twice: Vec::new(),
                 stand_in: matches!(fv, FnVal::Unknown)
                     && matches!(given, Given::Opaque(..))
@@ -10004,6 +10027,7 @@ fn apply_value_at(
                 rest_reads: Vec::new(),
                 rest_caught: false,
                 over: Vec::new(),
+                later: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
                 maker_hows: Vec::new(),
@@ -10020,6 +10044,8 @@ fn apply_value_at(
                 stand_in: false,
                 unsure: false,
                 once_unsure: Vec::new(),
+                once_refs: Vec::new(),
+                once_refs_unsure: false,
                 once_twice: Vec::new(),
                 ops: crate::factgen::frames::item_row_ops(cx.p, cx.tys, *f),
             });
@@ -10397,6 +10423,7 @@ fn apply_value_at(
                 rest_reads: Vec::new(),
                 rest_caught: false,
                 over: Vec::new(),
+                later: Vec::new(),
                 via_twice: false,
                 maker_tasks: Vec::new(),
                 maker_hows: Vec::new(),
@@ -10413,6 +10440,8 @@ fn apply_value_at(
                 stand_in: false,
                 unsure: false,
                 once_unsure: Vec::new(),
+                once_refs: Vec::new(),
+                once_refs_unsure: false,
                 once_twice: Vec::new(),
                 ops: None,
             });
@@ -10565,6 +10594,30 @@ fn apply_value_at(
                         if twice {
                             a.once_twice.push((maker, cap.source.clone()));
                         }
+                    }
+                }
+                // A `once` closure behind a reference of the capture. The
+                // value of a `ByMove` capture is not in the state of the
+                // maker now: σ of the run has its places.
+                let at = |x: &[Vec<PlaceId>]| x.get(k as usize).cloned().unwrap_or_default();
+                let behind: BTreeSet<PlaceId> = apps
+                    .out
+                    .get(first)
+                    .into_iter()
+                    .flat_map(|a| [at(&a.sigma.cap_helds), at(&a.sigma.cap_deeps)])
+                    .flatten()
+                    .collect();
+                let behind: Vec<PlaceId> = behind
+                    .into_iter()
+                    .filter(|&q| fns_at(cx, st, q).iter().any(|g| once_value(p, g)))
+                    .collect();
+                if !behind.is_empty() {
+                    let sure = runs
+                        .iter()
+                        .any(|x| x.capture && x.param == k && !x.maybe && !x.task && !x.via_only);
+                    if let Some(a) = apps.out.get_mut(first) {
+                        a.once_refs.extend(behind);
+                        a.once_refs_unsure |= !sure;
                     }
                 }
             }

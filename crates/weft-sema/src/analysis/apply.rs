@@ -3089,7 +3089,7 @@ pub fn main(
 /// # Errors
 ///
 /// The errors of σ.
-pub(super) fn kept_places<'p>(
+pub(crate) fn kept_places<'p>(
     cx: &mut Cx<'_>,
     s: &Sigma,
     ips: impl IntoIterator<Item = &'p IPlace>,

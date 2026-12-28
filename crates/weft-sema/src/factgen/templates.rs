@@ -4757,6 +4757,7 @@ fn during_check(
                     rest: false,
                     caught: false,
                     over: false,
+                    later: false,
                 }));
         }
     }
@@ -4997,11 +4998,16 @@ fn rest_tasks(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied) {
             rest: true,
             caught: app.rest_caught,
             over: false,
+            later: false,
         };
         em.run_during
             .extend(app.rest_writes.iter().map(|&q| give(Some(q), true)));
         em.run_during
             .extend(app.rest_reads.iter().map(|&q| give(Some(q), false)));
+        em.run_during.extend(app.later.iter().map(|&q| {
+            let i = give(Some(q), true);
+            crate::analysis::tasks::Inherited { later: true, ..i }
+        }));
         if app.rest_caught {
             em.run_during.push(give(None, false));
         }
@@ -5022,6 +5028,68 @@ fn rest_tasks(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied) {
             });
         }
     }
+}
+
+/// The changes of a callee after it runs the value of `app` at the call node
+/// `main`, against the references that the value keeps across a `multi`
+/// operation (hole hunt round 25).
+///
+/// `fn step(f, p) { f(p); p.clear() }`: the first `resume` runs the code after
+/// the run, and a later `resume` continues a copy of the frame of the value.
+/// This frame has the old reference into `p`. The callee does not know the
+/// value, so the caller that gives it compares the places: W0312 with the
+/// root [`crate::roots::KEPT_COPY`]. The changes are the changes of the
+/// callee itself (`Applied::later`), and those of each value of `apps` that
+/// the callee runs again or later. For a value of the interface of the body
+/// the places go to the part `runs` ([`rest_tasks`]).
+///
+/// # Errors
+///
+/// The errors of σ.
+fn rest_copies(
+    em: &mut Em<'_>,
+    main: NodeId,
+    app: &transfer::Applied,
+    apps: &[transfer::Applied],
+) -> R {
+    use crate::analysis::apply;
+    if app.run.is_some() {
+        return Ok(());
+    }
+    let multi = |effect: &str| {
+        em.tys
+            .effects()
+            .iter()
+            .any(|e| e.identity == effect && e.ops.iter().any(|o| o.multi))
+    };
+    let kept: Vec<_> = app
+        .summary
+        .op_places
+        .kept
+        .iter()
+        .filter(|(e, _)| multi(e))
+        .map(|(_, q)| q.clone())
+        .collect();
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let mut changes: BTreeSet<PlaceId> = app.later.iter().copied().collect();
+    for a in apps {
+        if a.again && a.seq {
+            changes.extend(a.muts.iter().map(|x| x.0));
+            changes.extend(a.lends.iter().copied());
+        }
+    }
+    let kept = apply::kept_places(&mut em.cx(), &app.sigma, &kept)?;
+    for x in kept {
+        for &m in &changes {
+            if apply::may_invalidate(em.facts, m, x) {
+                em.facts.call_arg.push((main, x, crate::roots::KEPT_COPY));
+                em.facts.call_mut.push((main, m, crate::roots::KEPT_CHANGE));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The places that a callee changes while it holds a result of the value of
@@ -5051,6 +5119,7 @@ fn held_over(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) -
                 rest: true,
                 caught: false,
                 over: true,
+                later: false,
             }));
         return Ok(());
     }
@@ -5896,6 +5965,7 @@ fn call_tasks(
                             rest: false,
                             caught: false,
                             over: false,
+                            later: false,
                         }));
                 }
             }
@@ -6740,6 +6810,13 @@ fn emit_apps(
                     }
                 }
             }
+            // A capture that holds references: the closure is behind them, so
+            // the owner of its place moves, as for an argument (hole hunt round
+            // 25: `let c = || rs(r); c(); rs(&fs)`).
+            for &q in &app.once_refs {
+                let vs = em.owner_vars(q, None);
+                em.facts.moved_at.extend(vs.into_iter().map(|v| (v, n)));
+            }
             // Code of a caller can change what the environment of the value
             // points into.
             for &q in &app.lends {
@@ -6792,6 +6869,7 @@ fn emit_apps(
             }
             if first {
                 rest_tasks(em, main, app);
+                rest_copies(em, main, app, apps)?;
                 held_over(em, main, app, at)?;
             }
             // The caller of the body does not apply this value again (no
@@ -6861,7 +6939,14 @@ fn emit_apps(
             }
         }
         for (mb, op) in unsure {
-            frames.extend(taken_linear(em, st, main, (mb, &op), &app.name, at)?);
+            let fns = transfer::reach_fns(&mut em.cx(), mb, st, &op)?;
+            frames.extend(taken_linear(em, main, fns, &app.name, at));
+        }
+        if app.unsure || app.once_refs_unsure {
+            for &q in &app.once_refs {
+                let fns = transfer::fns_at(&em.cx(), st, q);
+                frames.extend(taken_linear(em, main, fns, &app.name, at));
+            }
         }
         if let Some(r) = &app.run {
             let mut r = r.clone();
@@ -6993,27 +7078,21 @@ fn emit_apps(
     Ok(frames)
 }
 
-/// A variable for the closure that a callee takes out of the place behind
-/// operand `op` of body `mb` (or out of the variable `op`) and can drop: it
-/// is live from node `main` on if the closure owns a linear value (W0601).
-///
-/// # Errors
-///
-/// The errors of α.
+/// A variable for the closure, one of `fns`, that a callee takes out of a
+/// place (behind an operand, or of a variable) and can drop: it is live from
+/// node `main` on if the closure owns a linear value (W0601).
 fn taken_linear(
     em: &mut Em<'_>,
-    st: &State,
     main: NodeId,
-    (mb, op): (BodyId, &Operand),
+    fns: BTreeSet<crate::analysis::FnVal>,
     callee: &str,
     at: Span,
-) -> Result<Option<VarId>, AlphaError> {
-    let fns = transfer::reach_fns(&mut em.cx(), mb, st, op)?;
+) -> Option<VarId> {
     if !fns
         .iter()
         .any(|f| transfer::linear_closure(&mut em.cx(), f))
     {
-        return Ok(None);
+        return None;
     }
     let mut v = crate::analysis::AbsVal::none();
     v.fns = fns;
@@ -7029,7 +7108,7 @@ fn taken_linear(
     info.generic.linear = fns_generic(em, &v);
     let var = em.facts.add_var(info);
     em.facts.rebound_at.push((var, main));
-    Ok(Some(var))
+    Some(var)
 }
 
 /// The arguments that a callee can use more than one time (`Summary::dups`):
@@ -7143,7 +7222,8 @@ fn once_copied_out(
             Operand::Const(_) => false,
         };
         if !sure || left {
-            drops.extend(taken_linear(em, st, main, (body, op), callee, at)?);
+            let fns = transfer::reach_fns(&mut em.cx(), body, st, op)?;
+            drops.extend(taken_linear(em, main, fns, callee, at));
         }
     }
     Ok(drops)
@@ -7193,11 +7273,32 @@ fn once_vars(
     if holds && v.fns.iter().any(|f| transfer::once_value(em.p, f)) {
         out.extend(em.base_var(mb, q)?);
     }
-    for r in v.refs {
+    for &r in &v.refs {
         if holds && !once_behind(em, st, r) {
             continue;
         }
         out.extend(em.owner_vars(r, Some(base)));
+    }
+    // The closure can be behind a reference in the referent too
+    // (`let v = [&fs]; rvr(&v)`): the owner of its place moves (hole hunt
+    // round 25).
+    let mut level: Vec<PlaceId> = v.refs.into_iter().collect();
+    for _ in 0..3 {
+        let mut next: BTreeSet<PlaceId> = BTreeSet::new();
+        for &q in &level {
+            if let Ok(h) = transfer::held_at(em.p, st, em.facts, em.roots, q, None) {
+                next.extend(h);
+            }
+        }
+        for &q in &next {
+            let once = transfer::fns_at(&em.cx(), st, q)
+                .iter()
+                .any(|f| transfer::once_value(em.p, f));
+            if once {
+                out.extend(em.owner_vars(q, Some(base)));
+            }
+        }
+        level = next.into_iter().collect();
     }
     out.sort();
     out.dedup();

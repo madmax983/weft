@@ -1715,6 +1715,7 @@ pub fn emit_parts(
         &fn_after,
         &fn_task_runs,
         &landings(p, &table),
+        (&fn_run_lends, &copies(&table)),
         fn_during,
     );
     // The places that the body changes while it holds a result of a value of
@@ -4226,6 +4227,7 @@ fn closure_summary(
         &closure_after,
         &closure_task_runs,
         &landings(p, &table),
+        (&closure_run_lends, &copies(&table)),
         closure_during,
     );
     let closure_during = crate::analysis::tasks::add_over(
@@ -6685,7 +6687,9 @@ fn emit_block(
         // function, or of a closure, that can resume more than once (class
         // D-ROW-MID of the third review of group D) gets the copy of the
         // frame too. An unknown function value does not (corpus 102,
-        // `bump`).
+        // `bump`): the caller of this function gives it. A closure of this
+        // function that a callee runs does (`Handlers::real_rows`, hole hunt
+        // round 25).
         // A row of a clause that only the analysis finds (plan stage R0z
         // Z7, `frames::ClauseDynRows`) gets it too: the value comes from the
         // nodes that run the clause, and the frame of the value holds the
@@ -6693,6 +6697,7 @@ fn emit_block(
         let known = local.is_none()
             && (frames::row_multi(em.p, em.tys, em.sums, bid, &blk.term.kind)
                 || frames::clause_dyn_row(bid, block)
+                || em.hx.real_rows.contains(&(bid, block))
                 || (em.hx.dyn_rows.contains(&(bid, block))
                     && frames::runs_closure(em.p, bid, &blk.term.kind)));
         handlers::copy_node(
@@ -6895,6 +6900,15 @@ fn landings(
                     .and_then(|b| b.blocks.get(k.block.index()))
                     .is_some_and(|b| matches!(b.term.kind, weft_ir::TermKind::Handle { .. }))
         })
+        .map(|(_, &n)| n)
+        .collect()
+}
+
+/// The nodes that copy the frames for a later `resume`.
+fn copies(table: &nodes::NodeTable) -> std::collections::BTreeSet<weft_facts::NodeId> {
+    table
+        .iter()
+        .filter(|(k, _)| k.phase == nodes::Phase::Copy)
         .map(|(_, &n)| n)
         .collect()
 }

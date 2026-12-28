@@ -2270,6 +2270,25 @@ pub fn copy_node(
             })
             .collect();
         places.extend(cells);
+        // A reference to a local of the copied frames: the copy of the local
+        // holds the same references into the other places (hole hunt round
+        // 25: `let k = K { f: || search(p) }; run(&k); p.clear()`).
+        let mut seen: HashSet<(BodyId, weft_ir::LocalId)> = HashSet::new();
+        let mut next = 0;
+        while let Some(&q) = places.get(next) {
+            next += 1;
+            let k = match em.roots.role(em.facts.place(q).root) {
+                Some(Role::Local(k) | Role::Cell(k)) => k,
+                _ => continue,
+            };
+            if !in_frames(k.0) || !seen.insert(k) {
+                continue;
+            }
+            if let Some(tree) = st.trees().find(|(x, _)| **x == k).map(|(_, t)| t) {
+                let v = tree.flat();
+                places.extend(v.refs.iter().chain(&v.caps).copied());
+            }
+        }
         // The `rc` groups that the copy of the frame holds a reference into
         // across the operation (plan stage R0z Z2, fix 1): the part
         // `row_refs` of the summary of a known callee, or each group that

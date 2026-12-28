@@ -1560,6 +1560,8 @@ pub struct RawDuring {
     pub caught: bool,
     /// `super::summary::Run::over`.
     pub over: BTreeSet<weft_facts::PlaceId>,
+    /// `super::summary::Run::later`: a part of `rest_writes`.
+    pub later: BTreeSet<weft_facts::PlaceId>,
 }
 
 impl RawDuring {
@@ -1591,6 +1593,8 @@ pub struct Inherited {
     pub caught: bool,
     /// True for a place of `Run::over` of the callee.
     pub over: bool,
+    /// True for a place of `Run::later` of the callee.
+    pub later: bool,
 }
 
 /// The entry of the value `param` (a capture with `capture`) of `out`.
@@ -1633,6 +1637,7 @@ pub fn add_during(during: Vec<RawDuring>, more: Vec<RawDuring>) -> Vec<RawDuring
         d.rest_writes.extend(x.rest_writes);
         d.rest_reads.extend(x.rest_reads);
         d.over.extend(x.over);
+        d.later.extend(x.later);
     }
     out.into_values().collect()
 }
@@ -1671,6 +1676,9 @@ pub fn run_during(
         if i.over {
             d.over.insert(q);
             continue;
+        }
+        if i.later {
+            d.later.insert(q);
         }
         match (i.rest, i.write) {
             (false, true) => d.writes.insert(q),
@@ -1753,12 +1761,21 @@ pub fn run_during(
 /// `landings` are the nodes after the handled bodies of the body: a handler
 /// can catch an abort of a run that reaches one (`Run::rest_caught`). A task of the
 /// value can stop with no abort of the body.
+///
+/// `run_lends` has the lends of the runs of values of the interface: the
+/// other changes are changes of the body itself (`Run::later`). `copies` are
+/// the nodes that copy the frames for a later `resume`: they have the changes
+/// of their call again, which the callee compares itself.
 #[must_use]
 pub fn places_after(
     facts: &weft_facts::FnFacts,
     run_at: &[(u32, bool, weft_facts::NodeId)],
     task_runs: &[(weft_facts::TaskId, u32, bool, bool)],
     landings: &BTreeSet<weft_facts::NodeId>,
+    (run_lends, copies): (
+        &BTreeSet<(weft_facts::NodeId, weft_facts::PlaceId)>,
+        &BTreeSet<weft_facts::NodeId>,
+    ),
     found: Vec<RawDuring>,
 ) -> Vec<RawDuring> {
     use std::collections::{BTreeMap, HashMap};
@@ -1816,6 +1833,13 @@ pub fn places_after(
             || task_runs
                 .iter()
                 .any(|&(_, p, c, _)| (p, c) == (param, capture));
+        let own = facts.lends_mut.iter().filter(|r| !run_lends.contains(r));
+        let own = own.chain(&facts.mutates_at);
+        d.later.extend(
+            own.filter(|r| seen.contains(&r.0) && !copies.contains(&r.0))
+                .map(|r| r.1),
+        );
+        d.later.extend(of(&facts.task_writes));
         d.rest_writes.extend(at(&facts.mutates_at));
         d.rest_writes.extend(at(&facts.lends_mut));
         d.rest_writes.extend(of(&facts.task_writes));

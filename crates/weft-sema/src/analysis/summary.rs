@@ -289,6 +289,13 @@ pub struct Run {
     /// back a reference into such a place: the caller that knows the value
     /// compares them (W0312, `fn f(w, g) { let r = g(); w.push(1); r.len() }`).
     pub over: Vec<IPlace>,
+    /// The places of `rest` that the body (or a callee) itself changes after
+    /// a run of the value, not a value of the interface. A value can keep a
+    /// reference across a `multi` operation, and a later `resume` continues
+    /// a copy of its frame with the old reference: the caller that gives the
+    /// value compares them (W0312, `fn f(p, g) { g(p); p.clear() }`, hole
+    /// hunt round 25).
+    pub later: Vec<IPlace>,
     /// True if the body only gives the value to code of a caller as an
     /// argument (stage R0e fix 3, H19): the run is the worst way of that
     /// code (`task`, `TaskHow::foreign`). Then `via` names that code, if it

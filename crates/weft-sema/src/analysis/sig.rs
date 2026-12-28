@@ -278,6 +278,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         rest: super::summary::Wait::default(),
                         rest_caught: false,
                         over: Vec::new(),
+                        later: Vec::new(),
                         via_only: false,
                         via: Vec::new(),
                         self_via: false,
@@ -508,6 +509,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 rest: super::summary::Wait::default(),
                 rest_caught: false,
                 over: Vec::new(),
+                later: Vec::new(),
                 via_only: false,
                 via: Vec::new(),
                 self_via: true,
@@ -1195,7 +1197,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.during.clone(),
             x.rest.clone(),
             x.rest_caught,
-            x.over.clone(),
+            (x.over.clone(), x.later.clone()),
         ),
         (x.via_only, x.via.clone(), x.self_via),
         x.handled.clone(),
@@ -1254,6 +1256,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (&mut x.rest.writes, &r.rest.writes),
         (&mut x.rest.reads, &r.rest.reads),
         (&mut x.over, &r.over),
+        (&mut x.later, &r.later),
     ] {
         for w in more {
             if !have.contains(w) {
@@ -1319,7 +1322,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
                 x.during.clone(),
                 x.rest.clone(),
                 x.rest_caught,
-                x.over.clone(),
+                (x.over.clone(), x.later.clone()),
             ),
             (x.via_only, x.via.clone(), x.self_via),
             x.handled.clone(),

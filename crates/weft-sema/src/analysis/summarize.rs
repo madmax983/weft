@@ -576,6 +576,7 @@ fn apply_during(
                 (&mut r.rest.writes, &d.rest_writes),
                 (&mut r.rest.reads, &d.rest_reads),
                 (&mut r.over, &d.over),
+                (&mut r.later, &d.later),
             ] {
                 have.extend(more.iter().filter_map(iface));
                 have.sort();
@@ -1043,6 +1044,7 @@ fn runs_of(
             rest: super::summary::Wait::default(),
             rest_caught: false,
             over: Vec::new(),
+            later: Vec::new(),
             via_only: r.via_only,
             via,
             self_via: r.self_via || !r.task,
