@@ -252,9 +252,7 @@ fn heal_chunk(health: &[Health] @ uniq) / mut(health[]) {
 }
 
 fn heal_moving(w: &World) / mut(w.moving.health[]), par {
-    let mid = w.moving.health.len() / 2
-    let (left, right) = w.moving.health.split_mut(mid)
-    fork(|| heal_chunk(left), || heal_chunk(right))
+    w.moving.health.par_chunks(64).for_each(heal_chunk)
 }
 
 // Read component storage and defer a despawn for each dead entity.

@@ -387,6 +387,47 @@ pub struct ScopeDecl {
     pub site: BodyId,
 }
 
+/// A `fork` branch of a parallel chain (`docs/ir.md` 5.29, ADR 0029).
+///
+/// The two branches of the `fork` are the facts of the chain: any two items
+/// are on two sides of a split of the source. The machine does not run them. It
+/// starts one task for each item, with a copy of the closure of the last branch
+/// whose captures hold the work of this item.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Fan {
+    /// The sources (`par_iter`, `par_chunks` and each `zip`). For
+    /// [`FanJoin::Tree`], the list of the values.
+    pub parts: Vec<FanPart>,
+    /// The capture that holds the number of the item (`enumerate`).
+    pub index: Option<u32>,
+    /// What the machine does with the values of the tasks.
+    pub join: FanJoin,
+}
+
+/// A source of a parallel chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct FanPart {
+    /// The capture of the closure that holds the slice of the items.
+    pub part: u32,
+    /// The capture that holds the number of elements of an item
+    /// (`par_chunks`). `None` for one element (`par_iter`).
+    pub size: Option<u32>,
+}
+
+/// The join of a parallel chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum FanJoin {
+    /// The tasks give nothing (`for_each`).
+    Unit,
+    /// Each task gives a `Vec`, and the machine joins them in the order of the
+    /// items (`collect`, and the first part of `reduce`).
+    List,
+    /// The items are the pairs of neighbours of a list, and each task gives a
+    /// `Vec` of one value. The machine does this again with the list of these
+    /// values, until one value is left (`reduce`).
+    Tree,
+}
+
 /// A spawn site.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SpawnDecl {
@@ -396,6 +437,9 @@ pub struct SpawnDecl {
     pub scope: Option<ScopeId>,
     /// The task is a branch of a `fork`: it runs on another thread.
     pub fork: bool,
+    /// The branch stands for the items of a parallel chain. `None` for each
+    /// other task.
+    pub fan: Option<Fan>,
     /// Where the task starts: the task argument of the spawn (the closure
     /// or the function value), or the branch of the `fork`. The checker
     /// names the task by the span of this expression (`stealable`).

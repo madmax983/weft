@@ -409,9 +409,27 @@ structure ScopeDecl where
   site : BodyId
   deriving Repr, BEq, ToJson, FromJson
 
+inductive FanJoin where
+  | Unit | List | Tree
+  deriving Repr, BEq, DecidableEq, ToJson, FromJson
+
+structure FanPart where
+  part : Nat
+  size : Option Nat
+  deriving Repr, BEq, ToJson, FromJson
+
+/-- The items of a parallel chain (ADR 0029). The machine does not run a chain yet: its
+start `Vec.par_iter` is a native function that the machine does not have (stage F3). -/
+structure Fan where
+  parts : Array FanPart
+  index : Option Nat
+  join : FanJoin
+  deriving Repr, BEq, ToJson, FromJson
+
 structure SpawnDecl where
   scope : Option ScopeId
   fork : Bool
+  fan : Option Fan
   deriving Repr, BEq, ToJson, FromJson
 
 structure CapEnv where

@@ -1,0 +1,85 @@
+// Parallel chains (stage F1 of ADR 0029): each item of `par_iter` and each chunk
+// of `par_chunks` is a task, and the last method waits for all of them.
+struct P { x: u64, y: u64 }
+struct Q { ps: Vec<P> }
+effect Ask { fn ask() -> u64 }
+
+fn double(x: &u64) -> u64 { x * 2 }
+fn bump(p: &P) / mut(p.x) { p.x += 1 }
+
+// A step can change its item and read the other fields.
+fn heal(v: &Vec<P>) / mut(v[].x), par {
+    v.par_iter().for_each(|p| { p.x += p.y })
+    v.par_iter().for_each(bump)
+}
+
+fn doubles(v: &Vec<u64>, k: u64) -> Vec<u64> / par {
+    v.par_iter().map(double).map(|x| x + k).collect()
+}
+
+fn sums(v: &[P], n: usize) -> Vec<u64> / par {
+    v.par_chunks(n).map(|c| {
+        let s = 0
+        for p in c[] { s += p.x }
+        s
+    }).collect()
+}
+
+fn fill(v: &Vec<P>) / mut(v[].x), par {
+    v.par_chunks(4).for_each(|c| { for p in c[] { p.x = 0 } })
+}
+
+// The items of an item, and a buffer that an item owns.
+fn grow(v: &Vec<Q>) / mut(v[].ps), par {
+    v.par_iter().for_each(|q| {
+        q.ps.par_iter().for_each(|p| { p.x = 1 })
+        q.ps.push(P { x: 2, y: 0 })
+    })
+}
+
+// Reads the old buffer and gives a new one.
+fn blur(v: &Vec<u64>, w: &Vec<u64>) -> Vec<u64> / par {
+    v.par_iter().map(|x| x + w[0]).collect()
+}
+
+fn own_handler(v: &Vec<u64>) -> Vec<u64> / par {
+    v.par_iter().map(|x| {
+        handle Ask { fn ask() { resume(1) } } in { x + Ask.ask() }
+    }).collect()
+}
+
+fn counter(v: &Vec<u64>) -> u64 / par {
+    let n = 0
+    v.par_iter().for_each(|x| { n += 1 })          //~ W0403 W0405
+    n
+}
+
+fn neighbour(v: &Vec<P>) / mut(v[].x), par {
+    v.par_iter().for_each(|p| { p.x = v[0].x })    //~ W0403 W0405
+}
+
+fn other_buffer(v: &Vec<u64>, out: &Vec<u64>) / mut(out[]), par {
+    v.par_iter().for_each(|x| { out[0] = x + 0 })  //~ W0403 W0405
+}
+
+fn grows_the_source(v: &Vec<P>) / mut(v), par {
+    v.par_iter().for_each(|p| { v.push(P { x: 1, y: 1 }) })   //~ W0403 W0405
+}
+
+fn moves_into_each_task(v: &Vec<u64>, w: Vec<u64>) / par {
+    v.par_iter().for_each(|x| { let z = w })       //~ W0302
+}
+
+fn handler_outside(v: &Vec<u64>) / par {
+    handle Ask { fn ask() { resume(1) } } in {
+        v.par_iter().for_each(|x| { let z = Ask.ask() })   //~ W0314
+    }
+}
+
+fn no_mut(v: &Vec<P>) / par {
+    v.par_iter().for_each(|p| { p.x = 1 })         //~ W0703
+}
+
+fn no_par(v: &Vec<u64>) -> Vec<u64> / io {
+    v.par_iter().map(double).collect()             //~ W0702
+}

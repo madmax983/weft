@@ -7,7 +7,7 @@ use weft_sema::types::{IntTy, Ty};
 use weft_syntax::ast::Span;
 use weft_verified::lifecycle::ConsumeFault;
 
-use super::{CodeFrame, Flow, Frame, HandleMark, LinRec, ScopeRec, TaskResult, Wait, R};
+use super::{CodeFrame, Flow, Frame, HandleMark, LinRec, ScopeRec, TaskResult, TreeLevel, Wait, R};
 use crate::code::{CapHold, Code, Op, VarRef};
 use crate::error::{ErrorKind, RuntimeError};
 use crate::heap::SlotKind;
@@ -15,6 +15,7 @@ use crate::oracle::facts::IrStep;
 use crate::runtime::Native;
 use crate::trace::{SuspendReason, TraceEvent};
 use crate::value::{Cap, CellId, ClosureVal, EnumVal, HEnv, IterState, Obj, Place, ScopeId, Value};
+use weft_ir::{Fan, FanJoin};
 use weft_verified::lifecycle::Linear;
 
 /// Returns true for values that `for` and `match` bind by value.
@@ -757,7 +758,7 @@ impl super::Machine<'_, '_> {
                 self.task().frames.push(Frame::Code(f));
             }
             Op::ScopeWait(s) => return self.scope_wait(*s),
-            Op::Fork { n, spans } => return self.fork(*n as usize, spans),
+            Op::Fork { n, spans, fan } => return self.fork(*n as usize, spans, fan.as_ref()),
             Op::Print(n) => {
                 let vs = self.pop_n(*n as usize)?;
                 let parts: Vec<String> = vs.iter().map(|v| self.show(v)).collect();
@@ -1615,23 +1616,177 @@ impl super::Machine<'_, '_> {
         self.fail(msg, &henv)
     }
 
-    fn fork(&mut self, n: usize, spans: &[Span]) -> R<Flow> {
-        let fs = self.pop_n(n)?;
+    /// Starts the tasks of a `fork`, or one task for each item of a parallel
+    /// chain (`fan`), and waits for them (`fork_step`).
+    fn fork(&mut self, n: usize, spans: &[Span], fan: Option<&Fan>) -> R<Flow> {
+        let mut fs = self.pop_n(n)?;
+        if let Some(fan) = fan {
+            // The items of a chain are tasks of the last branch.
+            let Some(Value::Closure(c)) = fs.pop() else {
+                return Err(self.fault("internal: a chain has no closure"));
+            };
+            let span = spans.last().copied().unwrap_or_default();
+            if fan.join == FanJoin::Tree {
+                return self.tree_level(c, span, fan);
+            }
+            let fs = self.fan_items(&c, fan)?;
+            let fs = fs.into_iter().map(|f| (f, span)).collect();
+            return self.start_fork(fs, Some(fan.join), None);
+        }
+        let spans = spans
+            .iter()
+            .copied()
+            .chain(std::iter::repeat(Span::default()));
+        self.start_fork(fs.into_iter().zip(spans).collect(), None, None)
+    }
+
+    /// Starts a task for each closure of `fs`, and pushes the frame that waits
+    /// for them.
+    fn start_fork(
+        &mut self,
+        fs: Vec<(Value, Span)>,
+        join: Option<FanJoin>,
+        again: Option<Box<TreeLevel>>,
+    ) -> R<Flow> {
         let henv = self.fr()?.henv.clone();
         let sid = self.new_scope(henv.clone());
         let mut tasks = Vec::new();
-        for (i, f) in fs.into_iter().enumerate() {
-            let span = spans.get(i).copied().unwrap_or_default();
+        for (f, span) in fs {
             let t = self.spawn_task(sid, f, span)?;
             let _ = self.tasks[t].handle.consume();
             tasks.push(t);
         }
         self.task().frames.push(Frame::Fork {
             scope: sid,
+            join,
+            again,
             tasks,
             henv,
         });
         Ok(Flow::Continue)
+    }
+
+    /// The cell of capture `i` of closure `c`.
+    fn capture(&self, c: &ClosureVal, i: u32) -> R<CellId> {
+        let cell = c.cells.get(i as usize).copied();
+        cell.ok_or_else(|| self.fault("internal: a chain has no such capture"))
+    }
+
+    /// Returns one closure for each item of a parallel chain: a copy of `c`
+    /// whose captures hold the slices and the number of the item (`docs/ir.md`
+    /// 5.29).
+    fn fan_items(&mut self, c: &Rc<ClosureVal>, fan: &Fan) -> R<Vec<Value>> {
+        let mut parts = Vec::with_capacity(fan.parts.len());
+        let mut count = None;
+        for p in &fan.parts {
+            let size = match p.size {
+                None => 1,
+                Some(i) => {
+                    let at = Place::root(self.capture(c, i)?);
+                    let n = self.int_of(Value::Loc(at, false))?;
+                    u32::try_from(n).unwrap_or(u32::MAX).max(1)
+                }
+            };
+            let at = Place::root(self.capture(c, p.part)?);
+            let (buf, lo, hi, _) = self.vec_of(&Value::Loc(at, false))?;
+            let n = hi.saturating_sub(lo).div_ceil(size);
+            if let Some(m) = count.filter(|m| *m != n) {
+                return Err(self.fault(format!("`zip` of {m} and {n} items")));
+            }
+            count = Some(n);
+            parts.push((p.part, buf, lo, hi, size));
+        }
+        let mut out = Vec::new();
+        for i in 0..count.unwrap_or(0) {
+            let mut item = self.copy_closure(c)?;
+            for &(part, buf, lo, hi, size) in &parts {
+                let lo = lo.saturating_add(i.saturating_mul(size));
+                let hi = lo.saturating_add(size).min(hi);
+                self.set_capture(&mut item, part, Value::Slice { buf, lo, hi })?;
+            }
+            if let Some(at) = fan.index {
+                self.set_capture(&mut item, at, Value::Int(i.into()))?;
+            }
+            out.push(Value::Closure(Rc::new(item)));
+        }
+        Ok(out)
+    }
+
+    /// A copy of closure `c` with its own copy of the plain data that the
+    /// closure holds. The checker allows no other capture that moves.
+    fn copy_closure(&mut self, c: &ClosureVal) -> R<ClosureVal> {
+        let mut out = c.clone();
+        for own in &mut out.owned {
+            let v = self.hget(&Place::root(*own))?.clone();
+            if !self.heap.is_copy(&v) {
+                continue;
+            }
+            let copy = self.heap.alloc(SlotKind::Local, v);
+            for c in out.cells.iter_mut().filter(|c| *c == own) {
+                *c = copy;
+            }
+            *own = copy;
+        }
+        Ok(out)
+    }
+
+    /// Makes capture `i` of closure `c` hold `v`, by value or by reference as
+    /// before.
+    fn set_capture(&mut self, c: &mut ClosureVal, i: u32, v: Value) -> R<()> {
+        let old = self.capture(c, i)?;
+        let by_ref = matches!(self.hget(&Place::root(old))?, Value::Ref(_));
+        let mut cell = self.heap.alloc(SlotKind::Capture, v);
+        if by_ref {
+            let to = Value::Ref(Place::root(cell));
+            cell = self.heap.alloc(SlotKind::Capture, to);
+        }
+        if let Some(c) = c.cells.get_mut(i as usize) {
+            *c = cell;
+        }
+        c.owned.retain(|o| *o != old);
+        Ok(())
+    }
+
+    /// Starts one level of the tree of a `reduce`: a task for each pair of
+    /// neighbours of the list that closure `c` captures. A last value with no
+    /// neighbour stays in the list. With at most one value, the tree is done.
+    fn tree_level(&mut self, c: Rc<ClosureVal>, span: Span, fan: &Fan) -> R<Flow> {
+        let Some(at) = fan.parts.first().map(|p| p.part) else {
+            return Err(self.fault("internal: a `reduce` has no list"));
+        };
+        let list = Place::root(self.capture(&c, at)?);
+        let (list, ..) = self.vec_of(&Value::Loc(list, false))?;
+        let mut vals = std::mem::take(self.chain_list(list)?).into_iter();
+        if vals.len() <= 1 {
+            let done = self.pair_of_lists(vals.collect());
+            return self.deliver(done);
+        }
+        let mut fs = Vec::new();
+        while let Some(a) = vals.next() {
+            let Some(b) = vals.next() else {
+                self.chain_list(list)?.push(a);
+                break;
+            };
+            let pair = self.heap.alloc(SlotKind::Buf, Value::List(vec![a, b]));
+            let mut f = self.copy_closure(&c)?;
+            self.set_capture(&mut f, at, Value::Vec(pair))?;
+            fs.push((Value::Closure(Rc::new(f)), span));
+        }
+        let again = TreeLevel {
+            closure: c,
+            span,
+            fan: fan.clone(),
+            list,
+        };
+        self.start_fork(fs, Some(FanJoin::Tree), Some(Box::new(again)))
+    }
+
+    /// The value of the `fork` of a chain: an empty list and the list `vals`.
+    /// The items stand for the second branch.
+    fn pair_of_lists(&mut self, vals: Vec<Value>) -> Value {
+        let lists = [Vec::new(), vals]
+            .map(|vs| Value::Vec(self.heap.alloc(SlotKind::Buf, Value::List(vs))));
+        Value::Tuple(lists.to_vec())
     }
 
     fn fork_step(&mut self) -> R<Flow> {
@@ -1646,7 +1801,10 @@ impl super::Machine<'_, '_> {
             }
             return Ok(self.block(Wait::Scope(sid), SuspendReason::Fork));
         }
-        let Some(Frame::Fork { henv, .. }) = self.tasks[cur].frames.pop() else {
+        let Some(Frame::Fork {
+            henv, join, again, ..
+        }) = self.tasks[cur].frames.pop()
+        else {
             return Err(self.fault("internal: no fork"));
         };
         for &k in &tasks {
@@ -1673,6 +1831,25 @@ impl super::Machine<'_, '_> {
                 Some(TaskResult::Ok(v)) => vals.push(v),
                 _ => vals.push(Value::Unit),
             }
+        }
+        if join == Some(FanJoin::Unit) {
+            return self.deliver(Value::Tuple(vec![Value::Unit, Value::Unit]));
+        }
+        if join.is_some() {
+            let mut all = Vec::with_capacity(vals.len());
+            for v in vals {
+                let (buf, ..) = self.vec_of(&v)?;
+                all.append(self.list_mut(buf)?);
+            }
+            if let Some(t) = again {
+                // The value with no neighbour is the last one.
+                let list = self.chain_list(t.list)?;
+                all.append(list);
+                *list = all;
+                return self.tree_level(t.closure, t.span, &t.fan);
+            }
+            let lists = self.pair_of_lists(all);
+            return self.deliver(lists);
         }
         // A `fork` gives a tuple of the branch values, also when each one is
         // `()`: a generic caller takes the tuple apart (ADR 0010).
