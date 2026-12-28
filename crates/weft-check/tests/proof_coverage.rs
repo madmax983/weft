@@ -250,7 +250,11 @@ use weft_sema::Options;
 /// The programs 391 and 392 (parallel iterators) and the other programs of main
 /// at f1713a97 add 223.
 /// The program 400 (linear values in callbacks) adds 63.
-const BORROWING_BODIES: usize = 7525;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 10.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 493.
+const BORROWING_BODIES: usize = 8028;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -370,7 +374,11 @@ const BORROWING_BODIES: usize = 7525;
 /// The programs 391 and 392 (parallel iterators) and the other programs of main
 /// at f1713a97 add 222.
 /// The program 400 (linear values in callbacks) adds 41.
-const EFFECTS_BODIES: usize = 7743;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 11.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 483.
+const EFFECTS_BODIES: usize = 8237;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -561,7 +569,11 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The programs 391 and 392 (parallel iterators) and the other programs of main
 /// at f1713a97 add 222.
 /// The program 400 (linear values in callbacks) adds 41.
-const PROVED_BODIES: usize = 7086;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 10.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 443.
+const PROVED_BODIES: usize = 7539;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -696,7 +708,11 @@ const PROVED_BODIES: usize = 7086;
 /// The programs 391 and 392 (parallel iterators) and the other programs of main
 /// at f1713a97 add 35.
 /// The program 400 (linear values in callbacks) adds 24.
-const PROVED_FUNCTIONS: usize = 3365;
+/// The program 387 (the versions of the time of the operation in a copy of
+/// the frames) adds 6.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 224.
+const PROVED_FUNCTIONS: usize = 3595;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

@@ -1,0 +1,105 @@
+// A later `resume` of a `multi` operation runs a copy of the frames of the
+// time of the operation. A reference through an `Rc` handle of the frame
+// stays valid in the copy, because the copy holds its own copy of the
+// handle. A part with more versions (`h.r = q`, then `h.r = &w[0]`) gets
+// the version of the time of the operation in the copy. A reference that
+// gets its value in a loop holds that value in the copy. The clean
+// functions have a proof (track P).
+
+effect Choice { multi fn pick() -> bool }
+
+struct H<T> { r: T, n: u64 }
+
+struct S { v: Vec<u64> }
+
+// Clean: a second borrow through the handle, then a read after the
+// operation.
+fn rebound_through_a_handle(b: Rc<S>) / Choice {
+    let h = &b.v[0]
+    h = &b.v[0]
+    if pick() { print(2) }
+    print(h)
+}
+
+// Clean: a part that holds a reference through the handle.
+fn part_through_a_handle(b: Rc<S>) / Choice {
+    let h = H { r: &b.v[0], n: 1 }
+    let c = pick()
+    if c { print(h.r) }
+}
+
+// Clean: a new value of the part, then a read after the operation.
+fn part_rebound_through_a_handle(b: Rc<S>) / Choice {
+    let h = H { r: &b.v[0], n: 1 }
+    h.r = &b.v[0]
+    if pick() { print(2) }
+    print(h.r)
+}
+
+// Clean: the first run gives the part a new version. The copy reads the
+// old version, which points into `q`.
+fn two_versions_of_a_part(w: &Vec<u64>, q: &u64) / mut(w), Choice {
+    let h = H { r: q, n: 1 }
+    pick()
+    if pick() {
+        w.push(3)
+        h.r = &w[0]
+    } else { print(h.r) }
+}
+
+// Clean: the reference gets its value at the operation in the loop. The
+// copy of the frame holds a reference into `z`.
+fn bound_in_a_loop() {
+    let z = [5]
+    let u = [8]
+    let q = &u[0]
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let r = q
+        for i in 0..2 {
+            r = &z[0]
+            pick()
+            print(r)
+        }
+    }
+}
+
+// The first run changes `w`, and the copy reads the old reference into
+// `w`.
+fn old_version_changed(w: &Vec<u64>) / mut(w), Choice {
+    let h = H { r: &w[0], n: 1 }
+    pick()   //~ W0301
+    if pick() {   //~ W0301
+        w.push(3)
+        h.r = &w[0]
+    } else { print(h.r) }
+}
+
+fn main() {
+    let w = [1]
+    let u = [4]
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        rebound_through_a_handle(b.clone())
+        part_through_a_handle(b.clone())
+        part_rebound_through_a_handle(b.clone())
+    }
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        two_versions_of_a_part(&w, &u[0])
+    }
+    bound_in_a_loop()
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        old_version_changed(&w)
+    }
+}

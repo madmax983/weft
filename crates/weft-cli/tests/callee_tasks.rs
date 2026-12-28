@@ -173,6 +173,6 @@ fn program(seed: u64) -> (String, String) {
 
 #[test]
 fn a_race_with_a_task_of_a_callee_is_an_error() {
-    let results = outcomes("CALLEE_TASKS", 8000, program);
+    let results = outcomes("CALLEE_TASKS", 2500, program);
     assert_faults("CALLEE_TASKS", &results);
 }

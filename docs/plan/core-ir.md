@@ -19334,10 +19334,39 @@ the oracle, and closed the reasons:
     W0312 at the call (`apply::self_reads`).
 
   A value that runs more than one time can read the reference that its earlier run left: also
-  W0312. The rules are for references, `rc` objects, closures and handler clauses. Known limits:
-  the facts do not have the order of a change and of the store of a new reference in one callee.
-  So `fn f(b: &K) { b.e.push(1); b.one = Some(&b.e[0]) }` and a read in the caller is a false
-  W0301.
+  W0312. The rules are for references, `rc` objects, closures and handler clauses. A change that
+  comes before the store of a new reference does not make that reference invalid
+  (`templates::first_stores`). A second run of the callee does (`Summary::stale_again`). Known
+  limit: a callee that changes a place and then stores a reference to it is a false W0301 if it
+  runs two times, also when the second store replaces the first reference.
+- **References in an `rc` object that the body gets from a callee or a field.** A group with no
+  handle in the body is treated as a group at the entry (`embed::hidden_groups`).
+- **The proof** has one gap that stays: a body that has a type parameter `T` and spawns a
+  function value `fn() -> T`.
+
+### Values across a second `resume` and two handlers at a call as built (hole hunt round 20)
+
+Three generators made the programs: parts of locals across a `multi` call, operations that run
+again, and calls that run the clauses of more than one handler. They found four holes:
+
+- **A part of a local gets the result of a call with the old part as its argument.** The callee
+  of `h.r = f(h.r)` waits at a `multi` operation. The part has its own variable, and
+  `handlers::copy_node` did not see the reference in the argument of the call. It now takes the
+  places of the references of each argument (W0301, program 440).
+- **The performs of a clause at a call.** `perform_counts` has the counts of the callee. A clause
+  that runs at the same node can perform the effect too. `factgen::perform_sites` gave only the
+  count of the callee, so a function that performs an effect two times looked like one time. A
+  node with such a clause now has no count (W0502, program 441).
+- **Two handlers at one call.** A callee performs `A` and then `B`, and the caller handles both.
+  The runs of the two clauses were alternatives at the node (`handlers::split_moves`), so each of
+  them could take the same linear value. `Summary::perform_after` has the order of the effects of
+  a body. If a clause of the later handler uses a value that a clause of the earlier handler
+  moved, the use is at the nodes after the call (`handlers::use_after_runs`; W0302, W0502, program
+  441). Two effects in two branches have no order, so that is no error. A body with more than 16
+  effects has no known order.
+- **The code after `resume` of a clause that another clause runs.** The clause of `B` performs `A`,
+  and one call performs `B` two times. `Frames::twice_of` counted the clause of `A` one time
+  (W0502, program 441).
 
 ### The copy of the frame that holds a reference as built (track P)
 
@@ -19486,6 +19515,53 @@ only; program 385 does not have them. A read of `x.r` in the caller of a functio
 `Rc<P>` back (`let x = g(); print(x.r)`) is still out: the slot of `P.r` gets its value in the
 callee, and no node of the caller binds its variable ("a kill that is not a binding or the end of
 a version").
+
+### The versions of the time of the operation in a copy of the frames as built (track P)
+
+A later `resume` of a `multi` operation runs a copy of the frames of the time of the operation.
+In a sample of the proof gap of the differential test `copied_refs`, many correct bodies were out
+("a kill that is not a binding or the end of a version") for three reasons:
+
+- A reference through an `Rc` handle of the frame (`h = &b.v[0]`) has a shadow variable in the
+  facts, "`rc` object behind `h`", with the object only (`handlers::rc_shadows`). No node
+  invalidates it. When a `Copy` node binds `h` (`h = t`, after `t = &b.v[0]`), it ends the
+  shadow too, and the mirror had no binding for it.
+- A part with more versions (`h.r = q`, then `h.r = &w[0]` in the first run) has a copy of the
+  frame `w` for the version of the time of the operation. The versions of one part have the same
+  name, so the glue did not know which version `w` holds, and the `Copy` node did not bind the
+  version that a later node reads.
+- A reference that gets its value at the operation in a loop (`let r = q`, then `r = &z[0]` in
+  the loop) has a copy of the frame `w` with the places of `z` only. The facts kill `w` only at
+  `let r = q`, whose source has other places, so no copy or borrow of that node fit.
+
+The glue (`embed.rs`):
+
+- `free_aliases`: a `Copy` node that ends a variable next to the variable that it binds is an
+  end of the same kind as a borrow: the groups of the destination must hold each group of the
+  ended variable, the variable is not the source, and no node invalidates it. Then the mirror
+  has no variable for it (`ir_refine::refines` permits a variable with no `gen` fact). After
+  that, a `Copy` node whose only use was such a variable can borrow through the copy of the
+  handle (`copy_rc_binds`, again).
+- `frame_copy_binds` with `Retry::part_versions`: a `Copy` node binds the one version whose
+  groups hold each group of `w`, if a node binds `w`. All `Copy` nodes for that version get the
+  new copy, and the new nodes stay only if together they bind the version for each read. A
+  binding of `h` whose source has places that `w` does not have is a new borrow of the one
+  group of `w`, right after the binding. The facts kill `w` only there, so `w` is valid at the
+  `Copy` node only if that group does not change after the binding: the borrow is invalid at
+  least where the facts have `w` invalid.
+- `Retry::part_versions` runs only after a retry whose mirror is out, and only when the facts
+  have more than one variable "the copy of the frame that holds `h`" or more variables with the
+  name `h` (`shared_frame_copies`). A mirror that was in before does not change.
+
+Each mirror is still decided by `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 387
+has the clean shapes and a bad case (W0301: the first run changes `w`, and the copy reads the
+old reference into `w`). The proof gap of `copied_refs` is 1190 bodies now (1325 before; "a kill
+that is not a binding or the end of a version": 887 before, 755 after), and no new body.
+
+In a sample of the rest, most of the remaining bodies of that reason have the variable "the copy
+of the frame that `f` runs" of a callee. A version of it from `split_rebinds` ends on the edge
+into the `Copy` node, so the `Copy` node reads it unbound, or the descent into an `Rc` object
+for its new value has no handle place in its groups (`rc_ok`).
 
 ## 7. Estimates and risks
 
