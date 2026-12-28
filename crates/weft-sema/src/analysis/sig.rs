@@ -1747,10 +1747,35 @@ pub fn to_effect_sig(prog: &crate::Program, sum: &Summary) -> EffectSig {
     out
 }
 
+/// True if the part of the result at `path` (tuple indices), of type `t`, can
+/// hold a reference with no stated place.
+///
+/// A reference `&X in p` has all its places in the signature: the body must
+/// give a reference into `p` (W0204). The references in the value of type `X`
+/// are behind it. A caller finds them in the state of the place, as for
+/// `&v[0]`. If the result had them too, a new store of `&r.d[0]` through the
+/// result `r` would make places below them, and the number of places would
+/// grow with each call.
+fn has_unstated_part(sig: &FnSig, tys: &TyTable, t: TyId, path: &mut Vec<usize>) -> bool {
+    match tys.try_get(t) {
+        Some(Ty::Ref(_)) => !sig.ret_places.iter().any(|r| r.path == *path),
+        Some(Ty::Tuple(ts)) => ts.iter().enumerate().any(|(i, &x)| {
+            path.push(i);
+            let open = has_unstated_part(sig, tys, x, path);
+            path.pop();
+            open
+        }),
+        _ => count_refs(tys, t, 0) > 0 || tys.mentions_param(t),
+    }
+}
+
 /// The part `ret` of a signature: the stated places of the result (a part of
 /// a tuple result for a stated place inside it), and the places that flow
 /// from the arguments if a reference of the result has no stated place or
 /// the result names a type parameter (`Lower::call_flows`).
+///
+/// If each reference of the result has a stated place, nothing flows from the
+/// arguments ([`has_unstated_part`]).
 fn ret_of(sig: &FnSig, decl: &FnDecl, tys: &TyTable) -> Ret {
     let mut r = Ret::default();
     let tuple = matches!(tys.try_get(decl.ret), Some(Ty::Tuple(_)));
@@ -1774,7 +1799,9 @@ fn ret_of(sig: &FnSig, decl: &FnDecl, tys: &TyTable) -> Ret {
         }
     }
     let unstated = count_refs(tys, decl.ret, 0) > sig.ret_places.len();
-    if unstated || tys.mentions_param(decl.ret) {
+    if has_unstated_part(sig, tys, decl.ret, &mut Vec::new())
+        && (unstated || tys.mentions_param(decl.ret))
+    {
         for (i, &t) in decl.params.iter().enumerate() {
             let i = u32::try_from(i).unwrap_or(u32::MAX);
             // With no stated place, the result can point anywhere inside an
