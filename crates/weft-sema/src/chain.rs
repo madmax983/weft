@@ -613,6 +613,43 @@ enum Join {
     Reduce(Expr, Expr),
 }
 
+impl Step {
+    /// Returns true if the arguments of the step run code before the tasks.
+    fn runs_code(&self) -> bool {
+        match self {
+            Self::Map(f) => runs_code(f),
+            Self::Zip(s) => {
+                let from = match &s.from.kind {
+                    ExprKind::Range { lo, hi } => runs_code(lo) || runs_code(hi),
+                    _ => !is_fixed_place(&s.from),
+                };
+                from || s.size.as_ref().is_some_and(runs_code)
+            }
+            Self::Enumerate(_) => false,
+        }
+    }
+}
+
+impl Join {
+    /// Returns true if the arguments of the join run code before the tasks.
+    const fn runs_code(&self) -> bool {
+        match self {
+            Self::ForEach(f) => runs_code(f),
+            Self::Collect => false,
+            Self::Reduce(start, g) => runs_code(start) || runs_code(g),
+        }
+    }
+}
+
+/// Returns false if `e` is a name, a literal or a closure literal: its
+/// evaluation runs no code of the program.
+const fn runs_code(e: &Expr) -> bool {
+    !matches!(
+        e.kind,
+        ExprKind::Name(_) | ExprKind::Lit(_) | ExprKind::Closure { .. }
+    )
+}
+
 /// The parts of a chain.
 struct Chain {
     source: Source,
@@ -942,11 +979,12 @@ impl Expand {
     }
 
     /// The function `f` of a step. A function that is neither a closure literal
-    /// nor a name gets a hidden local before the split.
-    fn func(&mut self, f: Expr, local: String, out: &mut Vec<Stmt>) -> Func {
+    /// nor a name gets a hidden local before the split. A name gets one too if
+    /// `later`: code of a later part of the chain can give the name a new value.
+    fn func(&mut self, f: Expr, local: String, later: bool, out: &mut Vec<Stmt>) -> Func {
         match f.kind {
             ExprKind::Closure { .. } => Func::Copy(f),
-            ExprKind::Name(_) => Func::Name(f),
+            ExprKind::Name(_) if !later => Func::Name(f),
             _ => {
                 let at = f.span;
                 out.push(self.bind(&[&local], f));
@@ -1009,8 +1047,7 @@ impl Expand {
     fn split(&mut self, s: Source, n: u32, k: usize, out: &mut Vec<Stmt>) -> Act {
         let at = s.at.span;
         let chunk = s.size.is_some();
-        let runs_code = (s.size.as_ref())
-            .is_some_and(|x| !matches!(x.kind, ExprKind::Lit(_) | ExprKind::Name(_)));
+        let size_runs_code = s.size.as_ref().is_some_and(runs_code);
         let size = format!("size'{n}.{k}");
         let mut range = false;
         let from = if let ExprKind::Range { lo, hi } = s.from.kind {
@@ -1032,7 +1069,7 @@ impl Expand {
             let span = s.from.span;
             out.push(self.bind(&[&local], s.from));
             self.name(local, span)
-        } else if runs_code && !is_fixed_place(&s.from) {
+        } else if size_runs_code && !is_fixed_place(&s.from) {
             // The place is found before the code of the size runs.
             let local = format!("range'{n}.{k}");
             let slice = self.method(s.from, "par_iter'", None, at);
@@ -1107,9 +1144,18 @@ impl Expand {
         let mut acts = vec![self.split(c.source, n, 0, &mut out)];
         let index = format!("index'{n}");
         let mut sources = 1;
+        let steps_with_code = c.steps.iter().rposition(Step::runs_code);
+        let last_code = if c.join.runs_code() {
+            Some(c.steps.len())
+        } else {
+            steps_with_code
+        };
         for (i, s) in c.steps.into_iter().enumerate() {
             let act = match s {
-                Step::Map(f) => Act::Run(self.func(f, format!("func'{n}.{i}"), &mut out)),
+                Step::Map(f) => {
+                    let later = last_code.is_some_and(|k| k > i);
+                    Act::Run(self.func(f, format!("func'{n}.{i}"), later, &mut out))
+                }
                 Step::Zip(s) => {
                     sources += 1;
                     self.split(s, n, sources - 1, &mut out)
@@ -1127,11 +1173,11 @@ impl Expand {
         let never = format!("never'{n}");
         let mut reduce = None;
         let join = match c.join {
-            Join::ForEach(f) => Some(self.func(f, format!("func'{n}"), &mut out)),
+            Join::ForEach(f) => Some(self.func(f, format!("func'{n}"), false, &mut out)),
             Join::Collect => None,
             Join::Reduce(start, g) => {
                 out.push(self.bind(&[&format!("start'{n}")], start));
-                let g = self.func(g, format!("func'{n}"), &mut out);
+                let g = self.func(g, format!("func'{n}"), false, &mut out);
                 let no = self.node(ExprKind::Lit(Lit::Bool(false)), at);
                 out.push(self.bind(&[&never], no));
                 reduce = Some(g);
