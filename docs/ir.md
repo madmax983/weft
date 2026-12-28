@@ -5232,8 +5232,15 @@ As built (plan stage F15, `factgen/frames.rs`, `analysis/clause.rs`,
   operation stay (`Summary::code_lends`, the inferred `lends`). At a `resume` of such a
   clause, a change or a free of a place at or below the base of a given wildcard place
   frees the parameter (the argument can be below the changed place,
-  `handlers::through_param`). A store of such a clause of a reference into the callee
-  frame root behind a reference parameter or into an `rc` object is W0204 (the local of
+  `handlers::through_param`). A closure literal of the component that runs no function
+  value, performs only through captured capabilities and gives no reference to its
+  caller (no result with a reference, no store) gives a parameter with no function part
+  only the exact places that its performs read, not the wildcard places of its
+  environment (`Given::exact`, `clause::sealed_run`, corpus program 376). This holds
+  for a call of the closure and for a call of a callee that does not perform through
+  its row and gets the closure as an argument. A store of such a clause of a reference
+  into the callee frame root behind a reference parameter or into an `rc` object is
+  W0204 (the local of
   the callee ends at the end of the call; `Stored::clause`). Not in scope (stage
   F16, `clause::GIVES_BACK`): an operation with a function value or a value of a type
   parameter, and a result with a reference whose clause can resume (the continuation

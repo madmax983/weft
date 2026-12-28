@@ -1,0 +1,387 @@
+fn f0 mk() -> P: b0
+fn f1 list_store() -> (): b1
+fn f2 rc_store() -> Rc<P>: b2
+fn f3 rc_store_then_read() -> Rc<P>: b3
+fn f4 list_changed() -> (): b4
+fn f5 rc_changed() -> Rc<P>: b5
+fn f6 main() -> (): b6
+fn f7 Rc.new<T0>(T0) -> Rc<T0> / (): extern
+fn f8 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+cap_env e0
+
+body b0: fn mk; cap_env e0; unwind_exit bb1
+  _0: P (Return)
+  _1: Vec<u64> (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64, const 2u64]
+    _0 = P { move _1, const () }
+    Uninit(_0.1)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn list_store; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Vec<P> (User `l`)
+  _2: P (Temp(Operand), in place)
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: usize (Temp(Operand))
+  _6: usize (Temp(Operand))
+  _7: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call mk() / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Uninit(_2.1)
+    _1 = vec[move _2]
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_1, copy _4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds(_1[_4].0, copy _5)
+    _3 = &_1[_4].0[_5]
+    Live(_6)
+    _6 = const 0usize
+    Bounds(_1, copy _6)
+    _1[_6].1 = move _3
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_7)
+    _7 = const 0usize
+    Bounds(_1, copy _7)
+    Print(copy _1[_7].1)
+    _0 = const ()
+    Dead(_1)
+    Dead(_7)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b2: fn rc_store; cap_env e0; unwind_exit bb6
+  _0: Rc<P> (Return)
+  _1: Rc<P> (User `q`)
+  _2: P (Temp(Operand), in place)
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call mk() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Uninit(_2.1)
+    _1 = call Rc.new<P>(move _2) / e0 -> [bb2]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1).0, copy _4)
+    _3 = &(*_1).0[_4]
+    (*_1).1 = move _3
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    Print(copy (*_1).1)
+    _5 = const ()
+    Dead(_5)
+    _0 = move _1
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b3: fn rc_store_then_read; cap_env e0; unwind_exit bb6
+  _0: Rc<P> (Return)
+  _1: Rc<P> (User `q`)
+  _2: P (Temp(Operand), in place)
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: u64 (User `n`)
+  _6: usize (Temp(Operand))
+  _7: () (Temp(Discarded))
+  _8: u64 (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call mk() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Uninit(_2.1)
+    _1 = call Rc.new<P>(move _2) / e0 -> [bb2]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 1usize
+    Bounds((*_1).0, copy _4)
+    _3 = &(*_1).0[_4]
+    (*_1).1 = move _3
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    Live(_6)
+    _6 = const 0usize
+    Bounds((*_1).0, copy _6)
+    _5 = copy (*_1).0[_6]
+    Dead(_6)
+    Live(_7)
+    Live(_8)
+    _8 = Add<u64>(copy (*(*_1).1), copy _5)
+    Print(copy _8)
+    _7 = const ()
+    Dead(_8)
+    Dead(_7)
+    _0 = move _1
+    Dead(_5)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b4: fn list_changed; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Vec<P> (User `l`)
+  _2: P (Temp(Operand), in place)
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: usize (Temp(Operand))
+  _6: usize (Temp(Operand))
+  _7: () (Temp(Discarded))
+  _8: usize (Temp(Operand))
+  _9: &Vec<u64> (Temp(Receiver))
+  _10: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call mk() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Uninit(_2.1)
+    _1 = vec[move _2]
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_1, copy _4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds(_1[_4].0, copy _5)
+    _3 = &_1[_4].0[_5]
+    Live(_6)
+    _6 = const 0usize
+    Bounds(_1, copy _6)
+    _1[_6].1 = move _3
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_7)
+    Live(_8)
+    _8 = const 0usize
+    Bounds(_1, copy _8)
+    Live(_9)
+    _9 = &_1[_8].0
+    _7 = call Vec.push<u64>(move _9, const 3u64) / e0 -> [bb2]
+  bb2:
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Live(_10)
+    _10 = const 0usize
+    Bounds(_1, copy _10)
+    Print(copy _1[_10].1)
+    _0 = const ()
+    Dead(_1)
+    Dead(_10)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b5: fn rc_changed; cap_env e0; unwind_exit bb7
+  _0: Rc<P> (Return)
+  _1: Rc<P> (User `q`)
+  _2: P (Temp(Operand), in place)
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: () (Temp(Discarded))
+  _6: &Vec<u64> (Temp(Receiver))
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    Live(_2)
+    _2 = call mk() / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Uninit(_2.1)
+    _1 = call Rc.new<P>(move _2) / e0 -> [bb2]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1).0, copy _4)
+    _3 = &(*_1).0[_4]
+    (*_1).1 = move _3
+    Dead(_4)
+    Dead(_3)
+    Live(_5)
+    Live(_6)
+    _6 = &(*_1).0
+    _5 = call Vec.push<u64>(move _6, const 3u64) / e0 -> [bb3]
+  bb3:
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    Print(copy (*_1).1)
+    _7 = const ()
+    Dead(_7)
+    _0 = move _1
+    Dead(_1)
+    Return
+  bb4 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b6: fn main; cap_env e0; unwind_exit bb12
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  _2: Rc<P> (User `a`)
+  _3: Rc<P> (User `b`)
+  _4: () (Temp(Discarded))
+  _5: u64 (Temp(Operand))
+  _6: usize (Temp(Operand))
+  _7: u64 (Temp(Operand))
+  _8: usize (Temp(Operand))
+  _9: () (Temp(Discarded))
+  _10: Rc<P> (User `d`)
+  _11: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = call list_store() / e0 -> [bb1, unwind: bb10]
+  bb1:
+    Dead(_1)
+    Live(_2)
+    _2 = call rc_store() / e0 -> [bb2, unwind: bb9]
+  bb2:
+    Live(_3)
+    _3 = call rc_store_then_read() / e0 -> [bb3, unwind: bb8]
+  bb3:
+    Live(_4)
+    Live(_5)
+    Live(_6)
+    _6 = const 0usize
+    Bounds((*_2).0, copy _6)
+    Live(_7)
+    _7 = copy (*_2).0[_6]
+    Live(_8)
+    _8 = const 0usize
+    Bounds((*_3).0, copy _8)
+    _5 = Add<u64>(move _7, copy (*_3).0[_8])
+    Print(copy _5)
+    _4 = const ()
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Live(_9)
+    _9 = call list_changed() / e0 -> [bb4, unwind: bb7]
+  bb4:
+    Dead(_9)
+    Live(_10)
+    _10 = call rc_changed() / e0 -> [bb5, unwind: bb6]
+  bb5:
+    Live(_11)
+    _11 = const 0usize
+    Bounds((*_10).0, copy _11)
+    Print(copy (*_10).0[_11])
+    _0 = const ()
+    Dead(_10)
+    Dead(_3)
+    Dead(_2)
+    Dead(_11)
+    Return
+  bb6 (cleanup):
+    UnwindValue(_10, Drop)
+    Dead(_10)
+    Goto(bb8)
+  bb7 (cleanup):
+    Dead(_9)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb11)
+  bb10 (cleanup):
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_0)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindExit

@@ -233,7 +233,13 @@ use weft_sema::Options;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
 /// The program 383 (the frames that a callee runs) adds 8.
-const BORROWING_BODIES: usize = 6851;
+/// The count of main at 848e2ff7 (with program 390, slice methods): 6874.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 14.
+/// The program 384 (the arguments of a re-entered call) adds 9.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5: 6902.
+const BORROWING_BODIES: usize = 6902;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -336,7 +342,13 @@ const BORROWING_BODIES: usize = 6851;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 44.
 /// The program 383 (the frames that a callee runs) adds 9.
-const EFFECTS_BODIES: usize = 7029;
+/// The count of main at 848e2ff7 (with program 390, slice methods): 7056.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 17.
+/// The program 384 (the arguments of a re-entered call) adds 10.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 7: 7090.
+const EFFECTS_BODIES: usize = 7090;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -510,7 +522,13 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
 /// The program 383 (the frames that a callee runs) adds 8.
-const PROVED_BODIES: usize = 6435;
+/// The count of main at 848e2ff7 (with program 390, slice methods): 6458.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 14.
+/// The program 384 (the arguments of a re-entered call) adds 9.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5: 6486.
+const PROVED_BODIES: usize = 6486;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -628,7 +646,13 @@ const PROVED_BODIES: usize = 6435;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 25.
 /// The program 383 (the frames that a callee runs) adds 6.
-const PROVED_FUNCTIONS: usize = 3131;
+/// The count of main at 848e2ff7 (with program 390, slice methods): 3144.
+/// The program 376 (a closure that gives a captured reference to an
+/// operation) adds 4.
+/// The program 384 (the arguments of a re-entered call) adds 6.
+/// The program 385 (place fields of list elements and `Rc` objects) adds
+/// 5: 3159.
+const PROVED_FUNCTIONS: usize = 3159;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

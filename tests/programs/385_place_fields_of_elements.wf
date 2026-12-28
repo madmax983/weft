@@ -1,0 +1,60 @@
+// A store of a reference into a place field of a list element or of an `Rc`
+// object (`docs/ir.md` 6.6). The value of the element or the object comes
+// from a call, so its place field has no value until the store. These
+// functions are correct, and each one has a proof (track P).
+
+struct P: !Move { b: Vec<u64>, r: &u64 in self.b[] }
+
+fn mk() -> P { P { b: [1, 2] } }
+
+// Clean: the store gives the one element of the list a value.
+fn list_store() {
+    let l = [mk()]
+    l[0].r = &l[0].b[0]
+    print(l[0].r)
+}
+
+// Clean: the store gives the one object a value.
+fn rc_store() -> Rc<P> {
+    let q = Rc.new(mk())
+    q.r = &q.b[0]
+    print(q.r)
+    q
+}
+
+// Clean: the read is after a change of another field.
+fn rc_store_then_read() -> Rc<P> {
+    let q = Rc.new(mk())
+    q.r = &q.b[1]
+    let n = q.b[0]
+    print(q.r + n)
+    q
+}
+
+// The change of the list in the element makes the reference of the field
+// invalid.
+fn list_changed() {
+    let l = [mk()]
+    l[0].r = &l[0].b[0]
+    l[0].b.push(3)
+    print(l[0].r)   //~ W0301
+}
+
+// The change of the list makes the reference of the field invalid.
+fn rc_changed() -> Rc<P> {
+    let q = Rc.new(mk())
+    q.r = &q.b[0]
+    q.b.push(3)
+    print(q.r)   //~ W0301
+    q
+}
+
+fn main() {
+    list_store()
+    let a = rc_store()
+    let b = rc_store_then_read()
+    print(a.b[0] + b.b[0])
+    list_changed()
+    let d = rc_changed()
+    print(d.b[0])
+}
