@@ -18251,7 +18251,8 @@ below the handler, and unwound a value that the checker spares there
 
 The fix is in the interpreter. A resume is a check only for the blocks that
 it puts back (`late_timeout_from`, ADR 0010). A block below waits for the
-next check. The Lean machine has the same change (PR #355). The late cases
+next check. The Lean machine has the same change (PR #355). (Since 2026-12-28 a
+resume is no check at all: the block gets the value first, ADR 0010.) The late cases
 of `ref_values.rs` (`_deadline`) run each move case of a linear value in a
 frame of such a handler with a deadline that passed. The refusals R-RT-CLOCK,
 R-PB-CLOCK and R-PC-CLOCK keep one reason only (`Inst::clock_ok`): a perform

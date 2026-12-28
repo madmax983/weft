@@ -38,9 +38,14 @@ Status: accepted. Date: 2026-10-18.
   stack have a failure, the owner unwinds to the outermost one
   (`crates/weft-interp/tests/programs/child_fail_dropped.wf`).
 - A `with_timeout` deadline holds also while the block is in a continuation, for
-  example while a clause outside the block runs. The block times out when a resume
-  puts it back after its deadline, as a wake after the deadline does. Each copy of a
-  `multi` resume gets a timeout of its own with the same deadline.
+  example while a clause outside the block runs. A resume that puts the block back
+  after its deadline gives it the value of the operation first. The block times out at
+  the next check of the task, as for a deadline that passes while the task runs. Each
+  copy of a `multi` resume gets a timeout of its own with the same deadline. Before
+  2026-12-28 the block timed out at the resume. The value was lost then, also a linear
+  value with no `on abort`, and the checker did not see it (issue #78, comment 11). The
+  other choice was a rule (W0602) for an operation that gives back such a value in a
+  `with_timeout` block. It refuses correct programs, so the resume is no check instead.
 - The machine keeps a set of the deadlines that passed (`Machine::expired`, by the id
   of the timeout), not one interrupt slot for each task (review round 3, I3-4). At a
   check, the task times out the outermost block on its stack whose deadline passed;
@@ -48,9 +53,8 @@ Status: accepted. Date: 2026-10-18.
   instant both hold: the outer block times out, also when the inner one has a
   handler for its timeout. A deadline that passes while the task runs, for example
   at `sim.clock.advance`, stays in the set if the block then goes into a
-  continuation, and holds when a resume puts it back. A resume is a check only for
-  the blocks that it puts back. A block below the frames of the continuation did not
-  leave the stack, so its deadline holds at the next check of the task. So an
+  continuation, and holds at the first check after a resume puts it back. A resume is
+  no check, neither for the blocks that it puts back nor for a block below them. So an
   operation of a local handler whose clause resumes first does not abort a value
   outside the handled body (`spared_at`, ADR 0005;
   `crates/weft-interp/tests/programs/timeout_local_resume.wf`).
