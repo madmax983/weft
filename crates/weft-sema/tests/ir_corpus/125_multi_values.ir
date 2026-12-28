@@ -114,14 +114,14 @@ body b1: fn scope_binder; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b2: scope s0; parent b1; cap_env e0; unwind_exit bb10
+body b2: scope s0; parent b1; cap_env e0; unwind_exit bb12
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: bool (User `b`)
   _3: fn() -> () (Temp(Operand))
   bb0:
     Live(_2)
-    _2 = perform Row(main.Choice).choose() -> [bb1, unwind: bb8]
+    _2 = perform Row(main.Choice).choose() -> [bb1, unwind: bb9]
   bb1:
     Live(_3)
     _3 = closure c0(copy _2)
@@ -134,28 +134,32 @@ body b2: scope s0; parent b1; cap_env e0; unwind_exit bb10
     Dead(_1)
     Return
   bb4 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    Dead(_2)
+    Dead(_3)
     Goto(bb7)
   bb7 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb10)
-  bb8 (cleanup):
     Dead(_2)
-    Goto(bb9)
-  bb9 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb8)
+  bb8 (cleanup):
     Dead(_1)
+    Goto(bb12)
+  bb9 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb10)
   bb10 (cleanup):
+    Dead(_2)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb12)
+  bb12 (cleanup):
     UnwindExit
 
 body b3: closure c0; parent b2; cap_env e0; unwind_exit bb1

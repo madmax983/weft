@@ -136,7 +136,7 @@ body b0: fn start; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b1: scope s0; parent b0; cap_env e0; unwind_exit bb9
+body b1: scope s0; parent b0; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -149,7 +149,7 @@ body b1: scope s0; parent b0; cap_env e0; unwind_exit bb9
     _2 = spawn sp0(copy _1, move _4) -> [bb1]
   bb1:
     Dead(_4)
-    _0 = join move _2 -> [bb2, unwind: bb7]
+    _0 = join move _2 -> [bb2, unwind: bb8]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -157,26 +157,30 @@ body b1: scope s0; parent b0; cap_env e0; unwind_exit bb9
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb9)
-  bb7 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
     Dead(_1)
+    Goto(bb11)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb9)
   bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
     UnwindExit
 
 body b2: fn start_vec; cap_env e0; unwind_exit bb3
@@ -194,7 +198,7 @@ body b2: fn start_vec; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b3: scope s1; parent b2; cap_env e0; unwind_exit bb9
+body b3: scope s1; parent b2; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -212,7 +216,7 @@ body b3: scope s1; parent b2; cap_env e0; unwind_exit bb9
   bb1:
     Dead(_5)
     Dead(_4)
-    _0 = join move _2 -> [bb2, unwind: bb7]
+    _0 = join move _2 -> [bb2, unwind: bb8]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -220,26 +224,30 @@ body b3: scope s1; parent b2; cap_env e0; unwind_exit bb9
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb9)
-  bb7 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
     Dead(_1)
+    Goto(bb11)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb9)
   bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
     UnwindExit
 
 body b4: fn start_inside; cap_env e0; unwind_exit bb3
@@ -257,7 +265,7 @@ body b4: fn start_inside; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b5: scope s2; parent b4; cap_env e0; unwind_exit bb9
+body b5: scope s2; parent b4; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -270,7 +278,7 @@ body b5: scope s2; parent b4; cap_env e0; unwind_exit bb9
     _2 = spawn sp2(copy _1, move _3) -> [bb1]
   bb1:
     Dead(_3)
-    _0 = join move _2 -> [bb2, unwind: bb7]
+    _0 = join move _2 -> [bb2, unwind: bb8]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -278,26 +286,30 @@ body b5: scope s2; parent b4; cap_env e0; unwind_exit bb9
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb9)
-  bb7 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
     Dead(_1)
+    Goto(bb11)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb9)
   bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
     UnwindExit
 
 body b6: closure c0; parent b5; cap_env e0; unwind_exit bb4
@@ -343,7 +355,7 @@ body b7: fn start_owned; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b8: scope s3; parent b7; cap_env e0; unwind_exit bb6
+body b8: scope s3; parent b7; cap_env e0; unwind_exit bb7
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: Job (Upvar(_1) `j`)
@@ -359,17 +371,19 @@ body b8: scope s3; parent b7; cap_env e0; unwind_exit bb6
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
 body b9: fn start_through; cap_env e0; unwind_exit bb3
@@ -845,7 +859,7 @@ body b32: closure c6; parent b31; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b33: scope s4; parent b31; cap_env e0; unwind_exit bb6
+body b33: scope s4; parent b31; cap_env e0; unwind_exit bb7
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: Job (Upvar(_1) `j`)
@@ -861,17 +875,19 @@ body b33: scope s4; parent b31; cap_env e0; unwind_exit bb6
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
 body b34: fn vec_escapes; cap_env e0; unwind_exit bb7
@@ -929,7 +945,7 @@ body b35: closure c7; parent b34; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b36: scope s5; parent b34; cap_env e0; unwind_exit bb7
+body b36: scope s5; parent b34; cap_env e0; unwind_exit bb8
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: Vec<fn() -> ()> (Upvar(_1) `v`)
@@ -950,20 +966,22 @@ body b36: scope s5; parent b34; cap_env e0; unwind_exit bb7
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_4)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    Dead(_3)
+    Dead(_4)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb7)
   bb7 (cleanup):
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
     UnwindExit
 
 body b37: fn item_behind_ref; cap_env e0; unwind_exit bb5
@@ -1027,7 +1045,7 @@ body b38: fn item_in_field; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b39: scope s6; parent b38; cap_env e0; unwind_exit bb6
+body b39: scope s6; parent b38; cap_env e0; unwind_exit bb7
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: Job (Upvar(_1) `j`)
@@ -1043,17 +1061,19 @@ body b39: scope s6; parent b38; cap_env e0; unwind_exit bb6
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
 body b40: fn from_operation; cap_env e0; unwind_exit bb6
@@ -1084,7 +1104,7 @@ body b40: fn from_operation; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b41: scope s7; parent b40; cap_env e0; unwind_exit bb6
+body b41: scope s7; parent b40; cap_env e0; unwind_exit bb7
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: fn() -> () (Upvar(_1) `g`)
@@ -1100,17 +1120,19 @@ body b41: scope s7; parent b40; cap_env e0; unwind_exit bb6
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
 body b42: fn from_closure_param; cap_env e0; unwind_exit bb8
@@ -1181,7 +1203,7 @@ body b43: closure c8; parent b42; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b44: scope s8; parent b43; cap_env e0; unwind_exit bb6
+body b44: scope s8; parent b43; cap_env e0; unwind_exit bb7
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: &Job (Upvar(_2) `j`)
@@ -1197,17 +1219,19 @@ body b44: scope s8; parent b43; cap_env e0; unwind_exit bb6
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
 body b45: closure c9; parent b42; cap_env e0; unwind_exit bb1
@@ -1328,7 +1352,7 @@ body b50: fn start_gen; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b51: scope s9; parent b50; cap_env e0; unwind_exit bb9
+body b51: scope s9; parent b50; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -1342,7 +1366,7 @@ body b51: scope s9; parent b50; cap_env e0; unwind_exit bb9
     _2 = spawn sp9(copy _1, move _3) -> [bb1]
   bb1:
     Dead(_3)
-    _0 = join move _2 -> [bb2, unwind: bb7]
+    _0 = join move _2 -> [bb2, unwind: bb8]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -1350,26 +1374,30 @@ body b51: scope s9; parent b50; cap_env e0; unwind_exit bb9
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb9)
-  bb7 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
     Dead(_1)
+    Goto(bb11)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb9)
   bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
     UnwindExit
 
 body b52: closure c11; parent b51; cap_env e0; unwind_exit bb3
@@ -1404,7 +1432,7 @@ body b53: fn start_gen_value; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b54: scope s10; parent b53; cap_env e0; unwind_exit bb9
+body b54: scope s10; parent b53; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -1418,7 +1446,7 @@ body b54: scope s10; parent b53; cap_env e0; unwind_exit bb9
     _2 = spawn sp10(copy _1, move _3) -> [bb1]
   bb1:
     Dead(_3)
-    _0 = join move _2 -> [bb2, unwind: bb7]
+    _0 = join move _2 -> [bb2, unwind: bb8]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -1426,26 +1454,30 @@ body b54: scope s10; parent b53; cap_env e0; unwind_exit bb9
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb9)
-  bb7 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
     Dead(_1)
+    Goto(bb11)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb9)
   bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
     UnwindExit
 
 body b55: closure c12; parent b54; cap_env e0; unwind_exit bb3
@@ -1675,7 +1707,7 @@ body b66: fn start_held; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b67: scope s11; parent b66; cap_env e0; unwind_exit bb9
+body b67: scope s11; parent b66; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -1693,7 +1725,7 @@ body b67: scope s11; parent b66; cap_env e0; unwind_exit bb9
   bb1:
     Dead(_5)
     Dead(_4)
-    _0 = join move _2 -> [bb2, unwind: bb7]
+    _0 = join move _2 -> [bb2, unwind: bb8]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -1701,26 +1733,30 @@ body b67: scope s11; parent b66; cap_env e0; unwind_exit bb9
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb9)
-  bb7 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb8)
-  bb8 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
     Dead(_1)
+    Goto(bb11)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb9)
   bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
     UnwindExit
 
 body b68: fn behind_held_ref; cap_env e0; unwind_exit bb3
@@ -1849,7 +1885,7 @@ body b73: fn start_copied; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b74: scope s12; parent b73; cap_env e0; unwind_exit bb11
+body b74: scope s12; parent b73; cap_env e0; unwind_exit bb14
   _0: () (Return)
   _1: Scope (ScopeCap `s`)
   _2: Task<()> (User `t`)
@@ -1858,7 +1894,7 @@ body b74: scope s12; parent b73; cap_env e0; unwind_exit bb11
   bb0:
     Live(_2)
     Live(_3)
-    _3 = call job_fn(copy _4) / e0 -> [bb1, unwind: bb8]
+    _3 = call job_fn(copy _4) / e0 -> [bb1, unwind: bb10]
   bb1:
     _2 = spawn sp12(copy _1, move _3) -> [bb2]
   bb2:
@@ -1871,29 +1907,36 @@ body b74: scope s12; parent b73; cap_env e0; unwind_exit bb11
     Dead(_1)
     Return
   bb5 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
+    Dead(_0)
     Goto(bb7)
   bb7 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb11)
-  bb8 (cleanup):
-    Dead(_3)
-    Goto(bb9)
-  bb9 (cleanup):
     UnwindValue(_2, Drop)
     Dead(_2)
-    Goto(bb10)
-  bb10 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
+    Goto(bb8)
+  bb8 (cleanup):
     Dead(_1)
+    Goto(bb14)
+  bb9 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb12)
+  bb10 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb11)
   bb11 (cleanup):
+    Dead(_3)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
     UnwindExit
 
 body b75: fn copied_out; cap_env e0; unwind_exit bb3
@@ -2208,7 +2251,7 @@ body b88: closure c22; parent b87; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b89: scope s13; parent b87; cap_env e0; unwind_exit bb6
+body b89: scope s13; parent b87; cap_env e0; unwind_exit bb7
   _0: Task<()> (Return)
   _1: Scope (ScopeCap `s`)
   _2: Job (Upvar(_1) `j`)
@@ -2224,17 +2267,19 @@ body b89: scope s13; parent b87; cap_env e0; unwind_exit bb6
     Dead(_1)
     Return
   bb3 (cleanup):
-    UnwindValue(_0, Drop)
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb4)
   bb4 (cleanup):
-    Dead(_3)
+    UnwindValue(_0, Drop)
+    Dead(_0)
     Goto(bb5)
   bb5 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_3)
     Goto(bb6)
   bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
     UnwindExit
 
 body b90: fn local_handler_inside_task; cap_env e0; unwind_exit bb5

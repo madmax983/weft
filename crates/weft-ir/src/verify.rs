@@ -144,7 +144,8 @@ pub enum Rule {
     /// V16: the cleanup chain of a clause does not start with `UnwindKont` of its
     /// continuation.
     KontNotFirst,
-    /// V16: a value of a cleanup chain is out of order: `_0` with a value, then the
+    /// V16: a value of a cleanup chain is out of order: the cancel of the tasks of a
+    /// scope body (`UnwindValue` of its scope capability), `_0` with a value, then the
     /// temporaries newest first, then the locals from the highest index, then `_0`
     /// with no value, then the parameters.
     UnwindOrder,
@@ -1979,6 +1980,12 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Returns true if `l` is the scope capability of a scope body.
+    fn is_scope_cap(&self, l: LocalId) -> bool {
+        matches!(self.body.kind, BodyKind::Scope(_))
+            && matches!(self.kind(l), Some(LocalKind::ScopeCap))
+    }
+
     /// Returns the rank of local `l` in a cleanup chain (V16): 1 for `_0` with a
     /// value, 2 for a temporary, 3 for another local, 4 for `_0` with no value, 5
     /// for a parameter. `None` for a value that the order skips: the continuation
@@ -2059,12 +2066,19 @@ impl<'a> Cx<'a> {
             }
             let mut own = None;
             for s in &blk.stmts {
-                let l = match &s.kind {
-                    StmtKind::Dead(l) => *l,
-                    StmtKind::UnwindValue(p, _) => p.local,
+                let (l, cancel) = match &s.kind {
+                    StmtKind::Dead(l) => (*l, false),
+                    StmtKind::UnwindValue(p, _) => (p.local, self.is_scope_cap(p.local)),
                     _ => continue,
                 };
-                let Some(rank) = self.rank(l, kont, ret_rank) else {
+                // The cancel of the tasks of a scope body comes first: the
+                // unwinder cancels them before it frees a value.
+                let rank = if cancel {
+                    Some(0)
+                } else {
+                    self.rank(l, kont, ret_rank)
+                };
+                let Some(rank) = rank else {
                     continue;
                 };
                 own = own.or(Some((rank, l)));
