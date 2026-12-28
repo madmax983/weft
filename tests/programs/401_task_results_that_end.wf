@@ -1,26 +1,17 @@
-// Core IR target F3-6 (review round 3; O3-4 and I3-1 are the same finding).
-// The checker loses the linear result of a task or a fork branch.
+// The linear result of a task or of a fork branch (F3-6, O3-4 and I3-1 of
+// review round 3; ADR 0006 and ADR 0007).
 // - A spawn whose handle is not kept (a statement, or `let _`) gives its
-//   handle to the scope. The scope joins the task and drops the result.
-//   W0601 does not see it. It sees a handle that a pattern `_` drops. The
-//   handle can also go away as the value of an `if`, a block, a loop body, a
-//   closure call or the body of the scope, all in statement position.
-// - A `fork` can abort while the value of one branch is done: the other
-//   branch fails, or a deadline or a cancel unwinds the owner. The unwinder
-//   cannot finish a value whose type has no `on abort`. W0602 does not ask
-//   for it. A cancel of the owner can cut a `join` in the same way, after the
-//   task is done.
-// Decision (ADR 0006 and ADR 0007, open item): a spawn whose handle is not
-// kept drops `T`. That is W0601 when `T` is linear, as for `detach`. In a
-// generic body, `T` goes into `drops`, so the caller gets W0601. The handle
-// that the scope gets is live across the end of the scope, which can abort.
-// So a linear `T` with no `on abort` is also W0602 at the scope, as for a
-// handle that the body keeps and does not use. A `fork` that can abort needs
-// `on abort` for each linear type of a branch value (W0602 at the `fork`). A
-// `join` that can abort needs `on abort` for a linear `T` (W0602 at the
-// `join`). The checker does not enforce it yet. Where a handle goes away as
-// the value of another node, the marker is on the line where W0601 is for a
-// plain linear value in the same position.
+//   handle to the scope. The scope joins the task and drops the result: W0601
+//   for a linear result, as for `detach`. The handle can also go away as the
+//   value of an `if`, a block, a loop body, a closure call or the body of the
+//   scope, in statement position. In a generic body, `T` goes into `drops`,
+//   so the caller gets W0601. The scope can also abort while it has the
+//   result: W0602 at the scope for a linear result with no `on abort`.
+// - A `fork` can abort when the value of one branch is done: the other branch
+//   fails, or a deadline or a cancel unwinds the owner. The unwinder cannot
+//   finish a value whose type has no `on abort` (W0602 at the `fork`).
+// - A cancel of the owner can cut a `join` in the same way, after the task is
+//   done (W0602 at the `join`).
 linear struct Lk { id: u64 }
 linear struct Tx { id: u64 }
     on abort = tx_abort
@@ -186,10 +177,11 @@ fn bad_join_cancel() / par, async {
     }
 }
 
-// Control: the checker finds today a handle that `detach` drops, and a
-// handle that a pattern `_` drops. It finds a generic body that detaches.
+// Bad: a handle that `detach` drops, a handle that a pattern `_` drops, and a
+// generic body that detaches. A detached task has no owner that can abort, so
+// there is no W0602 at the scope.
 fn bad_control_detach() {
-    scope { s =>   //~ W0602
+    scope { s =>
         let t = s.spawn(|| begin())
         t.detach()   //~ W0601
     }
@@ -208,6 +200,24 @@ fn detach_drop<T>(f: fn() -> T) {
 }
 fn bad_control_generic() {
     detach_drop(mk_tx)   //~ W0601
+}
+
+// Bad: a generic body holds the result, and its caller gives the linear type.
+fn joined_by<T>(mk: fn() -> T, k: fn(T)) / async {
+    scope { s =>
+        let t = s.spawn(mk)
+        k(t.join())
+    }
+}
+fn bad_join_generic() / async {
+    joined_by(begin, unlock)   //~ W0602
+}
+fn forked_by<T>(mk: fn() -> T, k: fn(T)) / par {
+    let (a, b) = fork(mk, || 1)
+    k(a)
+}
+fn bad_fork_generic() / par {
+    forked_by(begin, unlock)   //~ W0602
 }
 
 // Clean: the join gives the value, and `commit` consumes it. The clean cases
@@ -250,9 +260,16 @@ fn ok_fork() / par {
     commit(a)
     commit(b)
 }
+fn ok_generic_results() / async, par {
+    joined_by(mk_tx, commit)
+    forked_by(mk_tx, commit)
+    joined_by(mk_n, |n| print(n))
+    forked_by(mk_n, |n| print(n))
+}
 
 test "ok_joined" { ok_joined() }
 test "ok_plain_result" { ok_plain_result() }
 test "ok_positions" { ok_positions() }
 test "ok_generic" { ok_generic() }
 test "ok_fork" { ok_fork() }
+test "ok_generic_results" { ok_generic_results() }

@@ -1399,13 +1399,185 @@ pub fn group_fields(
     out
 }
 
-/// The types `T` of the `Rc<T>` handles that type `t` can reach, also behind
-/// a reference or another handle, if a `T` has a place field.
-pub fn rc_targets(tys: &mut TyTable, roots: &Roots, t: TyId) -> Vec<TyId> {
-    let mut out = Vec::new();
-    if roots.fields.is_empty() {
-        return out;
+/// The places in the objects of `Rc` type `inner` that hold references with
+/// no stated place (hole hunt round 19): each field of a struct with such a
+/// reference, or the whole object of another type. The caller of a body can
+/// put references there, and each points into its group
+/// ([`Roots::group_targets`]).
+pub fn group_refs(
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    inner: TyId,
+) -> Vec<FieldSlot> {
+    if !holds_loose_ref(tys, roots, inner) {
+        return Vec::new();
     }
+    let top = roots.group(tys, facts, inner);
+    let fields = match tys.try_get(inner) {
+        Some(Ty::Adt(a, _)) => {
+            let a = *a;
+            let is_struct = tys
+                .adts()
+                .get(a.index())
+                .is_some_and(|d| matches!(d.kind, AdtKind::Struct(_)));
+            is_struct.then_some(a)
+        }
+        _ => None,
+    };
+    let mut at = Vec::new();
+    if let Some(a) = fields {
+        for pr in parts_of_ty(tys, At::Ty(inner)) {
+            let Proj::Field(f) = pr else { continue };
+            let Ok(Next::Step(step, text, At::Ty(t))) = next(tys, At::Ty(inner), &pr, None) else {
+                continue;
+            };
+            if roots.field_place(a, f.0).is_none() && holds_loose_ref(tys, roots, t) {
+                at.push(facts.child(top, step, &text));
+            }
+        }
+    } else {
+        at.push(top);
+    }
+    at.into_iter()
+        .map(|q| FieldSlot {
+            at: q,
+            refs: roots.group_targets(facts, top, q),
+            field: None,
+        })
+        .collect()
+}
+
+/// The places behind the reference parameter `i` of body `body` that hold
+/// references with no stated place (hole hunt round 19): each field of a
+/// struct with such a reference, also in a field that is a struct, or the
+/// whole value of another type. The caller can put a reference there that
+/// points into the same value.
+pub fn param_refs(
+    p: &Program,
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &Roots,
+    body: BodyId,
+    i: u32,
+) -> Vec<PlaceId> {
+    let ty = p.bodies.get(body.index()).and_then(|b| {
+        let l = b.params.get(i as usize)?;
+        Some(b.locals.get(l.index())?.ty)
+    });
+    let (Some(ty), Some(&root)) = (ty, roots.params.get(&(body, i))) else {
+        return Vec::new();
+    };
+    match tys.try_get(ty) {
+        Some(&Ty::Ref(inner)) => loose_places(tys, facts, roots, (root, inner)),
+        _ => Vec::new(),
+    }
+}
+
+/// The places as [`param_refs`], behind each captured reference of closure
+/// body `body`.
+pub fn capture_refs(
+    p: &Program,
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    body: BodyId,
+) -> Vec<PlaceId> {
+    let Some((_, decl)) = p.closure_of(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, cap) in decl.captures.iter().enumerate() {
+        let ty = place_ty(p, tys, decl.maker, &cap.source);
+        let Some(&Ty::Ref(inner)) = ty.and_then(|t| tys.try_get(t)) else {
+            continue;
+        };
+        if holds_loose_ref(tys, roots, inner) {
+            let k = u32::try_from(k).unwrap_or(u32::MAX);
+            let root = roots.capture_held_of(p, facts, body, k);
+            out.extend(loose_places(tys, facts, roots, (root, inner)));
+        }
+    }
+    out
+}
+
+/// The places in the value of type `inner` at `top` that hold references with
+/// no stated place ([`param_refs`]).
+fn loose_places(
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &Roots,
+    (top, inner): (PlaceId, TyId),
+) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    let mut todo = vec![(top, inner, Vec::new())];
+    while let Some((at, t, mut seen)) = todo.pop() {
+        if !holds_loose_ref(tys, roots, t) {
+            continue;
+        }
+        let fields = match tys.try_get(t) {
+            Some(Ty::Adt(a, _)) if !seen.contains(a) => {
+                let a = *a;
+                let kind = tys.adts().get(a.index()).map(|d| &d.kind);
+                matches!(kind, Some(AdtKind::Struct(_))).then_some(a)
+            }
+            _ => None,
+        };
+        let Some(a) = fields else {
+            out.push(at);
+            continue;
+        };
+        seen.push(a);
+        for pr in parts_of_ty(tys, At::Ty(t)) {
+            let Proj::Field(f) = pr else { continue };
+            if roots.field_place(a, f.0).is_some() {
+                continue;
+            }
+            if let Ok(Next::Step(step, text, At::Ty(x))) = next(tys, At::Ty(t), &pr, None) {
+                if holds_loose_ref(tys, roots, x) {
+                    todo.push((facts.child(at, step, &text), x, seen.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// True if a value of type `t` owns a reference that is not in a place
+/// field.
+fn holds_loose_ref(tys: &mut TyTable, roots: &Roots, t: TyId) -> bool {
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(t) = at {
+            if matches!(tys.try_get(t), Some(Ty::Ref(_))) {
+                return true;
+            }
+        }
+        let adt = match at {
+            At::Ty(t) => match tys.try_get(t) {
+                Some(Ty::Adt(a, _)) => Some(*a),
+                _ => None,
+            },
+            At::Variant(..) => None,
+        };
+        for pr in parts_of_ty(tys, at) {
+            if let (Some(a), Proj::Field(f)) = (adt, &pr) {
+                if roots.field_place(a, f.0).is_some() {
+                    continue;
+                }
+            }
+            if let Ok(Next::Step(_, _, to) | Next::Same(to)) = next(tys, at, &pr, None) {
+                todo.push(tys, to, &way, ());
+            }
+        }
+    }
+    false
+}
+
+/// The types `T` of the `Rc<T>` handles that type `t` can reach, also behind
+/// a reference or another handle.
+pub fn rc_targets(tys: &mut TyTable, t: TyId) -> Vec<TyId> {
+    let mut out = Vec::new();
     let mut todo = Reach::new(t);
     while let Some((at, way, ())) = todo.pop() {
         if let At::Ty(t) = at {
@@ -1414,9 +1586,7 @@ pub fn rc_targets(tys: &mut TyTable, roots: &Roots, t: TyId) -> Vec<TyId> {
                 continue;
             }
             if let Some(x) = rc_target(tys, t) {
-                if !loose_fields(tys, roots, x).is_empty() {
-                    out.push(x);
-                }
+                out.push(x);
                 todo.push(tys, At::Ty(x), &way, ());
                 continue;
             }

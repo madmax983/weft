@@ -745,6 +745,23 @@ pub fn task_result(cx: &Cx<'_>, ret_ty: TyId, ret: &Tree) -> Tree {
     Tree::leaf(v)
 }
 
+/// The type and the value of the result of the task `task` in state `st`
+/// ([`task_result`]).
+///
+/// # Errors
+///
+/// The errors of the transfer functions.
+pub fn run_result(
+    cx: &mut Cx<'_>,
+    (body, block): (BodyId, weft_ir::BlockId),
+    st: &State,
+    task: &Operand,
+) -> Result<(TyId, AbsVal), AlphaError> {
+    let ret_ty = task_ret(cx, body, task)?;
+    let out = transfer::task_out(cx, (body, block), st, task, ret_ty)?;
+    Ok((ret_ty, task_result(cx, ret_ty, &out.ret).flat()))
+}
+
 /// `Spawn`: the run of the task (see the module), then the handle (or the
 /// `TaskResult` local of a spawn statement) gets its value.
 ///
@@ -762,7 +779,7 @@ pub fn spawn(
     let p = cx.p;
     note_site_scope(cx, body, st, site, scope)?;
     let ret_ty = task_ret(cx, body, task)?;
-    let out = transfer::value_out_ty(cx, (body, block), st, task, &[], ret_ty)?;
+    let out = transfer::task_out(cx, (body, block), st, task, ret_ty)?;
     // A task that runs a value more than once gets a second node of the run
     // (plan stage R0z Z9a): the fact generator makes it after the analysis.
     if out.apps.iter().any(|a| a.again && !a.order && a.seq) {
@@ -892,7 +909,7 @@ pub fn fork(
     let mut tuple = Tree::none();
     for (i, br) in branches.iter().enumerate() {
         let ret_ty = task_ret(cx, body, br)?;
-        let out = transfer::value_out_ty(cx, (body, block), st, br, &[], ret_ty)?;
+        let out = transfer::task_out(cx, (body, block), st, br, ret_ty)?;
         transfer::apply_apps(cx, st, &out.apps, true);
         lose_operands(cx, body, st, [br])?;
         let i = u32::try_from(i).unwrap_or(u32::MAX);
@@ -933,6 +950,9 @@ pub struct RawHow {
     /// The task is a task of a scope of the maker of the closure
     /// ([`maker_hows`]): the value is no task run of the body itself.
     pub maker: bool,
+    /// The operations that the body can perform past itself while the task
+    /// runs ([`add_waits`]).
+    pub waits: BTreeSet<super::summary::Waited>,
 }
 
 /// The hows of the values of the interface that a clause of the body runs as
@@ -1289,6 +1309,143 @@ pub fn add_with(
     }
 }
 
+/// The nodes after a start of task `t` where the task still runs (the rule
+/// `active` of the spec), with the nodes that join it.
+fn active_nodes(
+    facts: &weft_facts::FnFacts,
+    succ: &std::collections::HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>>,
+    t: weft_facts::TaskId,
+) -> BTreeSet<weft_facts::NodeId> {
+    let ends: BTreeSet<_> = facts.joined_at.iter().filter(|(u, _)| *u == t).collect();
+    let mut active = BTreeSet::new();
+    let mut work: Vec<_> = facts
+        .spawned_at
+        .iter()
+        .filter(|(u, _)| *u == t)
+        .flat_map(|(_, n)| succ.get(n).into_iter().flatten().copied())
+        .collect();
+    while let Some(q) = work.pop() {
+        if active.insert(q) && !ends.contains(&(t, q)) {
+            work.extend(succ.get(&q).into_iter().flatten().copied());
+        }
+    }
+    active
+}
+
+/// The code of clauses that runs while a task of a callee runs
+/// (`factgen::handlers::clause_slot_code`).
+#[derive(Clone, Debug, Default)]
+pub struct SlotCode {
+    /// The values of the interface that the code runs: rows for [`add_with`].
+    pub with: Vec<(weft_facts::TaskId, u32, bool)>,
+    /// The places that the code accesses, true for a change.
+    pub places: Vec<(weft_facts::TaskId, weft_facts::PlaceId, bool)>,
+    /// The effects that the code performs past the body, as
+    /// [`WaitRaw::slots`].
+    pub slots: Vec<SlotWait>,
+}
+
+/// Adds the places `places` of code that runs while the tasks `task_runs`
+/// run ([`SlotCode::places`]) to the hows `hows` of their values.
+pub fn add_places(
+    hows: &mut [RawHow],
+    task_runs: &[(weft_facts::TaskId, u32, bool, bool)],
+    places: &[(weft_facts::TaskId, weft_facts::PlaceId, bool)],
+) {
+    for &(t, param, capture, _) in task_runs {
+        for how in hows
+            .iter_mut()
+            .filter(|h| (h.param, h.capture) == (param, capture))
+        {
+            for &(_, q, write) in places.iter().filter(|(u, _, _)| *u == t) {
+                if write {
+                    how.writes.insert(q);
+                } else {
+                    how.reads.insert(q);
+                }
+            }
+        }
+    }
+}
+
+/// The operations of effect `e` that node `n` can perform: each one, if the
+/// order of the operations is not known (`SiteCount::order`).
+fn ops_at(
+    sites: &super::summarize::PerformSites,
+    n: weft_facts::NodeId,
+    e: &str,
+) -> Vec<super::summary::Waited> {
+    let order = sites
+        .get(&(n, e.to_string()))
+        .and_then(|(_, _, c)| c.order.as_ref());
+    let Some(o) = order else {
+        return vec![(e.to_string(), None)];
+    };
+    let ops: BTreeSet<u32> = o
+        .first
+        .iter()
+        .chain(&o.lead)
+        .chain(&o.follow)
+        .copied()
+        .collect();
+    ops.into_iter().map(|k| (e.to_string(), Some(k))).collect()
+}
+
+/// Gives the hows `hows` of the tasks `task_runs` their part `waits`.
+///
+/// A task that runs a value of the interface can run at a node that performs
+/// an operation for a handler of a caller: a task of the body that is active
+/// at the node and does not end there, or a task of a call slot (`slots`)
+/// whose callee performs the operation. `caps` has the performs through a
+/// captured capability, as in [`waits_of`]. `sites` has the operations of each
+/// node.
+pub fn add_waits(
+    hows: &mut [RawHow],
+    facts: &weft_facts::FnFacts,
+    task_runs: &[(weft_facts::TaskId, u32, bool, bool)],
+    raw: &WaitRaw,
+    caps: &[(weft_facts::NodeId, u32, String)],
+    sites: &super::summarize::PerformSites,
+) {
+    use std::collections::HashMap;
+    use weft_facts::NodeId;
+    if task_runs.is_empty() {
+        return;
+    }
+    let escapes = facts.escapes_at.iter().map(|(n, e)| (*n, e));
+    let sends: BTreeSet<(NodeId, &String)> = escapes
+        .chain(caps.iter().map(|(n, _, e)| (*n, e)))
+        .filter(|(_, e)| *e != "Async")
+        .collect();
+    if sends.is_empty() {
+        return;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    for &(t, param, capture, _) in task_runs {
+        let active = active_nodes(facts, &succ, t);
+        let mut waits: BTreeSet<super::summary::Waited> = sends
+            .iter()
+            .filter(|(n, _)| active.contains(n) && !facts.joined_at.contains(&(t, *n)))
+            .flat_map(|&(n, e)| ops_at(sites, n, e))
+            .collect();
+        waits.extend(
+            raw.slots
+                .iter()
+                .filter(|(n, u, e)| *u == t && sends.contains(&(*n, &e.0)))
+                .map(|(_, _, e)| e.clone()),
+        );
+        for how in hows
+            .iter_mut()
+            .filter(|h| (h.param, h.capture) == (param, capture))
+        {
+            how.waits.extend(waits.iter().cloned());
+        }
+    }
+}
+
 /// Adds the hows `inner` of the values that run in a task inside a task of
 /// the body to the hows `hows` of the body.
 ///
@@ -1328,12 +1485,9 @@ pub fn add_inner(hows: &mut [RawHow], inner: &[RawHow]) {
 /// the clause runs if the node is in the window of the task (the rule
 /// `active` of the spec).
 ///
-/// A clause that runs at a call, and the code after the resume of a clause
-/// that the handled body does not perform directly, are not here (review
-/// rounds 1 to 3 of Z9c-A, B1 to B3: false positives). The facts give such
-/// runs for each clause of the handler, not for the operation, and the part
-/// `waits` of the callee names the effect, not the task or the operation.
-/// That stays a gap.
+/// A clause that runs at a call is not here: `handlers::clause_slot_code`
+/// finds it from the operations that the callee performs while the task runs
+/// ([`super::summary::TaskHow::waits`]).
 pub fn clause_with(
     facts: &weft_facts::FnFacts,
     task_runs: &[(weft_facts::TaskId, u32, bool, bool)],
@@ -1750,7 +1904,18 @@ pub struct WaitRaw {
     /// can wait after the run (`Run::then`, a task of the callee): the
     /// facts of the value do not see that wait.
     pub starts: Vec<(weft_facts::NodeId, weft_facts::TaskId, bool)>,
+    /// A task of a call slot that can run while the callee waits at an
+    /// operation (`super::summary::TaskHow::waits`): the node of the call,
+    /// the task and the operation.
+    pub slots: Vec<SlotWait>,
 }
+
+/// An operation that the callee at a node performs while a task runs.
+pub type SlotWait = (
+    weft_facts::NodeId,
+    weft_facts::TaskId,
+    super::summary::Waited,
+);
 
 /// The places of the part `waits` of one effect: the changes and the
 /// reads.

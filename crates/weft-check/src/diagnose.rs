@@ -1177,6 +1177,14 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         // A call in the callee gets the two places as separate arguments
         // (`weft_sema::roots::KEPT_CALL`).
         let call = !kept && !kept_op && !task && has(weft_sema::roots::KEPT_CALL);
+        // The callee reads a reference behind an argument after it changes the
+        // place behind the same argument (`weft_sema::roots::KEPT_SELF`).
+        let own = !kept
+            && !kept_op
+            && !task
+            && !call
+            && has(weft_sema::roots::KEPT_SELF)
+            && f.call_mut.contains(&(n, m, weft_sema::roots::KEPT_CHANGE));
         // The error reports each pair of the call.
         let keys = v
             .alias_conflict
@@ -1199,6 +1207,14 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 "`{}` keeps a reference into `{}` while it runs a function value that you give, and that value changes `{}`",
                 at.label,
                 f.shown(a),
+                f.shown(m)
+            ));
+        }
+        if own {
+            d = d.note(format!(
+                "one argument holds a reference into `{}`, and `{}` reads the references in it after it changes or moves `{}`",
+                f.shown(a),
+                at.label,
                 f.shown(m)
             ));
         }

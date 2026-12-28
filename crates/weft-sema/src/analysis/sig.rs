@@ -237,6 +237,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                 foreign: true,
                 tasks: Vec::new(),
                 no_body: true,
+                waits: BTreeSet::new(),
             };
             // The code can run what the value gives back too: a run of the
             // result of the parameter (issue #144). A run with `result`
@@ -714,6 +715,12 @@ pub struct Inferred {
     /// `Return` (part `puts`, stage F13): into an `rc` object, and the
     /// environments of the function values that it puts there.
     pub puts: BTreeMap<IPlace, BTreeSet<IPlace>>,
+    /// The part `Summary::stale`.
+    pub stale: BTreeSet<IPlace>,
+    /// The part `Summary::stale_again`.
+    pub stale_again: BTreeSet<IPlace>,
+    /// The part `Summary::self_read`.
+    pub self_read: BTreeSet<IPlace>,
     /// The function values that the body puts into an interface place
     /// (part `put_fns`, stage F13).
     pub put_fns: BTreeMap<IPlace, BTreeSet<RetFn>>,
@@ -1074,6 +1081,15 @@ impl Inferred {
                 grew |= mine.insert(x.clone());
             }
         }
+        for r in &o.stale_again {
+            grew |= self.stale_again.insert(r.clone());
+        }
+        for r in &o.stale {
+            grew |= self.stale.insert(r.clone());
+        }
+        for r in &o.self_read {
+            grew |= self.self_read.insert(r.clone());
+        }
         for r in &o.reads {
             grew |= self.reads.insert(r.clone());
         }
@@ -1199,6 +1215,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.how.no_body |= r.how.no_body;
     x.how.twice |= r.how.twice;
     x.how.with.extend(r.how.with.iter().copied());
+    x.how.waits.extend(r.how.waits.iter().cloned());
     for &t in &r.how.tasks {
         if !x.how.tasks.contains(&t) {
             x.how.tasks.push(t);
@@ -1619,6 +1636,9 @@ pub fn put_parts(s: &mut Summary, inf: &Inferred) {
             None => s.puts.push((into.clone(), refs.iter().cloned().collect())),
         }
     }
+    s.stale.extend(inf.stale.iter().cloned());
+    s.stale_again.extend(inf.stale_again.iter().cloned());
+    s.self_read.extend(inf.self_read.iter().cloned());
     s.put_many |= inf.put_many;
     for (into, fns) in &inf.put_fns {
         s.put_fns

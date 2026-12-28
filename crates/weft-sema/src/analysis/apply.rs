@@ -2316,6 +2316,68 @@ pub fn muts(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma) -> Result<Vec<(PlaceId, u
     Ok(out)
 }
 
+/// The check of the part `self_read` of `sum` at node `n` (hole hunt round
+/// 19): an argument that holds a reference which a change of the callee
+/// through the same argument makes invalid, and that the callee can read after
+/// the change. It gives the pair of places the roots of a W0312 of its own.
+/// An argument that is a parameter of the body passes the check on to the
+/// callers of the body ([`super::clause::Handlers::self_reads`]).
+///
+/// A by-value argument that holds a reference into itself moves: after the
+/// move such a reference is invalid (as in `let c = a; c.one`). So the callee
+/// must not read through the references of the argument. A type that cannot
+/// move has its own error there (W0604).
+fn self_reads(
+    cx: &mut Cx<'_>,
+    n: NodeId,
+    sum: &Summary,
+    s: &Sigma,
+    site: &Site<'_>,
+) -> Result<(), AlphaError> {
+    for (i, bases) in site.bases.iter().enumerate() {
+        let Some(&t) = s.tys.get(i) else { continue };
+        let k = u32::try_from(i).unwrap_or(u32::MAX);
+        if is_ref(cx.tys, t)
+            || !cx.tys.not_copy(t)
+            || crate::props::ir_props(cx.tys, t).immovable
+            || !sum
+                .reads
+                .iter()
+                .any(|r| r.root == IRoot::Held(k) || r.root == IRoot::Param(k))
+        {
+            continue;
+        }
+        let refs = s.values.get(i).into_iter().chain(s.helds.get(i)).flatten();
+        let refs: BTreeSet<PlaceId> = refs.copied().collect();
+        for r in refs {
+            let own = |b: &&PlaceId| at_or_below(cx.facts, r, **b);
+            if let Some(&b) = bases.iter().find(own) {
+                let change = (n, b, crate::roots::KEPT_CHANGE);
+                cx.facts.call_mut.push(change);
+                cx.facts.call_arg.push((n, r, crate::roots::KEPT_SELF));
+            }
+        }
+    }
+    for m in &sum.self_read {
+        let held = match m.root {
+            IRoot::Param(i) | IRoot::Held(i) => s.helds.get(i as usize),
+            _ => None,
+        };
+        for q in places(cx, s, m, Base::Args)? {
+            cx.hx.self_reads.push((n, q));
+            let hit = held.into_iter().flatten().copied();
+            let hit: Vec<PlaceId> = hit.filter(|&r| may_invalidate(cx.facts, q, r)).collect();
+            if !hit.is_empty() {
+                let change = (n, q, crate::roots::KEPT_CHANGE);
+                cx.facts.call_mut.push(change);
+                let args = hit.into_iter().map(|r| (n, r, crate::roots::KEPT_SELF));
+                cx.facts.call_arg.extend(args);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The values that go behind the reference arguments that the run node of
 /// `sum` with σ `s` changes (part `stores`).
 ///
@@ -2707,6 +2769,7 @@ pub fn main(
     }
     let muts_len = cx.facts.call_mut.len();
     let changed = muts(cx, sum, s)?;
+    self_reads(cx, n, sum, s, site)?;
     // A callee that runs a function value that it does not know: the body
     // runs it too (part `unknown_runs`, plan stage R0i fix). Code of a
     // caller gives the part itself (`templates`, `Em::code_unknown`).

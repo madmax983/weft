@@ -19287,6 +19287,58 @@ checker before this change accepts 33 bad ones of the first 400.
 An abort counts also if the clause of a local handler always resumes, as for a value that the
 body itself holds (`one(); commit(t)`).
 
+### Old known holes as built (hole hunt round 19)
+
+Round 19 took the programs of this repository that the checker accepted and that fault with
+the oracle, and closed the reasons:
+
+- **The result of a task that is done** (issue #73, F3-6, ADR 0007). A `fork`, a `join` and the
+  end of a scope can abort when a task is done. The unwinder cannot finish a linear result with
+  no `on abort`, so it is W0602 there (`templates::held_result`). A spawn with no handle gives
+  its result to the scope from the spawn on. The program 401 was the acceptance target.
+- **A clause that runs while a task of a callee runs.** The callee starts its parameter as a
+  task and performs an operation. The clause in the caller runs at the same time as the task.
+  `TaskHow::waits` has the operations that the callee performs while the task runs
+  (`tasks::add_waits`). The caller finds the code of their clauses, also through the clauses of
+  its outer handlers (`handlers::clause_slot_code`), and gives it to the task (W0405, program
+  402). The order of the operations of a perform site (`SiteCount::order`) gives the operations;
+  with no order, each operation of the effect counts.
+- **A second `resume` runs an operation again** (issue #76). A function handles a `multi`
+  operation, and performs another one after it. The facts have the second run as a cycle, but
+  the count of the performs did not use it. A perform on a cycle of `cfg_edge` now counts as two
+  (`summarize::cycle_nodes`; W0502, W0302, W0601, program 403).
+- **References that the caller put into an `rc` object** (issue #41). A body with a handle
+  parameter now has a value from the entry on in each heap slot of the group that can hold a
+  reference with no stated place (`alpha::group_refs`). It can point to each place of the
+  group. A read of it after a change of the group is W0301 (program 404). `push`, `clear` and
+  `len` move or drop the references of a list and do not read through them, so they are not
+  such a read (`templates::grows`). A callee or a closure that only does a `push` still counts
+  as a reader for its caller: `c.data.push(1); fill(c)` is a false W0301, if `c` comes from a
+  parameter.
+- **A callee that gives a closure a reference into its own local** (F3-2). A store of the closure
+  into an `rc` object was W0204 only for a clause; now it is for a closure too. The program 406
+  was the last acceptance target of `tests/ir_targets`.
+- **A task that gives a captured variable a new closure** (issue #78). The task ran the footprint
+  with the old value. `transfer::task_out` takes the state after the task and repeats the run
+  until it does not change (W0405, W0301, program 405).
+- **A callee that stores a reference into its own parameter.** `fn f(b: &K) { b.one = Some(&b.e[0]) }`
+  puts a reference to a place of the argument into the argument. The summary had only the
+  references of the other parameters, so `f(&a); a.e.push(1); print(a.one)` was accepted. The
+  part `puts` now has them too (`summarize::stored_parts_of`). Two more parts of the summary
+  have the changes in the callee (program 407):
+  - `Summary::stale`: the references in a slot at `Return` that a change in the callee made
+    invalid. The caller does the change again at the last node of the call
+    (`templates::stale_at_end`), so a later read is W0301.
+  - `Summary::self_read`: the places that the callee changes before it reads the references
+    that the caller has in a slot. If the argument has a reference to such a place, it is
+    W0312 at the call (`apply::self_reads`).
+
+  A value that runs more than one time can read the reference that its earlier run left: also
+  W0312. The rules are for references, `rc` objects, closures and handler clauses. Known limits:
+  the facts do not have the order of a change and of the store of a new reference in one callee.
+  So `fn f(b: &K) { b.e.push(1); b.one = Some(&b.e[0]) }` and a read in the caller is a false
+  W0301.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

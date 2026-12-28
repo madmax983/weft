@@ -28,7 +28,7 @@
 //! and `forks` of a generic body come from its facts
 //! (`crate::factgen::generic`, plan stage F20).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use weft_facts::{FnFacts, PlaceId, Step, StepKind};
 use weft_ir::{BodyId, Callee, LocalId, TermKind, TyTable};
@@ -283,6 +283,15 @@ pub fn summarize(
         changed.ret_many = ret_many(ir, fv.returns, entry);
     }
     changed.ret_given = ret_given(ir, facts, roots, fv.returns, entry);
+    changed
+        .stale
+        .extend(fv.stale.iter().filter_map(|&q| place(q)));
+    changed
+        .stale_again
+        .extend(fv.stale_again.iter().filter_map(|&q| place(q)));
+    changed
+        .self_read
+        .extend(fv.self_read.iter().filter_map(|&q| place(q)));
     // The values that the body puts into the heap slots of interface places
     // (stage F13): the closures there have their effects in the row too.
     for (into, (fns, places, caps)) in
@@ -528,6 +537,7 @@ fn apply_hows(
         r.how.thread |= h.thread;
         r.how.twice |= h.twice;
         r.how.with.extend(h.with.iter().copied());
+        r.how.waits.extend(h.waits.iter().cloned());
         let ws: Vec<IPlace> = h.writes.iter().filter_map(iface).collect();
         let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
         // A value can have a how of the body and one of a maker.
@@ -743,6 +753,13 @@ pub struct FnParts<'a> {
     pub runs: &'a [(crate::analysis::transfer::RunOf, bool)],
     /// The state at each `Return`.
     pub returns: &'a [super::State],
+    /// The references in heap slots that can be invalid at a `Return`
+    /// (`Summary::stale`).
+    pub stale: &'a std::collections::BTreeSet<PlaceId>,
+    /// The places of the part `Summary::stale_again`.
+    pub stale_again: &'a std::collections::BTreeSet<PlaceId>,
+    /// The places of the part `Summary::self_read`.
+    pub self_read: &'a std::collections::BTreeSet<PlaceId>,
     /// A run node runs code of a caller that can resume more than once.
     pub code_multi: bool,
     /// A run node runs a function value that the body does not know (part
@@ -1121,13 +1138,61 @@ pub struct Counts {
     pub follows: std::collections::BTreeSet<(String, u32)>,
 }
 
+/// The nodes of `escapes_at` that are on a cycle of `cfg_edge`.
+fn cycle_nodes(facts: &FnFacts) -> std::collections::HashSet<weft_facts::NodeId> {
+    let mut succ: HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = HashMap::new();
+    let mut pred: HashMap<weft_facts::NodeId, usize> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+        *pred.entry(b).or_default() += 1;
+    }
+    // A node that only edges from nodes on no cycle reach is on no cycle.
+    let mut work: Vec<_> = succ
+        .keys()
+        .filter(|n| !pred.contains_key(n))
+        .copied()
+        .collect();
+    let mut off: std::collections::HashSet<_> = work.iter().copied().collect();
+    while let Some(n) = work.pop() {
+        for m in succ.get(&n).into_iter().flatten() {
+            if let Some(k) = pred.get_mut(m) {
+                *k -= 1;
+                if *k == 0 && off.insert(*m) {
+                    work.push(*m);
+                }
+            }
+        }
+    }
+    let from = |n: weft_facts::NodeId| {
+        let mut seen = std::collections::HashSet::new();
+        let mut work = vec![n];
+        while let Some(q) = work.pop() {
+            for &m in succ.get(&q).into_iter().flatten() {
+                if m == n {
+                    return true;
+                }
+                if !off.contains(&m) && seen.insert(m) {
+                    work.push(m);
+                }
+            }
+        }
+        false
+    };
+    let ends: std::collections::HashSet<_> = facts.escapes_at.iter().map(|(n, _)| *n).collect();
+    ends.into_iter()
+        .filter(|&n| !off.contains(&n) && from(n))
+        .collect()
+}
+
 /// The counts of the effects of `names` in body `entry`.
 ///
 /// The sites are the nodes of `escapes_at` before node `nodes` that are not
 /// only for the row. An effect with a site that `sites` does not have is in
 /// each set of effects. An effect is in `again` if a site can perform it
 /// more than once, if one path goes through two sites, or if a loop runs a
-/// site again. An effect is in `skips` if a path of `entry` to a `Return`
+/// site again. A second `resume` of a `multi` operation runs the code after
+/// the operation again: the facts have an edge back for it, so a site on a
+/// cycle of `cfg_edge` runs again too (issue #76). An effect is in `skips` if a path of `entry` to a `Return`
 /// goes through no site of `entry` that performs it each time. An effect
 /// that a task of the body performs (`FnParts::task_effects`) is in each set
 /// of effects.
@@ -1153,6 +1218,10 @@ pub fn perform_counts(
     names: &std::collections::BTreeSet<String>,
 ) -> Counts {
     let mut out = Counts::default();
+    if names.is_empty() {
+        return out;
+    }
+    let cycles = cycle_nodes(facts);
     for e in names {
         let mut sites = Vec::new();
         let mut counts = Vec::new();
@@ -1160,6 +1229,7 @@ pub fn perform_counts(
             BTreeMap::new();
         let mut known = true;
         let mut many = false;
+        let mut again = Vec::new();
         // Two nodes of one block (a call that runs again at its `Ret`) are
         // two sites on one path.
         let at: std::collections::BTreeSet<weft_facts::NodeId> = facts
@@ -1177,6 +1247,7 @@ pub fn perform_counts(
             };
             many |= !c.once;
             sites.push((*b, *blk));
+            again.push(cycles.contains(&n));
             counts.push(c);
             if c.sure {
                 sure.entry(*b).or_default().insert(*blk);
@@ -1184,7 +1255,12 @@ pub fn perform_counts(
         }
         // A task of the body can perform the effect too, at no site.
         known &= !fv.task_effects.contains(e);
-        if !known || many || one_path(ir, &sites) || sites.iter().any(|&x| in_loop(ir, x)) {
+        if !known
+            || many
+            || one_path(ir, &sites)
+            || sites.iter().any(|&x| in_loop(ir, x))
+            || again.contains(&true)
+        {
             out.again.insert(e.clone());
         }
         // The blocks of `entry` with a site that performs the effect each
@@ -1258,7 +1334,7 @@ pub fn perform_counts(
                 continue;
             };
             let x = sites.get(i).copied();
-            let looped = x.is_none_or(|x| in_loop(ir, x));
+            let looped = again.get(i).is_none_or(|&a| a) || x.is_none_or(|x| in_loop(ir, x));
             let later = looped
                 || sites
                     .iter()
@@ -1894,9 +1970,10 @@ fn fn_parts_of(
 /// for each slot place that `place` names, the places that the stored
 /// references point into, and the function values with the places of their
 /// environments ([`fn_parts_of`]). With `all`, each slot with references
-/// counts; else only a slot of an `rc` object and a slot with function
-/// values (a function has the part `stores` from its signature for the
-/// other references).
+/// counts; else only a slot of an `rc` object, a slot with function values,
+/// and a reference that comes from the parameter that gets it (`b.one =
+/// Some(&b.e[0])`, hole hunt round 19): a function has the part `stores`
+/// from its signature for the references of the other parameters.
 #[allow(clippy::too_many_arguments)]
 fn stored_parts_of(
     ir: &weft_ir::Program,
@@ -1908,6 +1985,11 @@ fn stored_parts_of(
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
     all: bool,
 ) -> Vec<(IPlace, RetParts)> {
+    let param = |q: PlaceId| match place(q)?.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    let own = |q: PlaceId, r: PlaceId| param(q).is_some_and(|i| param(r) == Some(i));
     let mut keys: std::collections::BTreeSet<PlaceId> = std::collections::BTreeSet::new();
     for st in returns {
         keys.extend(st.behind_fns().keys().copied());
@@ -1916,7 +1998,7 @@ fn stored_parts_of(
                 .places
                 .get(q.index())
                 .is_some_and(|i| matches!(roots.role(i.root), Some(Role::Group)));
-            if !refs.is_empty() && (all || group) {
+            if !refs.is_empty() && (all || group || refs.iter().any(|&r| own(*q, r))) {
                 keys.insert(*q);
             }
         }
@@ -2971,6 +3053,9 @@ pub fn closure(
     out.ret.fns = fns.into_iter().collect();
     out.ret.many = ret_many(ir, returns, body);
     out.ret.sure = ret_sure(ir, tys, returns, body, &out.ret.fns);
+    out.stale = fv.stale.iter().filter_map(|&q| iface(q)).collect();
+    out.stale_again = fv.stale_again.iter().filter_map(|&q| iface(q)).collect();
+    out.self_read = fv.self_read.iter().filter_map(|&q| iface(q)).collect();
     // The function values that the body puts into the heap slots of
     // interface places, with the places of their environments (stage F13).
     for (into, (fs, ps, _)) in

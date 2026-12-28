@@ -475,7 +475,15 @@ pub struct TaskHow {
     /// The body is a function with no body (`sig::foreign_fn_parts`): the
     /// worst way of `foreign` is the whole run (stage R0f).
     pub no_body: bool,
+    /// The operations that the body can perform, for a handler of a caller,
+    /// while the task runs. The clause of that operation then runs at the
+    /// same time as the value.
+    pub waits: BTreeSet<Waited>,
 }
+
+/// An operation that a body can perform: the effect, and the index of the
+/// operation (`OpIdx`). `None`: each operation of the effect.
+pub type Waited = (String, Option<u32>);
 
 /// The places of the tasks that can run while a body waits at an operation
 /// of one effect (part `waits`, follow-up F19.5), or while it runs a
@@ -904,6 +912,21 @@ pub struct Summary {
     /// that the references there can point into. A place of a local of the
     /// body of a closure is the `Frame` root.
     pub puts: Vec<(IPlace, Vec<IPlace>)>,
+    /// The places of references that the body leaves behind a reference
+    /// parameter, in an `rc` object or in a capture at its `Return`, and
+    /// that a change of the body after the store can make invalid
+    /// (`b.one = Some(&b.e[0]); b.e.push(1)`, hole hunt round 19).
+    pub stale: BTreeSet<IPlace>,
+    /// The places of references that the body leaves there, and that one
+    /// more run of the body makes invalid, with no new value for the place
+    /// (`b.e.push(1); b.refs.push(&b.e[0])`, hole hunt round 19).
+    pub stale_again: BTreeSet<IPlace>,
+    /// The places behind a reference parameter that the body changes before
+    /// it reads references behind the same parameter (`b.e.push(1);
+    /// print(b.refs[0])`, hole hunt round 19). The body does not know what
+    /// the caller has there: the caller must not give a value with a
+    /// reference that such a change makes invalid (W0312).
+    pub self_read: BTreeSet<IPlace>,
     /// The function values that the body puts into an interface place (a
     /// place behind a reference parameter, in an `rc` object, a capture):
     /// the function values of the heap slots of the body at its `Return`

@@ -386,6 +386,9 @@ pub struct Handlers {
     /// The nodes of the values that a callee loses in an abort that a handler
     /// of the callee catches (`Summary::lost`, `Run::caught`).
     pub lost_at: BTreeSet<weft_facts::NodeId>,
+    /// The places of the parts `self_read` of the callees, at the nodes of
+    /// their calls (`Summary::self_read`).
+    pub self_reads: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The `Main` nodes of calls where the callee can abort before it
     /// performs the effect of a handler (no `SiteCount::early`). On that
     /// abort no clause of the handler ran: a value of the site that a

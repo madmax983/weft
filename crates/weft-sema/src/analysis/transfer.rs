@@ -3240,6 +3240,8 @@ pub struct TaskOf {
     pub writes: Vec<PlaceId>,
     /// The places of `TaskHow::reads`.
     pub reads: Vec<PlaceId>,
+    /// `TaskHow::waits`.
+    pub waits: BTreeSet<super::summary::Waited>,
 }
 
 /// One summary that a run node of a function value applies (`docs/ir.md`
@@ -4406,6 +4408,55 @@ pub fn value_out_ty(
         late,
     })
 }
+
+/// [`value_out_ty`] of the value `task` that a spawn or a branch of a `fork`
+/// runs (issue #78).
+///
+/// The closure of the task can give a captured variable a new value and then
+/// run another closure that captures the variable: `s.spawn(|| { f = || n +=
+/// 1; run() })` with `let run = || f()`. The state `st` has only the value
+/// before the task. So the values that the task runs come from the state with
+/// the new values too. (A call needs no such state: the nodes of the closure
+/// body have the changes of each run.)
+///
+/// # Errors
+///
+/// The errors of [`value_out`].
+pub fn task_out(
+    cx: &mut Cx<'_>,
+    at: (BodyId, weft_ir::BlockId),
+    st: &State,
+    task: &Operand,
+    ret_ty: TyId,
+) -> Result<ValueOut, AlphaError> {
+    let mut out = value_out_ty(cx, at, st, task, &[], ret_ty)?;
+    let mut have = st.clone();
+    // Each turn adds the values of one more closure: a chain of closures that
+    // give each other new values is short.
+    for _ in 0..TASK_TURNS {
+        let changes = |a: &Applied| !a.rebinds.is_empty() || !a.put_fns.is_empty();
+        if out.apps.len() < 2 || !out.apps.iter().any(changes) {
+            break;
+        }
+        let late: Vec<Applied> = out
+            .apps
+            .iter()
+            .cloned()
+            .map(|a| Applied { late: true, ..a })
+            .collect();
+        let mut next = have.clone();
+        apply_apps(cx, &mut next, &late, true);
+        if next == have {
+            break;
+        }
+        out = value_out_ty(cx, at, &next, task, &[], ret_ty)?;
+        have = next;
+    }
+    Ok(out)
+}
+
+/// How many times [`task_out`] takes the new values of captured variables.
+const TASK_TURNS: usize = 4;
 
 /// True if a clause of a local handler can run at a call node of the body of
 /// closure `c`, or of a body inside it (a handled body, a scope body, a
@@ -7010,6 +7061,7 @@ fn maker_how(
         with: run.how.with.clone(),
         writes: all_iplaces(cx, sigma, &run.how.writes)?,
         reads: all_iplaces(cx, sigma, &run.how.reads)?,
+        waits: run.how.waits.clone(),
     };
     Ok((how, with))
 }
@@ -7932,6 +7984,7 @@ fn nested_how(
             with: BTreeSet::new(),
             writes: how.writes.into_iter().map(PlaceId).collect(),
             reads: how.reads.into_iter().map(PlaceId).collect(),
+            waits: BTreeSet::new(),
         },
     )))
 }
@@ -8270,6 +8323,7 @@ fn apply_runs(
                 with: run.how.with.clone(),
                 writes: all_iplaces(cx, sigma, &run.how.writes)?,
                 reads: all_iplaces(cx, sigma, &run.how.reads)?,
+                waits: run.how.waits.clone(),
             })
         } else {
             None
@@ -9809,6 +9863,7 @@ fn apply_value_at(
                                 .collect(),
                             writes: all_places.clone(),
                             reads: all_places.clone(),
+                            waits: BTreeSet::new(),
                         },
                     )
                 });

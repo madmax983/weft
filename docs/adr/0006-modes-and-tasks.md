@@ -338,4 +338,5 @@ Status: accepted. Date: 2026-10-18.
     a block, a loop body, a closure call or the body of the scope. A `fork` that can
     abort needs `on abort` for each linear type of a branch value (W0602 at the
     `fork`), and so does a `join` for a linear `T` (W0602 at the `join`). ADR 0007
-    gives the details (F3-6, O3-4, I3-1, `tests/ir_targets/f3_6_task_results.wf`).
+    gives the details (F3-6, O3-4, I3-1,
+    `tests/programs/401_task_results_that_end.wf`).

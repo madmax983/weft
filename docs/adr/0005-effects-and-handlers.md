@@ -548,11 +548,9 @@ Status: accepted. Date: 2026-10-18.
   - A function value that the body cannot follow, and that goes to an operation of a
     handler of a caller. The caller does not check it for W0314. Such a value comes
     from a parameter of a closure, or from an operation of a handler of a caller.
-- What stays open until the core IR replaces the fact generation (review round 3).
-  The checker does not enforce these rules yet. Each rule has an acceptance target in
-  `tests/ir_targets` (`docs/traceability.md`). From plan stage C3, the `ir` pipeline (the
-  default) enforces each rule whose target moved to `tests/programs`; the old pipeline
-  (`--facts=old`) does not:
+- What stayed open until the core IR replaced the fact generation (review round 3).
+  The checker enforces these rules now; each acceptance target is in `tests/programs`
+  (`docs/traceability.md`):
   - A closure or a clause that keeps or stores its reference parameter, when a callee
     gives it a reference into a local of the callee (F3-2). The rule is in ADR 0003:
     such a place gets a root of its own, and a hidden variable that owns the root
@@ -562,7 +560,7 @@ Status: accepted. Date: 2026-10-18.
     the abort path it is the end of the `handle`. A clause that stores the place
     behind a reference parameter, or into an `rc` object, is W0204, as a closure
     is. The call in the handled body can reach the perform through more than one
-    callee (`tests/ir_targets/f3_2_callee_local_refs.wf`).
+    callee (`tests/programs/406_references_into_callee_locals.wf`).
   - The footprint of stored values (O3-5). The rule: a run of a function value that
     can be a closure stored in a place (a field, an element or a part, also behind
     a reference, in a `Box`, or in a value that a callee returns) writes and reads

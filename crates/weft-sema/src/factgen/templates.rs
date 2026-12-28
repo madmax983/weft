@@ -312,11 +312,6 @@ pub struct Stored {
     /// is the same (`same_object` does not show it). The check reports
     /// them as handles of another object (W0204, stage R0c).
     pub maybe_same: Vec<PlaceId>,
-    /// A store of a clause, with the places of its parameters mapped onto
-    /// the places of the arguments (`handlers::map_stored`): a reference
-    /// into the callee frame root of a call that runs the clause is a
-    /// reference into a local of the callee (plan stage F15).
-    pub clause: bool,
 }
 
 /// The span of the facts for an IR span.
@@ -1494,8 +1489,13 @@ pub fn assign(
                 a.vars.retain(|v| !us.contains(v));
             }
             // A borrow of a place that holds references, through a pointer,
-            // uses the references there (R3RT2: a binding by reference).
+            // uses the references there (R3RT2: a binding by reference). The
+            // receiver of a call that grows a list does not.
             copied_refs(em, q, &al, &mut a)?;
+            let slots = receiver_slots(em, &al.places);
+            if !slots.is_empty() && place.proj.is_empty() && grows_list(em, place.local) {
+                a.vars.retain(|v| !slots.contains(v));
+            }
             let (f, _) = kernel::borrow(&a, &al.handles);
             em.apply(n, f);
         }
@@ -2136,7 +2136,6 @@ fn store(
                 span,
                 same,
                 maybe_same,
-                clause: false,
             });
         }
         return;
@@ -2577,6 +2576,16 @@ pub(super) fn named_refs(em: &Em<'_>, refs: impl IntoIterator<Item = PlaceId>) -
 /// value that the field has from the entry on (`Holders::entry_slot`), if the
 /// place is one place.
 fn place_field(em: &mut Em<'_>, st: &State, n: NodeId, place: &Place, v: &Tree) -> R {
+    if let ([q], false) = (&em.alpha(st, place)?.places[..], place.proj.is_empty()) {
+        // A store to one place behind a reference parameter ends what the
+        // caller has there (`Holders::param_slot`).
+        let steps = &em.facts.place(*q).steps;
+        let one = em.facts.wild_base(*q).is_none()
+            && steps.iter().all(|s| s.kind != weft_facts::StepKind::Elem);
+        if one {
+            em.holders.replaces(em.facts, *q, n);
+        }
+    }
     let Some((allowed, text)) = field_place(em, st, place)? else {
         return Ok(());
     };
@@ -3590,6 +3599,7 @@ pub fn call(
         .to_string();
     let main = nodes.main;
     let at = span(origin);
+    let used = em.facts.uses.len();
     let mut spans = Vec::new();
     let mut bases = Vec::new();
     for op in args {
@@ -3638,6 +3648,25 @@ pub fn call(
         Reader::Callee
     };
     slot_reads(em, main, read, by);
+    // `v.push(x)` moves the references in `v`, but it does not read through
+    // them. So it does not use the heap slot that holds them, except for `x`.
+    if let (true, Some(Operand::Copy(q) | Operand::Move(q))) = (grows(em, *f), args.first()) {
+        let v = transfer::place_value(&mut em.cx(), body, st, q)?.flat();
+        let deep = args
+            .iter()
+            .skip(1)
+            .filter_map(Operand::place)
+            .any(|x| em.place_ty(x).is_some_and(|t| refs_to_refs(em.tys, t)));
+        if !deep {
+            let recv: Vec<PlaceId> = v.refs.iter().copied().collect();
+            let slots = receiver_slots(em, &recv);
+            let tail = em.facts.uses.split_off(used);
+            let kept = tail
+                .into_iter()
+                .filter(|(v, n)| *n != main || !slots.contains(v));
+            em.facts.uses.extend(kept);
+        }
+    }
     // The tasks of the callee that run while it waits at an operation of a
     // handler (part `waits`, follow-up F19.5).
     waits_at(em, main, &sum.waits, &out.sigma)?;
@@ -3945,6 +3974,12 @@ pub fn call(
             let own = (!own.is_empty()).then_some((st, own.as_slice()));
             store(em, r, *q, refs, at, true, own);
         }
+        stale_at_end(
+            em,
+            (main, r, nodes.frame_end.unwrap_or(r)),
+            (sum, false),
+            &out.sigma,
+        )?;
         let changed: Vec<PlaceId> = out
             .muts
             .iter()
@@ -3952,7 +3987,13 @@ pub fn call(
             .map(|(q, _)| *q)
             .collect();
         fn_stores(em, r, st, (args, &decl.params), &changed, at)?;
-        apps_at_ret(em, r, st, &out.apps, at)?;
+        apps_at_ret(
+            em,
+            (main, r, nodes.frame_end.unwrap_or(r)),
+            st,
+            &out.apps,
+            at,
+        )?;
         em.apply(r, kernel::end(&drops, false));
     }
     end_frames(em, nodes, &run_frames);
@@ -5134,6 +5175,9 @@ struct TaskSlot {
     pub writes: Vec<PlaceId>,
     /// The places that the callee reads while the task runs.
     pub reads: Vec<PlaceId>,
+    /// The effects whose operation the callee can perform while the task
+    /// runs (`TaskHow::waits`).
+    pub waits: std::collections::BTreeSet<crate::analysis::summary::Waited>,
     /// The values that the task runs.
     pub mine: Vec<transfer::Applied>,
     /// For a capture slot (`key`): the sources of the `once` values of the
@@ -5225,6 +5269,7 @@ fn inner_how(
         self_via: false,
         foreign: how.clause,
         maker,
+        waits: std::collections::BTreeSet::new(),
     });
 }
 
@@ -5291,11 +5336,32 @@ fn item_slots(
             with: run.how.with.clone(),
             writes,
             reads,
+            waits: run.how.waits.clone(),
             mine,
             once_caps: Vec::new(),
         });
     }
+    value_waits(&mut out, apps);
     Ok(out)
+}
+
+/// Adds to `TaskSlot::waits` the effects of the values that the callee runs
+/// while the task runs (`TaskSlot::with`): such a value of `apps` can
+/// perform an operation of a handler around the call.
+fn value_waits(slots: &mut [TaskSlot], apps: &[transfer::Applied]) {
+    for slot in slots.iter_mut().filter(|x| !x.with.is_empty()) {
+        for a in apps {
+            let params = a.callee_param.iter().chain(&a.reach).map(|&j| (j, false));
+            let caps = a.callee_capture.iter().chain(&a.cap_reach);
+            if params
+                .chain(caps.map(|&k| (k, true)))
+                .any(|j| slot.with.contains(&j))
+            {
+                let effects = a.summary.performs.iter().map(|x| (x.effect.clone(), None));
+                slot.waits.extend(effects);
+            }
+        }
+    }
 }
 
 /// The slots of a call of a function value (stage R0f): the values `apps`
@@ -5328,6 +5394,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
                 with: std::collections::BTreeSet::new(),
                 writes: Vec::new(),
                 reads: Vec::new(),
+                waits: std::collections::BTreeSet::new(),
                 mine: Vec::new(),
                 once_caps: Vec::new(),
             });
@@ -5341,6 +5408,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
         x.seq |= how.seq;
         x.foreign |= how.foreign;
         x.with.extend(how.with.iter().copied());
+        x.waits.extend(how.waits.iter().cloned());
         x.writes.extend(how.writes.iter().copied());
         x.reads.extend(how.reads.iter().copied());
         x.mine.push(a.clone());
@@ -5351,6 +5419,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
         x.reads.sort();
         x.reads.dedup();
     }
+    value_waits(&mut out, apps);
     out.sort_by_key(|x| x.k);
     Some(out)
 }
@@ -5394,6 +5463,7 @@ fn capture_slots(
             with: std::collections::BTreeSet::new(),
             writes: Vec::new(),
             reads: Vec::new(),
+            waits: std::collections::BTreeSet::new(),
             mine: Vec::new(),
             once_caps: Vec::new(),
         };
@@ -5409,6 +5479,7 @@ fn capture_slots(
             slot.seq |= how.seq;
             slot.foreign |= how.foreign;
             slot.with.extend(how.with.iter().copied());
+            slot.waits.extend(how.waits.iter().cloned());
             slot.writes.extend(how.writes.iter().copied());
             slot.reads.extend(how.reads.iter().copied());
             slot.mine.push(a.clone());
@@ -5437,6 +5508,7 @@ fn capture_slots(
         }
         out.push(slot);
     }
+    value_waits(&mut out, apps);
     out.sort_by_key(|x| x.k);
     Some(out)
 }
@@ -5486,6 +5558,7 @@ fn nested_slots(
             with: std::collections::BTreeSet::new(),
             writes: how.writes,
             reads: how.reads,
+            waits: how.waits,
             mine,
             once_caps: Vec::new(),
         });
@@ -5608,6 +5681,8 @@ fn call_tasks(
         // F19.5): a clause of a local handler, a handler of a caller.
         if em.in_task.is_none() {
             em.waits.starts.push((nodes.main, t, true));
+            let slots = slot.waits.iter().map(|e| (nodes.main, t, e.clone()));
+            em.waits.slots.extend(slots);
         }
         // Code of a local handler at the node runs at `Main` while the task
         // can run (a clause of an operation of a value that the callee runs
@@ -5940,7 +6015,13 @@ pub fn given_back_runs(
     em.task_nodes = tasks;
     let frames = frames?;
     if let Some(r) = nodes.ret {
-        apps_at_ret(em, r, st, &apps, at)?;
+        apps_at_ret(
+            em,
+            (nodes.main, r, nodes.frame_end.unwrap_or(r)),
+            st,
+            &apps,
+            at,
+        )?;
     }
     end_frames(em, nodes, &frames);
     Ok(())
@@ -6114,7 +6195,13 @@ fn value_run(
             .flat_map(|a| a.muts.iter().map(|(q, _)| *q))
             .collect();
         fn_stores(em, r, st, (args, &[]), &changed, at)?;
-        apps_at_ret(em, r, st, &out.apps, at)?;
+        apps_at_ret(
+            em,
+            (main, r, nodes.frame_end.unwrap_or(r)),
+            st,
+            &out.apps,
+            at,
+        )?;
         // A closure that gives back a function value of a reference
         // argument copies it out of the referent (b14-run).
         for app in &out.apps {
@@ -7160,6 +7247,131 @@ fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize, by: Reader) {
     );
 }
 
+/// The variables of the heap slots at the places `at` of the receiver of a
+/// call.
+fn receiver_slots(em: &Em<'_>, at: &[PlaceId]) -> Vec<VarId> {
+    at.iter()
+        .filter(|&&q| em.roots.path_of(em.facts, q).is_none())
+        .flat_map(|&q| em.holders.slot_vars(em.facts, q, Reader::Body))
+        .collect()
+}
+
+/// True if function `f` is `Vec.push`, `Vec.clear` or `Vec.len` of the
+/// prelude. It does not read through the references in the list, and it gives
+/// none back. So the list can hold a reference to a place that ended
+/// (hole hunt round 19): only a later read of the element is an error.
+fn grows(em: &Em<'_>, f: weft_ir::FnId) -> bool {
+    em.p.fns.get(f.index()).is_some_and(|d| {
+        let recv = d.params.first().and_then(|&r| match em.tys.try_get(r) {
+            Some(weft_ir::Ty::Ref(x)) => Some(*x),
+            _ => None,
+        });
+        d.body.is_none()
+            && d.intrinsic.is_none()
+            && matches!(d.name.as_str(), "Vec.push" | "Vec.clear" | "Vec.len")
+            && recv.is_some_and(|t| matches!(em.tys.lang(t), Some((weft_ir::ty::Lang::Vec, [_]))))
+    })
+}
+
+/// True if the temporary `t` of the body is only the receiver of a call of
+/// such a function ([`grows`]).
+fn grows_list(em: &Em<'_>, t: LocalId) -> bool {
+    let Some(b) = em.p.body(em.body) else {
+        return false;
+    };
+    matches!(b.local_kind(t), Some(weft_ir::LocalKind::Temp(_)))
+        && b.blocks.iter().any(|blk| match &blk.term.kind {
+            TermKind::Call {
+                callee: weft_ir::Callee::Fn(f, _),
+                args,
+                ..
+            } => {
+                matches!(args.first(), Some(Operand::Move(q)) if q.proj.is_empty() && q.local == t)
+                    && grows(em, *f)
+            }
+            _ => false,
+        })
+}
+
+/// The references that a callee leaves behind a reference, in an `rc` object
+/// or in a capture and that its own changes make invalid (part `stale`, hole
+/// hunt round 19). The caller has the store after the nodes `main` and `r` of
+/// the changes: such a change is also at `end`, the last node of the call.
+/// With `again`, the callee runs more than one time at the call (part
+/// `stale_again`).
+fn stale_at_end(
+    em: &mut Em<'_>,
+    (main, r, end): (NodeId, NodeId, NodeId),
+    (sum, again): (&crate::analysis::summary::Summary, bool),
+    sigma: &crate::analysis::apply::Sigma,
+) -> R {
+    let mut refs = Vec::new();
+    let more = sum.stale_again.iter().filter(|_| again);
+    for q in sum.stale.iter().chain(more) {
+        refs.extend(crate::analysis::apply::iplaces(&mut em.cx(), sigma, q)?);
+    }
+    if refs.is_empty() || main == end {
+        return Ok(());
+    }
+    let hit = |rows: &[(NodeId, PlaceId)]| -> std::collections::BTreeSet<PlaceId> {
+        rows.iter()
+            .filter(|(n, m)| {
+                (*n == main || *n == r)
+                    && refs
+                        .iter()
+                        .any(|&x| crate::analysis::apply::may_invalidate(em.facts, *m, x))
+            })
+            .map(|x| x.1)
+            .collect()
+    };
+    let (changes, lends) = (hit(&em.facts.mutates_at), hit(&em.facts.lends_mut));
+    em.facts
+        .mutates_at
+        .extend(changes.iter().map(|&m| (end, m)));
+    em.facts.lends_mut.extend(lends.iter().map(|&m| (end, m)));
+    Ok(())
+}
+
+/// The value of `app` runs more than one time at the call `main`. If it reads
+/// a place where it also leaves a reference that its changes make invalid
+/// (`|| { show(a); a.one = Some(&a.e[0]); a.e.push(1) }`), the second run
+/// reads the reference of the first: W0312 with the roots of
+/// `Summary::self_read` (hole hunt round 19).
+fn stale_again(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied) -> R {
+    use crate::analysis::apply::{iplaces, may_invalidate};
+    let (sum, sigma) = (&app.summary, &app.sigma);
+    if sum.stale.is_empty() {
+        return Ok(());
+    }
+    let mut stale = Vec::new();
+    for q in &sum.stale {
+        stale.extend(iplaces(&mut em.cx(), sigma, q)?);
+    }
+    let mut reads = Vec::new();
+    for q in &sum.reads {
+        reads.extend(iplaces(&mut em.cx(), sigma, q)?);
+    }
+    let read_back = |q: PlaceId| reads.iter().any(|&x| overlap(em.facts, x, q));
+    let refs: std::collections::BTreeSet<PlaceId> = app
+        .stores
+        .iter()
+        .filter(|(q, _)| read_back(*q))
+        .flat_map(|(_, refs)| refs)
+        .copied()
+        .filter(|r| stale.contains(r))
+        .collect();
+    for r in refs {
+        for &(m, _) in &app.muts {
+            if may_invalidate(em.facts, m, r) {
+                let change = (main, m, crate::roots::KEPT_CHANGE);
+                em.facts.call_mut.push(change);
+                em.facts.call_arg.push((main, r, crate::roots::KEPT_SELF));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The facts of the summaries `apps` at the `Ret` node `r`: the values that
 /// a closure puts into places of the caller (a weak definition), and the
 /// new value of each capture that it rebinds on each path (part `rebinds`,
@@ -7170,10 +7382,21 @@ fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize, by: Reader) {
 /// # Errors
 ///
 /// The errors of σ.
-fn apps_at_ret(em: &mut Em<'_>, r: NodeId, st: &State, apps: &[transfer::Applied], at: Span) -> R {
+fn apps_at_ret(
+    em: &mut Em<'_>,
+    (main, r, end): (NodeId, NodeId, NodeId),
+    st: &State,
+    apps: &[transfer::Applied],
+    at: Span,
+) -> R {
     for app in apps {
         for (q, refs) in &app.stores {
             store(em, r, *q, refs, at, true, None);
+        }
+        let again = app.again && !app.order;
+        stale_at_end(em, (main, r, end), (&app.summary, again), &app.sigma)?;
+        if again {
+            stale_again(em, main, app)?;
         }
         for (k, v) in &app.rebinds {
             if app.alt {
@@ -8585,7 +8808,8 @@ fn at_or_below(facts: &FnFacts, inner: PlaceId, outer: PlaceId) -> bool {
 /// capture reaches, `kept(T, root(x))` of each `Kept` capture; `opaque(T)`
 /// for a value that the analysis does not follow; `escapes_at(n, Async)`.
 /// The handle binds (`rebound_at`, `points_into`), or a spawn statement
-/// gives its `TaskResult` local `rebound_at` and `empty_at`.
+/// gives its `TaskResult` local `rebound_at`, and `empty_at` if the result
+/// is not linear.
 ///
 /// Plan stage R0z Z9a: `again` is the second node of the run of a task that
 /// runs a value more than once ([`super::nodes::NodeTable::again_nodes`]).
@@ -8653,7 +8877,17 @@ pub fn spawn(
     });
     if let Some(l) = orphan {
         let k = em.key(LocalId(l))?;
-        whole(em, n, st, k, &Tree::leaf(crate::analysis::AbsVal::plain()));
+        // The task can be done at each node after the spawn, and the scope
+        // keeps its result then: a linear result is there from here on (F3-6:
+        // W0602 at a node that can abort).
+        let result = tasks::task_result(&em.cx(), ret_ty, &out_ret).flat();
+        let mut v = crate::analysis::AbsVal::plain();
+        if result.linear {
+            v.linear = true;
+            v.empty = false;
+            v.fns = result.fns;
+        }
+        whole(em, n, st, k, &Tree::leaf(v));
     }
     Ok(())
 }
@@ -8732,12 +8966,46 @@ fn in_scope_body(p: &weft_ir::Program, b: BodyId) -> bool {
 pub const UNOWNED_SCOPE: &str =
     "a task of a scope that the spawn does not name and that the analysis does not find (stage R0e)";
 
+/// The result `v` (of type `t`) of a task that the `fork` or the `join`
+/// `what` at node `main` holds while it can abort (F3-6).
+///
+/// A linear result with no `on abort` is W0602 there: a cancel of the owner,
+/// or a failure of the other branch, ends the node when the task is done, and
+/// the unwinder cannot finish the result (ADR 0007). The result has a part of
+/// the graph of its own, as a value that a callee holds
+/// ([`super::generic::held_across`]).
+fn held_result(em: &mut Em<'_>, main: NodeId, what: &str, t: TyId, v: &crate::analysis::AbsVal) {
+    let Some(at) = em.facts.nodes.get(main.index()).map(|n| n.span) else {
+        return;
+    };
+    let name = "a task result".to_string();
+    if ir_props(em.tys, t).linear {
+        super::generic::held_across(em.facts, em.tys, at, (name, what), t, (true, false));
+    } else if v
+        .fns
+        .iter()
+        .any(|f| transfer::linear_closure(&mut em.cx(), f))
+    {
+        // A closure that moved a linear value. `v.linear` is not enough: the
+        // handle of the task is itself linear.
+        let mut info =
+            weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, at, em.tys.show(t));
+        info.flags.linear = true;
+        info.flags.has_on_abort = closure_on_abort(em, v);
+        info.generic.linear = fns_generic(em, v);
+        let x = em.facts.add_var(info);
+        let a = super::generic::held_node(em.facts, at, x, what);
+        em.facts.may_abort.push(a);
+    }
+}
+
 /// `Fork` (`docs/ir.md` 6.4, plan stage F19): the nodes `Main`, a
 /// [`super::nodes::Phase::Task`] node for each branch, the node where the
 /// branches end, and `Ret`.
 ///
 /// `Main`: `escapes_at(Main, Par)`; `may_abort(Main)` (a cancel, a child
-/// failure). Branch `i` starts at its node (`branch_nodes[i]`): the start
+/// failure). The `fork` can abort when a branch is done, so it holds the value of
+/// each branch ([`held_result`], F3-6). Branch `i` starts at its node (`branch_nodes[i]`): the start
 /// of its task (`task_start`), so a branch that starts later runs at the
 /// same time as the branches before it (W0405 between two branches). Each
 /// task is a `fork_task` (W0401, W0403). The node `end` ends each task
@@ -8773,6 +9041,10 @@ pub fn fork(
     em.facts.escapes_at.push((main, "Par".to_string()));
     if nodes.may_abort {
         em.facts.may_abort.push(main);
+        for br in branches {
+            let (t, v) = crate::analysis::tasks::run_result(&mut em.cx(), (body, block), st, br)?;
+            held_result(em, main, "fork", t, &v);
+        }
     }
     if let Some(e) = end {
         em.holders.before(e, st, em.facts);
@@ -9015,7 +9287,7 @@ fn task_start(
     let at = span(origin);
     let ret_ty = tasks::task_ret(&mut em.cx(), body, task)?;
     let fns = transfer::operand(&mut em.cx(), body, st, task)?.flat().fns;
-    let out = transfer::value_out_ty(&mut em.cx(), (body, block), st, task, &[], ret_ty)?;
+    let out = transfer::task_out(&mut em.cx(), (body, block), st, task, ret_ty)?;
     // A failure of the task is a child failure: `join` and `ScopeWait` run
     // the `fail` clause of a local handler (`clause::runs_clauses`). An
     // operation of another handler of this task is W0314.
@@ -9164,10 +9436,10 @@ fn task_start(
         Some(n2) => {
             let (twice, once): (Vec<transfer::Applied>, Vec<transfer::Applied>) =
                 out.apps.iter().cloned().partition(|a| a.again && !a.order);
-            apps_at_ret(em, n, st, &once, at)?;
-            apps_at_ret(em, n2, st, &twice, at)?;
+            apps_at_ret(em, (n, n, n), st, &once, at)?;
+            apps_at_ret(em, (n, n2, n2), st, &twice, at)?;
         }
-        None => apps_at_ret(em, n, st, &out.apps, at)?,
+        None => apps_at_ret(em, (n, n, n), st, &out.apps, at)?,
     }
     end_frames(em, &nodes, &frames);
     // The frame of the task ends where the task ends (a reference that the
@@ -9674,7 +9946,9 @@ fn made_nonportable(em: &mut Em<'_>, c: weft_ir::ClosureId) -> bool {
 ///
 /// `Main`: the handle is used and moves; `joined_at(T, main)` for each task
 /// that the handle must hold (`crate::analysis::tasks::must_join`);
-/// `may_abort` (a child failure, a cancel); `escapes_at(main, Async)`.
+/// `may_abort` (a child failure, a cancel); `escapes_at(main, Async)`. The
+/// `join` can abort when the task is done, so it holds the result
+/// ([`held_result`], F3-6).
 /// `Ret`: the result binds. The writes of each task that ends there become
 /// `lends_mut` at the end of the component ([`task_ends`]).
 ///
@@ -9702,6 +9976,10 @@ pub fn join(em: &mut Em<'_>, nodes: &CallNodes, st: &State, task: &Operand, dest
     em.facts.escapes_at.push((main, ASYNC.to_string()));
     if nodes.may_abort {
         em.facts.may_abort.push(main);
+        if let Some(t) = em.place_ty(dest) {
+            let v = transfer::operand(&mut em.cx(), body, st, task)?.flat();
+            held_result(em, main, "join", t, &v);
+        }
     }
     if let Some(r) = nodes.ret {
         let mut after = st.clone();
@@ -9920,8 +10198,9 @@ pub fn site_in_scope(
 /// `ScopeWait` (`docs/ir.md` 6.4, plan stage F18).
 ///
 /// The scope capability is used; `joined_at(T, n)` for each task of the
-/// scope; `may_abort` (a child failure, a cancel); each `TaskResult` local of `orphans` gets the result
-/// of its task (`rebound_at`, `points_into`). The writes of the tasks
+/// scope; `may_abort` (a child failure, a cancel); each `TaskResult` local of
+/// `orphans` gets the result of its task (`rebound_at`, `points_into`), if
+/// [`spawn`] did not give it a linear result. The writes of the tasks
 /// become `lends_mut` of the node after `n` (`nodes.ret`) at the end of the
 /// component ([`task_ends`]).
 ///
@@ -9958,9 +10237,25 @@ pub fn scope_wait(
     for &l in orphans {
         let k = em.key(l)?;
         let v = after.value(k, &[]);
+        // [`spawn`] gave the local its linear result.
+        if v.flat().linear && spawned_here(em.p, body, l) {
+            continue;
+        }
         whole(em, n, st, k, &v);
     }
     Ok(())
+}
+
+/// Tells if the spawn statement of the `TaskResult` local `l` is in `body`.
+fn spawned_here(p: &weft_ir::Program, body: BodyId, l: LocalId) -> bool {
+    p.body(body).is_some_and(|b| {
+        b.local(l).is_some_and(|d| {
+            b.blocks.iter().any(|bl| {
+                matches!(&bl.term.kind, weft_ir::TermKind::Spawn { site, .. }
+                    if d.kind == LocalKind::TaskResult(*site))
+            })
+        })
+    })
 }
 
 /// The cleanup chain of a scope body cancels and joins the tasks of its

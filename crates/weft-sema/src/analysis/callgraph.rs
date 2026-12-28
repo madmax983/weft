@@ -202,6 +202,9 @@ fn stated(
     out.ret_many = body.ret_many;
     out.ret_given = body.ret_given;
     out.puts.clone_from(&body.puts);
+    out.stale.clone_from(&body.stale);
+    out.stale_again.clone_from(&body.stale_again);
+    out.self_read.clone_from(&body.self_read);
     out.reads.clone_from(&body.reads);
     out.put_fns.clone_from(&body.put_fns);
     out.put_many = body.put_many;
@@ -582,6 +585,9 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 made_kept: &[],
                                 runs: &e.runs,
                                 returns: &e.returns,
+                                stale: &e.stale,
+                                stale_again: &e.stale_again,
+                                self_read: &e.self_read,
                                 code_multi: e.code_multi,
                                 code_unknown: e.code_unknown,
                                 dup_args: &e.dup_args,
