@@ -8131,3 +8131,127 @@ fn a_copy_of_the_frames_binds_the_value_of_the_operation() {
         embed_errors(&bad)
     );
 }
+
+/// The copy of the frame of a callee at a `multi` operation, with a
+/// reference through an `Rc` handle (program 388).
+///
+/// - The descent into the object for the new value of "the copy of the
+///   frame that `askg` runs" borrows through the handle: the handle place is
+///   a wildcard group of the variable (`rc_place`). Mutation: with no
+///   borrow through a handle, `rc_ok` fails.
+/// - The re-entry of `askg` gives its argument a new borrow through the
+///   handle (`reentry_value`). Mutation: with no such borrow, the argument
+///   is unbound at the new `CallRet` node.
+/// - A closure captures a part with two versions: the maker captures the
+///   join of the versions (`part_joins`). Mutation: with no copy into the
+///   join, the maker reads it unbound.
+#[test]
+fn the_copy_of_a_callee_frame_through_a_handle_is_in() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/388_copied_callee_frames.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case.
+    let (head, rest) = all
+        .split_once("// The first run clears")
+        .expect("the bad case");
+    let (_, tail) = rest.split_once("fn main()").expect("main");
+    let src = format!(
+        "{head}fn main(){}",
+        tail.replace("    cleared_through_a_handle()\n", "")
+    );
+    let names = [
+        "generic_through_a_handle",
+        "second_callee_waits",
+        "closure_of_two_versions",
+    ];
+    for f in names {
+        assert_proved(&src, f);
+    }
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comps = comps.expect("the components build");
+    let mirror_of = |name: &str| {
+        let comp = comps
+            .iter()
+            .find(|x| x.facts.name == name)
+            .expect("the component");
+        let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+        let ms =
+            weft_sema::factgen::embed::mirrors(&prog.program, comp, &gen).expect("the mirrors");
+        ms.into_iter().next().expect("a body")
+    };
+    // The descent borrows through the handle.
+    let one = mirror_of("generic_through_a_handle");
+    let m = one.mirror.as_ref().expect("in");
+    assert!(rc_ok(m, &one.rc), "rc_ok");
+    assert!(
+        one.rc.through.iter().any(Option::is_some),
+        "a borrow through a handle"
+    );
+    let none = EmbedRc {
+        root: one.rc.root.clone(),
+        handle: one.rc.handle.clone(),
+        through: vec![None; one.rc.through.len()],
+    };
+    assert!(!rc_ok(m, &none), "no borrow through the handle");
+    // The re-entry borrows the argument through the handle again.
+    let one = mirror_of("second_callee_waits");
+    let mapped: BTreeSet<usize> = one.vars.values().copied().collect();
+    let m = one.mirror.expect("in");
+    let again: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| {
+            one.rc.through.get(n).copied().flatten().is_some()
+                && matches!(m.nodes[n].instr, EmbedInstr::BorrowPath { dst, .. } if !mapped.contains(&dst))
+                && m.nodes.iter().any(|d| {
+                    matches!(&d.instr, EmbedInstr::CallRet { args, .. }
+                        if args.iter().any(|a| matches!(m.nodes[n].instr, EmbedInstr::BorrowPath { dst, .. } if dst == a.0)))
+                })
+        })
+        .collect();
+    assert!(
+        !again.is_empty(),
+        "a borrow of the argument on the re-entry"
+    );
+    let mut bad = m;
+    for &n in &again {
+        bad.nodes[n].instr = EmbedInstr::Nop;
+    }
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { .. })),
+        "no value of the argument on the re-entry: {:?}",
+        embed_errors(&bad)
+    );
+    // The maker captures the join of the two versions.
+    let one = mirror_of("closure_of_two_versions");
+    let mapped: BTreeSet<usize> = one.vars.values().copied().collect();
+    let m = one.mirror.expect("in");
+    let joined: BTreeSet<usize> = m
+        .nodes
+        .iter()
+        .filter_map(|d| match &d.instr {
+            EmbedInstr::MkClosure { caps, .. } => Some(caps.clone()),
+            _ => None,
+        })
+        .flatten()
+        .map(|a| a.0)
+        .filter(|v| !mapped.contains(v))
+        .collect();
+    assert!(!joined.is_empty(), "the maker captures the join");
+    let mut bad = m;
+    for d in &mut bad.nodes {
+        if matches!(d.instr, EmbedInstr::Copy { dst, .. } if joined.contains(&dst)) {
+            d.instr = EmbedInstr::Nop;
+            d.uses.clear();
+        }
+    }
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { .. })),
+        "no copy into the join: {:?}",
+        embed_errors(&bad)
+    );
+}

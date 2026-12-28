@@ -5932,7 +5932,12 @@ fn one_body_with(
             || vars.get(i).is_some_and(|v| join_tops.contains(v))
     };
     // `Retry::rebinds`: the reference variables that a node of another
-    // island binds, with no binding at the entry of the body.
+    // island binds, with no binding at the entry of the body. The variable
+    // "the copy of the frame that `f` runs" is not one: a kill of it in a
+    // clause body is a node where its value is new (`handlers::new_at`),
+    // not a value that the clause gives. The copy holds the value of the
+    // time of the operation, and the facts of this body check it from its
+    // kills in this body (`docs/plan/core-ir.md` 6).
     let split: BTreeSet<usize> = if retry.rebinds {
         let foreign: BTreeSet<VarId> = f
             .rebound_at
@@ -5943,7 +5948,9 @@ fn one_body_with(
         (0..vars.len())
             .filter(|&i| {
                 !is_clo(i)
-                    && vars.get(i).is_some_and(|v| foreign.contains(v))
+                    && vars
+                        .get(i)
+                        .is_some_and(|v| foreign.contains(v) && !frame_runs_var(&f.var(*v).name))
                     && !kill.first().is_some_and(|k| k.contains(&i))
             })
             .collect()
@@ -7192,9 +7199,22 @@ fn one_body_with(
     // a new borrow of its group right after the run (`foreign_ref_binds`).
     // The copy of the frame that a callee runs gets a new value at each
     // kill of the facts.
+    // A use of a version of a part at a join of versions (`part_joins`)
+    // reads the version that is bound on the edge into the node, not an
+    // ended version: such a use needs no new value of the ended version.
+    let pre_joined: BTreeSet<(usize, usize)> = part_joins(&out, &ends, &params, &|i| {
+        if is_clo(i) {
+            None
+        } else {
+            vars.get(i).and_then(|v| part_of.get(v)).cloned()
+        }
+    })
+    .iter()
+    .flat_map(|j| j.members.iter().map(move |&v| (j.node, v)))
+    .collect();
     let clo_frame_bound = foreign_ref_binds(
         &mut out,
-        &ends,
+        (&ends, &pre_joined),
         (&keys, nodes),
         &|i| is_clo(i),
         &foreign_groups,
@@ -7471,6 +7491,19 @@ fn one_body_with(
     let mut tails = BTreeMap::new();
     for (k, j) in joins.iter().enumerate() {
         apply_join(&mut out, j, first_join + k, &mut tails);
+        // A maker that captures the join: each closure kind captures the
+        // new variable in place of the versions, so the kind of the
+        // closure value is the list of the maker (`spec_kinds_ok`).
+        if matches!(
+            out.get(j.node).map(|d| &d.instr),
+            Some(EmbedInstr::MkClosure { .. })
+        ) {
+            for caps in clos.iter_mut().flatten() {
+                if caps.iter().any(|a| j.members.contains(&a.0)) {
+                    *caps = joined_list(caps, j, first_join + k);
+                }
+            }
+        }
     }
     // The nodes of the new references through a handle, with the handle.
     let mut handle_nodes: Vec<(usize, usize)> = via_handles;
@@ -7550,17 +7583,19 @@ fn one_body_with(
     };
     // A group of the `rc` group root of a handle `h` whose handle place
     // `h.*` is a group of the result: the handle and the group of its
-    // handle place (`descend` borrows through the handle).
+    // handle place (`descend` borrows through the handle). A wildcard group
+    // of the handle place counts too (the copy of the frame of a callee),
+    // and the group stays a wildcard group: the mirror is only stricter.
     let rc_place = |gd: &[EmbedGroup], og: &EmbedGroup| -> Option<(usize, EmbedGroup)> {
         rc_handles.get(&og.root)?.iter().find_map(|(h, place)| {
             let pg = place.as_ref()?;
             gd.iter()
-                .any(|g| !g.wild && g.root == pg.root && g.path == pg.path)
-                .then(|| {
+                .find(|g| g.root == pg.root && g.path == pg.path)
+                .map(|g| {
                     let hg = EmbedGroup {
                         root: pg.root,
                         path: pg.path.clone(),
-                        wild: false,
+                        wild: g.wild,
                     };
                     (*h, hg)
                 })
@@ -8201,6 +8236,11 @@ fn result_fits(d: &[EmbedGroup], src: &[EmbedGroup], path: &[u32]) -> bool {
 ///   from the entry to the re-entry, and the borrowed local must exist
 ///   there, so this is stricter than the facts.
 ///
+/// A group of the `rc` group root of a handle that a node starts, with the
+/// handle place in the groups of the argument, is one borrow through the
+/// handle (B1rc): the borrow gives the handle place too, so the handle
+/// place is not a choice of its own.
+///
 /// `None` if neither fits (a wildcard group with a root in `started`).
 fn reentry_value(
     out: &mut [EmbedNode],
@@ -8225,9 +8265,33 @@ fn reentry_value(
     if copies.iter().all(|(m, _)| !invalid_after(out, *m, fv)) && result_fits(dst, &both, path) {
         return Some((both, Reentry::Copy(fv)));
     }
+    // A group of the `rc` group root of a handle that a node starts, with
+    // the handle place in the groups of the argument: one borrow through
+    // the handle gives both groups (B1rc). So the handle place is not a
+    // group of its own in the choice.
+    let through: Vec<(EmbedGroup, EmbedGroup)> = ags
+        .iter()
+        .filter_map(|g| {
+            let (h, hg) = rc_place(ags, g)?;
+            started
+                .contains(&h)
+                .then(|| (copy_groups(std::slice::from_ref(g)), hg))
+        })
+        .filter_map(|(g, hg)| g.into_iter().next().map(|g| (g, hg)))
+        .collect();
     let (own, other): (Vec<EmbedGroup>, Vec<EmbedGroup>) = copy_groups(ags)
         .into_iter()
-        .partition(|g| started.contains(&g.root));
+        .filter(|g| {
+            !through
+                .iter()
+                .any(|(_, hg)| hg.root == g.root && hg.path == g.path)
+        })
+        .partition(|g| {
+            started.contains(&g.root)
+                || through
+                    .iter()
+                    .any(|(x, _)| x.root == g.root && x.path == g.path && x.wild == g.wild)
+        });
     if ags.is_empty() || own.iter().any(|g| g.wild) {
         return None;
     }
@@ -9102,11 +9166,14 @@ struct PartJoin {
     edges: Vec<(usize, usize, usize)>,
 }
 /// The reference variables that an instruction reads, when the glue can
-/// give the instruction another variable for them (`apply_join`).
+/// give the instruction another variable for them (`apply_join`). For a
+/// maker, the captured references: the closure kinds then capture the
+/// join too.
 fn join_operands(i: &EmbedInstr) -> Vec<usize> {
     match i {
         EmbedInstr::Call { args } => args.iter().map(|a| a.0).collect(),
         EmbedInstr::Read { src } | EmbedInstr::Write { src } => vec![*src],
+        EmbedInstr::MkClosure { caps, .. } => caps.iter().map(|a| a.0).collect(),
         _ => Vec::new(),
     }
 }
@@ -9282,25 +9349,8 @@ fn apply_join(
     }
     if let Some(d) = out.get_mut(j.node) {
         match &mut d.instr {
-            EmbedInstr::Call { args } => {
-                let mut is_mut = false;
-                let mut at = None;
-                let mut new: Vec<(usize, bool)> = Vec::new();
-                for &(v, m) in args.iter() {
-                    if j.members.contains(&v) {
-                        is_mut |= m;
-                        if at.is_none() {
-                            at = Some(new.len());
-                            new.push((x, m));
-                        }
-                    } else {
-                        new.push((v, m));
-                    }
-                }
-                if let Some(a) = at.and_then(|a| new.get_mut(a)) {
-                    a.1 = is_mut;
-                }
-                *args = new;
+            EmbedInstr::Call { args: list } | EmbedInstr::MkClosure { caps: list, .. } => {
+                *list = joined_list(list, j, x);
             }
             EmbedInstr::Read { src } | EmbedInstr::Write { src } if j.members.contains(src) => {
                 *src = x;
@@ -11003,6 +11053,10 @@ fn runs_other_body(
         ))
 }
 
+/// The uses of the versions of a part at a join of versions: the node and
+/// the version ([`foreign_ref_binds`]).
+type JoinedUses = BTreeSet<(usize, usize)>;
+
 /// A reference variable that a run of another body (a closure body or a
 /// task) gives a new value (`apply(|| { r = &v[0] })`). The facts kill the
 /// variable `v` at the node of the run, and a later node reads it. As in
@@ -11040,10 +11094,14 @@ fn runs_other_body(
 /// `descend`). Before, these kills stayed ends, and the `Copy` node read
 /// the variable unbound.
 ///
+/// `joined` are the uses of a version of a part at a join of versions
+/// (`part_joins`): such a use reads the version that is bound on the edge
+/// into the node, so it needs no new value of an ended version.
+///
 /// Returns true if a node is new.
 fn foreign_ref_binds(
     out: &mut Vec<EmbedNode>,
-    ends: &[(usize, usize)],
+    (ends, joined): (&[(usize, usize)], &JoinedUses),
     (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
     is_clo: &dyn Fn(usize) -> bool,
     groups_of: &dyn Fn(usize) -> Option<Vec<EmbedGroup>>,
@@ -11053,7 +11111,13 @@ fn foreign_ref_binds(
     let read: Vec<(usize, usize)> = ends
         .iter()
         .copied()
-        .filter(|&(n, v)| !is_clo(v) && read_after_or_at(out, n, v))
+        .filter(|&(n, v)| {
+            !is_clo(v)
+                && (out
+                    .get(n)
+                    .is_some_and(|d| reads_var(&d.instr, v) && !joined.contains(&(n, v)))
+                    || !ends_unread_but(out, &[(n, v)], joined))
+        })
         .collect();
     let ended: BTreeSet<(usize, usize)> = ends.iter().copied().collect();
     let mut any = false;
@@ -13055,4 +13119,29 @@ fn closure_kinds(
         }
     }
     Ok(kinds)
+}
+
+/// The list `list` of the arguments of a call or of the captured
+/// references of a maker at the join `j` ([`apply_join`]): the first version
+/// of the join is the new variable `x`, and the other versions go away. The
+/// argument is mutable if one of the versions is.
+fn joined_list(list: &[(usize, bool)], j: &PartJoin, x: usize) -> Vec<(usize, bool)> {
+    let is_mut = list.iter().any(|a| j.members.contains(&a.0) && a.1);
+    let mut new: Vec<(usize, bool)> = Vec::new();
+    for &(v, m) in list {
+        if j.members.contains(&v) || v == x {
+            if !new.iter().any(|a| a.0 == x) {
+                new.push((x, is_mut));
+            }
+        } else {
+            new.push((v, m));
+        }
+    }
+    new
+}
+
+/// True if `name` is the name of a variable "the copy of the frame that `f`
+/// runs" (`handlers::frame_vars`).
+fn frame_runs_var(name: &str) -> bool {
+    name.starts_with(super::handlers::FRAME_RUNS) && name.ends_with("` runs")
 }

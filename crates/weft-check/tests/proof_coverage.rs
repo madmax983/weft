@@ -241,7 +241,9 @@ use weft_sema::Options;
 /// 5: 6902.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 10: 6912.
-const BORROWING_BODIES: usize = 6912;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 12: 6924.
+const BORROWING_BODIES: usize = 6924;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -352,7 +354,9 @@ const BORROWING_BODIES: usize = 6912;
 /// 7: 7090.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 11: 7101.
-const EFFECTS_BODIES: usize = 7101;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 13: 7114.
+const EFFECTS_BODIES: usize = 7114;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -534,7 +538,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// 5: 6486.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 10: 6496.
-const PROVED_BODIES: usize = 6496;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 12: 6508.
+const PROVED_BODIES: usize = 6508;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -660,7 +666,9 @@ const PROVED_BODIES: usize = 6496;
 /// 5: 3159.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 6: 3165.
-const PROVED_FUNCTIONS: usize = 3165;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 7: 3172.
+const PROVED_FUNCTIONS: usize = 3172;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

@@ -1,0 +1,83 @@
+// A later `resume` of a `multi` operation runs a copy of the frames of the
+// time of the operation, also the frame of a callee that waits at the
+// operation. The copy of the frame of a generic callee holds a reference
+// through an `Rc` handle. A call runs again on the re-entry and gives back
+// the reference that the copy of its frame holds. A closure captures a part
+// with more versions. The clean functions have a proof (track P).
+
+effect Choice { multi fn pick() -> bool }
+
+struct H<T> { r: T, n: u64 }
+
+struct S { v: Vec<u64> }
+
+fn ask(x: &u64) -> &u64 in x.. / Choice { if pick() { x } else { x } }
+
+fn askg<T>(x: T) -> T / Choice { if pick() { x } else { x } }
+
+fn hold(b: Rc<S>) / Choice {
+    let r = &b.v[0]
+    if pick() { print(1) }
+    print(r)
+}
+
+// Clean: a generic callee gets a reference through the handle.
+fn generic_through_a_handle() {
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let r = askg(&b.v[0])
+        print(r)
+    }
+}
+
+// Clean: a part gets the result, and a second callee waits at the
+// operation too.
+fn second_callee_waits() {
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let h = H { r: askg(&b.v[0]), n: 1 }
+        hold(b.clone())
+        print(h.r)
+    }
+}
+
+// Clean: a closure captures a part with two versions.
+fn closure_of_two_versions() {
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let h = H { r: ask(&b.v[0]), n: 1 }
+        let f = || { print(h.r) }
+        h.r = &b.v[0]
+        print(h.r)
+    }
+}
+
+// The first run clears the list in the object. The re-entry gives back the
+// old reference into it.
+fn cleared_through_a_handle() {
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let r = askg(&b.v[0])   //~ W0301
+        print(r)
+        b.v.clear()
+    }
+}
+
+fn main() {
+    generic_through_a_handle()
+    second_callee_waits()
+    closure_of_two_versions()
+    cleared_through_a_handle()
+}
