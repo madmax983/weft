@@ -326,8 +326,13 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// ends has no mirror variable (`embed::free_aliases`), and a `Copy` node
 /// of a resume binds the version of a part of the time of the operation
 /// (`embed::frame_copy_binds`, `Retry::part_versions`, program 387): 1190,
-/// 755 of them with the same reason.
-const GAP_BODIES: usize = 1190;
+/// 755 of them with the same reason. A reference in a part of a local (a
+/// field or a tuple field) that a call gives to a `multi` callee gets the
+/// variable "the copy of the frame that `f` runs" (`Holders::refs_at`,
+/// program 410). The mirror sees the reference, and the checker rejects 13
+/// more programs (they hold the reference across the re-entry): 1100, 697
+/// of them with the same reason.
+const GAP_BODIES: usize = 1100;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
