@@ -4718,15 +4718,11 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .collect();
     let run_first: BTreeSet<NodeId> = first().filter(|f| f.run_first).map(|f| f.node).collect();
     let mut run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
-    let mut run_nodes: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
-    if !run_first.is_empty() {
-        let calls = call_nodes(t.table, &run_first);
-        for &(n, q) in (hx.op_places.run_changes.iter()).chain(&hx.inner_ops.run_changes) {
-            for &call in calls.get(&n).into_iter().flatten() {
-                run_changes.entry(call).or_default().push((n, q));
-            }
+    let run_nodes = call_nodes(t.table, &run_first);
+    for &(n, q) in (hx.op_places.run_changes.iter()).chain(&hx.inner_ops.run_changes) {
+        for &call in run_nodes.get(&n).into_iter().flatten() {
+            run_changes.entry(call).or_default().push((n, q));
         }
-        run_nodes = calls;
     }
     // The moves of the run nodes before the clauses come: the arguments that
     // a call or a perform moves at its `Main` node (follow-up F20.3, B-1).
@@ -7238,7 +7234,7 @@ pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
     for &(w, x) in &facts.scope_end {
         for &call in late.run_nodes.get(&x).into_iter().flatten() {
             let ends = roots_of(w).iter().map(|&r| (x, r));
-            ended.entry(call).or_default().extend(ends.clone());
+            ended.entry(call).or_default().extend(ends);
         }
     }
     let rebound: HashSet<VarAt> = facts.rebound_at.iter().copied().collect();

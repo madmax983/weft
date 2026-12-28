@@ -3561,6 +3561,7 @@ Terminators:
 | any | (a node with an edge into `Main` of a call) | spawned_at of a task that the call starts while code of a local handler can run at `Main` (follow-up F19.4); from follow-up F19.5 only for a `multi` resume, or a call with no wait nodes |
 | `Call` | Task (wait nodes, follow-up F19.5) | for each local handler whose clause runs while a task of the call can run, four nodes after the other task nodes: spawned_at and joined_at of the two tasks of `WaitTask`, task_writes (the changes of the tasks of the call; the changes of the clause), reads_at (what the clause accesses; what the tasks read) |
 | `Call` | FrameEnd (of an abort to a local handler) | spawned_at of a task of a late run that can run while the callee aborts after the run (follow-up F19.5) |
+| `Call` | FrameEnd (of an abort) | mutates_at of the late runs and of the tasks of the callee (hole hunt round 17, program 398) |
 | `Call`, `Join`, `Fork`, `ScopeWait` | AbortValue | cfg_edge, points_into, rebound_at, empty_at (the `dest` of the `Handle`) |
 | `Call`, `Perform`, `Handle` | Copy | cfg_edge, rebound_at, empty_at |
 | `Perform` | Main | as `Call` `Main` without the `sim.run` facts |
@@ -3932,6 +3933,9 @@ scope):
   `c43`). So `a10`, `a15`, `z9carev2/p/p01_bad`, `p24_bad` and `z9carev3/p/q03_bad` (the
   operation of the clause through a call) stay holes (HOLE on main too); the exact form
   needs the waits of each task of the callee by operation.
+- A closure can also wait for a handler of its maker (`Handlers::cap_performs`). A value that
+  the callee runs late performs at the `Ret` node of the call. So the part `waits` has these
+  effects, and it counts the rows of each node of the call (`waits_of_calls`, program 399).
 - A clause of a handler in a closure body that spawns on a scope of the maker (O1 of
   the review of R0e, since R0d): the task is in the part `tasks` of the closure
   (`emit_clause` gives its spawn sites to `closure_summary`), so the node that runs the
@@ -6582,6 +6586,12 @@ in the default set):
 - The code of a caller can keep a reference that a run or an operation gives it, or have one of
   its own. So a summary says which of these places can be gone at a later run (`Run::lost`) or
   operation (`Summary::op_places`), and which places change before one.
+  - A run or a change in a clause of the body is also at the nodes that run the clause
+    (`changed_first`, `clause_sites`).
+  - A clause at a run node sees the changes that come first after the uses of the node
+    (`handlers::late_uses`): the changes of the callee, and the ends of the locals of the runs.
+  - An abort path of a call has the changes of its late runs and tasks at `FrameEnd`
+    (`templates::changes_before_abort`; program 398, test `runs_and_handlers.rs`).
 - A function can keep a reference while code of its caller runs. A run gives this in `Run::kept`,
   an operation in `OpPlaces::kept` (with the effect of the operation). The caller compares these
   places with what the callback or the clause changes at the call: W0312 (`roots::KEPT`,

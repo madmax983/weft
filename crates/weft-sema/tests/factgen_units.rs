@@ -1262,11 +1262,17 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // end (plan stage F14).
         "handle landing" => (&["cfg_edge", "releases_at"], &[]),
         // The unwinder finishes the `ByMove` captures of a closure body
-        // (stage F11).
-        "unwind exit" => (&["cfg_edge"], &["unwound_at"]),
+        // (stage F11). The use of a late clause goes to the abort successor of
+        // a `with_timeout` (`handlers::late_uses`, program 398 `a_time_limit`).
+        "unwind exit" => (&["cfg_edge", "reads_at"], &["unwound_at"]),
         // The node after a `ScopeWait` (its first `Dead`): the writes of the
-        // tasks of the scope change there (plan stage F18).
-        "dead" => (&["cfg_edge", "scope_end", "lends_mut"], &["unwound_at"]),
+        // tasks of the scope change there (plan stage F18). The use of a late
+        // clause goes to the node after the run (`handlers::late_uses`,
+        // program 398 `a_local_of_the_run`).
+        "dead" => (
+            &["cfg_edge", "scope_end", "lends_mut", "uses", "reads_at"],
+            &["unwound_at"],
+        ),
         "assign" => (
             &[
                 "cfg_edge",
@@ -1513,8 +1519,13 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // changes at `Ret`, before the clause runs (`handlers::late_uses`).
         "call frame end" => (&["cfg_edge", "scope_end", "lends_mut", "uses"], &[]),
         // The same use goes to the abort successor of the run node too
-        // (`handlers::late_uses`, program 372 `part_stores_cleared`).
-        "call frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at", "uses"], &[]),
+        // (`handlers::late_uses`, program 372 `part_stores_cleared`). The
+        // changes of a late run come before an abort of the callee
+        // (`templates::changes_before_abort`, program 398).
+        "call frame end (abort)" => (
+            &["cfg_edge", "scope_end", "unwound_at", "uses", "mutates_at"],
+            &[],
+        ),
         // Handlers (plan stage F14, `docs/ir.md` 6.4). `Exit`: the value of
         // the handled body is used and the value of the `handle` binds, as
         // the destination of an `Assign`.

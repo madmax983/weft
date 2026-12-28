@@ -58,8 +58,8 @@ fn a_task_changes_it() / async {
 fn a_time_limit() / async, clock {
     let v = [1, 2]
     let e = &v[0]
-    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
-        with_timeout(5.ms, || { v.clear(); sleep(9.ms) })
+    handle Fail { fn fail(m) { print(e) } } in {
+        with_timeout(5.ms, || { v.clear(); sleep(9.ms) })   //~ W0301
     }
 }
 
@@ -67,8 +67,8 @@ fn a_time_limit() / async, clock {
 fn a_local_of_the_run() {
     let v = [1, 2]
     let e = &v[0]
-    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
-        run_and_stop(|| { let u = [1]; e = &u[0] })
+    handle Fail { fn fail(m) { print(e) } } in {
+        run_and_stop(|| { let u = [1]; e = &u[0] })   //~ W0301
     }
 }
 
@@ -76,8 +76,8 @@ fn a_local_of_the_run() {
 fn a_local_of_a_deeper_run() {
     let v = [1, 2]
     let e = &v[0]
-    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
-        run(|| run_and_stop(|| {
+    handle Fail { fn fail(m) { print(e) } } in {
+        run(|| run_and_stop(|| {   //~ W0301 W0301
             let u = [1]
             e = &u[0]
         }))
@@ -88,8 +88,8 @@ fn a_local_of_a_deeper_run() {
 fn a_nested_run() / Ask {
     let v = [1, 2]
     let e = &v[0]
-    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
-        run_and_stop(|| { run_twice(|| v.clear()); print(ask()) })
+    handle Fail { fn fail(m) { print(e) } } in {
+        run_and_stop(|| { run_twice(|| v.clear()); print(ask()) })   //~ W0301
     }
 }
 
@@ -97,8 +97,8 @@ fn a_nested_run() / Ask {
 fn a_run_in_a_clause() {
     let v = [1, 2]
     let e = &v[0]
-    handle Fail { fn fail(m) { print(e) } } in {   //~ W0301
-        run_in_clause(|| v.clear())
+    handle Fail { fn fail(m) { print(e) } } in {
+        run_in_clause(|| v.clear())   //~ W0301
     }
 }
 

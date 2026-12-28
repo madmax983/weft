@@ -314,7 +314,8 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// `CallRet` node of a re-entry of a call with a result
 /// (`embed::reentered_rets`) reads the arguments of the call again, where
 /// they are invalid or not bound.
-const GAP_BODIES: usize = 1667;
+/// The late uses of a clause (hole hunt round 17) take one more: 1666.
+const GAP_BODIES: usize = 1666;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

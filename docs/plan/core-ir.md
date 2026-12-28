@@ -19197,6 +19197,34 @@ this change accepts 52 bad programs of 2,500. A closure that a callback keeps an
 in the same run (`|h| { g = h; g = || print(0) }`) is a false W0301: the summary of the callback
 does not know the order of its stores. References have the same limit.
 
+Round 17 looked at handlers that run after, or while, code runs a function value. Most of the
+forms are simple, for example with `fn wq(f: fn()) / fail { f() }`:
+
+```
+handle Fail { fn fail(m) { } } in { wq(|| { v.clear(); fail("x") }); e = &w[0] }
+print(e)    // `e` still points into `v`
+```
+
+The checker accepted these forms, and each one is an error now:
+
+- The code after the `handle` reads a reference into a place that the run changed before the
+  abort. The abort edges of a call leave from `Main`, and a late run changes its places at `Ret`.
+  Now each `FrameEnd` node of an abort path has the changes too (`changes_before_abort`). The
+  same holds for the changes of a task of the callee.
+- A clause reads a reference that the run changed first: the time limit of `with_timeout` ends
+  the run, the reference points to a local of the run, or the change is in a run of a run.
+- A callee runs the value in a clause of its own, and then it aborts. `changed_first` did not
+  see that the nodes of a clause run where the callee performs (`clause_sites`).
+- A callee runs a value two times, and the second run reads a reference to a local of the first
+  run.
+- A callback calls a function that starts a task and performs while the task runs
+  (`h5(|| h4(|| v.push(2)))`). The clause raced with the task. The part `waits` of a closure had
+  no operation of a handler of its maker, and the part `waits` of a body had no late run
+  (`waits_of_calls`). This is W0405.
+
+The programs 398 and 399 have the cases. The test `runs_and_handlers.rs` makes such programs: in
+16,000 programs, the checker before this change accepts 61 bad ones.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a

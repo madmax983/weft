@@ -89,7 +89,7 @@ struct Writer<'a> {
     /// The number of names made.
     made: usize,
     /// The functions that the statements call.
-    items: String,
+    items: Vec<String>,
     /// The code is in a function that gets the lists by reference.
     by_ref: bool,
 }
@@ -121,7 +121,8 @@ impl Writer<'_> {
     /// `body`.
     fn callee(&mut self, params: &str, body: &str) -> String {
         let name = self.name("h");
-        self.items += &format!("fn {name}({params}) {{ {body} }}\n");
+        self.items
+            .push(format!("fn {name}({params}) {{ {body} }}\n"));
         name
     }
 }
@@ -334,8 +335,9 @@ impl Writer<'_> {
         let outer = std::mem::replace(&mut self.by_ref, true);
         let body = self.task_block(d + 1);
         self.by_ref = outer;
-        self.items +=
-            &format!("fn {name}(v: &Vec<u64>, w: &Vec<u64>, u: &Vec<u64>) {{ {body} }}\n");
+        self.items.push(format!(
+            "fn {name}(v: &Vec<u64>, w: &Vec<u64>, u: &Vec<u64>) {{ {body} }}\n"
+        ));
         let amp = if outer { "" } else { "&" };
         let w = if self.rng.chance(15) { "v" } else { "w" };
         format!("{name}({amp}v, {amp}{w}, {amp}u)")
@@ -424,12 +426,12 @@ fn program(
     let mut writer = Writer {
         rng: &mut rng,
         made: 0,
-        items: String::new(),
+        items: Vec::new(),
         by_ref: false,
     };
     let body = part(&mut writer);
-    let kind = format!("{} functions", writer.items.lines().count().min(3));
-    (text(&writer.items, params, &body, calls), kind)
+    let kind = format!("{} functions", writer.items.len().min(3));
+    (text(&writer.items.concat(), params, &body, calls), kind)
 }
 
 #[test]

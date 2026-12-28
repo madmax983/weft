@@ -241,7 +241,8 @@ use weft_sema::Options;
 /// The program 394 (one value with two references into one place) adds 33.
 /// The program 395 (a clause runs a function after its `resume`) adds 40.
 /// The programs 390 (slice methods) and 396 (kept callbacks) add 55.
-const BORROWING_BODIES: usize = 7136;
+/// The programs 398 and 399 (handlers around runs of functions) add 75.
+const BORROWING_BODIES: usize = 7211;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -352,7 +353,8 @@ const BORROWING_BODIES: usize = 7136;
 /// The program 394 (one value with two references into one place) adds 35.
 /// The program 395 (a clause runs a function after its `resume`) adds 50.
 /// The programs 390 (slice methods) and 396 (kept callbacks) add 67.
-const EFFECTS_BODIES: usize = 7361;
+/// The programs 398 and 399 (handlers around runs of functions) add 85.
+const EFFECTS_BODIES: usize = 7446;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -534,7 +536,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 394 (one value with two references into one place) adds 33.
 /// The program 395 (a clause runs a function after its `resume`) adds 40.
 /// The programs 390 (slice methods) and 396 (kept callbacks) add 55.
-const PROVED_BODIES: usize = 6720;
+/// The programs 398 and 399 (handlers around runs of functions) add 75.
+const PROVED_BODIES: usize = 6795;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -660,7 +663,8 @@ const PROVED_BODIES: usize = 6720;
 /// The program 394 (one value with two references into one place) adds 26.
 /// The program 395 (a clause runs a function after its `resume`) adds 8.
 /// The programs 390 (slice methods) and 396 (kept callbacks) add 21.
-const PROVED_FUNCTIONS: usize = 3269;
+/// The programs 398 and 399 (handlers around runs of functions) add 22.
+const PROVED_FUNCTIONS: usize = 3291;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
