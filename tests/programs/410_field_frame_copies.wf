@@ -1,0 +1,204 @@
+// A reference in a part of a local (a field, a tuple field, a field of a field)
+// that a call gives to a callee that can resume more than once. The copy of the
+// callee frame holds the reference across the re-entry of the `multi` clause.
+// A change of the vector after the call makes the copy invalid: the second
+// `resume` gives the old reference back to the part. Before, the copy of the
+// frame had no variable for a part of a local (only for a whole local), and
+// the program read a freed cell.
+effect C { multi fn pick() -> bool }
+struct H<T> { r: T, n: u64 }
+fn askg<T>(x: T) -> T / C { if pick() { x } else { x } }
+
+fn field_assign() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: q, n: 1 }
+        h1.r = askg(h1.r)   //~ W0301
+        print(h1.r)
+        u = [9]
+    }
+}
+
+fn field_clear() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: q, n: 1 }
+        h1.r = askg(h1.r)   //~ W0301
+        print(h1.r)
+        u.clear()
+    }
+}
+
+fn field_pop() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: q, n: 1 }
+        h1.r = askg(h1.r)   //~ W0301
+        print(h1.r)
+        u.pop()
+    }
+}
+
+fn field_of_field() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: H { r: q, n: 2 }, n: 1 }
+        h1.r.r = askg(h1.r.r)   //~ W0301
+        print(h1.r.r)
+        u = [9]
+    }
+}
+
+fn field_of_moved_struct() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: q, n: 1 }
+        let h2 = H { r: h1, n: 1 }
+        h2.r.r = askg(h2.r.r)   //~ W0301
+        print(h2.r.r)
+        u = [9]
+    }
+}
+
+fn tuple_field() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let t = (q, 1)
+        t.0 = askg(t.0)   //~ W0301
+        print(t.0)
+        u = [9]
+    }
+}
+
+fn tuple_of_tuple() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let t = (1, (2, q))
+        t.1.1 = askg(t.1.1)   //~ W0301
+        print(t.1.1)
+        u = [9]
+    }
+}
+
+fn field_in_tuple() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let t = (H { r: q, n: 2 }, 1)
+        t.0.r = askg(t.0.r)   //~ W0301
+        print(t.0.r)
+        u = [9]
+    }
+}
+
+// The same shape with a whole local was already an error.
+fn plain_local() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let r = q
+        r = askg(r)   //~ W0301
+        print(r)
+        u = [9]
+    }
+}
+
+// Clean: no change of the vector after the call.
+fn field_clean() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: q, n: 1 }
+        h1.r = askg(h1.r)
+        print(h1.r)
+    }
+    u = [9]
+}
+
+fn field_of_field_clean() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: H { r: q, n: 2 }, n: 1 }
+        h1.r.r = askg(h1.r.r)
+        print(h1.r.r)
+    }
+    u = [9]
+}
+
+fn tuple_clean() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let t = (q, 1)
+        t.0 = askg(t.0)
+        t.0 = askg(t.0)
+        print(t.0)
+    }
+    u = [9]
+}
+
+fn tuple_of_tuple_clean() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let t = (1, (3, q))
+        t.1.1 = askg(t.1.1)
+        print(t.1.1)
+    }
+    u = [9]
+}
+
+fn plain_local_clean() {
+    let u = [8]
+    let q = &u[0]
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let r = q
+        r = askg(r)
+        print(r)
+    }
+    u = [9]
+}
+
+// Clean: the other field holds no reference into the vector.
+fn other_field_clean() {
+    let u = [8]
+    let k = 5
+    handle C { fn pick() { resume(true)
+        resume(false) } } in {
+        let h1 = H { r: &k, n: 1 }
+        h1.r = askg(h1.r)
+        print(h1.r)
+        u = [9]
+    }
+}
+
+fn main() {
+    field_clean()
+    field_of_field_clean()
+    tuple_clean()
+    tuple_of_tuple_clean()
+    plain_local_clean()
+    other_field_clean()
+}

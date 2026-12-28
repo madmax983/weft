@@ -48,7 +48,9 @@ c1cf63cc1e6eabdbd6d08bfa39b49e7c34505d92f88738f48199f1b10516062e	clean		crates/w
 9e48d0f92251c7c7305098a25bd94f691e88d88e211d30450f365ceaded717ec	fault	seed 1, workers 1: runtime error: a `once` continuation was resumed twice at crates/weft-interp/tests/programs/once_twice.wf:6:46	crates/weft-interp/tests/programs/once_twice.wf
 e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	clean		crates/weft-interp/tests/programs/op_named_args.wf
 6fbe911bc96e2ec0921cff00d82ae77e31f16863d93ec6f8bc965a4ec8f45c44	fail	seed 1, workers 1: test `an item fails`: failed: two	crates/weft-interp/tests/programs/parallel_chains.wf
+91afb3da387e4fc7000c30b57c2feb574b739fbe0791e41fe4a98a6e13244187	benign	seed 1, workers 1: runtime error: `zip` of 3 and 2 items at crates/weft-interp/tests/programs/parallel_fault.wf:7:36	crates/weft-interp/tests/programs/parallel_fault.wf
 3634ee8d6f4f4c6a903d8c589ee4b131603e4c1a33dfd897553268a00ef0512c	fail	seed 1, workers 1: test `the function of reduce fails`: failed: three	crates/weft-interp/tests/programs/parallel_joins.wf
+f9d3b4fce9c2a69c35455a6ce7fddcefe468cd95fe923ec4e59ebc406021283d	clean		crates/weft-interp/tests/programs/parallel_runs.wf
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	clean		crates/weft-interp/tests/programs/place_statements.wf
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	clean		crates/weft-interp/tests/programs/places.wf
 ccf2dad62588751ddddf25639be1c277064fb276506ab1b67d8dd7a979180493	clean		crates/weft-interp/tests/programs/preempt.wf
@@ -8311,6 +8313,7 @@ cb34d48466e6235a226e037546f1d1dd8199d0c80ae72f6652522b347b8e9af7	fault	seed 1, w
 8afae331ad045901fbf78d7dd0f36e9b8c3f6d049cacad1c68228fe1bbaa80e2	clean		tests/programs/383_frames_that_a_callee_runs.wf
 dd74591c662a0f93ca407d0adfc59206e2d37615903c9a12621dd07c4c5bd606	clean		tests/programs/384_reentered_calls.wf
 b6433c2c2a20c8be742c567d10240e8f0349260bc1a1dc1f2aa515336c0da25e	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/385_place_fields_of_elements.wf:40:5	tests/programs/385_place_fields_of_elements.wf
+f6d89c6bf41976bad7424611076b6e6a9e7bc3e16874af89bde6dbcc95f92103	clean		tests/programs/386_scope_cancel_first.wf
 da649c50b89602a94bef78299ca9820d8611e14aa12dcd89623fed203a70f51c	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/387_copied_part_versions.wf:77:14	tests/programs/387_copied_part_versions.wf
 48682e491340c2e5e030fa9a17cef8e5bd4a53665d251703ec2c7c0f45e5f343	not-runnable	no `main` and no test block	tests/programs/38_callbacks.wf
 a88d1ef18be7c184b443715016f00ae9eac920ccc730c38f9c34e3efbffefb32	clean		tests/programs/390_slice_methods.wf
@@ -8318,6 +8321,7 @@ cfa3a87b68e30aabbafa7f13bdaa31d51f34820ad36b4ba9b7fd41bf819621e4	not-runnable	no
 b19187a8813719390703168153868aed983f3595e7685a5665a355cdeeb087fd	not-runnable	no `main` and no test block	tests/programs/392_parallel_joins.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
+e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/programs/410_field_frame_copies.wf
 751ddce89d21564412522f97c148a7c39fb26624759a6679c30d1178b6be5c89	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/411_opaque_tasks_and_moved_handles.wf:109:5	tests/programs/411_opaque_tasks_and_moved_handles.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf

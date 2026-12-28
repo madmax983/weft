@@ -751,3 +751,12 @@ Weft.Safety.ShapeT.keep
 Weft.Safety.ResTS.keep
 Weft.Safety.spawnDestB_sound
 Weft.Safety.enqRec_shape
+Weft.Sem.itemCount_lt
+Weft.Sem.itemRange_sub
+Weft.Sem.itemRange_disjoint
+Weft.Sem.itemRange_cover
+Weft.Sem.split_between
+Weft.Sem.no_race_of_splits
+Weft.Sem.split_sides
+Weft.Sem.treeNext_lt
+Weft.Sem.no_race_tree
