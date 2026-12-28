@@ -8327,6 +8327,7 @@ e07b5dda23564cf178c4a1d89314de7f395d8dd7000239d9bc043fc87d25adf4	clean		tests/pr
 c4b6b9cafa08dcef0857ca6f827126e74e2a665fde6ca8ca46d43eea5db1fab7	clean		tests/programs/408_function_values_give_locals.wf
 a99b5d718717cf3977eac0571aeceb986e3d046c20a8021740cb1a5101f5a63a	clean		tests/programs/409_self_refs_in_parameters.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
+e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/programs/410_field_frame_copies.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	not-runnable	no `main` and no test block	tests/programs/43_loops.wf

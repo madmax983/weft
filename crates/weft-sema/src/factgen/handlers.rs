@@ -2197,6 +2197,15 @@ pub fn copy_node(
             .filter(|(v, _)| used.contains(v))
             .map(|(_, q)| *q)
             .collect();
+        // A part of a local (a field of an aggregate, an element, a payload)
+        // or a heap slot gets its `points_into` facts only when the
+        // component is complete ([`super::holders::Holders::finish`]): take
+        // the places that it can hold before the node from the holders.
+        for &v in &used {
+            if let Some(refs) = em.holders.refs_at(v, main, st) {
+                places.extend(refs);
+            }
+        }
         // A closure that captures a local by reference points into the cell
         // of the local: the copy of its frame holds references into the
         // value of the local too.
