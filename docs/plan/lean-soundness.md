@@ -4491,6 +4491,17 @@ a mark below the resumed frames can now be expired. No proof used that conjunct.
 `safe_lateTimeoutFromF` is the safety lemma of the resume. `diff-run` cannot run the
 program of the hole (`timeout_local_resume.wf`), because it uses the native `advance`.
 
+**Machine change (a resume is no check, 2026-12-28).** The hole hunt found a second hole:
+a resume that put back an expired block timed it out before the block got the value of
+the operation, so a linear value with no `on abort` in that value was lost
+(`h03_twin_s01d_late_linear_bad.wf`, issue #78). The new rule (ADR 0010): a resume is no
+check. The block gets the value, and the deadline holds at the next check of the task, as
+for a deadline that passes while the task runs. The Lean machine loses `lateTimeoutFrom`:
+`resume` ends with `deliver`. Its proofs get shorter (`run_resume_fresh`,
+`run_resume_multi`, `run_resume_again` and `deliver_parked` end at `deliver`;
+`safe_lateTimeoutFromF` is gone). The post-conditions keep their `LateFire` case, which no
+resume makes now.
+
 ### 4.5 Keeping the two models in step
 
 | Tie | How | When it fails |

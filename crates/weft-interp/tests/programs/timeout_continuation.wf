@@ -1,6 +1,7 @@
 // A `with_timeout` deadline holds also while its block is in a continuation
-// (ADR 0010). The block times out when a resume puts it back after its
-// deadline. Each copy of a `multi` resume has a deadline of its own.
+// (ADR 0010). A resume that puts the block back after its deadline gives it the
+// value first; the block times out at the next check of the task. Each copy of a
+// `multi` resume has a deadline of its own.
 effect Ask { fn ask() -> u64 }
 effect Choice { multi fn choose() -> bool }
 
@@ -19,13 +20,13 @@ fn lost() / io {
     }
 }
 
-// The block does not suspend after the resume: it times out at the resume.
+// The block does not suspend after the resume: it ends with its value.
 fn no_suspend_after() / io {
     handle Fail { fn fail(m) { print("caught: {m}") } } in {
         let v = handle Ask { fn ask() { sleep(50.ms); resume(1) } } in {
             with_timeout(10.ms) {
                 let x = ask()
-                print("block finished after its deadline")
+                print("block finished with no check")
                 x
             }
         }
