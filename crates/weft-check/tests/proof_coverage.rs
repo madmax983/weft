@@ -246,7 +246,9 @@ use weft_sema::Options;
 /// The program 386 (the cancel first in the chain of a scope body) adds 32: 7156.
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 23: 7179.
-const BORROWING_BODIES: usize = 7179;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 16: 7195.
+const BORROWING_BODIES: usize = 7195;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -362,7 +364,9 @@ const BORROWING_BODIES: usize = 7179;
 /// The program 386 (the cancel first in the chain of a scope body) adds 32: 7345.
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 32: 7377.
-const EFFECTS_BODIES: usize = 7377;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 17: 7394.
+const EFFECTS_BODIES: usize = 7394;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -549,7 +553,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The program 386 (the cancel first in the chain of a scope body) adds 32: 6739.
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 23: 6762.
-const PROVED_BODIES: usize = 6762;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 16: 6778.
+const PROVED_BODIES: usize = 6778;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -680,7 +686,9 @@ const PROVED_BODIES: usize = 6762;
 /// The program 386 (the cancel first in the chain of a scope body) adds 12: 3209.
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 8: 3217.
-const PROVED_FUNCTIONS: usize = 3217;
+/// The program 388 (the copy of the frame of a callee through an `Rc`
+/// handle) adds 8: 3225.
+const PROVED_FUNCTIONS: usize = 3225;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1014,6 +1022,23 @@ fn fn_proof(src: &str, name: &str) -> weft_check::proof::FnProof {
         .into_iter()
         .find(|f| f.name == name)
         .unwrap_or_else(|| panic!("no function `{name}`"))
+}
+
+/// Two makers capture the same versions of a part (program 388). Each maker
+/// gets a join variable of its own, and the kind of each closure value is
+/// the list of its own maker (`embed::part_joins`, `spec_kinds_ok`). Each
+/// body of the two functions gets the proofs.
+#[test]
+fn two_makers_of_one_join_each_get_their_own_kind() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/programs/388_copied_callee_frames.wf"
+    );
+    let src = std::fs::read_to_string(path).expect("program 388");
+    for f in ["closure_of_two_versions", "two_closures_of_two_versions"] {
+        let p = fn_proof(&src, f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
 }
 
 /// A program with a construct that the facts do not model (here a `resume`

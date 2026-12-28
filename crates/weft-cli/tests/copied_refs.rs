@@ -331,8 +331,13 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// variable "the copy of the frame that `f` runs" (`Holders::refs_at`,
 /// program 410). The mirror sees the reference, and the checker rejects 13
 /// more programs (they hold the reference across the re-entry): 1100, 697
-/// of them with the same reason.
-const GAP_BODIES: usize = 1100;
+/// of them with the same reason. The descent into an `Rc` object for
+/// the copy of the frame of a callee borrows through the handle when the
+/// handle place is a wildcard group (`rc_place`), the re-entry of a call
+/// gives its argument a borrow through the handle (`reentry_value`), and
+/// a maker that captures more versions of a part captures their join
+/// (`part_joins`, program 388): 900, 507 of them with the same reason.
+const GAP_BODIES: usize = 900;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
