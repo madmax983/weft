@@ -244,7 +244,7 @@ fn the_benign_texts_are_those_of_the_harness() {
     let file = repo().join("tools/gate/gen/harness.py");
     let text = std::fs::read_to_string(&file).expect("read harness.py");
     let texts = python_list(&text, "BENIGN");
-    assert_eq!(texts.len(), 9);
+    assert_eq!(texts.len(), 11);
     assert_eq!(oracle::BENIGN.to_vec(), texts);
     assert!(oracle::is_benign(
         "runtime error: index 3 is out of bounds (length 1)"

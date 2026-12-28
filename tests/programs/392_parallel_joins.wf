@@ -1,0 +1,92 @@
+// Parallel chains with more than one source, an index, a range and `reduce`
+// (stage F2 of ADR 0029).
+struct P { x: u64, y: u64 }
+
+fn add(a: u64, b: u64) -> u64 { a + b }
+
+// The items of two buffers at the same index go to one task.
+fn copy(from: &Vec<u64>, to: &Vec<P>) / mut(to[].x), par {
+    to.par_iter().zip(from.par_iter()).for_each(|p, x| { p.x = x + 0 })
+}
+
+fn sum_chunks(v: &[u64], out: &[P]) / mut(out[].x), par {
+    out.par_iter().zip(v.par_chunks(64)).for_each(|p, c| {
+        p.x = 0
+        for x in c[] { p.x += x }
+    })
+}
+
+fn dot(a: &Vec<u64>, b: &Vec<u64>) -> u64 / par {
+    a.par_iter().zip(b.par_iter()).map(|x, y| x * y).reduce(0, add)
+}
+
+fn number(v: &Vec<P>) / mut(v[].y), par {
+    let k = 10
+    v.par_iter().enumerate().for_each(|i, p| { p.y = p.x * k })
+}
+
+fn squares(n: u64) -> Vec<u64> / par {
+    (0..n).par_iter().map(|i| i * i).collect()
+}
+
+fn total(v: &Vec<P>) -> u64 / par {
+    v.par_iter().map(|p| p.x).reduce(0, |a, b| a + b)
+}
+
+fn largest(v: &Vec<P>) -> &P in v[] / par {
+    v.par_iter().reduce(v.get(0), |a, b| if a.x > b.x { a } else { b })
+}
+
+fn join_lists(v: &Vec<u64>) -> Vec<u64> / par {
+    v.par_iter().map(|x| [x + 1]).reduce([], |a, b| {
+        a.append(b)
+        a
+    })
+}
+
+// Two sources that are the same buffer: the checker does not know that `p` and
+// `q` of one task are the same element.
+fn same_buffer(v: &Vec<P>) / mut(v[].x), par {
+    v.par_iter().zip(v.par_iter()).for_each(|p, q| { p.x = q.x })    //~ W0405
+}
+
+// An index does not give a part of another buffer. `zip` does.
+fn by_index(v: &Vec<u64>, out: &Vec<P>) / mut(out[].x), par {
+    v.par_iter().enumerate().for_each(|i, x| { out[i].x = x + 0 })   //~ W0403 W0405
+}
+
+fn by_range(out: &Vec<P>) / mut(out[].x), par {
+    (0..out.len()).par_iter().for_each(|i| { out[i].x = 0 })         //~ W0403 W0405
+}
+
+// The function of `reduce` runs in many tasks too, also while a step runs.
+fn counts_the_joins(v: &Vec<P>) -> u64 / par {
+    let n = 0
+    let t = v.par_iter().map(|p| p.x).reduce(0, |a, b| {             //~ W0403 W0405
+        n += 1
+        a + b
+    })
+    t + n
+}
+
+fn reads_the_items(v: &Vec<P>) -> u64 / mut(v[].x), par {
+    v.par_iter().map(|p| {
+        p.x += 1
+        p.x
+    }).reduce(0, |a, b| a + b + v[0].x)                              //~ W0403 W0405
+}
+
+fn changes_an_alias(v: &Vec<P>, w: &Vec<P>) / mut(w[].x), par {
+    let r = v.par_iter().map(|p| w.get(0)).reduce(w.get(0), |a, b| {   //~ W0403 W0405 W0405
+        a.x += 1
+        a
+    })
+}
+
+fn no_mut(v: &Vec<u64>, out: &Vec<P>) / par {
+    out.par_iter().zip(v.par_iter()).for_each(|p, x| { p.x = x + 0 })   //~ W0703
+}
+
+fn no_par(v: &Vec<P>) -> u64 / io {
+    v.par_iter().map(|p| p.x).reduce(0, add)                         //~ W0702
+}

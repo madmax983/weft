@@ -55,7 +55,7 @@ use crate::Error;
 /// The texts of a run-time error that stops the run and is not a soundness
 /// signal. The same texts as the list `BENIGN` of the round-3 harness
 /// (`tools/gate/gen/harness.py`).
-pub const BENIGN: [&str; 9] = [
+pub const BENIGN: [&str; 11] = [
     "out of bounds",
     "integer overflow",
     "unsigned underflow",
@@ -65,6 +65,8 @@ pub const BENIGN: [&str; 9] = [
     "division by zero",
     "duration underflow",
     "split point is out of bounds",
+    "a chunk needs at least 1 element",
+    "`zip` of ",
 ];
 
 /// The six configurations of the round-3 harness: the seed and the number of

@@ -35,7 +35,7 @@ impl super::Machine<'_, '_> {
 
     /// Returns the buffer and range of a `Vec` receiver (a reference to a `Vec`
     /// or a slice).
-    fn vec_of(&self, recv: &Value) -> R<(CellId, u32, u32, bool)> {
+    pub(crate) fn vec_of(&self, recv: &Value) -> R<(CellId, u32, u32, bool)> {
         let p = match recv {
             Value::Ref(p) | Value::Loc(p, _) => {
                 if let Value::Ref(p) = recv {
@@ -89,7 +89,21 @@ impl super::Machine<'_, '_> {
         Ok(())
     }
 
-    fn list_mut(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
+    /// The values of buffer `buf` of a chain, a hidden list of `reduce`. No
+    /// reference of the program can point into it. The facts have no write
+    /// of it, so the oracles get none.
+    pub(crate) fn chain_list(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
+        match self.heap.slot_mut(buf).map(|s| &mut s.val) {
+            Ok(Value::List(xs)) => Ok(xs),
+            _ => Err(crate::error::RuntimeError::new(
+                crate::error::ErrorKind::Fault,
+                "internal: a chain has no list",
+                None,
+            )),
+        }
+    }
+
+    pub(crate) fn list_mut(&mut self, buf: CellId) -> R<&mut Vec<Value>> {
         self.heap
             .list_mut(buf)
             .map_err(|e| crate::error::RuntimeError::new(crate::error::ErrorKind::Fault, e, None))
@@ -155,6 +169,52 @@ impl super::Machine<'_, '_> {
                 }
                 self.list_mut(buf)?.push(x);
                 Value::Unit
+            }
+            Native::VecAppend => {
+                let recv = next();
+                let other = next();
+                self.oracle_move_buffer(&recv)?;
+                let (buf, _, _, _) = self.vec_of(&recv)?;
+                let (from, _, _, _) = self.vec_of(&other)?;
+                let mut xs = std::mem::take(self.list_mut(from)?);
+                self.list_mut(buf)?.append(&mut xs);
+                Value::Unit
+            }
+            // The slice of all elements: a chain starts one task for each item
+            // of it (`Op::Fork`, ADR 0029).
+            Native::ParIter | Native::ParChunks => {
+                let recv = next();
+                if n == Native::ParChunks && self.int_of(next())? < 1 {
+                    return Err(self.fault("a chunk needs at least 1 element"));
+                }
+                let (buf, lo, hi, _) = self.vec_of(&recv)?;
+                Value::Slice { buf, lo, hi }
+            }
+            Native::ParRange => {
+                let (buf, ..) = self.vec_of(&next())?;
+                let ends = self.heap.list(buf).map_err(|e| self.fault(e))?;
+                let ends = ends.iter().map(|v| self.int_of(v.clone()));
+                let ends = ends.collect::<R<Vec<i128>>>()?;
+                let [lo, hi] = ends[..] else {
+                    return Err(self.fault("internal: a range has two ends"));
+                };
+                let list = (lo..hi).map(Value::Int).collect();
+                Value::Vec(self.heap.alloc(SlotKind::Buf, Value::List(list)))
+            }
+            Native::ParAny => {
+                let (buf, ..) = self.vec_of(&next())?;
+                let list = self.chain_list(buf)?;
+                if list.is_empty() {
+                    return Err(self.fault("internal: a `reduce` has no value"));
+                }
+                list.remove(0)
+            }
+            Native::ParItem => {
+                let (buf, lo, hi, _) = self.vec_of(&next())?;
+                if lo >= hi {
+                    return Err(self.fault("internal: a task of a chain has no item"));
+                }
+                Value::Ref(Place::root(buf).child(lo))
             }
             Native::VecPop => {
                 let recv = next();

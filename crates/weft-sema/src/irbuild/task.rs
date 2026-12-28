@@ -39,8 +39,8 @@
 //! argument 4.
 
 use weft_ir::{
-    BlockId, BodyKind, Callee, Const, IntTy, LocalDecl, LocalId, LocalKind, Operand, Place, Rvalue,
-    ScopeDecl, ScopeId, SpawnDecl, TermKind, Ty, TyId,
+    BlockId, BodyKind, Callee, Const, Fan, FanPart, IntTy, LocalDecl, LocalId, LocalKind, Operand,
+    Place, Rvalue, ScopeDecl, ScopeId, SpawnDecl, TermKind, Ty, TyId,
 };
 use weft_syntax::ast::{self, Expr, ExprKind, StmtKind as S};
 
@@ -48,6 +48,7 @@ use super::call::{parts, slots};
 use super::closure::{push_children, push_stmt, Node};
 use super::frame::{closing, frame_tail};
 use super::{id_of, reborrow, unsupported, Builder, Construct, Fence, ScopeKind, R, RET};
+use crate::chain;
 use crate::thir::{self, Binder, BindingId, Builtin, Recv, Res, Tables};
 
 /// The number of simulated workers of a `sim.run` that does not give it
@@ -209,6 +210,7 @@ impl Builder<'_> {
             let site = self.d.pending.add_spawn(SpawnDecl {
                 scope: Some(sid),
                 fork: false,
+                fan: None,
                 origin: self.origin(arg.span, Some(arg.id)),
             });
             self.d.pending.results.insert(x.id, site);
@@ -299,6 +301,7 @@ impl Builder<'_> {
             self.d.pending.add_spawn(SpawnDecl {
                 scope,
                 fork: false,
+                fan: None,
                 origin: self.origin(f.span, Some(f.id)),
             })
         };
@@ -401,15 +404,24 @@ impl Builder<'_> {
     /// the tuple of the results. It can abort.
     pub(super) fn fork_into(&mut self, e: &Expr, slots: &[&Expr], dest: &Place) -> R<()> {
         let mut branches = Vec::with_capacity(slots.len());
+        let mut fans = Vec::with_capacity(slots.len());
         for (a, skip) in slots.iter().zip(self.skips(slots)) {
+            // A branch of a chain is a closure literal: the next closure.
+            let closure = self.d.pending.closures.len();
             branches.push(self.operand(a, skip)?);
+            let fan = self.fan(e, closure);
+            if fan.is_none() && chain::join_of(e).is_some() {
+                return unsupported(Construct::NoThir, e.span);
+            }
+            fans.push(fan);
         }
         let mut sites = Vec::with_capacity(slots.len());
-        for a in slots {
+        for (a, fan) in slots.iter().zip(fans) {
             let origin = self.origin(a.span, Some(a.id));
             sites.push(self.d.pending.add_spawn(SpawnDecl {
                 scope: None,
                 fork: true,
+                fan,
                 origin,
             }));
         }
@@ -430,6 +442,39 @@ impl Builder<'_> {
         let ty = self.ty(e)?;
         self.unset_fields(dest, ty, &[], origin);
         Ok(())
+    }
+
+    /// Returns how the machine runs the items of the parallel chain whose
+    /// `fork` is `e`: the captures of branch `closure` (an index of the
+    /// pending closures) with the hidden names of `chain::expand`. `None` if `e`
+    /// is a `fork` of the program.
+    fn fan(&self, e: &Expr, closure: usize) -> Option<Fan> {
+        let join = chain::join_of(e)?;
+        let decl = self.d.pending.closures.get(closure)?.as_ref()?;
+        let names: Vec<&str> = decl
+            .captures
+            .iter()
+            .map(|c| {
+                let l = self.locals.get(c.source.local.index());
+                l.and_then(|l| l.name.as_deref()).unwrap_or_default()
+            })
+            .collect();
+        let at = |f: &dyn Fn(&str) -> bool| names.iter().position(|n| f(n)).map(id_of);
+        let mut parts = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            if chain::is_part(name, join) {
+                let size = chain::size_of_part(name)?;
+                parts.push(FanPart {
+                    part: id_of(i),
+                    size: at(&|n| n == size),
+                });
+            }
+        }
+        (!parts.is_empty()).then(|| Fan {
+            parts,
+            index: at(&chain::is_index),
+            join,
+        })
     }
 
     /// Lowers `sim.run(seed, workers) { body }` (`e`) into `dest`

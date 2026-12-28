@@ -47,10 +47,19 @@ impl<T> Vec<T> {
     extern fn push(self, x: T) / mut(self)
     extern fn pop(self) -> Option<T> / mut(self)
     extern fn clear(self) / mut(self)
+    extern fn append(self, other: Vec<T>) / mut(self)
+    // For the code of a parallel chain only: the numbers from the first value to
+    // the second one, and a value of the list.
+    extern fn par_range(self) -> Vec<T>
+    extern fn par_any(self) -> T
     extern fn len(self) -> usize
     extern fn get(self, i: usize) -> &T in self[]
     extern fn split_at(self, mid: usize) -> (&[T] in self[..mid], &[T] in self[mid..])
     extern fn split_mut(self, mid: usize) -> (&[T] in self[..mid] @ uniq, &[T] in self[mid..] @ uniq)
+    // The start of a parallel chain (ADR 0029), and the item of a task of it.
+    extern fn par_iter(self) -> &[T] in self[] @ uniq
+    extern fn par_chunks(self, size: usize) -> &[T] in self[] @ uniq
+    extern fn par_item(self) -> &T in self[] @ uniq
 }
 
 // The methods of a slice: a program borrows one with `&v[]`, and each split gives two.
@@ -59,6 +68,10 @@ impl<T> [T] {
     extern fn get(self, i: usize) -> &T in self[]
     extern fn split_at(self, mid: usize) -> (&[T] in self[..mid], &[T] in self[mid..])
     extern fn split_mut(self, mid: usize) -> (&[T] in self[..mid] @ uniq, &[T] in self[mid..] @ uniq)
+    // The start of a parallel chain (ADR 0029), and the item of a task of it.
+    extern fn par_iter(self) -> &[T] in self[] @ uniq
+    extern fn par_chunks(self, size: usize) -> &[T] in self[] @ uniq
+    extern fn par_item(self) -> &T in self[] @ uniq
 }
 
 impl<T> Box<T> {
