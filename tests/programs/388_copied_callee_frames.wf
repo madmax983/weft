@@ -61,6 +61,23 @@ fn closure_of_two_versions() {
     }
 }
 
+// Clean: two closures capture the same part with two versions. Each maker
+// gets its own join, and the kind of each closure value names the join of
+// its own maker.
+fn two_closures_of_two_versions() {
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let h = H { r: ask(&b.v[0]), n: 1 }
+        let f = || { print(h.r) }
+        let g = || { print(h.r) }
+        h.r = &b.v[0]
+        print(h.r)
+    }
+}
+
 // The first run clears the list in the object. The re-entry gives back the
 // old reference into it.
 fn cleared_through_a_handle() {
@@ -79,5 +96,6 @@ fn main() {
     generic_through_a_handle()
     second_callee_waits()
     closure_of_two_versions()
+    two_closures_of_two_versions()
     cleared_through_a_handle()
 }

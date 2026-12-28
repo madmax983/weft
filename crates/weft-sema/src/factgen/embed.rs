@@ -7491,15 +7491,16 @@ fn one_body_with(
     let mut tails = BTreeMap::new();
     for (k, j) in joins.iter().enumerate() {
         apply_join(&mut out, j, first_join + k, &mut tails);
-        // A maker that captures the join: each closure kind captures the
-        // new variable in place of the versions, so the kind of the
-        // closure value is the list of the maker (`spec_kinds_ok`).
-        if matches!(
-            out.get(j.node).map(|d| &d.instr),
-            Some(EmbedInstr::MkClosure { .. })
-        ) {
-            for caps in clos.iter_mut().flatten() {
-                if caps.iter().any(|a| j.members.contains(&a.0)) {
+        // A maker that captures the join: each closure kind of the family
+        // of the maker captures the new variable in place of the versions,
+        // so the kind of the closure value is the list of the maker
+        // (`spec_kinds_ok`). Another maker of the same versions has a join
+        // of its own, so its family keeps its kinds here.
+        if let Some(EmbedInstr::MkClosure { clo, .. }) = out.get(j.node).map(|d| &d.instr) {
+            let family = closure_family(&out, *clo);
+            for (c, caps) in clos.iter_mut().enumerate() {
+                let Some(caps) = caps else { continue };
+                if family.contains(&c) && caps.iter().any(|a| j.members.contains(&a.0)) {
                     *caps = joined_list(caps, j, first_join + k);
                 }
             }
@@ -13119,6 +13120,30 @@ fn closure_kinds(
         }
     }
     Ok(kinds)
+}
+
+/// The closure values of the mirror `out` that get their captured
+/// references from the closure value `clo`: `clo`, and each destination of
+/// a `CopyClo` or a `JoinClo` with a source in the family.
+fn closure_family(out: &[EmbedNode], clo: usize) -> BTreeSet<usize> {
+    let mut family = BTreeSet::from([clo]);
+    loop {
+        let before = family.len();
+        for d in out {
+            match &d.instr {
+                EmbedInstr::CopyClo { dst, src } if family.contains(src) => {
+                    family.insert(*dst);
+                }
+                EmbedInstr::JoinClo { dst, srcs } if srcs.iter().any(|v| family.contains(v)) => {
+                    family.insert(*dst);
+                }
+                _ => {}
+            }
+        }
+        if family.len() == before {
+            return family;
+        }
+    }
 }
 
 /// The list `list` of the arguments of a call or of the captured
