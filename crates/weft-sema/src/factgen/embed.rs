@@ -10043,7 +10043,11 @@ fn foreign_clo_binds(
             d.instr,
             EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. }
         );
-        if !(runs || (ret && matches!(d.instr, EmbedInstr::Nop | EmbedInstr::Call { .. }))) {
+        let ends_call = matches!(
+            d.instr,
+            EmbedInstr::Nop | EmbedInstr::Call { .. } | EmbedInstr::Ret { .. }
+        );
+        if !(runs || (ret && ends_call)) {
             continue;
         }
         let Some(gs) = groups_of(v) else {
