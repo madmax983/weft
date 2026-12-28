@@ -1210,7 +1210,7 @@ pub fn emit_parts(
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_inherited: Vec<crate::analysis::tasks::Inherited>;
-    let task_effects: std::collections::BTreeSet<String>;
+    let mut task_effects: std::collections::BTreeSet<String>;
     let mut fn_waits: crate::analysis::tasks::WaitRaw;
     let mut w0314: Vec<(weft_ir::Span, String)>;
     let mut task_end_list: Vec<(weft_facts::TaskId, weft_facts::NodeId)>;
@@ -1410,6 +1410,8 @@ pub fn emit_parts(
                 w0314: &mut w0314,
                 task_ends: &mut task_end_list,
                 task_frames: &mut task_frames,
+                waits: &mut fn_waits,
+                task_effects: &mut task_effects,
             },
             (&mut hx, &frames, &splices),
             cb,
@@ -1470,6 +1472,8 @@ pub fn emit_parts(
                 w0314: &mut w0314,
                 task_ends: &mut task_end_list,
                 task_frames: &mut task_frames,
+                waits: &mut fn_waits,
+                task_effects: &mut task_effects,
             },
             (cb, unit),
             &mut hx,
@@ -3566,6 +3570,13 @@ struct ClosureOut<'a, 'b> {
     /// The runs of clauses at the performs of closure bodies through a
     /// captured capability (plan stage F16).
     runs: &'b mut Vec<crate::analysis::clause::ClauseRun>,
+    /// The facts of the part `waits` of the clauses: a clause can call a
+    /// function that starts a task and waits at an operation (hole hunt
+    /// round 23).
+    waits: &'b mut crate::analysis::tasks::WaitRaw,
+    /// The effects that a task of a clause performs through a handler of a
+    /// caller (part `task_effects`, hole hunt round 23).
+    task_effects: &'b mut std::collections::BTreeSet<String>,
 }
 
 /// The `CaptureHeld` root of capture `k` of closure body `cb`, if its type
@@ -3845,7 +3856,7 @@ fn closure_summary(
     let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let closure_unknown: bool;
     param_slots(p, &mut tys, &mut facts, &mut roots, &mut holders, cb);
-    let (returns, aborts, runs, made, (run_nodes, own_lends, started, closure_task_effects)) = {
+    let (returns, aborts, runs, made, (run_nodes, own_lends, started, mut closure_task_effects)) = {
         let mut em = templates::Em {
             p,
             sema: &a.program,
@@ -3993,6 +4004,8 @@ fn closure_summary(
                     w0314: &mut w0314,
                     task_ends: &mut ends,
                     task_frames: &mut frames_of,
+                    waits: &mut closure_waits,
+                    task_effects: &mut closure_task_effects,
                 },
                 (&mut hx, &frames, &splices),
                 c,
@@ -5118,6 +5131,9 @@ fn emit_clause(
     // (`handlers::map_stored`).
     let stored = std::mem::take(&mut em.stored);
     let union = em.union.take().unwrap_or_default();
+    let waits = waits_of_calls(std::mem::take(&mut em.waits), out.table);
+    out.waits.add(waits);
+    out.task_effects.append(&mut em.task_effects);
     out.w0314.append(&mut em.w0314);
     out.task_ends.append(&mut em.task_end_list);
     out.task_frames.append(&mut em.task_frames);

@@ -1910,6 +1910,15 @@ pub struct WaitRaw {
     pub slots: Vec<SlotWait>,
 }
 
+impl WaitRaw {
+    /// Adds the rows of `more`.
+    pub fn add(&mut self, more: Self) {
+        self.places.extend(more.places);
+        self.starts.extend(more.starts);
+        self.slots.extend(more.slots);
+    }
+}
+
 /// An operation that the callee at a node performs while a task runs.
 pub type SlotWait = (
     weft_facts::NodeId,

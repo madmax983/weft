@@ -9140,6 +9140,12 @@ fn task_effects_at(
     }
     if bad {
         let name = name.rsplit('.').next().unwrap_or(name);
+        // A closure has no name.
+        let of = if name == "the closure" {
+            name.to_string()
+        } else {
+            format!("`{name}`")
+        };
         em.w0314.push((
             weft_ir::Span {
                 unit,
@@ -9147,7 +9153,7 @@ fn task_effects_at(
                 hi: at.hi,
             },
             format!(
-                "a task of `{name}` performs through a handler of this task: the handler runs on another task"
+                "a task of {of} performs through a handler of this task: the handler runs on another task"
             ),
         ));
     }

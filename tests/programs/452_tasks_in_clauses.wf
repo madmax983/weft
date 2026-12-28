@@ -1,0 +1,112 @@
+// Tasks that start in a clause of a handler or in a closure (hole hunt round
+// 23). The summary of the function must have what such a task does:
+//
+// - the clause starts a task, and code of the clause performs an operation of
+//   a caller while the task runs. The clause of the caller runs beside the
+//   task (W0405);
+// - the task performs an operation. Its handler must not be on the task that
+//   starts it (W0314).
+effect A { fn a(k: u64) -> u64 }
+effect B { fn b(k: u64) -> u64 }
+fn ha() { print(a(1)) }
+fn hb() { print(b(1)) }
+fn call(f: fn()) { f() }
+fn both(f: fn()) { scope { s => let t = s.spawn(|| f()); ha(); t.join(); () } }
+
+// The clause starts the task, and it performs `a`.
+fn in_clause(v: &Vec<u64>) {
+    handle B {
+        fn b(k) {
+            scope { s => let t = s.spawn(|| { v[0] = 5 }); ha(); t.join(); () }
+            resume(1)
+        }
+    } in { hb() }
+}
+// A function that the clause calls starts the task, and it performs `a`.
+fn in_callee(v: &Vec<u64>) {
+    handle B { fn b(k) { both(|| { v[0] = 5 }); resume(1) } } in { hb() }
+}
+// The same, after the `resume`.
+fn after_resume(v: &Vec<u64>) {
+    handle B { fn b(k) { resume(1); both(|| { v[0] = 5 }) } } in { hb() }
+}
+// The task ends before the operation.
+fn joined(v: &Vec<u64>) {
+    handle B {
+        fn b(k) {
+            scope { s => let t = s.spawn(|| { v[0] = 5 }); t.join(); () }
+            ha()
+            resume(1)
+        }
+    } in { hb() }
+}
+fn bad_in_clause() {
+    let v: Vec<u64> = [1]
+    handle A { fn a(k) { print(v[0]); resume(4) } } in { in_clause(&v) }   //~ W0405
+}
+fn bad_in_callee() {
+    let v: Vec<u64> = [1]
+    handle A { fn a(k) { print(v[0]); resume(4) } } in { in_callee(&v) }   //~ W0405
+}
+fn bad_after_resume() {
+    let v: Vec<u64> = [1]
+    handle A { fn a(k) { print(v[0]); resume(4) } } in { after_resume(&v) }   //~ W0405
+}
+fn good_joined() {
+    let v: Vec<u64> = [1]
+    handle A { fn a(k) { print(v[0]); resume(4) } } in { joined(&v) }
+}
+fn good_other_list() {
+    let (v, w): (Vec<u64>, Vec<u64>) = ([1], [2])
+    handle A { fn a(k) { print(w[0]); resume(4) } } in {
+        in_clause(&v)
+        in_callee(&v)
+        after_resume(&v)
+    }
+}
+
+fn task_performs() { scope { s => let t = s.spawn(ha); t.join(); () } }
+fn clause_performs() {
+    handle B {
+        fn b(k) {
+            scope { s => let t = s.spawn(ha); t.join(); () }
+            resume(1)
+        }
+    } in { hb() }
+}
+fn clause_calls() {
+    handle B { fn b(k) { task_performs(); resume(1) } } in { hb() }
+}
+fn bad_clause_performs() {
+    handle A { fn a(k) { resume(4) } } in { clause_performs() }   //~ W0314
+}
+fn bad_clause_calls() {
+    handle A { fn a(k) { resume(4) } } in { clause_calls() }   //~ W0314
+}
+fn bad_closure() {
+    handle A { fn a(k) { resume(4) } } in {
+        let c = || task_performs()
+        c()   //~ W0314
+    }
+}
+fn bad_closure_of_callee() {
+    handle A { fn a(k) { resume(4) } } in { call(|| task_performs()) }   //~ W0314
+}
+// The handler is on the task.
+fn handled() { handle A { fn a(k) { resume(4) } } in { ha() } }
+fn good_handler_on_task() {
+    handle B {
+        fn b(k) {
+            scope { s => let t = s.spawn(handled); t.join(); () }
+            resume(1)
+        }
+    } in { hb() }
+    let c = || { scope { s => let t = s.spawn(handled); t.join(); () } }
+    c()
+    call(|| c())
+}
+fn main() {
+    good_joined()
+    good_other_list()
+    good_handler_on_task()
+}

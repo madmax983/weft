@@ -330,9 +330,9 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// field or a tuple field) that a call gives to a `multi` callee gets the
 /// variable "the copy of the frame that `f` runs" (`Holders::refs_at`,
 /// program 410). The mirror sees the reference, and the checker rejects 13
-/// more programs (they hold the reference across the re-entry): 1100, 697
+/// more programs (they hold the reference across the re-entry): 1099, 697
 /// of them with the same reason.
-const GAP_BODIES: usize = 1100;
+const GAP_BODIES: usize = 1099;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

@@ -19436,6 +19436,28 @@ The change also removes a false W0301: `let p = f(&ps); w.push(1); print(p.x)`, 
 points into `w`. Program 451 has the forms. `crates/weft-cli/tests/stated_results.rs` makes programs
 with such results and with chains.
 
+### Tasks that start in a clause or a closure as built (hole hunt round 23)
+
+The fact generator emits the body of a function first, then its clauses. It took two parts of the
+summary from the body and dropped the same parts of the clauses. Four holes came from it:
+
+- **`waits`** (the places that a task uses while the function waits at an operation of a handler of a
+  caller). `tasks::waits_of` read only the nodes of the body, so a clause that starts a task and
+  performs an operation gave no part. Now it reads all nodes of the component.
+- **`waits` of a call in a clause.** `emit_clause` dropped the rows `Em::waits` of its calls. Now
+  they go to the function or the closure that has the clause (`ClosureOut::waits`).
+- **`task_effects` in a clause** (the effects that a task performs through a handler of a caller).
+  `emit_clause` dropped this set too (`ClosureOut::task_effects`).
+- **`task_effects` of a closure.** The summary of a closure did not have this part at all. So
+  `let c = || spi(); c()` had no W0314, but `spi()` had it.
+
+The other parts that a clause can give were tried too. The aborts of a clause come from its nodes. The
+runs of a parameter in a task of a clause are the worst case (`tasks::clause_tasks`). The tasks that run
+code of a caller (`code_opaque`) pin the function if a clause starts them, which is the safe side.
+
+Program 452 has the forms. `crates/weft-cli/tests/clause_tasks.rs` makes programs with tasks in clauses,
+closures and callees. The check before this round accepts 278 of its 2,500 programs with a fault.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

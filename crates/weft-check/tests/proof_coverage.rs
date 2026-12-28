@@ -258,7 +258,8 @@ use weft_sema::Options;
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 23.
 /// The program 451 (results with stated places) adds 43.
-const BORROWING_BODIES: usize = 8196;
+/// The program 452 (tasks in clauses) adds 49.
+const BORROWING_BODIES: usize = 8245;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -386,7 +387,8 @@ const BORROWING_BODIES: usize = 8196;
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 32.
 /// The program 451 (results with stated places) adds 52.
-const EFFECTS_BODIES: usize = 8437;
+/// The program 452 (tasks in clauses) adds 49.
+const EFFECTS_BODIES: usize = 8486;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -585,7 +587,8 @@ const EFFECTS_ON_FACTS: usize = 2;
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 23.
 /// The program 451 (results with stated places) adds 43.
-const PROVED_BODIES: usize = 7704;
+/// The program 452 (tasks in clauses) adds 49.
+const PROVED_BODIES: usize = 7753;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -728,7 +731,8 @@ const PROVED_BODIES: usize = 7704;
 /// The program 410 (a reference in a part of a local that a call gives
 /// to a `multi` callee) adds 8.
 /// The program 451 (results with stated places) adds 11.
-const PROVED_FUNCTIONS: usize = 3643;
+/// The program 452 (tasks in clauses) adds 23.
+const PROVED_FUNCTIONS: usize = 3666;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

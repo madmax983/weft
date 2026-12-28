@@ -485,8 +485,10 @@ pub fn summarize(
     out.abort_joins.extend(fv.abort_joins.iter().copied());
     out.task_effects.extend(fv.task_effects.iter().cloned());
     // The tasks that run while the body waits at an operation of a handler
-    // of a caller (follow-up F19.5, issue #50).
-    out.waits = super::tasks::waits_of(facts, nodes, fv.waits, &[], &place);
+    // of a caller (follow-up F19.5, issue #50). A clause of the body can start
+    // a task and wait there too: its nodes are nodes of the component (hole
+    // hunt round 23).
+    out.waits = super::tasks::waits_of(facts, usize::MAX, fv.waits, &[], &place);
     out
 }
 
@@ -2863,6 +2865,10 @@ pub fn closure(
     out.gives_frame = runs_code || gives;
     out.gives = given_params(facts, fv.cap_given, &performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);
+    // The effects that a task of the closure performs through a handler of
+    // a caller: the node that runs the closure checks them (hole hunt round
+    // 23).
+    out.task_effects.clone_from(fv.task_effects);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
     out.op_places = op_places(fv.op_places, &|q| {
