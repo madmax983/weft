@@ -4723,8 +4723,10 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         .map(|f| f.node)
         .collect();
     let mut run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
+    let mut run_nodes: HashMap<NodeId, NodeId> = HashMap::new();
     if !run_first.is_empty() {
         let calls = call_nodes(t.table, &run_first);
+        run_nodes.extend(&calls);
         for &(n, q) in &hx.op_places.run_changes {
             if let Some(&call) = calls.get(&n) {
                 run_changes.entry(call).or_default().push((n, q));
@@ -4735,6 +4737,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // a call or a perform moves at its `Main` node (follow-up F20.3, B-1).
     let mut late = LateUses {
         run_changes,
+        run_nodes,
         moves: facts.moved_at.iter().copied().collect(),
         parts: facts.moved_part.iter().copied().collect(),
         uses: Vec::new(),
@@ -6943,6 +6946,9 @@ pub struct LateUses {
     /// the places that the runs of the call change, each with its node of the
     /// call ([`call_nodes`]).
     run_changes: HashMap<NodeId, Vec<(NodeId, PlaceId)>>,
+    /// The nodes of each such call, each with the `Main` node of the call.
+    /// The frame of the run ends at some of them.
+    run_nodes: HashMap<NodeId, NodeId>,
     /// The places that the clauses of each handler change at a node of
     /// `OpNodes::first` where an operation of its effect comes first.
     op_changes: HashMap<NodeId, Vec<(HandlerId, PlaceId)>>,
@@ -7190,7 +7196,10 @@ pub fn call_nodes(table: &NodeTable, nodes: &BTreeSet<NodeId>) -> BTreeMap<NodeI
 /// - `v` points into a place that a move of the run node frees: the root of
 ///   a variable that moves, or a part that moves (W0301); or
 /// - `v` points into a place that the callee of the run node changes before
-///   the clause runs (`OpNodes::first`, W0301).
+///   the clause runs (`OpNodes::first`, W0301); or
+/// - `v` points into a local of a value that the callee runs before the
+///   clause runs: the frame of the run is gone then (W0301). The local ends
+///   at the nodes after the run, so the use goes to their successors.
 ///
 /// A clause that gives `v` a new value on each path to the use does not use
 /// the value of the site (`exposed`, I-10 of the third review).
@@ -7225,6 +7234,15 @@ pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
         to.extend(f.before.iter().map(|&q| (f.node, q)));
         if f.run_first {
             to.extend(late.run_changes.get(&f.node).into_iter().flatten());
+        }
+    }
+    // The locals of the runs that come first, by the call: each with the node
+    // where it ends.
+    let mut ended: HashMap<NodeId, Vec<(NodeId, PlaceId)>> = HashMap::new();
+    for &(w, x) in &facts.scope_end {
+        if let Some(&call) = late.run_nodes.get(&x) {
+            let ends = roots_of(w).iter().map(|&r| (x, r));
+            ended.entry(call).or_default().extend(ends);
         }
     }
     let rebound: HashSet<VarAt> = facts.rebound_at.iter().copied().collect();
@@ -7290,6 +7308,15 @@ pub fn late_uses(facts: &mut FnFacts, hx: &Handlers, late: &LateUses) {
         }
         // The use comes after each node that has the change.
         let mut at: BTreeSet<NodeId> = gone.iter().map(|&(x, _)| x).collect();
+        let targets = points.get(&v).unwrap_or(&none);
+        at.extend(
+            ended
+                .get(&n)
+                .into_iter()
+                .flatten()
+                .filter(|&&(_, r)| targets.iter().any(|&q| at_or_below(facts, q, r)))
+                .map(|&(x, _)| x),
+        );
         if moved || into {
             at.insert(n);
         }

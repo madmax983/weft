@@ -528,6 +528,9 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
         };
         s.performs.insert(fail.clone());
         s.aborts.insert(Abort::Perform(fail));
+        // The block runs before this `Fail`: the clause sees what the block
+        // changed.
+        s.op_places.run_first = true;
     }
     s
 }
