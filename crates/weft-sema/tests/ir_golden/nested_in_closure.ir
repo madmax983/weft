@@ -173,7 +173,7 @@ body b6: clause h1 ask; parent b4; cap_env e2; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b7: scope s0; parent b5; cap_env e3; unwind_exit bb11
+body b7: scope s0; parent b5; cap_env e3; unwind_exit bb14
   _0: u64 (Return)
   _1: Scope (ScopeCap `s`)
   _2: u64 (User `k`)
@@ -183,14 +183,14 @@ body b7: scope s0; parent b5; cap_env e3; unwind_exit bb11
   _6: &Vec<u64> (Temp(Operand))
   bb0:
     Live(_2)
-    _2 = perform Local(_3).ask() -> [bb1, unwind: bb9]
+    _2 = perform Local(_3).ask() -> [bb1, unwind: bb11]
   bb1:
     Live(_4)
     Live(_6)
     _6 = &(*_5.0)
     _4 = closure c1(move _6, copy _2)
     Dead(_6)
-    _0 = call (copy _4)() / e3 -> [bb2, unwind: bb8]
+    _0 = call (copy _4)() / e3 -> [bb2, unwind: bb9]
   bb2:
     scope_wait _1 -> [bb3, unwind: bb4]
   bb3:
@@ -199,30 +199,37 @@ body b7: scope s0; parent b5; cap_env e3; unwind_exit bb11
     Dead(_1)
     Return
   bb4 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
     Goto(bb5)
   bb5 (cleanup):
-    Dead(_4)
+    Dead(_0)
     Goto(bb6)
   bb6 (cleanup):
-    Dead(_2)
+    Dead(_4)
     Goto(bb7)
   bb7 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb11)
-  bb8 (cleanup):
-    Dead(_4)
-    Goto(bb9)
-  bb9 (cleanup):
     Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_1)
+    Goto(bb14)
+  bb9 (cleanup):
+    UnwindValue(_1, Drop)
     Goto(bb10)
   bb10 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb11)
+    Dead(_4)
+    Goto(bb12)
   bb11 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_2)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
     UnwindExit
 
 body b8: closure c1; parent b7; cap_env e3; unwind_exit bb5

@@ -250,7 +250,8 @@ use weft_sema::Options;
 /// at f1713a97 add 223.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 10.
-const BORROWING_BODIES: usize = 7397;
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
+const BORROWING_BODIES: usize = 7429;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -370,7 +371,8 @@ const BORROWING_BODIES: usize = 7397;
 /// at f1713a97 add 222.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 11.
-const EFFECTS_BODIES: usize = 7628;
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
+const EFFECTS_BODIES: usize = 7660;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -561,7 +563,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// at f1713a97 add 222.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 10.
-const PROVED_BODIES: usize = 6980;
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
+const PROVED_BODIES: usize = 7012;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -696,7 +699,8 @@ const PROVED_BODIES: usize = 6980;
 /// at f1713a97 add 35.
 /// The program 387 (the versions of the time of the operation in a copy of
 /// the frames) adds 6.
-const PROVED_FUNCTIONS: usize = 3325;
+/// The program 386 (the cancel first in the chain of a scope body) adds 12.
+const PROVED_FUNCTIONS: usize = 3337;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
