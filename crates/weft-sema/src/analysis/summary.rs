@@ -249,10 +249,10 @@ pub struct Run {
     /// clause of a handler of a caller can run while a task that the value
     /// starts runs.
     pub then: bool,
-    /// Before a run of it, the body can abort or perform an operation: a
-    /// path from the entry reaches a node with `may_abort`, `performs_at` or
-    /// `escapes_at` of an effect other than `Async`, and passes no run node
-    /// of it; or a callee at a run node can do so before its run of the
+    /// Before a run of it, the body can abort: a path from the entry
+    /// reaches a node with `may_abort` or `escapes_at` of an effect other
+    /// than `Async` (not an operation of a local handler, which aborts only
+    /// its handled body), and passes no run node of it; or a callee at a run node can do so before its run of the
     /// value (`before` of the callee). The body then holds the value across
     /// an abort: a caller that gives a linear closure there needs its
     /// `on abort` (W0602), as for a value of a type parameter in `holds`.

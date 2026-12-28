@@ -9,6 +9,8 @@ fn close(l: T) { let T(i) = l; print(i) }
 linear struct L { id: u64 }
 fn shut(l: L) { let L(i) = l; print(i) }
 fn may(k: u64) / fail { if k == 1 { fail("x") } }
+effect Op { fn op() }
+effect Pick { multi fn pick() -> bool }
 
 // The callee can abort before it runs `f`.
 fn late(f: fn()) / fail { may(1); f() }
@@ -20,6 +22,21 @@ fn via(f: fn()) / fail { late(f) }
 fn copied(f: fn()) / fail { let k = f; may(1); k() }
 // A perform that does not resume aborts too.
 fn fails(f: fn()) / fail { fail("y"); f() }
+// An operation of a local handler aborts only its handled body: `f` stays
+// in the frame, and the callee runs it before the failure.
+fn local_first(f: fn()) / fail {
+    handle Op { fn op() { resume(()) } } in { op() }
+    f()
+    fail("y")
+}
+// A clause of a local handler that fails passes the abort on to the frame.
+fn local_fails(f: fn()) / fail {
+    handle Op { fn op() { fail("z") } } in { op() }
+    f()
+}
+// The abort comes before the run, and a `multi` operation after it. The
+// callee does not hold `f` across `pick`: no W0503.
+fn multi_after(f: fn()) / fail, Pick { may(0); f(); let b = pick() }
 
 fn bad_late() {
     let l = L { id: 1 }
@@ -53,10 +70,20 @@ fn bad_closure_value() {
         c(|| shut(l))       //~ W0602
     }
 }
+fn bad_local_fails() {
+    let l = L { id: 7 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        local_fails(|| shut(l)) //~ W0602
+    }
+}
 // The closure runs before the abort: its value is gone there.
 fn clean_early() {
     let l = L { id: 5 }
     handle Fail { fn fail(m) { print(0) } } in { early(|| shut(l)) }
+}
+fn clean_local_first() {
+    let l = L { id: 8 }
+    handle Fail { fn fail(m) { print(0) } } in { local_first(|| shut(l)) }
 }
 
 fn main() {
@@ -75,4 +102,10 @@ fn main() {
         let c = |f: fn()| { may(1); f() }
         c(|| close(z))
     }
+    let a = T { id: 7 }
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        handle Fail { fn fail(m) { print(9) } } in { multi_after(|| close(a)) }
+    }
+    clean_early()
+    clean_local_first()
 }

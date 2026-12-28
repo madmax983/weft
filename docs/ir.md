@@ -830,9 +830,12 @@ How the builder applies the table (`irbuild/cleanup.rs`, plan stage B8):
   finishes it when the callee aborts: the `Drop` of the closure runs the `on abort` of
   each linear value that it moved. The caller checks that each such value has an
   `on abort`: a run of a parameter in the summary has `Run::before` if the body can abort
-  or perform before it runs the value, and a linear closure in the argument is then
-  live across the call (W0602, `templates::held_closures`), as a value of a type
-  parameter in `holds` is.
+  before it runs the value (an operation of a local handler with no `escapes_at` does
+  not count: it aborts only its handled body), and a linear closure in the argument is
+  then live across the call (W0602, `templates::held_closures`), as a value of a type
+  parameter in `holds` is. Only the abort of the call goes to that variable: a `multi`
+  operation of the callee after the run does not hold the closure, and the variable is
+  not `once`, so it gets no W0503.
 - `_0` has a value from the write of the frame value (the frame end) or of a `return`
   value, to the `Return`. In a scope body `ScopeWait` comes between (5.29), so its chain
   starts with the cancel and then `_0`. `Dead(_0)` with no value has no `UnwindValue`.
