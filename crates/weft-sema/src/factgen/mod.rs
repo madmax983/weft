@@ -6344,6 +6344,11 @@ fn emit_block(
         .iter()
         .filter_map(|&ph| table.get(at(ph, dest)).map(|m| (ph, m)))
     {
+        // The `FrameEnd` of a `scope` runs after its body: `scope` records
+        // the state after the body there. (The first record of a node stays.)
+        if ph == Phase::FrameEnd && matches!(blk.term.kind, weft_ir::TermKind::Scope { .. }) {
+            continue;
+        }
         let s = match (&joined, ph) {
             (Some(j), Phase::Ret | Phase::FrameEnd) => j,
             _ => &st,

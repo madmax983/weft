@@ -2005,6 +2005,9 @@ pub struct HandleOut {
     /// resume points, and the clauses that end with no `resume`. It has no
     /// local of the handled body or of a clause.
     pub after: State,
+    /// The join of the states where an abort leaves the `handle` for a
+    /// handler outside it (or for the caller), with the locals of `after`.
+    pub unwind: Option<State>,
     /// The value of the `handle`.
     pub value: Tree,
     /// The join of the states where a clause ended with no `resume` (the
@@ -2179,6 +2182,8 @@ struct HandledRun {
     /// The state after the `handle` (see [`HandleOut::after`]), with the
     /// locals of the handled body and of the clauses.
     after: State,
+    /// See [`HandleOut::unwind`], with the same locals as `after`.
+    unwind: Option<State>,
     /// The value of the handled body.
     body_value: Tree,
     /// What a `resume` gives back.
@@ -2454,6 +2459,9 @@ struct PostRun {
     values: Tree,
     /// The state at each end of a clause after a `resume`.
     post: Vec<(BodyId, State)>,
+    /// The states where an abort leaves the code of a clause after a
+    /// `resume`.
+    unwinds: Vec<State>,
     /// See [`HandledRun::again`].
     again: Vec<(Tree, State)>,
     /// The clauses whose state in `enter` got the state after a clause.
@@ -2475,6 +2483,7 @@ impl PostCode<'_> {
     ) -> Result<(), AlphaError> {
         let p = cx.p;
         run.post.clear();
+        run.unwinds.clear();
         run.values = Tree::none();
         cx.hx.open.push(Open::new(self.h));
         let mut each = || -> Result<(), AlphaError> {
@@ -2483,7 +2492,7 @@ impl PostCode<'_> {
                 if Some(clause_around(p, rbody)) == skip {
                     continue;
                 }
-                let (cb, returns) = post_run(cx, rbody, seeds)?;
+                let (cb, returns) = post_run(cx, rbody, seeds, &mut run.unwinds)?;
                 let ret = body_of(p, cb)?.ret;
                 for s in returns {
                     let v = s.value((cb, ret), &[]);
@@ -2693,9 +2702,19 @@ fn run_handled(
         resumed,
         values: clause_values,
         post,
+        unwinds,
         again,
         ..
     } = run;
+    let mut unwind: Option<State> = None;
+    for s in ends.unwinds.values().chain(&unwinds) {
+        match &mut unwind {
+            Some(u) => {
+                u.join(s);
+            }
+            None => unwind = Some(s.clone()),
+        }
+    }
     let mut after: Option<State> = exit.clone();
     for s in post.iter().map(|(_, s)| s).chain(open.landings.values()) {
         match &mut after {
@@ -2713,6 +2732,7 @@ fn run_handled(
         exit,
         enter,
         after,
+        unwind,
         body_value,
         resumed,
         landed,
@@ -2755,20 +2775,25 @@ fn finish_handle(
             None => landing = Some(s.clone()),
         }
     }
-    let mut after = r.after;
-    // A closure that the handled body makes keeps the values of the locals
-    // that it captures (`Kept`, `ByRef`): it can run after the `handle`.
-    let captured: Vec<(super::Key, Tree)> = captured_locals(p, hb)
-        .into_iter()
-        .filter_map(|k| after.tree(k).map(|t| (k, t.clone())))
-        .collect();
     let mut roots = clauses;
     roots.push(hb);
     let frame = InsideAny::new(p, roots);
-    after.remove_bodies(&|b| frame.test(b));
-    for (k, t) in captured {
-        after.keep_value(k, t);
-    }
+    // A closure that the handled body makes keeps the values of the locals
+    // that it captures (`Kept`, `ByRef`): it can run after the `handle`.
+    let captured = captured_locals(p, hb);
+    let finish = |mut s: State| {
+        let kept: Vec<(super::Key, Tree)> = captured
+            .iter()
+            .filter_map(|&k| s.tree(k).map(|t| (k, t.clone())))
+            .collect();
+        s.remove_bodies(&|b| frame.test(b));
+        for (k, t) in kept {
+            s.keep_value(k, t);
+        }
+        s
+    };
+    let after = finish(r.after);
+    let unwind = r.unwind.map(finish);
     let mut value = r.body_value;
     value.join(&r.clause_values);
     for v in r.open.landing_values.values() {
@@ -2851,6 +2876,7 @@ fn finish_handle(
         states: r.states,
         exit: r.exit,
         after,
+        unwind,
         value,
         landing,
         reentries,
@@ -3595,6 +3621,8 @@ fn post_seeds(
 /// scope body, and the run goes on in the body around it from the normal
 /// successor of the `scope`, up to the clause body.
 ///
+/// The states where an abort leaves one of these bodies go to `unwinds`.
+///
 /// # Errors
 ///
 /// The errors of the transfer functions.
@@ -3602,12 +3630,14 @@ fn post_run(
     cx: &mut Cx<'_>,
     body: BodyId,
     seeds: Seeds,
+    unwinds: &mut Vec<State>,
 ) -> Result<(BodyId, Vec<State>), AlphaError> {
     let p = cx.p;
     let mut at = body;
     let mut seeds = seeds;
     for _ in 0..=p.bodies.len() {
         let (_, ends) = run_from(cx, at, seeds, Mode::default())?;
+        unwinds.extend(ends.unwinds.into_values());
         let b = body_of(p, at)?;
         // A handled body of a record (plan stage R0z Z4 Part B): from its
         // `Return`s the `handle` ends ([`handled_after`]), and the run goes on
@@ -3971,7 +4001,8 @@ fn must_written(cx: &Cx<'_>, h: HandlerId) -> Result<BTreeSet<super::domain::Key
 
 /// The transfer of a `handle` of handler `h` in body `body`: the run of the
 /// handled body and of the clauses ([`handle_run`]), then the destination
-/// gets the value of the `handle`.
+/// gets the value of the `handle`. The abort edge of the `handle` gets the
+/// states where an abort leaves the handled body or a clause.
 ///
 /// # Errors
 ///
@@ -3985,6 +4016,7 @@ pub fn handle(
 ) -> Result<(), AlphaError> {
     let out = handle_run(cx, body, st, h)?;
     *st = out.after;
+    cx.hx.abort_edge = out.unwind.map(AbortEdge::Replace);
     let no_normal = out.no_normal;
     transfer::bind_result(cx, body, st, &[], dest, out.value)?;
     // A handled body that stops at a resume point of a clause on each path

@@ -4183,9 +4183,10 @@ impl Frames {
     /// Adds the aborts of the clauses to the nodes that run them. A clause
     /// can abort past its handler: to a handler outside the clause, or past
     /// the function. The abort starts at the node of the handled body that
-    /// runs the clause (a `perform`, or a call that performs), and the
-    /// frames of the handled body unwind too. A `handle` then gets the new
-    /// destinations of its handled body. The loop stops when nothing
+    /// runs the clause (a `perform`, a call that performs, or a wait for a
+    /// task that fails), and the frames of the handled body unwind too. A
+    /// `handle` then gets the new destinations of its handled body, and a
+    /// `scope` those of its scope body. The loop stops when nothing
     /// changes (one round for each level of nesting).
     fn clause_aborts(&mut self, p: &Program, order: &[BodyId]) {
         for _ in 0..=order.len() {
@@ -4207,7 +4208,17 @@ impl Frames {
                             unwind: Some(_),
                             ..
                         } => ds.extend(self.past_handler(p, *handler)),
-                        TermKind::Perform { .. } | TermKind::Call { .. } => {
+                        TermKind::Scope {
+                            scope,
+                            unwind: Some(_),
+                            ..
+                        } => ds.extend(self.past_scope(p, *scope)),
+                        // A failure of a task runs a `fail` clause too.
+                        TermKind::Perform { .. }
+                        | TermKind::Call { .. }
+                        | TermKind::Join { .. }
+                        | TermKind::Fork { .. }
+                        | TermKind::ScopeWait { .. } => {
                             let hs = self.runs.get(&(body, block)).cloned().unwrap_or_default();
                             for h in hs {
                                 ds.extend(self.past_clauses(p, h));

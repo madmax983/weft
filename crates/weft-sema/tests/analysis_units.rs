@@ -4889,24 +4889,28 @@ mod r0z9c {
     /// The part `waits` of the callee names an effect, not the task or the
     /// operation, so a first form that gave each slot task the clause runs
     /// had false positives: the callee waits only while another task runs
-    /// (`c01`), before the spawn (`c09`, `c24`), or while a task of its own
-    /// runs (`c14`, `c27`). The forms `a10` and `a15` stay open (an old hole
-    /// of main).
+    /// (`c01`, `c09`), before the spawn (`c24`), or while a task of its own
+    /// runs (`c14`, `c27`).
     ///
     /// Since round 19 of the hole hunt the summary has the operations that
     /// the callee performs while a slot task runs (`TaskHow::waits`). In
     /// `c01` the clause runs `m` while the task of `k` runs: the read and the
     /// change of `m` are at the node of that task, and not at the node of the
-    /// task of `h`.
+    /// task of `h` (in `c09`, `h` runs with `k`). In `a10` the clause runs `k`
+    /// while the task of `h` runs, and `k` only reads.
     #[test]
     fn a_clause_at_a_call_with_a_slot_task_adds_nothing() {
-        assert_eq!(slot_with(&main_facts("c01_waits_other_task_ok.wf")), (2, 0));
         for name in [
+            "c01_waits_other_task_ok.wf",
             "c09_clause_before_spawn_param_ok.wf",
+        ] {
+            assert_eq!(slot_with(&main_facts(name)), (2, 0), "{name}");
+        }
+        assert_eq!(slot_with(&main_facts("a10_item_clause_ok.wf")), (1, 0));
+        for name in [
             "c14_waits_one_task_with_scope_ok.wf",
             "c24_waits_same_effect_before_ok.wf",
             "c27_waits_internal_task_realistic_ok.wf",
-            "a10_item_clause_ok.wf",
         ] {
             assert_eq!(slot_with(&main_facts(name)), (0, 0), "{name}");
         }

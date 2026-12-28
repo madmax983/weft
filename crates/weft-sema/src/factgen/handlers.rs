@@ -5037,6 +5037,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     for (k, &n) in t.table.iter() {
         key_of.entry(n).or_insert(*k);
     }
+    let abort_at_site = abort_starts(t.table, facts, &key_of);
     // The body and the block of each node, made at the first run node that
     // needs it ([`slot_drops`]).
     let mut slot_nodes: Option<HashMap<NodeId, (BodyId, BlockId)>> = None;
@@ -5181,8 +5182,33 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
         let mut quiet_mine: Vec<VarId> = Vec::new();
         // The variables that this run gives one kind of new value.
         let mut classed: Vec<VarId> = Vec::new();
+        // The moves on the paths of the aborts that leave the clause.
+        let mut left: Vec<(VarId, NodeId, bool)> = Vec::new();
         for (v, e) in ends {
             let moves = new.moved_at.iter().any(|&(w, _)| w == v);
+            // The clause moves the value, and it gives a new value on each
+            // normal path. An abort between the two leaves the variable
+            // moved (hole hunt round 21).
+            if moves && !e.moved {
+                for &(x, _) in e.aborts.iter().filter(|a| a.1 == Held::Moved) {
+                    let held = |h| e.aborts.contains(&(x, h));
+                    let rest = held(Held::Old) || held(Held::New);
+                    let (Some(k), Some(at)) = (key_of.get(&r.node), key_of.get(&x)) else {
+                        continue;
+                    };
+                    // The value of the handler can go to the variable.
+                    let value = t.table.get(NodeKey {
+                        phase: Phase::AbortValue,
+                        dest: at.dest,
+                        ..*k
+                    });
+                    if value.is_some_and(|n| facts.rebound_at.contains(&(v, n))) {
+                        continue;
+                    }
+                    let to = abort_nodes_of(t, &abort_at_site, (k, r.post), at.dest);
+                    left.extend(to.into_iter().map(|n| (v, n, rest)));
+                }
+            }
             if moves && e.moved && !r.post {
                 gone.insert((
                     main_of.get(&r.node).copied().unwrap_or(r.node),
@@ -5303,6 +5329,12 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                     .into_iter()
                     .map(|(v, x, _)| (v, x, av, r.handler)),
             );
+        }
+        for (v, n, rest) in left {
+            new.moved_at.push((v, n));
+            if rest {
+                new.rest_linear.push((v, n));
+            }
         }
         let main = main_of.get(&r.node).copied().unwrap_or(r.node);
         if !r.post {
@@ -6359,6 +6391,7 @@ fn kept_on_a_path(
                     }
                     e.held |= !on_abort && held;
                     e.states.insert(after);
+                    e.aborts.insert((x, after));
                 }
                 work.extend(succ.get(&x).into_iter().flatten().map(|&y| (y, after)));
             }
@@ -6901,6 +6934,9 @@ struct PathEnds {
     /// The values of the variable where the paths stop, on the normal path
     /// and on an abort path.
     states: BTreeSet<Held>,
+    /// The nodes where an abort leaves the clause, each with the values of
+    /// the variable there.
+    aborts: BTreeSet<(NodeId, Held)>,
 }
 
 impl PathEnds {
@@ -7167,7 +7203,7 @@ pub struct LateUses {
     clause_rows: HashMap<NodeId, BTreeMap<(HandlerId, BodyId), BTreeSet<PlaceId>>>,
     /// For the same nodes: the `AbortValue` nodes of their aborts, each with
     /// its handler.
-    landings: HashMap<NodeId, BTreeSet<(HandlerId, NodeId)>>,
+    landings: HashMap<NodeId, BTreeSet<(Option<HandlerId>, NodeId)>>,
 }
 
 impl LateUses {
@@ -7785,16 +7821,100 @@ fn other_changes(t: &Tables<'_>, facts: &FnFacts, hx: &Handlers, late: &mut Late
             late.call_changes.entry(main).or_default().insert(q);
         }
     }
+    let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
     for (k, &n) in t.table.iter() {
-        if k.at != TERM || k.phase != Phase::AbortValue {
+        key_of.entry(n).or_insert(*k);
+    }
+    for ((b, block, at), ends) in abort_starts(t.table, facts, &key_of) {
+        let Some(&main) = mains.get(&(b, block)) else {
             continue;
-        }
-        let h = k.dest.checked_sub(super::frames::FIRST_HANDLER);
-        if let (Some(&main), Some(h)) = (mains.get(&(k.body, k.block)), h) {
-            let all = late.landings.entry(main).or_default();
-            all.insert((HandlerId(h), n));
+        };
+        for (dest, n) in ends {
+            let value = NodeKey {
+                body: b,
+                block,
+                at,
+                phase: Phase::AbortValue,
+                dest,
+            };
+            // A clause ends with no `resume` only at a destination with a
+            // value. Each clause can abort to the other destinations.
+            let h = dest.checked_sub(super::frames::FIRST_HANDLER);
+            let h = h.filter(|_| t.table.get(value).is_some()).map(HandlerId);
+            late.landings.entry(main).or_default().insert((h, n));
         }
     }
+}
+
+/// The body, the block and the place in the block of a node.
+const fn at_term(k: &NodeKey) -> (BodyId, BlockId, u32) {
+    (k.body, k.block, k.at)
+}
+
+/// See [`abort_starts`].
+type AbortStarts = HashMap<(BodyId, BlockId, u32), BTreeSet<(u32, NodeId)>>;
+
+/// The nodes where the site goes on after an abort of each terminator, with
+/// the id of the destination: the last node of the terminator on that path,
+/// or else the first node of the cleanup copy.
+///
+/// The node after it is in the state after the abort. The nodes of the
+/// terminator before it are in the state before the terminator.
+fn abort_starts(
+    table: &NodeTable,
+    facts: &FnFacts,
+    key_of: &HashMap<NodeId, NodeKey>,
+) -> AbortStarts {
+    let mut out = AbortStarts::new();
+    for (a, b) in &facts.cfg_edge {
+        let (Some(from), Some(to)) = (key_of.get(a), key_of.get(b)) else {
+            continue;
+        };
+        if from.at != TERM || from.dest != NORMAL || to.dest == NORMAL {
+            continue;
+        }
+        let end = [Phase::FrameEnd, Phase::AbortValue].map(|phase| NodeKey {
+            phase,
+            dest: to.dest,
+            ..*from
+        });
+        let end = end.iter().find_map(|k| table.get(*k)).unwrap_or(*b);
+        out.entry(at_term(from)).or_default().insert((to.dest, end));
+    }
+    out
+}
+
+/// The nodes of `starts` for an abort to destination `dest` of a clause that
+/// the node `k` runs. `post`: the code after its `resume`.
+///
+/// `Post` has no abort edge: the abort goes on in the cleanup chain of the
+/// `handle`.
+fn abort_nodes_of(
+    t: &Tables<'_>,
+    starts: &AbortStarts,
+    (k, post): (&NodeKey, bool),
+    dest: u32,
+) -> BTreeSet<NodeId> {
+    let of_term = starts.get(&at_term(k)).into_iter().flatten();
+    let mut out: BTreeSet<NodeId> = of_term.filter(|x| x.0 == dest).map(|x| x.1).collect();
+    if post {
+        let term = t.p.body(k.body).and_then(|b| b.blocks.get(k.block.index()));
+        let chain = term.and_then(|x| x.term.kind.unwind());
+        out.extend(chain.and_then(|u| t.table.first(k.body, u, dest)));
+    }
+    out
+}
+
+/// The nodes where an abort leaves the clause body `c` (`b`), for each
+/// destination.
+fn abort_ends(table: &NodeTable, c: BodyId, b: &weft_ir::Body) -> BTreeMap<u32, Vec<NodeId>> {
+    let mut out: BTreeMap<u32, Vec<NodeId>> = BTreeMap::new();
+    for (k, &n) in table.nodes_at(c, b.unwind_exit, TERM) {
+        if k.dest != NORMAL {
+            out.entry(k.dest).or_default().push(n);
+        }
+    }
+    out
 }
 
 /// The changes that can come after a run of clause `c` of handler `h` at the
@@ -7834,11 +7954,12 @@ fn later_changes(
         .map(|((g, x), rows)| (*g, resumes(*x), rows));
     for (g, goes_on, rows) in others.chain(next) {
         // A clause with no `resume` runs only on the path to its handler.
-        let to = end
-            .iter()
-            .copied()
-            .filter(|_| goes_on)
-            .chain(landed.clone().filter(|x| goes_on || x.0 == g).map(|x| x.1));
+        let to = end.iter().copied().filter(|_| goes_on).chain(
+            landed
+                .clone()
+                .filter(|x| goes_on || x.0.is_none_or(|l| l == g))
+                .map(|x| x.1),
+        );
         let to: Vec<NodeId> = to.collect();
         for &q in rows {
             out.extend(to.iter().map(|&x| (q, Some(g), x)));
@@ -7869,6 +7990,36 @@ pub fn clause_stale(
         return lost;
     }
     let ix = Index::new(t.p, t.table);
+    let clauses: BTreeSet<BodyId> = hx.runs.iter().map(|r| r.clause).collect();
+    let inside: HashSet<BodyId> = clauses.iter().flat_map(|&c| ix.subtree(c)).collect();
+    let nodes: HashSet<NodeId> = t
+        .table
+        .iter()
+        .filter(|(k, _)| inside.contains(&k.body))
+        .map(|x| *x.1)
+        .collect();
+    // A change that comes again in the code of a clause is a change of that
+    // clause for its own site (hole hunt round 21): one round for each level
+    // of nesting.
+    for _ in 0..=clauses.len() {
+        let first = facts.mutates_at.len();
+        lost.extend(clause_stale_round(t, &ix, facts, (hx, holds, late)));
+        let new = facts.mutates_at.get(first..).unwrap_or_default();
+        if !new.iter().any(|x| nodes.contains(&x.0)) {
+            break;
+        }
+    }
+    lost
+}
+
+/// One round of [`clause_stale`].
+fn clause_stale_round(
+    t: &Tables<'_>,
+    ix: &Index,
+    facts: &mut FnFacts,
+    (hx, holds, late): (&Handlers, &super::holders::SlotHolds, &LateUses),
+) -> BTreeSet<LostRead> {
+    let mut lost: BTreeSet<LostRead> = BTreeSet::new();
     let joined = joined_sigma(hx);
     let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
     for (k, &n) in t.table.iter() {
@@ -7894,13 +8045,14 @@ pub fn clause_stale(
         .chain(moves)
         .collect();
     let readers = slot_readers(t.table, hx, late);
+    let aborts = abort_starts(t.table, facts, &key_of);
     let mut new: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
     let mut after: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
     let clauses: BTreeSet<(HandlerId, BodyId)> =
         hx.runs.iter().map(|r| (r.handler, r.clause)).collect();
     for (h, c) in clauses {
         let Some(b) = t.p.body(c) else { continue };
-        let (pre, post) = clause_nodes(t.p, &ix, c);
+        let (pre, post) = clause_nodes(t.p, ix, c);
         let returns = super::return_nodes(t.table, c, b);
         let in_part = |part: &HashSet<NodeId>| -> Vec<(NodeId, PlaceId)> {
             let rows = changes.iter().filter(|x| part.contains(&x.0));
@@ -7912,9 +8064,9 @@ pub fn clause_stale(
         // that come after that store). A clause with no `resume` runs after
         // each other clause of the call: the reference is there before it.
         let resumed = hx.resumes.iter().any(|x| x.2 == c);
-        let all = resumed.then(|| clauses_run_by(&ix, hx, &key_of, c));
+        let all = resumed.then(|| clauses_run_by(ix, hx, &key_of, c));
         let writes: Option<BTreeSet<_>> = all.and_then(|all| {
-            let each = all.into_iter().map(|x| written_locals(t, &ix, x));
+            let each = all.into_iter().map(|x| written_locals(t, ix, x));
             let sets: Option<Vec<_>> = each.collect();
             sets.map(|x| x.into_iter().flatten().collect())
         });
@@ -8081,6 +8233,24 @@ pub fn clause_stale(
                         to: q,
                         at: main,
                     });
+                }
+            }
+        }
+        // A clause that aborts past its handler: the code of the site goes on
+        // at the destination of the abort (hole hunt round 21).
+        for (d, ends) in abort_ends(t.table, c, b) {
+            for (part, late) in [(&pre, false), (&post, true)] {
+                let refs = stale(facts, part, &ends, first.len() > 1);
+                if refs.is_empty() {
+                    continue;
+                }
+                for r in runs().filter(|r| r.post == late) {
+                    let Some(k) = key_of.get(&r.node) else {
+                        continue;
+                    };
+                    for end in abort_nodes_of(t, &aborts, (k, late), d) {
+                        add(facts, &[r.node], end, &refs);
+                    }
                 }
             }
         }

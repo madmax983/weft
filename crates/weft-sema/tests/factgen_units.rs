@@ -1259,8 +1259,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // and the places that the other code changes.
         "held result" => (&["cfg_edge", "call", "call_arg", "call_mut"], &[]),
         // The end of an abort to a local handler: the frames of the clauses
-        // end (plan stage F14).
-        "handle landing" => (&["cfg_edge", "releases_at"], &[]),
+        // end (plan stage F14). The changes that a clause makes after it stores
+        // a reference come again there (`handlers::clause_stale`).
+        "handle landing" => (&["cfg_edge", "releases_at", "mutates_at"], &[]),
         // The unwinder finishes the `ByMove` captures of a closure body
         // (stage F11). The use of a late clause goes to the abort successor of
         // a `with_timeout` (`handlers::late_uses`, program 398 `a_time_limit`).
@@ -1769,13 +1770,23 @@ fn check_templates(f: &FnFacts, what: &str) -> BTreeMap<String, BTreeSet<&'stati
                 .iter()
                 .any(|&(a, b)| a == n && matches!(f.node(b).kind.as_str(), "call" | "perform"))
     };
+    // The changes and the moves of a clause that an abort leaves come at the
+    // first node of the cleanup copy (`handlers::abort_nodes_of`, program 450).
+    let after_abort = |label: &str, rel: &str| {
+        let cleanup = label == "dead" || label == "goto" || label.starts_with("unwind ");
+        let changes = ["mutates_at", "moved_at", "rest_linear"].contains(&rel);
+        changes && (cleanup || label.ends_with("(abort)"))
+    };
     for (n, rels) in node_rels(f) {
         let label = f.node(n).kind.clone();
         let (normal, cleanup) =
             template_of(&label).unwrap_or_else(|| panic!("{what}: no template for `{label}`"));
         for r in &rels {
             assert!(
-                normal.contains(r) || cleanup.contains(r) || (*r == "task" && before_call(n)),
+                normal.contains(r)
+                    || cleanup.contains(r)
+                    || (*r == "task" && before_call(n))
+                    || after_abort(&label, r),
                 "{what}: `{label}` emits {r}"
             );
         }
