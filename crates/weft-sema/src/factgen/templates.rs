@@ -177,6 +177,13 @@ pub struct Em<'a> {
     /// node of the body and after whose run the callee can perform or abort
     /// (`Run::then` of the callee, follow-up F19.4).
     pub then_runs: Vec<(u32, bool)>,
+    /// The values of the interface (index, capture) that a callee runs at a
+    /// node of the body and that the callee can hold across an abort before
+    /// its run (`Run::before` of the callee).
+    pub before_runs: Vec<(u32, bool)>,
+    /// The nodes of each run of a value of the interface (index, capture):
+    /// their aborts are those of the run (`Run::before`).
+    pub before_at: Vec<(u32, bool, NodeId)>,
     /// The places that the tasks of a callee change (`true`) and read while
     /// it runs a function value of the interface of the body (index,
     /// capture): the part `during` of the runs of the callee (`Run::during`,
@@ -3818,6 +3825,8 @@ pub fn call(
         (at, &callee),
     )?;
     given_out(em, st, nodes, (sum, &decl.params), args, (at, &callee))?;
+    let before = |i: usize| runs_before(sum, i);
+    held_closures(em, (st, main), &decl.params, args, (at, &callee), &before)?;
     // A value of a type parameter in `forks`: a `fork` branch of the callee
     // captures it (OL-NR-ptrfork). A nonportable type argument is W0401: a
     // branch of its own captures a variable of the type.
@@ -4298,6 +4307,75 @@ fn held_args(
         }
     }
     Ok(())
+}
+
+/// The linear closures in the arguments of a call with node `main` that the
+/// callee holds across an abort before it runs them (`before` of the index
+/// of the argument, from `Run::before` of the summary of the callee): a
+/// parameter of a function type (plain data, so the callee
+/// does not know that the value is linear) whose value the callee can still
+/// hold where it aborts. Then the unwinder finishes the closure, so each
+/// linear value that it moved needs `on abort` (W0602), as for a value of a
+/// type parameter in the part `holds` ([`held_args`]). A variable of the
+/// closure is live across a node of its own that gets the abort and the
+/// `multi` of `main` (`super::generic::held_node`). A parameter of a type
+/// parameter has its check in [`held_args`].
+///
+/// # Errors
+///
+/// The errors of α.
+fn held_closures(
+    em: &mut Em<'_>,
+    (st, main): (&State, NodeId),
+    params: &[weft_ir::TyId],
+    args: &[Operand],
+    (at, callee): (Span, &str),
+    before: &dyn Fn(usize) -> bool,
+) -> R {
+    let body = em.body;
+    let mut held = Vec::new();
+    for (i, op) in args.iter().enumerate() {
+        let Some(&declared) = params.get(i) else {
+            continue;
+        };
+        if !crate::props::ir_has_fns(em.tys, declared) || em.tys.mentions_param(declared) {
+            continue;
+        }
+        if !before(i) {
+            continue;
+        }
+        let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+        if !v.linear || v.fns.is_empty() {
+            continue;
+        }
+        let name = match op {
+            Operand::Copy(q) | Operand::Move(q) => {
+                em.base_var(body, q)?.map(|v| em.facts.var(v).name.clone())
+            }
+            Operand::Const(_) => None,
+        }
+        .unwrap_or_else(|| "the closure".to_string());
+        let mut info =
+            weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, at, em.tys.show(declared));
+        info.flags.linear = true;
+        info.flags.has_on_abort = closure_on_abort(em, &v);
+        info.generic.linear = fns_generic(em, &v);
+        info.callable = true;
+        held.push(em.facts.add_var(info));
+    }
+    for v in held {
+        let a = super::generic::held_node(em.facts, at, v, callee);
+        em.holders.held_like(a, main);
+    }
+    Ok(())
+}
+
+/// True if the body of summary `sum` can abort before it runs the value of
+/// its parameter `i` (`Run::before`).
+fn runs_before(sum: &crate::analysis::Summary, i: usize) -> bool {
+    sum.runs
+        .iter()
+        .any(|r| !r.capture && !r.result && r.param as usize == i && r.before)
 }
 
 /// The arguments of a call whose function values the callee can give back
@@ -6068,6 +6146,18 @@ fn value_run(
         }
     }
     let mut drops = dropped_fn_args(em, (main, at, &name), st, fn_params, args, &out.apps)?;
+    // A linear closure in an argument that an item or a closure of the callee
+    // holds across an abort before it runs it (`Run::before`, W0602). Code
+    // of a caller can drop the closure: `dropped_fn_args` gives W0601 there.
+    let before = |i: usize| {
+        out.apps.iter().any(|a| {
+            matches!(
+                a.kind,
+                crate::analysis::apply::RunKind::Item | crate::analysis::apply::RunKind::Closure
+            ) && runs_before(&a.summary, i)
+        })
+    };
+    held_closures(em, (st, main), fn_params, args, (at, &name), &before)?;
     if let Some(r) = nodes.ret {
         held_refs(em, r, st, args)?;
         bind_dest(em, r, st, dest, ret)?;
@@ -6609,6 +6699,12 @@ fn emit_apps(
             // (`RunOf::kept`, stage ALIASRUN, `super::kept_runs`).
             r.nodes.push(main);
             r.nodes.extend(nodes.ret);
+            for &n in &r.nodes {
+                em.before_at.push((r.param, r.capture, n));
+            }
+            if app.before {
+                em.before_runs.push((r.param, r.capture));
+            }
             // A closure that the node runs starts a task of a scope of this
             // body, or of a maker of this body, and the task runs the value.
             let (tasks, sites) = maker_sites(em, app);

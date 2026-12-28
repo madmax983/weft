@@ -1,0 +1,78 @@
+// A parameter of a function type can hold a linear closure of a caller. The
+// frame of the callee owns the closure: when the callee aborts, its cleanup
+// chain finishes the parameter (`UnwindValue(f, Drop)`, `docs/ir.md` 5.1.6),
+// and the `Drop` of the closure runs the `on abort` of each linear value that
+// the closure moved. So a linear value with no `on abort` in such a closure is
+// W0602 at the call if the callee can abort before it runs the closure.
+linear struct T { id: u64 } on abort = close
+fn close(l: T) { let T(i) = l; print(i) }
+linear struct L { id: u64 }
+fn shut(l: L) { let L(i) = l; print(i) }
+fn may(k: u64) / fail { if k == 1 { fail("x") } }
+
+// The callee can abort before it runs `f`.
+fn late(f: fn()) / fail { may(1); f() }
+// The callee runs `f` first: it does not hold it across the abort.
+fn early(f: fn()) / fail { f(); may(1) }
+// A callee that gives `f` to a callee that can abort first.
+fn via(f: fn()) / fail { late(f) }
+// A copy of `f` is the same closure: the callee still holds it.
+fn copied(f: fn()) / fail { let k = f; may(1); k() }
+// A perform that does not resume aborts too.
+fn fails(f: fn()) / fail { fail("y"); f() }
+
+fn bad_late() {
+    let l = L { id: 1 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        late(|| shut(l))    //~ W0602
+    }
+}
+fn bad_via() {
+    let l = L { id: 2 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        via(|| shut(l))     //~ W0602
+    }
+}
+fn bad_copied() {
+    let l = L { id: 3 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        copied(|| shut(l))  //~ W0602
+    }
+}
+fn bad_fails() {
+    let l = L { id: 4 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        fails(|| shut(l))   //~ W0602
+    }
+}
+// A closure value as the callee: its summary gives the same check.
+fn bad_closure_value() {
+    let l = L { id: 6 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        let c = |f: fn()| { may(1); f() }
+        c(|| shut(l))       //~ W0602
+    }
+}
+// The closure runs before the abort: its value is gone there.
+fn clean_early() {
+    let l = L { id: 5 }
+    handle Fail { fn fail(m) { print(0) } } in { early(|| shut(l)) }
+}
+
+fn main() {
+    let t = T { id: 1 }
+    handle Fail { fn fail(m) { print(3) } } in { late(|| close(t)) }
+    let u = T { id: 2 }
+    handle Fail { fn fail(m) { print(4) } } in { via(|| close(u)) }
+    let w = T { id: 3 }
+    handle Fail { fn fail(m) { print(5) } } in { copied(|| close(w)) }
+    let x = T { id: 4 }
+    handle Fail { fn fail(m) { print(6) } } in { fails(|| close(x)) }
+    let y = T { id: 5 }
+    handle Fail { fn fail(m) { print(7) } } in { early(|| close(y)) }
+    let z = T { id: 6 }
+    handle Fail { fn fail(m) { print(8) } } in {
+        let c = |f: fn()| { may(1); f() }
+        c(|| close(z))
+    }
+}

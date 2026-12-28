@@ -926,6 +926,9 @@ pub struct Emitted {
     /// The values of the interface (index, capture) after whose run the
     /// entry body can perform or abort (`Run::then`, follow-up F19.4).
     pub then_runs: Vec<(u32, bool)>,
+    /// The values of the interface (index, capture) that the entry body can
+    /// hold across an abort before it runs them (`Run::before`).
+    pub before_runs: Vec<(u32, bool)>,
     /// How the entry body runs each function value of the interface that it
     /// runs as a task (part `runs`, plan stage F19).
     pub task_hows: Vec<crate::analysis::tasks::RawHow>,
@@ -1164,6 +1167,7 @@ pub fn emit_parts(
     let joins: Vec<u32>;
     let abort_joins: Vec<u32>;
     let fn_then: Vec<(u32, bool)>;
+    let fn_before: Vec<(u32, bool)>;
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
     let fn_plain_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inner_hows: Vec<crate::analysis::tasks::RawHow>;
@@ -1218,6 +1222,8 @@ pub fn emit_parts(
             maker_at: std::collections::BTreeSet::new(),
             run_at: Vec::new(),
             then_runs: Vec::new(),
+            before_runs: Vec::new(),
+            before_at: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
             in_task_self: false,
@@ -1256,6 +1262,13 @@ pub fn emit_parts(
         fn_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         fn_inherited = std::mem::take(&mut em.run_during);
         fn_then = then_runs(em.facts, &fn_run_at, &em.then_runs);
+        fn_before = before_runs(
+            em.facts,
+            entry_node,
+            &fn_run_at,
+            &em.before_at,
+            &em.before_runs,
+        );
         code_opaque = std::mem::take(&mut em.code_opaque);
         task_effects = std::mem::take(&mut em.task_effects);
         fn_waits = std::mem::take(&mut em.waits);
@@ -1743,6 +1756,7 @@ pub fn emit_parts(
         joins,
         abort_joins,
         then_runs: fn_then,
+        before_runs: fn_before,
         task_hows,
         run_during: fn_during,
         code_opaque,
@@ -3211,6 +3225,7 @@ fn closure_summary(
     hx.task_ids = decls::tasks_where(p, &comp, &mut facts, owned, &made);
     let has_tasks = !hx.task_ids.is_empty();
     let closure_then: Vec<(u32, bool)>;
+    let closure_before: Vec<(u32, bool)>;
     let closure_waits: crate::analysis::tasks::WaitRaw;
     let run_multi: Vec<weft_facts::NodeId>;
     let mut closure_hows: Vec<crate::analysis::tasks::RawHow>;
@@ -3262,6 +3277,8 @@ fn closure_summary(
             maker_at: std::collections::BTreeSet::new(),
             run_at: Vec::new(),
             then_runs: Vec::new(),
+            before_runs: Vec::new(),
+            before_at: Vec::new(),
             run_during: Vec::new(),
             in_task: None,
             in_task_self: false,
@@ -3305,6 +3322,12 @@ fn closure_summary(
         closure_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         closure_opaque = std::mem::take(&mut em.code_opaque);
         closure_then = then_runs(em.facts, &em.run_at, &em.then_runs);
+        closure_before = match table.first(cb, weft_ir::BlockId(0), 0) {
+            Some(start) => before_runs(em.facts, start, &em.run_at, &em.before_at, &em.before_runs),
+            // No node of the entry block: hold each value that the body
+            // runs (fail closed).
+            None => em.run_at.iter().map(|&(j, c, _)| (j, c)).collect(),
+        };
         closure_waits = std::mem::take(&mut em.waits);
         run_multi = std::mem::take(&mut em.run_multi);
         closure_unknown = em.code_unknown;
@@ -3552,6 +3575,7 @@ fn closure_summary(
             joins: &joins,
             abort_joins: &abort_joins,
             then_runs: &closure_then,
+            before_runs: &closure_before,
             task_hows: &closure_hows,
             during: &closure_during,
             code_opaque: &closure_opaque,
@@ -3869,6 +3893,8 @@ fn emit_closure(
         maker_at: std::collections::BTreeSet::new(),
         run_at: Vec::new(),
         then_runs: Vec::new(),
+        before_runs: Vec::new(),
+        before_at: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
         in_task_self: false,
@@ -4274,6 +4300,8 @@ fn emit_clause(
         maker_at: std::collections::BTreeSet::new(),
         run_at: Vec::new(),
         then_runs: Vec::new(),
+        before_runs: Vec::new(),
+        before_at: Vec::new(),
         run_during: Vec::new(),
         in_task: None,
         in_task_self: false,
@@ -6143,6 +6171,81 @@ fn then_runs(
         }
         if hit {
             out.push((j, cap));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The values of the interface (index, capture) that the body can hold
+/// across an abort before it runs them (`Run::before`): a path from node
+/// `start` (the entry) reaches a node with `may_abort`, `performs_at`, or
+/// `escapes_at` of an effect other than `Async`, and passes no run node of
+/// the value in `run_at`. A node of `own` for the value is a node of a run of
+/// it: its aborts are those of the run, so it does not count (a callee
+/// that runs the value gives its own `before` in `inherited`). The values of
+/// `inherited` are in the result too.
+fn before_runs(
+    facts: &FnFacts,
+    start: weft_facts::NodeId,
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+    own: &[(u32, bool, weft_facts::NodeId)],
+    inherited: &[(u32, bool)],
+) -> Vec<(u32, bool)> {
+    use std::collections::{BTreeSet, HashMap};
+    let mut acts = vec![false; facts.nodes.len()];
+    let mut mark = |n: weft_facts::NodeId| {
+        if let Some(x) = acts.get_mut(n.index()) {
+            *x = true;
+        }
+    };
+    facts.may_abort.iter().copied().for_each(&mut mark);
+    facts.performs_at.iter().for_each(|&(n, _)| mark(n));
+    facts
+        .escapes_at
+        .iter()
+        .filter(|(_, e)| e != "Async")
+        .for_each(|&(n, _)| mark(n));
+    let mut succ: HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    let keys: BTreeSet<(u32, bool)> = run_at.iter().map(|&(j, c, _)| (j, c)).collect();
+    let mut out: Vec<(u32, bool)> = inherited.to_vec();
+    for key in keys {
+        if out.contains(&key) {
+            continue;
+        }
+        let stops: BTreeSet<weft_facts::NodeId> = run_at
+            .iter()
+            .filter(|&&(j, c, _)| (j, c) == key)
+            .map(|&(_, _, n)| n)
+            .collect();
+        let mine: BTreeSet<weft_facts::NodeId> = own
+            .iter()
+            .filter(|&&(j, c, _)| (j, c) == key)
+            .map(|&(_, _, n)| n)
+            .chain(stops.iter().copied())
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut work = vec![start];
+        let mut hit = false;
+        while let Some(m) = work.pop() {
+            if !seen.insert(m) {
+                continue;
+            }
+            if !mine.contains(&m) && acts.get(m.index()).copied().unwrap_or(false) {
+                hit = true;
+                break;
+            }
+            if stops.contains(&m) {
+                continue;
+            }
+            work.extend(succ.get(&m).into_iter().flatten().copied());
+        }
+        if hit {
+            out.push(key);
         }
     }
     out.sort_unstable();

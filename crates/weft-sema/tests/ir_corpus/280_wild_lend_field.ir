@@ -39,6 +39,7 @@ body b0: fn lend_field; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
     Dead(_2)
     Dead(_1)
@@ -84,6 +85,7 @@ body b1: fn lend_other; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_4, Drop)
     Dead(_4)
     Dead(_3)
     Dead(_2)

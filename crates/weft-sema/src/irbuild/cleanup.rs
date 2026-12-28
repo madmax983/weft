@@ -16,7 +16,10 @@
 //! ```
 //!
 //! A value that is not plain data gets `UnwindValue` before its `Dead`.
-//! Plain data gets only its `Dead`. The scope capability `s` of a scope
+//! Plain data gets only its `Dead`. A parameter that can hold a function
+//! value gets `UnwindValue(p, Drop)` also when its type is plain data: a
+//! caller can give a linear closure there, and the frame of the callee owns
+//! it on an abort. The scope capability `s` of a scope
 //! body is plain data too, but each chain of the body starts with its
 //! `UnwindValue(s, Drop)`: it cancels and joins the tasks of the scope
 //! before the chain frees a value, as the unwinder does. The action comes
@@ -253,8 +256,12 @@ impl Builder<'_> {
         };
         // A plain-data value needs no `UnwindValue`. A local of a function
         // type that can hold a linear closure gets one (its `copy` comes from
-        // its type, its `linear` from the analysis: `irbuild/mod.rs`).
-        if d.props.copy && !d.props.linear {
+        // its type, its `linear` from the analysis: `irbuild/mod.rs`). A
+        // parameter gets no properties from its callers (`irbuild/values.rs`),
+        // so a parameter that can hold a function value gets `Drop`: a caller
+        // can give a linear closure there, and the frame of the callee owns
+        // it (the caller checks its `on abort`, W0602).
+        if d.props.copy && !d.props.linear && !self.holds_caller_fns(l) {
             return;
         }
         let (ty, props) = (d.ty, d.props);
@@ -275,6 +282,18 @@ impl Builder<'_> {
             };
             out.push(StmtKind::UnwindValue(place, a.clone()));
         }
+    }
+
+    /// Returns true if local `l` is a parameter whose value can hold a
+    /// function value of a caller: its type can hold a function value, and
+    /// it is not a reference (the caller owns the target of a reference).
+    fn holds_caller_fns(&self, l: LocalId) -> bool {
+        let Some(d) = self.locals.get(l.index()) else {
+            return false;
+        };
+        matches!(d.kind, LocalKind::Param(_))
+            && !matches!(self.tys.try_get(d.ty), Some(Ty::Ref(_)))
+            && crate::props::ir_has_fns(self.tys, d.ty)
     }
 
     /// Returns the parts of a value of type `t` that the unwinder finishes
