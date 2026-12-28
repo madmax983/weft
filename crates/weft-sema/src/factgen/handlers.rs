@@ -8328,7 +8328,7 @@ fn slot_readers(
 
 /// The uses of the reads `lost`, after [`super::holders::Holders::finish`]
 /// makes the versions `versions` of the variables: the use is at the nodes
-/// after the change (W0301), as in [`use_after_runs`].
+/// after the change (W0301), as in `use_after_runs`.
 pub fn use_lost_reads<'a>(
     facts: &mut FnFacts,
     lost: &BTreeSet<LostRead>,

@@ -242,13 +242,13 @@ pub struct SlotHolds {
     before: BTreeMap<NodeId, Vec<BTreeSet<PlaceId>>>,
     /// The slots behind the reference parameters.
     param: Vec<ParamSlot>,
-    /// For each slot of [`SlotHolds::before`]: the nodes that give the whole
+    /// For each slot of `SlotHolds::before`: the nodes that give the whole
     /// slot a new value, if the body knows them.
     replaced: Vec<BTreeSet<NodeId>>,
-    /// The parts of locals after the heap slots of [`SlotHolds::before`]: the
+    /// The parts of locals after the heap slots of `SlotHolds::before`: the
     /// key of the local of each ([`Holders::clause_holds`]).
     locals: Vec<Key>,
-    /// The variable of each entry of [`SlotHolds::before`], before
+    /// The variable of each entry of `SlotHolds::before`, before
     /// [`Holders::finish`] makes its versions.
     vars: Vec<VarId>,
 }
@@ -281,7 +281,7 @@ impl SlotHolds {
         self.before.values().flatten().any(|held| !held.is_empty())
     }
 
-    /// The key of the local of entry `i` of [`SlotHolds::before`], if it is
+    /// The key of the local of entry `i` of `SlotHolds::before`, if it is
     /// a part of a local.
     fn local(&self, i: usize) -> Option<Key> {
         self.locals
@@ -289,7 +289,7 @@ impl SlotHolds {
             .copied()
     }
 
-    /// The variable of entry `i` of [`SlotHolds::before`].
+    /// The variable of entry `i` of `SlotHolds::before`.
     pub fn var(&self, i: usize) -> Option<VarId> {
         self.vars.get(i).copied()
     }
