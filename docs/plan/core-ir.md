@@ -19391,7 +19391,7 @@ generator and variants made by hand found six holes. Program 450 has each of the
 - **The state after a scope body.** The `FrameEnd` node of a `scope` had the state before the
   `scope`. A part of a local that got a reference in the scope body was not current there, so the
   version bound again and lost its invalid state (W0301). The node now has the state after the
-  scope body (`factgen::scope_splice`).
+  scope body (`factgen::emit_scope`).
 - **The state of an abort out of a `handle`.** The abort edge of a `handle` had the state before
   the `handle`. It now has the join of the states where an abort leaves the handled body or the
   code of a clause after its `resume` (`HandleOut::unwind`), as for a `scope` (W0301).
