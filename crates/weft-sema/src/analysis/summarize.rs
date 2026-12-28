@@ -985,6 +985,8 @@ fn runs_of(
             args,
             multi: r.multi,
             maybe: body.is_none_or(|b| returns_without(b, &blocks)),
+            late: r.late,
+            caught: r.caught,
             then: false,
             after: r.after.clone(),
             // The tasks of a callee that run while code of a caller runs the

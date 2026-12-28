@@ -19256,6 +19256,37 @@ Known limits:
 - The proof does not cover a result node that does not follow its call. This is the case of a
   held result in a handled body (`clause_changes_under_result.wf`).
 
+### Linear values in callbacks as built (hole hunt round 18)
+
+Round 18 looked at closures that consume a linear value and that a callee runs:
+
+```
+fn stop_first(f: fn()) / fail { may(1); f() }
+stop_first(|| done(t))    // `t` is lost, and its type has no `on abort`
+```
+
+The checker accepted these forms, and each one is an error now:
+
+- The callee can abort before it runs the closure. The unwinder must finish the captured value,
+  so its type needs `on abort` (W0602 at the call). Before, only a value of a type parameter had
+  this rule. A run in the part `runs` of a summary now has `late` (`Run::late`): a path of the body
+  reaches an abort before a sure run of the value (`factgen::unsure_runs`). The call gets a node
+  of its own where the closure is live, with `may_abort` (`templates::held_closure`).
+- A handler of the callee catches the abort, so the call does not abort, but the value is lost.
+  This was also accepted for a value of a type parameter. Now a summary says so: `Run::caught` for
+  a function value, `Summary::lost` for a type parameter. `caught_nodes` finds the nodes whose
+  abort reaches the `Landing` node of a `handle`. A callee that only runs another function value
+  first (`h(); f(x)`) is still clean.
+- The callee runs the closure in a `scope` or a `handle` that is under an `if`. The search for a
+  path with no run (`Run::maybe`) compared block numbers of different bodies, so such a run
+  counted as a sure one. The search now uses the nodes of the facts (W0601).
+
+The program 400 has the cases. The test `linear_callbacks.rs` makes such programs: the
+checker before this change accepts 33 bad ones of the first 400.
+
+An abort counts also if the clause of a local handler always resumes, as for a value that the
+body itself holds (`one(); commit(t)`).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

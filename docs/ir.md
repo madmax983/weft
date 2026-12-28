@@ -6181,7 +6181,7 @@ program stayed with the old pipeline ("a function value stored behind a referenc
 | `settle_moves` | final types: no tentative move |
 | `finish_via_calls` | the `writes_via` rule of the `Call` template |
 | the flag pass | the props of each `LocalDecl` and the join of 6.3 |
-| `dropped_params`, `held_params` | the `drops` and `holds` queries |
+| `dropped_params`, `held_params` | the `drops`, `holds` and `lost` queries |
 
 ### 6.7 Summaries
 
@@ -6735,6 +6735,15 @@ in the default set):
   a caller can do is on some paths only (`RunOf::maybe`): the block of such a run node
   is not a block that runs the value (hole H5b of the second review of the ABC
   preview, F12-fix2: `fn outer(f, c) { maybe(f, c) }`).
+  The search runs over the nodes of the function, with the nodes of its `scope` and
+  handled bodies (`factgen::unsure_runs`, hole hunt round 18).
+- A run in part `runs` also has `late` (`Run::late`): a path of the body reaches an abort
+  before a sure run of the value. A linear closure that goes to such a parameter gets a
+  held node at the call (`templates::held_closure`) with `may_abort`, so each captured
+  linear value needs `on abort` (W0602). `caught` (`Run::caught`) says that a
+  handler of the callee can catch such an abort: the node has `may_abort` then also if the
+  call node has none. The part `lost` (`Summary::lost`) says the same for a type parameter
+  of the part `holds` (hole hunt round 18, program 400).
 - A closure maker whose result is linear (`Ret::linear` of one of its values, also
   through a maker of makers, `templates::gives_linear`) that goes to a callee is
   W0601 at the call, also when the callee runs the maker: the callee does not know

@@ -192,6 +192,7 @@ fn stated(
     out.multi = body.multi;
     out.drops.clone_from(&body.drops);
     out.holds.clone_from(&body.holds);
+    out.lost.clone_from(&body.lost);
     out.forks.clone_from(&body.forks);
     out.runs.clone_from(&body.runs);
     out.ret_fns.clone_from(&body.ret_fns);
@@ -266,6 +267,7 @@ fn summary_of(
             }
             // The function values: the body gives them (stage F12).
             sum.runs.clone_from(&inf.runs);
+            sum.lost.clone_from(&inf.lost);
             sum.ret.fns = inf.ret_fns.iter().cloned().collect();
             sum.ret.linear = inf.ret_linear;
             sum.ret.many = inf.ret_many;
@@ -621,6 +623,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         let mut body = body;
                         body.drops.clone_from(&e.drops);
                         body.holds.clone_from(&e.holds);
+                        body.lost.clone_from(&e.lost);
                         body.forks.clone_from(&e.forks);
                         body.row_refs.clone_from(&e.row_refs);
                         // The re-entrant parameters that the self forms of

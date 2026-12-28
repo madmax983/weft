@@ -269,6 +269,8 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         args: args.clone(),
                         multi: fn_multi(tys, t),
                         maybe: false,
+                        late: true,
+                        caught: false,
                         then: true,
                         after: std::collections::BTreeSet::new(),
                         during: super::summary::Wait::default(),
@@ -495,6 +497,8 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 args: Vec::new(),
                 multi: false,
                 maybe: false,
+                late: false,
+                caught: false,
                 // `with_timeout` can fail after the block started (5.31).
                 then: i == weft_ir::Intrinsic::WithTimeout,
                 after: std::collections::BTreeSet::new(),
@@ -681,6 +685,8 @@ pub struct Inferred {
     /// The type parameters of the values that the body holds across a node
     /// that can abort or resume more than once.
     pub holds: BTreeSet<u32>,
+    /// The type parameters of the part `Summary::lost`.
+    pub lost: BTreeSet<u32>,
     /// The type parameters of the values that a `fork` branch of the body
     /// captures (plan stage F20).
     pub forks: BTreeSet<u32>,
@@ -967,6 +973,9 @@ impl Inferred {
         for h in &o.holds {
             grew |= self.holds.insert(*h);
         }
+        for h in &o.lost {
+            grew |= self.lost.insert(*h);
+        }
         for h in &o.forks {
             grew |= self.forks.insert(*h);
         }
@@ -1147,7 +1156,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
         x.task,
         x.multi,
-        x.maybe,
+        (x.maybe, x.late, x.caught),
         x.then,
         x.args.len(),
         x.how.clone(),
@@ -1224,6 +1233,8 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     }
     x.multi |= r.multi;
     x.maybe |= r.maybe;
+    x.late |= r.late;
+    x.caught |= r.caught;
     x.after.extend(r.after.iter().copied());
     for a in &r.args {
         if !x.args.contains(a) {
@@ -1268,7 +1279,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
             x.task,
             x.multi,
-            x.maybe,
+            (x.maybe, x.late, x.caught),
             x.then,
             x.args.len(),
             x.how.clone(),
@@ -1529,6 +1540,7 @@ pub fn build(
     }
     s.drops.clone_from(&inf.drops);
     s.holds.clone_from(&inf.holds);
+    s.lost.clone_from(&inf.lost);
     s.forks.clone_from(&inf.forks);
     s.runs.clone_from(&inf.runs);
     s.ret.fns = inf.ret_fns.iter().cloned().collect();

@@ -383,6 +383,9 @@ pub struct Handlers {
     /// of the site on each path, and the run does not touch that value, it
     /// does not keep the old value (`split_moves`, `Settle`).
     pub later_runs: BTreeSet<(weft_facts::NodeId, HandlerId, BodyId)>,
+    /// The nodes of the values that a callee loses in an abort that a handler
+    /// of the callee catches (`Summary::lost`, `Run::caught`).
+    pub lost_at: BTreeSet<weft_facts::NodeId>,
     /// The `Main` nodes of calls where the callee can abort before it
     /// performs the effect of a handler (no `SiteCount::early`). On that
     /// abort no clause of the handler ran: a value of the site that a

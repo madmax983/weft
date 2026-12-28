@@ -957,6 +957,8 @@ pub struct Emitted {
     /// The type parameters of the values that a generic entry body holds
     /// across a node that can abort or resume more than once (part `holds`).
     pub holds: std::collections::BTreeSet<u32>,
+    /// The type parameters of the part `Summary::lost`.
+    pub lost: std::collections::BTreeSet<u32>,
     /// The type parameters of the values that a `fork` branch of a generic
     /// entry body captures (part `forks`).
     pub forks: std::collections::BTreeSet<u32>,
@@ -1680,7 +1682,15 @@ pub fn emit_parts(
     generic::item_values(p, &tys, sums, &comp, &names, facts);
     // The parts `drops` and `holds` of a generic body.
     let found = if is_generic {
-        generic::finish(facts)
+        let mut lost_at = caught_nodes(p, &table, facts);
+        lost_at.extend(
+            held.iter()
+                .filter(|(_, main)| lost_at.contains(main))
+                .map(|&(a, _)| a)
+                .collect::<Vec<_>>(),
+        );
+        lost_at.extend(hx.lost_at.iter().copied());
+        generic::finish(facts, &lost_at)
     } else {
         generic::Found::default()
     };
@@ -1726,6 +1736,14 @@ pub fn emit_parts(
     ));
     one_value_pairs(p, &mut tys, (facts, &roots), &mut fn_kept);
     changed_first(facts, &table, &hx.runs, p, &mut hx.op_places, &runs);
+    unsure_runs(
+        facts,
+        entry_node,
+        &return_nodes(&table, entry, body),
+        &abort_exit_nodes(&table, entry, body),
+        &caught_nodes(p, &table, facts),
+        &mut runs,
+    );
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
     // the clause from a node that performs through the capability.
@@ -1757,6 +1775,7 @@ pub fn emit_parts(
         row_refs,
         drops: found.drops,
         holds: found.holds,
+        lost: found.lost,
         forks: found.forks,
         held_results,
         diags,
@@ -3912,6 +3931,14 @@ fn closure_summary(
     ));
     one_value_pairs(p, &mut tys, (&facts, &roots), &mut self_kept);
     changed_first(&facts, &table, &hx.runs, p, &mut hx.op_places, &runs);
+    unsure_runs(
+        &facts,
+        en,
+        &return_nodes(&table, cb, body),
+        &abort_exit_nodes(&table, cb, body),
+        &caught_nodes(p, &table, &facts),
+        &mut runs,
+    );
     let rebind_nodes = rebind_nodes(p, &table, cb);
     let joins = crate::analysis::tasks::must_joins(
         &facts.cfg_edge,
@@ -4515,6 +4542,7 @@ fn merge_handlers(
     into.repeat_runs.append(&mut from.repeat_runs);
     into.certain_runs.append(&mut from.certain_runs);
     into.later_runs.append(&mut from.later_runs);
+    into.lost_at.append(&mut from.lost_at);
     into.early_aborts.append(&mut from.early_aborts);
     into.ret_aborts.append(&mut from.ret_aborts);
     into.land_uses.append(&mut from.land_uses);
@@ -6593,6 +6621,113 @@ fn landings(
                     .is_some_and(|b| matches!(b.term.kind, weft_ir::TermKind::Handle { .. }))
         })
         .map(|(_, &n)| n)
+        .collect()
+}
+
+/// Finds the runs `runs` of a body that some paths of the facts `facts` do
+/// not reach (hole hunt round 18). A path starts at the node `entry`.
+///
+/// - A path to a node of `returns` with no run node of the value: the value
+///   can stay with no run (`RunOf::maybe`). The blocks of the entry body do
+///   not show this for a run in a `handle` or a `scope`.
+/// - A path to a node of `aborts` (the end of the body on an abort) with no
+///   run node of the value: the body can abort while it holds the value
+///   (`RunOf::late`).
+///
+/// A run node ends the path, also its abort: the callee has the value then,
+/// and its summary says if it can abort first. If it can, and the node is one
+/// of `caught`, the body can lose the value and not abort (`RunOf::caught`).
+fn unsure_runs(
+    facts: &FnFacts,
+    entry: weft_facts::NodeId,
+    returns: &[weft_facts::NodeId],
+    aborts: &[weft_facts::NodeId],
+    caught: &std::collections::BTreeSet<weft_facts::NodeId>,
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+) {
+    use std::collections::{BTreeSet, HashMap};
+    if runs.is_empty() {
+        return;
+    }
+    let mut succ: HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    for (r, _) in runs.iter_mut() {
+        r.caught |= r.late && r.nodes.iter().any(|n| caught.contains(n));
+    }
+    let keys: BTreeSet<crate::analysis::summary::RunKey> = runs
+        .iter()
+        .map(|(r, _)| (r.param, r.capture, r.result))
+        .collect();
+    for key in keys {
+        let of = |r: &crate::analysis::transfer::RunOf| (r.param, r.capture, r.result) == key;
+        let at: BTreeSet<weft_facts::NodeId> = runs
+            .iter()
+            .filter(|(r, _)| of(r) && !r.maybe)
+            .flat_map(|(r, _)| r.nodes.iter().copied())
+            .collect();
+        let mut seen: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+        let mut work = vec![entry];
+        while let Some(n) = work.pop() {
+            if !at.contains(&n) && seen.insert(n) {
+                work.extend(succ.get(&n).into_iter().flatten().copied());
+            }
+        }
+        let maybe = returns.iter().any(|n| seen.contains(n));
+        let late = aborts.iter().any(|n| seen.contains(n));
+        for (r, _) in runs.iter_mut().filter(|(r, _)| of(r)) {
+            r.maybe |= maybe;
+            r.late |= late;
+        }
+    }
+}
+
+/// The nodes of the terminators whose abort a handler of the component
+/// catches (hole hunt round 18): the unwinding from the node reaches the
+/// `Landing` node of a `handle`. The search goes back from the landings over
+/// the nodes of the unwinding: the cleanup blocks, and the nodes of a
+/// terminator for an abort destination.
+fn caught_nodes(
+    p: &weft_ir::Program,
+    table: &nodes::NodeTable,
+    facts: &FnFacts,
+) -> std::collections::BTreeSet<weft_facts::NodeId> {
+    use std::collections::{BTreeSet, HashMap};
+    let keys: HashMap<weft_facts::NodeId, nodes::NodeKey> =
+        table.iter().map(|(k, &n)| (n, *k)).collect();
+    let mut pred: HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        pred.entry(b).or_default().push(a);
+    }
+    let unwinds = |k: &nodes::NodeKey| {
+        k.dest != nodes::NORMAL
+            || p.body(k.body)
+                .and_then(|b| b.blocks.get(k.block.index()))
+                .is_some_and(|b| b.cleanup)
+    };
+    let mut work: Vec<weft_facts::NodeId> = keys
+        .iter()
+        .filter(|(_, k)| k.phase == nodes::Phase::Landing)
+        .flat_map(|(n, _)| pred.get(n).into_iter().flatten().copied())
+        .collect();
+    let mut seen: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+    let mut from = BTreeSet::new();
+    while let Some(n) = work.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        match keys.get(&n) {
+            Some(k) if !unwinds(k) => {
+                from.insert((k.body, k.block, k.at));
+            }
+            _ => work.extend(pred.get(&n).into_iter().flatten().copied()),
+        }
+    }
+    // The other phases of the terminator: a run can be at `Ret`.
+    keys.into_iter()
+        .filter(|(_, k)| from.contains(&(k.body, k.block, k.at)))
+        .map(|(n, _)| n)
         .collect()
 }
 

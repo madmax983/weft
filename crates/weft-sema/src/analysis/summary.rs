@@ -243,6 +243,16 @@ pub struct Run {
     /// passes no run node (hole H5 of the review of the ABC preview). A
     /// linear closure that goes there can go away with no run.
     pub maybe: bool,
+    /// The body can abort before it runs the value: a path to an abort that
+    /// leaves the body passes no run node, or a run node gives the value to a
+    /// callee that can abort first. The unwinder then finishes the value: a
+    /// linear closure needs an `on abort` of its values (W0602 at the call,
+    /// hole hunt round 18).
+    pub late: bool,
+    /// The body can abort before it runs the value, and a handler of the body
+    /// or of a callee catches the abort: the call does not abort, but the
+    /// value is lost as with `late` (hole hunt round 18).
+    pub caught: bool,
     /// After a run of it, the body can perform an operation or abort (a
     /// node after a run node has `escapes_at` of an effect other than
     /// `Async`, `performs_at` or `may_abort`; follow-up F19.4, R2-1): a
@@ -865,6 +875,10 @@ pub struct Summary {
     /// The type parameters of the values that the body holds across a node
     /// that can abort or resume more than once.
     pub holds: BTreeSet<u32>,
+    /// The type parameters of `holds` whose value the body can lose in an
+    /// abort that a handler of the body or of a callee catches: the call does
+    /// not abort then (hole hunt round 18).
+    pub lost: BTreeSet<u32>,
     /// The type parameters of the values that a `fork` branch of the body
     /// captures (plan stage F20, OL-NR-ptrfork): the branch runs on another
     /// thread, so a nonportable type argument is W0401 at a call.

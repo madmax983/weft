@@ -3089,8 +3089,18 @@ pub struct RunOf {
     /// The run node can end with no run: a callee runs the value on some
     /// paths only (its run is `maybe`), or code of a caller gets it. Its
     /// block does not count as a block that runs the value (hole H5b of the
-    /// second review of the ABC preview).
+    /// second review of the ABC preview). The fact generator sets it too, if
+    /// a path of the nodes from the entry to a `Return` passes no run node:
+    /// a run in a `handle` or a `scope` that some paths do not reach (hole
+    /// hunt round 18, `crate::factgen` `unsure_runs`).
     pub maybe: bool,
+    /// The run node gives the value to a callee that can abort before it
+    /// runs the value, or the body can abort before the run node
+    /// (`Run::late`; the fact generator sets the second part).
+    pub late: bool,
+    /// The callee, or the body, can lose the value in an abort that a handler
+    /// of its own catches (`Run::caught`).
+    pub caught: bool,
     /// The body of the run node.
     pub body: BodyId,
     /// The values of the interface whose run comes before on a path where
@@ -3176,6 +3186,8 @@ impl RunOf {
             seq_loop: false,
             in_task: true,
             maybe: true,
+            late: true,
+            caught: false,
             body,
             after: BTreeSet::new(),
             via_only: false,
@@ -8640,6 +8652,17 @@ fn apply_runs(
                         x.maybe = true;
                     }
                 }
+                // The callee can abort before it runs the value.
+                if run.late {
+                    if let Some(x) = a.run.as_mut() {
+                        x.late = true;
+                    }
+                }
+                if run.caught {
+                    if let Some(x) = a.run.as_mut() {
+                        x.caught = true;
+                    }
+                }
             }
             // A value that the node applied before: its apps and the apps of
             // the values that it runs get the places after this run too.
@@ -9483,6 +9506,8 @@ fn apply_value_at(
                     seq_loop: false,
                     in_task: false,
                     maybe: false,
+                    late: false,
+                    caught: false,
                     body: r.body,
                     after: BTreeSet::new(),
                     via_only: false,
@@ -9522,6 +9547,8 @@ fn apply_value_at(
                     seq_loop: false,
                     in_task: false,
                     maybe: false,
+                    late: false,
+                    caught: false,
                     body: r.body,
                     after: BTreeSet::new(),
                     via_only: false,
@@ -9805,6 +9832,7 @@ fn apply_value_at(
                                 .all(|v| (v.value, v.capture) == (r.param, r.capture));
                         r.task = true;
                         r.maybe = true;
+                        r.late = true;
                         r.via_only = true;
                         // A value that the given value runs in turn can
                         // run more than once in each run of it: `via` with

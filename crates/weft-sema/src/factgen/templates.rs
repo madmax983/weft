@@ -3890,14 +3890,19 @@ pub fn call(
         let runs = sum
             .runs
             .iter()
-            .any(|r| !r.capture && r.param as usize == i && !r.maybe && !r.task)
-            || gives_arg_back(em.tys, sum, (i, pt), out.sigma.ret_ty);
+            .any(|r| !r.capture && r.param as usize == i && !r.maybe && !r.task);
+        let back = gives_arg_back(em.tys, sum, (i, pt), out.sigma.ret_ty);
+        let late = holds_first(sum, i, back);
+        let runs = runs || back;
         // A maker whose result is linear: the callee does not know that
         // the result is linear, so it can drop it also when it runs the
         // maker (hole H3b of the second review of the ABC preview).
         let reach = transfer::reach_fns(&mut em.cx(), body, st, op)?;
         let results = gives_linear(em, &reach);
         if runs && !results && !several_linear(em, st, pt, op)? {
+            if let Some(lost) = late {
+                held_closure(em, st, (main, at, &callee, lost), op, pt)?;
+            }
             continue;
         }
         let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
@@ -4272,16 +4277,15 @@ fn held_args(
             .map(|(i, _)| i)
             .collect();
         if given.is_empty() {
-            let abort = sum.can_abort() || !sum.performs.is_empty();
-            let multi = sum.multi || sum.unknown_multi;
-            if abort || multi {
+            let how = super::generic::held_how(sum, j);
+            if how != (false, false) {
                 super::generic::held_across(
                     em.facts,
                     em.tys,
                     at,
                     ("temporary".to_string(), callee),
                     targ,
-                    (abort, multi),
+                    how,
                 );
             }
             continue;
@@ -4320,6 +4324,10 @@ fn held_args(
         }
         for v in held {
             let a = super::generic::held_node(em.facts, at, v, callee);
+            if sum.lost.contains(&j) {
+                em.facts.may_abort.push(a);
+                em.hx.lost_at.insert(a);
+            }
             em.holders.held_like(a, main);
         }
     }
@@ -6125,6 +6133,70 @@ fn value_run(
     Ok(())
 }
 
+/// How a callee with summary `sum` holds the function value of parameter `i`
+/// while it can abort.
+///
+/// `None`: it runs the value before it can abort. Else the result is true if
+/// a handler of the callee can catch the abort (`Run::caught`). The callee can
+/// abort before it runs the value (`Run::late`), or, with `back`, before it
+/// gives the value back.
+fn holds_first(sum: &crate::analysis::Summary, i: usize, back: bool) -> Option<bool> {
+    let runs = || {
+        sum.runs
+            .iter()
+            .filter(|r| !r.capture && r.param as usize == i)
+    };
+    let lost = runs().any(|r| r.caught);
+    let gives = back && (sum.can_abort() || !sum.performs.is_empty());
+    (lost || gives || runs().any(|r| r.late)).then_some(lost)
+}
+
+/// The linear closure in the argument `op` (of type `t`) of the call node
+/// `main`, at `at`, of a callee that can abort while it holds the closure
+/// ([`holds_first`]). The unwinder then finishes the values that the closure
+/// moved. A variable of the closure is live across a node of its own, as a
+/// value of a type parameter in the part `holds` ([`held_args`]): W0602 if a
+/// value of the closure has no `on abort`. With `lost`, a handler of the
+/// callee can catch the abort.
+///
+/// # Errors
+///
+/// The errors of α.
+fn held_closure(
+    em: &mut Em<'_>,
+    st: &State,
+    (main, at, callee, lost): (NodeId, Span, &str, bool),
+    op: &Operand,
+    t: TyId,
+) -> R {
+    let body = em.body;
+    let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+    if !v.linear || v.fns.is_empty() {
+        return Ok(());
+    }
+    let name = match op {
+        Operand::Copy(q) | Operand::Move(q) => {
+            em.base_var(body, q)?.map(|v| em.facts.var(v).name.clone())
+        }
+        Operand::Const(_) => None,
+    }
+    .unwrap_or_else(|| "temporary".to_string());
+    let mut info = weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, at, em.tys.show(t));
+    info.flags.linear = true;
+    info.flags.has_on_abort = closure_on_abort(em, &v);
+    info.generic.linear = fns_generic(em, &v);
+    let x = em.facts.add_var(info);
+    let a = super::generic::held_node(em.facts, at, x, callee);
+    // An abort that a handler of the callee catches ends the value too, and
+    // `main` does not abort then.
+    if lost {
+        em.facts.may_abort.push(a);
+        em.hx.lost_at.insert(a);
+    }
+    em.holders.held_like(a, main);
+    Ok(())
+}
+
 /// The linear closures among the arguments `args` of a call of a function
 /// value that a value of the callee can drop (W0601, as the old lowering:
 /// "a closure moves a linear value, but it can go out of scope without a
@@ -6178,6 +6250,19 @@ fn dropped_fn_args(
             _ => false,
         });
         if !drops && !several_linear(em, st, pt, op)? {
+            // `max`: a value that loses the closure in its own handler comes
+            // before one that only aborts.
+            let late = apps
+                .iter()
+                .filter(|a| matches!(a.kind, RunKind::Item | RunKind::Closure))
+                .filter_map(|a| {
+                    let back = gives_arg_back(em.tys, &a.summary, (i, pt), a.sigma.ret_ty);
+                    holds_first(&a.summary, i, back)
+                })
+                .max();
+            if let Some(lost) = late {
+                held_closure(em, st, (main, at, name, lost), op, pt)?;
+            }
             continue;
         }
         let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();

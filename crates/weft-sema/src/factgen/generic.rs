@@ -44,6 +44,9 @@ pub struct Found {
     /// The type parameters of the values that the body holds across a node
     /// that can abort or resume more than once (part `holds`).
     pub holds: BTreeSet<u32>,
+    /// The type parameters of `holds` whose value goes away in an abort that
+    /// a handler of the component catches (part `lost`).
+    pub lost: BTreeSet<u32>,
     /// The type parameters of the values that a `fork` branch captures
     /// (part `forks`, OL-NR-ptrfork): a nonportable type argument is W0401
     /// at a call.
@@ -64,8 +67,9 @@ pub fn is_generic(p: &weft_ir::Program, tys: &weft_ir::TyTable, comp: &[weft_ir:
 /// module comment).
 ///
 /// Each variable that is linear only through a type parameter then loses the flags `linear`
-/// and `has_on_abort`.
-pub fn finish(facts: &mut FnFacts) -> Found {
+/// and `has_on_abort`. `lost_at` has the nodes whose abort a handler of the
+/// component or of a callee catches.
+pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
     let mut out = Found::default();
     // A `fork` branch that captures a value that a type argument can make
     // nonportable.
@@ -106,6 +110,7 @@ pub fn finish(facts: &mut FnFacts) -> Found {
     }
     let node_set = |rel: &[NodeId]| -> HashSet<usize> { rel.iter().map(|x| x.index()).collect() };
     let may_abort = node_set(&facts.may_abort);
+    let caught: HashSet<usize> = lost_at.iter().map(|x| x.index()).collect();
     // A node that can resume more than once: `multi_at`, and the rules of
     // the spec over the clauses and the resumes.
     let mut multi = node_set(&facts.multi_at);
@@ -146,7 +151,7 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         for &p in rebound.iter().filter(|p| !empty.contains(p)).chain(&over) {
             work.extend(succ.get(p).into_iter().flatten().copied());
         }
-        let (mut dropped, mut held, mut held_abort) = (false, false, false);
+        let (mut dropped, mut held, mut held_abort, mut lost) = (false, false, false, false);
         while let Some(p) = work.pop() {
             if p >= n || std::mem::replace(&mut live[p], true) {
                 continue;
@@ -164,6 +169,7 @@ pub fn finish(facts: &mut FnFacts) -> Found {
             {
                 held = true;
                 held_abort |= may_abort.contains(&p);
+                lost |= may_abort.contains(&p) && caught.contains(&p);
             }
             if !ends_linear(p) && !unwound.contains(&p) {
                 work.extend(succ.get(p).into_iter().flatten().copied());
@@ -184,6 +190,9 @@ pub fn finish(facts: &mut FnFacts) -> Found {
             if held_abort {
                 out.holds.extend(info.generic.on_abort.iter().copied());
             }
+            if lost {
+                out.lost.extend(info.generic.on_abort.iter().copied());
+            }
             continue;
         }
         if dropped {
@@ -191,6 +200,9 @@ pub fn finish(facts: &mut FnFacts) -> Found {
         }
         if held {
             out.holds.extend(info.generic.linear.iter().copied());
+        }
+        if lost {
+            out.lost.extend(info.generic.linear.iter().copied());
         }
         info.flags.linear = false;
         info.flags.has_on_abort = false;
@@ -267,14 +279,13 @@ pub fn item_values(
             lo: at.lo,
             hi: at.hi,
         };
-        let abort = sum.can_abort() || !sum.performs.is_empty();
-        let multi = sum.multi || sum.unknown_multi;
         for &j in &sum.holds {
             let Some(&t) = targs.get(j as usize) else {
                 continue;
             };
-            if abort || multi {
-                held_across(facts, tys, span, (names(f, j), &item), t, (abort, multi));
+            let how = held_how(sum, j);
+            if how != (false, false) {
+                held_across(facts, tys, span, (names(f, j), &item), t, how);
             }
         }
         for &j in &sum.drops {
@@ -284,6 +295,17 @@ pub fn item_values(
             dropped_value(facts, tys, span, &item, t);
         }
     }
+}
+
+/// How a callee with summary `sum` holds a value of its type parameter `j`,
+/// of the part `holds`: across an abort, and across a node that can resume
+/// more than once. An abort that a handler of the callee catches ends the
+/// value too (`Summary::lost`).
+pub(super) fn held_how(sum: &crate::analysis::Summary, j: u32) -> (bool, bool) {
+    (
+        sum.can_abort() || !sum.performs.is_empty() || sum.lost.contains(&j),
+        sum.multi || sum.unknown_multi,
+    )
 }
 
 /// A variable of a value of type `t`, if the value can be linear (also
@@ -407,7 +429,7 @@ pub fn copy_held(facts: &mut FnFacts, like: &[(NodeId, NodeId)]) {
             .collect()
     };
     for &(a, main) in like {
-        if facts.may_abort.contains(&main) {
+        if facts.may_abort.contains(&main) && !facts.may_abort.contains(&a) {
             facts.may_abort.push(a);
         }
         let performs = caps(&facts.performs_at, main);
