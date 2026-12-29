@@ -1958,6 +1958,7 @@ pub fn call_out(
         st,
         op: None,
         from: None,
+        env: &[],
     };
     // The values that the callee puts into places of the caller (stage F13).
     let (put_refs, put_fns) =
@@ -4374,6 +4375,7 @@ pub fn value_out_ty(
                 st,
                 op: None,
                 from: None,
+                env: &[],
             },
             fv,
             (callee, body),
@@ -5043,6 +5045,7 @@ pub fn given_back_apps(
         st,
         op: None,
         from: None,
+        env: &[],
     };
     let none = Operand::Const(weft_ir::Const::Unit);
     let mut apps = Apps::default();
@@ -5142,6 +5145,7 @@ pub fn op_value_out(
             st,
             op: Some(op),
             from: None,
+            env: &[],
         },
         &FnVal::Unknown,
         (&none, body),
@@ -5447,6 +5451,10 @@ pub(super) struct Run0<'s> {
     /// (`FnVal::Made`), for the closures that it gives back
     /// (`apply::made_site`).
     from: Option<u32>,
+    /// The places that the environments of the function values point into,
+    /// where the caller of [`gives_back`] knows them: a closure that a callee
+    /// made can give back a value behind them ([`made_fns`]).
+    env: &'s [PlaceId],
 }
 
 /// The parameter types and the result type of an operation of a handler of
@@ -5604,8 +5612,10 @@ fn rets_fns(
                         for fv in &reach {
                             refs.extend(result_refs(cx, r, fv, (a, r.body), 0)?);
                         }
-                        out.extend(with_results(cx, r, reach)?);
-                        refs.extend(reach_refs(cx, r.body, r.st, a)?);
+                        let env: Vec<PlaceId> =
+                            reach_refs(cx, r.body, r.st, a)?.into_iter().collect();
+                        out.extend(with_results(cx, Run0 { env: &env, ..r }, reach)?);
+                        refs.extend(env);
                     }
                     None => {
                         out.insert(FnVal::Unknown);
@@ -5620,8 +5630,9 @@ fn rets_fns(
             // of the second review of the ABC preview: `|| mk()`).
             RetFn::Capture(k) => {
                 let (vals, rs) = capture(cx, *k)?;
-                out.extend(with_results(cx, r, vals)?);
-                refs.extend(rs);
+                let env: Vec<PlaceId> = rs.into_iter().collect();
+                out.extend(with_results(cx, Run0 { env: &env, ..r }, vals)?);
+                refs.extend(env);
             }
             RetFn::Unknown => {
                 out.insert(FnVal::Unknown);
@@ -9817,7 +9828,14 @@ fn apply_value_at(
             }
             // The code can run what each value gives back too (issue #144):
             // a run of a parameter of the summary runs the value only.
-            let reach_runs = with_results(cx, r, reach.clone())?;
+            let mut env: BTreeSet<PlaceId> = BTreeSet::new();
+            if let Given::Args(args) = given {
+                for a in args {
+                    env.extend(reach_refs(cx, body, st, a)?);
+                }
+            }
+            let env: Vec<PlaceId> = env.into_iter().collect();
+            let reach_runs = with_results(cx, Run0 { env: &env, ..r }, reach.clone())?;
             for g in &reach_runs {
                 if matches!(g, FnVal::Unknown) {
                     continue;
@@ -10164,6 +10182,8 @@ fn apply_value_at(
                     let mut callee_refs = callee_v.refs.clone();
                     callee_refs.extend(reach_refs(cx, cb, st, callee)?);
                     let mut fs = ret_fns(cx, r, &summary, given, &mut |cx, k| {
+                        let env = capture_env(&sigma, k);
+                        let r = Run0 { env: &env, ..r };
                         let fns = capture_fns(cx, r, *c, k, made, &callee_v.fns)?;
                         let refs = capture_refs(cx, r, *c, k, made, &callee_refs)?;
                         Ok((fns, refs))
@@ -10248,6 +10268,8 @@ fn apply_value_at(
                             let mut callee_refs = callee_v.refs.clone();
                             callee_refs.extend(reach_refs(cx, cb, st, callee)?);
                             let (mut fns, refs) = rets_fns(cx, r, &rets, given, &mut |cx, j| {
+                                let env = capture_env(&sigma, j);
+                                let r = Run0 { env: &env, ..r };
                                 let fns = capture_fns(cx, r, *c, j, made, &callee_v.fns)?;
                                 let refs = capture_refs(cx, r, *c, j, made, &callee_refs)?;
                                 Ok((fns, refs))
@@ -10339,6 +10361,8 @@ fn apply_value_at(
                 callee_refs.extend(reach_refs(cx, cb, st, callee)?);
                 for (into, rets) in &summary.put_fns {
                     let (fns, refs) = rets_fns(cx, r, rets, given, &mut |cx, k| {
+                        let env = capture_env(&sigma, k);
+                        let r = Run0 { env: &env, ..r };
                         let fns = capture_fns(cx, r, *c, k, made, &callee_v.fns)?;
                         let refs = capture_refs(cx, r, *c, k, made, &callee_refs)?;
                         Ok((fns, refs))
@@ -10466,11 +10490,9 @@ fn apply_value_at(
                     &sigma,
                     &mut |cx, run| {
                         if run.capture {
-                            Ok(Some((
-                                made_held(cx.p, *c, run.param, &held),
-                                callee.clone(),
-                                cb,
-                            )))
+                            let at = capture_env(&sigma, run.param);
+                            let fns = made_fns(cx, r, (*c, run.param), &held, &at)?;
+                            Ok(Some((fns, callee.clone(), cb)))
                         } else {
                             param_fns(cx, r, run, given)
                         }
@@ -10512,7 +10534,9 @@ fn apply_value_at(
                         let mut fns = operand(cx, cb, st, callee)?.flat().fns;
                         fns.remove(&FnVal::Closure(*c));
                         let mut fns = if run.result {
-                            results_of(cx, r, &fns)?
+                            let env: Vec<PlaceId> =
+                                reach_refs(cx, cb, st, callee)?.into_iter().collect();
+                            results_of(cx, Run0 { env: &env, ..r }, &fns)?
                         } else {
                             fns
                         };
@@ -10527,7 +10551,9 @@ fn apply_value_at(
                     let src = Operand::Copy(cap.source.clone());
                     let fns = reach_fns(cx, maker, st, &src)?;
                     let fns = if run.result {
-                        results_of(cx, r, &fns)?
+                        let env: Vec<PlaceId> =
+                            reach_refs(cx, maker, st, &src)?.into_iter().collect();
+                        results_of(cx, Run0 { env: &env, ..r }, &fns)?
                     } else {
                         fns
                     };
@@ -10666,6 +10692,74 @@ pub(crate) fn made_held(
     out
 }
 
+/// The places that capture `k` of the closure of σ `s` names or points into.
+fn capture_env(s: &super::apply::Sigma, k: u32) -> Vec<PlaceId> {
+    [&s.captures, &s.cap_helds, &s.cap_deeps]
+        .into_iter()
+        .filter_map(|x| x.get(k as usize))
+        .flatten()
+        .copied()
+        .collect()
+}
+
+/// The function values that capture `k` of closure `c` reaches at run node
+/// `r`, for a closure that a callee made and gave back as the value `held`.
+///
+/// The value of the closure holds the function values of a capture that is a
+/// function value ([`made_held`]). A capture can be a value that holds one
+/// too (`let h = H { f: || log(1) }; let q = || || call_h(&h)`): the closure
+/// value has only the reference to it. The variable of the capture gives the
+/// values if it is a variable of this body, else the places `at` that the
+/// capture names or points into (hole hunt round 25).
+///
+/// # Errors
+///
+/// The errors of α.
+fn made_fns(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    (c, k): (weft_ir::ClosureId, u32),
+    held: &BTreeSet<FnVal>,
+    at: &[PlaceId],
+) -> Result<BTreeSet<FnVal>, AlphaError> {
+    let mut out = made_held(cx.p, c, k, held);
+    // Another value that the callee can be is in `held` too (`if c { mf(&h) }
+    // else { g }`): the values are those of the capture only if the capture
+    // is a function value.
+    let is_fn = cx.p.closures.get(c.index()).is_some_and(|d| {
+        d.captures.get(k as usize).is_some_and(|cap| {
+            capture_local_ty(cx.p, d.maker, cap)
+                .is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(_))))
+        })
+    });
+    if is_fn && !out.contains(&FnVal::Unknown) {
+        return Ok(out);
+    }
+    let source = super::apply::frame_capture_source(cx.p, c, k as usize, r.body)
+        .or_else(|| super::apply::maker_capture_source(cx.p, c, k as usize, r.body));
+    if let Some((sb, src)) = source {
+        let ty = place_ty(cx, sb, &src)?;
+        if !matches!(cx.tys.try_get(ty), Some(Ty::Fn(_))) {
+            let fns = reach_fns(cx, sb, r.st, &Operand::Copy(src))?;
+            if !fns.is_empty() {
+                return Ok(fns);
+            }
+        }
+        return Ok(out);
+    }
+    for &q in at {
+        let mut fns = fns_at(cx, r.st, q);
+        // The place can be the variable of the closure itself: a function
+        // value in its own environment is not a value of the capture
+        // (`made_held` takes it out too).
+        if is_fn {
+            fns.retain(|f| !matches!(f, FnVal::Made(x, _) if *x == c));
+        }
+        out.extend(fns);
+    }
+    Ok(out)
+}
+
 /// The function values that a callee runs through argument `a` of run node
 /// `r` ([`reach_fns`]). The references of a value of a function type are its
 /// environment: the callee runs the value, and not a function value in a
@@ -10714,7 +10808,8 @@ fn param_fns(
             // what `mk` gives back.
             let fns = if run.result {
                 let reach = reach_fns(cx, r.body, r.st, a)?;
-                results_of(cx, r, &reach)?
+                let env: Vec<PlaceId> = reach_refs(cx, r.body, r.st, a)?.into_iter().collect();
+                results_of(cx, Run0 { env: &env, ..r }, &reach)?
             } else {
                 run_fns(cx, r, a)?
             };
@@ -10837,7 +10932,7 @@ fn gives_back(
                 // values that the operand holds (gap G3 of stage C1.5:
                 // `run2(mk(m, g))` with `fn run2(w) { let k = w(); k() }`).
                 (RetFn::Capture(k), FnVal::Made(c, _)) => {
-                    next.extend(made_held(cx.p, *c, *k, held));
+                    next.extend(made_fns(cx, r, (*c, *k), held, r.env)?);
                 }
                 _ => {
                     next.insert(FnVal::Unknown);
@@ -10947,7 +11042,7 @@ fn capture_fns(
     // code of a caller (stage C1.5: the result `k` of `let k = w()` for
     // `w = mk(m, g)` is `g`, not only code of a caller).
     if made {
-        return Ok(made_held(cx.p, c, k, callee));
+        return made_fns(cx, r, (c, k), callee, r.env);
     }
     let p = cx.p;
     let Some(decl) = p.closures.get(c.index()) else {
@@ -11302,12 +11397,14 @@ pub fn arg_results(
         st,
         op: None,
         from: None,
+        env: &[],
     };
     let param = super::summary::RetFn::Param(u32::try_from(i).unwrap_or(u32::MAX));
     let (_, refs) = rets_fns(cx, r, &[param], Given::Args(args), &mut |_, _| {
         Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new()))
     })?;
-    v.fns = results_of(cx, r, &own)?;
+    let env: Vec<PlaceId> = reach_refs(cx, body, st, op)?.into_iter().collect();
+    v.fns = results_of(cx, Run0 { env: &env, ..r }, &own)?;
     if !v.fns.is_empty() {
         v.refs = refs;
         v.cells.clear();

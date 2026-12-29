@@ -1859,7 +1859,7 @@ pub(crate) fn frame_capture_source(
 /// `let a = f()`, a run of `a` in another closure): without this, the run
 /// node in the other closure has no read of `n` (a hole of W0405, program
 /// 363).
-fn maker_capture_source(
+pub(crate) fn maker_capture_source(
     p: &weft_ir::Program,
     c: weft_ir::ClosureId,
     k: usize,
