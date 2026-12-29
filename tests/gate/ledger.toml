@@ -11613,6 +11613,27 @@ stage = "Soundness hunt, round 8"
 
 [[entry]]
 class = "changed"
+files = ["tests/gate/probes/r3/oracle/probes/z6_vf_in_vec.wf"]
+codes = ["W0304"]
+reason = "The list has two structs whose place field `cur` has no value at the push, and one store gives one of them a value. The checker now follows such a field in the elements of a list (`factgen::unset`, 6.6 of `docs/ir.md`), so the read is W0304 next to the error that it had. The program stays rejected"
+stage = "Soundness hunt, round 12"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zrm-159/a02_held_two_levels_bad.wf"]
+codes = ["W0312", "W0403"]
+reason = "The list `slot` can hold two references into one place, and two tasks change the place through it. The caller now gets W0312 for such a value (`Sigma::twins`, hole hunt round 14 in `docs/ir.md`) next to the W0405 that it had. The program stays rejected"
+stage = "Soundness hunt, round 14"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/verify/s5/S5a/x/p/c1_wrap_value.wf"]
+codes = ["W0805"]
+reason = "The clause of `reg` gives back `|| f()`, and `f` performs `Note`. The result of `clause_wraps` has the value of `f` now (hole hunt round 16 in `docs/ir.md`), so `g()` in `main` is W0805 next to the two W0313 that the program had. The program stays rejected"
+stage = "Soundness hunt, round 16"
+
+[[entry]]
+class = "changed"
 files = [
     "tests/gate/probes/fixes/c1/h1_callee_of_callee_b.wf",
     "tests/gate/probes/fixes/c1/h1_generic_b.wf",

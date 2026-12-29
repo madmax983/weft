@@ -44,7 +44,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use weft_facts::{FnFacts, NodeId, PlaceId, VarId, VarInfo, VarKind};
+use weft_facts::{FnFacts, NodeId, PlaceId, Span, StepKind, VarId, VarInfo, VarKind};
 
 use crate::analysis::{Key, PathStep, State};
 
@@ -74,6 +74,11 @@ struct Slot {
     key: PlaceId,
     /// The placeholder: the variable that the templates use.
     var: VarId,
+    /// The places that the slot can hold at each node: the value of a place
+    /// field that the caller gives ([`Holders::entry_slot`]).
+    entry: BTreeSet<PlaceId>,
+    /// The entry nodes of the bodies where a caller gives that value.
+    entry_at: Vec<NodeId>,
 }
 
 /// The most versions of a whole local (track P stage P1). A local with more
@@ -99,6 +104,27 @@ fn overlap(facts: &FnFacts, a: PlaceId, b: PlaceId) -> bool {
     let norm = |p: PlaceId| facts.wild_base(p).unwrap_or(p);
     let (a, b) = (norm(a), norm(b));
     at_or_below(facts, a, b) || at_or_below(facts, b, a)
+}
+
+/// What reads a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// An instruction of the body: it reads the place, and not a part of it. A
+    /// `!Move` struct has no copy, so a read of the struct (the length of a
+    /// list, a borrow) does not read its place fields.
+    Body,
+    /// A callee: its summary can name the struct for a read of a field.
+    Callee,
+}
+
+/// True if a read of `q` by `by` can read place field `f`: `q` is at or below
+/// the field, or `q` stands for more than one place and the field can be one
+/// of them.
+fn reads_field(facts: &FnFacts, f: PlaceId, q: PlaceId, by: Reader) -> bool {
+    match (by, facts.wild_base(q)) {
+        (Reader::Callee, _) | (_, Some(_)) => overlap(facts, f, q),
+        (Reader::Body, None) => at_or_below(facts, q, facts.wild_base(f).unwrap_or(f)),
+    }
 }
 
 /// A version of a part.
@@ -173,6 +199,9 @@ pub struct Holders {
     /// [`Holders::finish`] sees all places of the local. `finish` takes them
     /// out again.
     echo: Vec<(VarId, PlaceId)>,
+    /// The place fields in lists and in `Rc` objects, with their variables
+    /// ([`Holders::unset_field`]).
+    unset: Vec<(PlaceId, VarId)>,
 }
 
 /// The versions of one part, as [`Holders::finish`] makes them: what the
@@ -201,6 +230,9 @@ pub struct SlotVersions {
     pub key: PlaceId,
     /// The variables of the versions of the slot.
     pub vars: Vec<VarId>,
+    /// The versions that a caller gives a value ([`Holders::entry_slot`]):
+    /// the entry of the body binds them, as a parameter.
+    pub entry: Vec<VarId>,
 }
 
 /// True if `a` is a prefix of `b` (or equal to it).
@@ -282,14 +314,84 @@ impl Holders {
             let span = facts.node(n).span;
             let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
             self.slot_of.insert(*q, self.slots.len());
-            self.slots.push(Slot { key: *q, var });
+            self.slots.push(Slot {
+                key: *q,
+                var,
+                entry: BTreeSet::new(),
+                entry_at: Vec::new(),
+            });
         }
         let cur = self
             .slots
             .iter()
-            .map(|s| st.behind().get(&s.key).cloned().unwrap_or_default())
+            .map(|s| {
+                let mut held = st.behind().get(&s.key).cloned().unwrap_or_default();
+                held.extend(&s.entry);
+                held
+            })
             .collect();
         self.slot_before.insert(n, cur);
+    }
+
+    /// Adds the heap slot of place field `q` of a struct behind a parameter
+    /// (`docs/ir.md` 6.3): it can hold `refs` at each node, from the entry
+    /// on. So a change of the struct that ends the referent makes the value
+    /// that the caller put there invalid (W0301 at a later read). Node `at`
+    /// is the entry of the body.
+    pub fn entry_slot(
+        &mut self,
+        facts: &mut FnFacts,
+        (q, refs): (PlaceId, &[PlaceId]),
+        (at, span): (NodeId, Span),
+    ) {
+        if refs.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.slot_of.get(&q).and_then(|&i| self.slots.get_mut(i)) {
+            if !slot.entry.is_empty() && !slot.entry_at.contains(&at) {
+                slot.entry_at.push(at);
+            }
+            return;
+        }
+        let name = format!("value in `{}`", facts.place(q).display);
+        let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
+        self.slot_of.insert(q, self.slots.len());
+        self.slots.push(Slot {
+            key: q,
+            var,
+            entry: refs.iter().copied().collect(),
+            entry_at: vec![at],
+        });
+    }
+
+    /// The variable of the slot of place field `q`, if the slot is one place
+    /// with a value from the entry on ([`Holders::entry_slot`]): a store to
+    /// `q` replaces its value.
+    pub fn entry_var(&self, facts: &FnFacts, q: PlaceId) -> Option<VarId> {
+        let slot = self.slots.get(*self.slot_of.get(&q)?)?;
+        let one = facts.wild_base(q).is_none()
+            && facts
+                .place(q)
+                .steps
+                .iter()
+                .all(|s| s.kind != StepKind::Elem);
+        (one && !slot.entry.is_empty()).then_some(slot.var)
+    }
+
+    /// Gives `var` as the variable of place field `f` in a list or in an `Rc`
+    /// object (`super::unset`).
+    pub fn unset_field(&mut self, f: PlaceId, var: VarId) {
+        self.unset.push((f, var));
+    }
+
+    /// The variables of the place fields in lists and in `Rc` objects that a
+    /// read of `q` reads ([`Holders::unset_field`]).
+    pub fn unset_vars(&self, facts: &FnFacts, q: PlaceId, by: Reader) -> Vec<VarId> {
+        self.unset
+            .iter()
+            .filter(|(f, _)| reads_field(facts, *f, q, by))
+            .map(|(_, v)| *v)
+            .collect()
     }
 
     /// The places that the placeholder `var` of a part or of a heap slot can
@@ -322,10 +424,16 @@ impl Holders {
 
     /// The placeholders of the heap slots whose places overlap fact place
     /// `q`: a read of `q` reads what the slot holds.
-    pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId) -> Vec<VarId> {
+    pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId, by: Reader) -> Vec<VarId> {
         self.slots
             .iter()
-            .filter(|s| overlap(facts, s.key, q))
+            .filter(|s| {
+                if s.entry.is_empty() {
+                    overlap(facts, s.key, q)
+                } else {
+                    reads_field(facts, s.key, q, by)
+                }
+            })
             .map(|s| s.var)
             .collect()
     }
@@ -781,6 +889,7 @@ impl Holders {
                 .values()
                 .filter_map(|c| c.get(i))
                 .flatten()
+                .chain(&slot.entry)
                 .copied()
                 .collect();
             // The versions: a place goes to each version that it overlaps,
@@ -813,7 +922,10 @@ impl Holders {
                 match self.slot_before.get(&n) {
                     Some(c) => versions
                         .iter()
-                        .filter(|(all, _)| c.get(i).is_some_and(|c| !all.is_disjoint(c)))
+                        .filter(|(all, _)| {
+                            !all.is_disjoint(&slot.entry)
+                                || c.get(i).is_some_and(|c| !all.is_disjoint(c))
+                        })
                         .map(|(_, v)| *v)
                         .collect(),
                     None => versions.iter().map(|(_, v)| *v).collect(),
@@ -830,10 +942,18 @@ impl Holders {
             facts.uses = uses;
             for (n, c) in &self.slot_before {
                 for (all, var) in &versions {
-                    if c.get(i).is_none_or(|c| all.is_disjoint(c)) {
+                    if all.is_disjoint(&slot.entry) && c.get(i).is_none_or(|c| all.is_disjoint(c)) {
                         facts.rebound_at.push((*var, *n));
                     }
                 }
+            }
+            let entry: Vec<VarId> = versions
+                .iter()
+                .filter(|(all, _)| !all.is_disjoint(&slot.entry))
+                .map(|(_, v)| *v)
+                .collect();
+            for &at in &slot.entry_at {
+                facts.rebound_at.extend(entry.iter().map(|&v| (v, at)));
             }
             let mut vars: Vec<VarId> = versions.iter().map(|(_, v)| *v).collect();
             if vars.is_empty() {
@@ -842,6 +962,7 @@ impl Holders {
             out.push(SlotVersions {
                 key: slot.key,
                 vars,
+                entry,
             });
         }
         out

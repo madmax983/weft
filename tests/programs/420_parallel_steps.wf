@@ -64,7 +64,7 @@ fn one_place(v: &Vec<P>, out: &Vec<P>) / par, mut(out[].x) {
 
 // `both` knows `a` and `b` as separate places. Here they are one buffer.
 fn one_buffer(v: &Vec<P>) / par, mut(v[].x) {
-    both(v, v, |p, q| { p.x += q.y })                 //~ W0405
+    both(v, v, |p, q| { p.x += q.y })                 //~ W0312 W0405
 }
 
 // Two tasks of the body give one item to the step.
