@@ -5841,6 +5841,9 @@ fn split_of(a: &Analysis, built: &Built, weak: bool) -> Result<Option<SplitParts
         // a note of main.
         let Some(i) = at else { return Ok(None) };
         match n {
+            // The facts have a node for the second run of code of a caller,
+            // so the facts of this component are full (program 84).
+            Noted::Construct(r) if r == clause::CODE_FRAME => skipped = true,
             Noted::Construct(r) => {
                 if clause::is_marker(&r) {
                     return Ok(None);

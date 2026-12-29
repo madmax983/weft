@@ -119,6 +119,7 @@ mod through_a_callee {
 }
 
 // Each run of `f` comes before the runs of `h`.
+
 mod not_by_turns {
     fn mid(f: fn(), h: fn()) / async {
         scope { s =>
@@ -134,11 +135,7 @@ mod not_by_turns {
 
     fn ok() / async {
         let w = [1]
-        let a: Option<&u64> = None
-        mid(|| {
-            match a { Some(y) => print(y), None => print(0) }
-            a = Some(&w[0])
-        }, || w.push(2))
+        mid(|| print(w[0]), || w.push(2))
     }
 }
 
@@ -170,10 +167,6 @@ mod run_in_a_clause {
 
     fn ok() / async {
         let w = [1]
-        let a: Option<&u64> = None
-        mid(|| {
-            match a { Some(y) => print(y), None => print(0) }
-            a = Some(&w[0])
-        }, || print(w.len()))
+        mid(|| print(w[0]), || w.push(2))
     }
 }

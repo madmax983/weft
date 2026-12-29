@@ -267,7 +267,7 @@ use weft_sema::Options;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 81.
-const BORROWING_BODIES: usize = 8393;
+const BORROWING_BODIES: usize = 8674;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -405,7 +405,7 @@ const BORROWING_BODIES: usize = 8393;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 81.
-const EFFECTS_BODIES: usize = 8635;
+const EFFECTS_BODIES: usize = 8931;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -432,9 +432,11 @@ const EFFECTS_BY_MODEL: usize = 298;
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The bodies are
 /// `landing_moves` of program 302 and `bad_move` of program 450: a clause moves
-/// a value at a node of the handled body, and the site uses it later. The
+/// a value at a node of the handled body, and the site uses it later. In
+/// `once_before_abort` of program 455, a callee moves the value and then fails
+/// into the clause. The
 /// mirror has no token for a value with a fact at a node of a handled body.
-const EFFECTS_ON_FACTS: usize = 2;
+const EFFECTS_ON_FACTS: usize = 3;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
@@ -614,7 +616,7 @@ const EFFECTS_ON_FACTS: usize = 2;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 77.
-const PROVED_BODIES: usize = 7897;
+const PROVED_BODIES: usize = 8173;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -765,7 +767,7 @@ const PROVED_BODIES: usize = 7897;
 /// The program 452 (tasks in clauses) adds 23.
 /// The program 453 (generic functions with tasks) adds 22.
 /// The program 454 (calls that move into other code) adds 29.
-const PROVED_FUNCTIONS: usize = 3725;
+const PROVED_FUNCTIONS: usize = 3836;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

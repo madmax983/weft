@@ -1772,9 +1772,11 @@ fn check_templates(f: &FnFacts, what: &str) -> BTreeMap<String, BTreeSet<&'stati
     };
     // The changes and the moves of a clause that an abort leaves come at the
     // first node of the cleanup copy (`handlers::abort_nodes_of`, program 450).
+    // A late run before the abort can resume more than once there
+    // (`templates::changes_before_abort`, program 456).
     let after_abort = |label: &str, rel: &str| {
         let cleanup = label == "dead" || label == "goto" || label.starts_with("unwind ");
-        let changes = ["mutates_at", "moved_at", "rest_linear"].contains(&rel);
+        let changes = ["mutates_at", "moved_at", "rest_linear", "multi_at"].contains(&rel);
         changes && (cleanup || label.ends_with("(abort)"))
     };
     for (n, rels) in node_rels(f) {
