@@ -4578,6 +4578,29 @@ As built:
 No body comes into the fragment (1159 and 909 on 193 programs): C2 uses the fact. Mutations
 mc1a-mc1d.
 
+### 4.4x Stage VL: a `Vec` literal of scalar elements (2026-12-29)
+
+A `Vec` literal `l = [o1, ..., on]` stopped 53 bodies of the chain programs and other
+bodies of the corpus. Before VL the machine gave the new `Vec` no tag, and the invariant of
+a `Vec` local asks for the tag of its element shape.
+
+As built:
+
+- The machine (`evalRvalue`, `litTag` in `Machine.lean`) gives the new `Vec` and its buffer
+  the shape of the first element as a ghost tag, if that element is a scalar (an integer, a
+  bool, the unit, a string or a duration). No step reads the tag. `cargo xtask diff-run`
+  shows the same output as the Rust interpreter (248 of 248).
+- `vecLitOk` (`VecLit.lean`) accepts a literal with at least one element for a whole `Vec`
+  local with elements of a scalar shape `e`, where each operand has shape `e`.
+- `vec_lit_step` reads the operands (`mapM_own`), puts them in a new buffer, and stores
+  the `Vec` in the cell of `l` after the drop of its old value (`store_vec_inv`).
+  `inv_alloc` and `foot_alloc` moved to `VecLit.lean`.
+
+Yield: +44 bodies in the scalar fragment and +7 in the program fragment on the 193 programs
+of the C1 survey (1203 and 916). On the corpus of `cargo xtask ir-corpus` (195 programs):
+1231 and 926. A trial that accepts each `Vec` literal gives only one body more. Mutations
+mvl1-mvl3.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.

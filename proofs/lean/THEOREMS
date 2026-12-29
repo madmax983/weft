@@ -766,3 +766,6 @@ Weft.Safety.notTaskBuf_of_own
 Weft.Safety.keep_endState_otB
 Weft.Safety.othersKept_of_foot
 Weft.Safety.othersKept_of_footP
+Weft.Safety.vec_lit_step
+Weft.Safety.litTag_of
+Weft.Safety.valOk_of_valOks_map
