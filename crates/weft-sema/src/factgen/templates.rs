@@ -3779,7 +3779,7 @@ pub fn call(
         let mut by_value = None;
         if !props.linear {
             for (op, &pt) in args.iter().zip(&decl.params) {
-                if !crate::props::ir_linear_params(em.tys, pt).contains(&j) {
+                if !crate::props::ir_part_linear_params(em.tys, pt).contains(&j) {
                     continue;
                 }
                 // Only the function parts of the argument: a linear part
@@ -3817,6 +3817,7 @@ pub fn call(
         info.generic.linear =
             super::vars::generic_linear(em.tys, targ, crate::props::ir_strict_linear(em.tys, targ))
                 .1;
+        info.generic.parts = super::vars::generic_parts(em.tys, targ);
         if let Some((v, inside)) = &by_value {
             info.flags.has_on_abort = !inside && closure_on_abort(em, v);
             info.generic.linear = fns_generic(em, v);
@@ -4262,7 +4263,7 @@ fn held_args(
         let given: Vec<usize> = params
             .iter()
             .enumerate()
-            .filter(|(_, &t)| crate::props::ir_linear_params(em.tys, t).contains(&j))
+            .filter(|(_, &t)| crate::props::ir_part_linear_params(em.tys, t).contains(&j))
             .map(|(i, _)| i)
             .collect();
         if given.is_empty() {
@@ -4454,7 +4455,7 @@ fn given_out(
         // A value of a type parameter that the callee holds has its node
         // already (`held_args`, part `holds`).
         let by_holds = params.get(i as usize).is_some_and(|&t| {
-            let ps = crate::props::ir_linear_params(em.tys, t);
+            let ps = crate::props::ir_part_linear_params(em.tys, t);
             sum.holds.iter().any(|j| ps.contains(j))
         });
         if by_holds {

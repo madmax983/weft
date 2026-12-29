@@ -99,6 +99,14 @@ fn a_generic_body_that_holds_a_linear_type_argument_is_w0602_at_the_call() {
     check("holds.wf");
 }
 
+/// The part `holds` through a parameter that is linear by its own type and
+/// has a part of a type parameter (`(A, T)`, a struct, `Option`, a nested
+/// tuple): W0602 at the call with a linear closure for the part.
+#[test]
+fn a_generic_body_that_holds_a_part_of_a_linear_parameter_is_w0602_at_the_call() {
+    check("held_parts.wf");
+}
+
 /// A result of a function value of a caller that a task of a generic body
 /// gives back.
 #[test]

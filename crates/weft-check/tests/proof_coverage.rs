@@ -254,7 +254,9 @@ use weft_sema::Options;
 /// The exact count after the merge of main with #438 and #439 is 7308.
 /// The program 442b (the function parts of a parameter with a linear part)
 /// adds 38: 7346.
-const BORROWING_BODIES: usize = 7346;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 11: 7357.
+const BORROWING_BODIES: usize = 7357;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -379,7 +381,9 @@ const BORROWING_BODIES: usize = 7346;
 /// The exact count after the merge of main with #438 and #439 is 7495.
 /// The program 442b (the function parts of a parameter with a linear part)
 /// adds 20: 7515.
-const EFFECTS_BODIES: usize = 7515;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 9: 7524.
+const EFFECTS_BODIES: usize = 7524;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -401,7 +405,9 @@ const EFFECTS_BODIES: usize = 7515;
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
 /// The exact count on main before program 411 is 298.
-const EFFECTS_BY_MODEL: usize = 298;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 2: 300.
+const EFFECTS_BY_MODEL: usize = 300;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -575,7 +581,9 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The exact count after the merge of main with #438 and #439 is 6877.
 /// The program 442b (the function parts of a parameter with a linear part)
 /// adds 20: 6897.
-const PROVED_BODIES: usize = 6897;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 9: 6906.
+const PROVED_BODIES: usize = 6906;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -713,7 +721,9 @@ const PROVED_BODIES: usize = 6897;
 /// The exact count after the merge of main with #438 and #439 is 3272.
 /// The program 442b (the function parts of a parameter with a linear part)
 /// adds 12: 3284.
-const PROVED_FUNCTIONS: usize = 3284;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 7: 3291.
+const PROVED_FUNCTIONS: usize = 3291;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
