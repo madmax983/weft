@@ -11722,3 +11722,10 @@ files = [
 codes = ["W0301", "W0314"]
 reason = "`ap` has facts now and is not refused with W0708 (hole hunt round 26). The call of `ap` is W0314 (the worst way of code of a caller), and the program stays rejected"
 stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/verify/s5/R3a/p/rt1.wf"]
+codes = ["W0601"]
+reason = "hole H2 (the parts of a type parameter in a value that is linear by its own type): `generic_pair<T>(p: (Tx, T))` consumes only `p.0`, so it drops the part `T` (part `drops`, `Generic::parts`). The call `generic_pair((begin(1), Lock { id: 2 }))` (line 79) is now W0601: the `Lock` goes away with no consume (true positive). The program stays rejected with the same codes"
+stage = "Track P, type parameter parts"

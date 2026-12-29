@@ -269,7 +269,9 @@ use weft_sema::Options;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 81.
-const BORROWING_BODIES: usize = 8782;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+const BORROWING_BODIES: usize = 8815;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -409,7 +411,9 @@ const BORROWING_BODIES: usize = 8782;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 81.
-const EFFECTS_BODIES: usize = 9012;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+const EFFECTS_BODIES: usize = 9050;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -431,7 +435,9 @@ const EFFECTS_BODIES: usize = 9012;
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
 /// The exact count on main before program 411 is 298.
-const EFFECTS_BY_MODEL: usize = 298;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 2: 300.
+const EFFECTS_BY_MODEL: usize = 300;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The bodies are
@@ -622,7 +628,9 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 77.
-const PROVED_BODIES: usize = 8244;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+const PROVED_BODIES: usize = 8274;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -775,7 +783,9 @@ const PROVED_BODIES: usize = 8244;
 /// The program 452 (tasks in clauses) adds 23.
 /// The program 453 (generic functions with tasks) adds 22.
 /// The program 454 (calls that move into other code) adds 29.
-const PROVED_FUNCTIONS: usize = 3876;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+const PROVED_FUNCTIONS: usize = 3895;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

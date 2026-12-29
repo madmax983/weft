@@ -111,6 +111,7 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
         .filter(|(_, v)| {
             v.flags.linear
                 && (!v.generic.linear.is_empty()
+                    || !v.generic.parts.is_empty()
                     || (v.flags.has_on_abort && !v.generic.on_abort.is_empty()))
         })
         .map(|(i, _)| VarId(u32::try_from(i).unwrap_or(u32::MAX)))
@@ -202,13 +203,22 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
         };
         // A value that is linear with no type parameter: its `on abort`
         // comes from the type arguments of a caller (part `holds`), and
-        // the body checks the rest itself.
+        // the body checks the rest itself. The parts of a type parameter
+        // in it (`Generic::parts`) go away or stay with the value, so the
+        // body drops or holds them too.
         if info.generic.linear.is_empty() {
             if held_abort {
                 out.holds.extend(info.generic.on_abort.iter().copied());
             }
             if lost {
                 out.lost.extend(info.generic.on_abort.iter().copied());
+                out.lost.extend(info.generic.parts.iter().copied());
+            }
+            if dropped {
+                out.drops.extend(info.generic.parts.iter().copied());
+            }
+            if held {
+                out.holds.extend(info.generic.parts.iter().copied());
             }
             continue;
         }
@@ -351,6 +361,7 @@ pub(super) fn linear_var(
     }
     info.generic.nonportable = super::vars::generic_nonportable(tys, t);
     info.generic.linear = generic;
+    info.generic.parts = super::vars::generic_parts(tys, t);
     Some(facts.add_var(info))
 }
 

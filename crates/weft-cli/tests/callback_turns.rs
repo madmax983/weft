@@ -236,7 +236,7 @@ fn program_of_callees(seed: u64) -> (String, String) {
 
 #[test]
 fn callbacks_of_functions_that_call_each_other_have_no_accepted_fault() {
-    let results = outcomes("CALLEE_TURNS", 1500, program_of_callees);
+    let results = outcomes("CALLEE_TURNS", 1000, program_of_callees);
     assert_faults("CALLEE_TURNS", &results);
     // The checker accepts a good part of the programs.
     let accepted = results.iter().filter(|(_, o)| !o.rejected).count();

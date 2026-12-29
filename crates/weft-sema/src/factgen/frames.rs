@@ -1529,7 +1529,10 @@ pub fn call_row_ops(p: &Program, tys: &TyTable, body: BodyId, t: &TermKind) -> O
         *g,
         &mut visiting,
         Some(&mut arg_ops),
-        0,
+        Some(Hook {
+            depth: 0,
+            left: &std::cell::Cell::new(HOOK_WALKS),
+        }),
         Some((*g, &same)),
     )
 }
@@ -1568,6 +1571,38 @@ fn same_as_top(
 /// The most levels of callees that [`fn_ops_walk`] walks with the values
 /// of their parameters.
 const HOOK_DEPTH: usize = 8;
+
+/// The most callees that one walk of [`call_row_ops`] walks with the values of
+/// their parameters. Functions that call each other more than once can give
+/// `calls ^ HOOK_DEPTH` walks. Past the limit, a callee is walked without the
+/// values, as past [`HOOK_DEPTH`].
+const HOOK_WALKS: usize = 2000;
+
+/// The place of [`fn_ops_walk`] in a walk of [`call_row_ops`].
+#[derive(Clone, Copy)]
+struct Hook<'a> {
+    /// The levels of callees above ([`HOOK_DEPTH`]).
+    depth: usize,
+    /// The number of callees that the walk can still walk ([`HOOK_WALKS`]).
+    left: &'a std::cell::Cell<usize>,
+}
+
+impl Hook<'_> {
+    /// True if the walk can walk one more callee.
+    fn open(self) -> bool {
+        self.depth < HOOK_DEPTH && self.left.get() > 0
+    }
+
+    /// The hook for a callee, or `None` past a limit.
+    fn enter(self) -> Option<Self> {
+        let left = self.left.get().checked_sub(1)?;
+        self.left.set(left);
+        Some(Self {
+            depth: self.depth + 1,
+            left: self.left,
+        })
+    }
+}
 
 /// True if call `t` of body `bid` (a body of the function with root body
 /// `root`) gives a callee a parameter of that function that no code writes
@@ -1947,7 +1982,7 @@ fn item_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
-    fn_ops_walk(p, tys, f, visiting, None, 0, None)
+    fn_ops_walk(p, tys, f, visiting, None, None, None)
 }
 
 /// The row operations of the values of a parameter of the function that
@@ -1967,7 +2002,7 @@ fn fn_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
     mut params: Option<ParamOps<'_>>,
-    hook_depth: usize,
+    hook: Option<Hook<'_>>,
     top: Option<TopSrc<'_>>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
     if visiting.len() >= ITEM_OPS_DEPTH {
@@ -2084,9 +2119,9 @@ fn fn_ops_walk(
                         // writes: walk it with the values of the arguments
                         // (a parameter of `f` gives the values of `params`).
                         Callee::Fn(g, _)
-                            if hook_depth < HOOK_DEPTH
-                                && params.is_some()
-                                && passes_param(p, root, bid, &blk.term.kind) =>
+                            if params.is_some()
+                                && passes_param(p, root, bid, &blk.term.kind)
+                                && hook.is_some_and(Hook::open) =>
                         {
                             let TermKind::Call { args, .. } = &blk.term.kind else {
                                 return None;
@@ -2113,7 +2148,7 @@ fn fn_ops_walk(
                                 *g,
                                 &mut fresh,
                                 Some(&mut inner),
-                                hook_depth + 1,
+                                hook.and_then(Hook::enter),
                                 top.map(|(t, _)| (t, &inner_src as &dyn Fn(u32) -> Option<u32>)),
                             )?
                         }

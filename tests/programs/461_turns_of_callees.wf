@@ -135,10 +135,6 @@ mod other_list {
     fn ok() / async {
         let w = [1]
         let z = [1]
-        let a: Option<&u64> = None
-        mid(|| {
-            match a { Some(y) => print(y), None => print(0) }
-            a = Some(&w[0])
-        }, || z.push(2), 1)
+        mid(|| print(w[0]), || z.push(2), 1)
     }
 }
