@@ -81,6 +81,14 @@ def ClearCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args 
     d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
     d.name = "Vec.clear" ∧ ClearOk tys bd i args dest.local
 
+/-- A call of the native function `Vec.par_any` on a receiver (stage PA): a `reduce` of a
+parallel chain takes its first value. -/
+def AnyCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
+    d.name = "Vec.par_any" ∧ AnyOk tys bd i args dest.local
+
 /-- The program declares `Clock` as a standard effect with an operation `sleep`, that no
 handler of the program takes, or it does not declare `Clock` (M10 part 1). -/
 def SleepEnv (env : Env) : Prop :=
@@ -104,7 +112,7 @@ def NativeCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args
     (dest : Place) (n : Option BlockId) : Prop :=
   NewCall env tys bd fn args dest n ∨ PushCall env tys bd i fn args dest n ∨
     LenCall env tys bd i fn args dest n ∨ SleepCall env tys bd i fn args dest n ∨
-    ClearCall env tys bd i fn args dest n
+    ClearCall env tys bd i fn args dest n ∨ AnyCall env tys bd i fn args dest n
 
 /-- A native function has no body. -/
 theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
@@ -112,7 +120,7 @@ theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : 
     (h : NativeCall env tys bd i fn args dest n) :
     ∃ d, env.prog.fns[fn]? = some d ∧ d.body = none := by
   rcases h with ⟨d, -, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ |
-    ⟨d, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩
+    ⟨d, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩
   all_goals exact ⟨d, hd, hb⟩
 
 /-- A native function of the fragment is no intrinsic (U5a). -/
@@ -121,7 +129,8 @@ theorem NativeCall.noIntr {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : 
     (h : NativeCall env tys bd i fn args dest n) :
     ∃ d, env.prog.fns[fn]? = some d ∧ d.intrinsic = none := by
   rcases h with ⟨d, -, -, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, hd, -, hi, -⟩ |
-    ⟨d, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, hd, -, hi, -⟩
+    ⟨d, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, hd, -, hi, -⟩ |
+    ⟨d, -, -, -, hd, -, hi, -⟩
   all_goals exact ⟨d, hd, hi⟩
 
 /-- The result of body `cb` can go to local `l` of body `bd`: both have one kind, or
@@ -5611,7 +5620,8 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨d, cb_id, cb, nn, rfl, hproj, hd', hdb, hBc, he, hty, hro, hz⟩ |
       (⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
       ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ |
-      hsl | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩) | htc :=
+      hsl | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ |
+      ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩) | htc :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
   rotate_right
   · exact htc.elim (fun h => absurd h (hnt i0 hi0)) fun h =>
@@ -5679,6 +5689,18 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
       (fun h => absurd (h blk hblk) (by omega))
       (clear_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
+        hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
+        fun a h x hx => ⟨a, h, hx⟩)
+  · -- A call of `Vec.par_any`: one step of the frame (stage PA).
+    obtain ⟨l, pj⟩ := dest
+    simp only at hproj
+    subst hproj
+    have hfrag := (frag_unique hP f.body bd hB hb).1
+    exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
+      (frag_unique hP f.body bd hB hb).1.entry htk.1
+      (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
+      (fun h => absurd (h blk hblk) (by omega))
+      (any_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
         hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
         fun a h x hx => ⟨a, h, hx⟩)
   obtain ⟨l, pj⟩ := dest

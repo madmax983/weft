@@ -4601,6 +4601,25 @@ of the C1 survey (1203 and 916). On the corpus of `cargo xtask ir-corpus` (195 p
 1231 and 926. A trial that accepts each `Vec` literal gives only one body more. Mutations
 mvl1-mvl3.
 
+### 4.4y Stage PA: the first value of a `reduce` (2026-12-29)
+
+A `reduce` of a parallel chain takes its first value with the native `Vec.par_any(move r)`
+(ADR 0029). The machine takes the first element out of the buffer of the `Vec`, and an empty
+`Vec` gives a fault. After VL this call stopped 34 bodies of the program fragment.
+
+As built:
+
+- `anyB` and `AnyOk`: the receiver `r` is a reference to a `Vec` with elements of shape `e`,
+  with the conditions of `Vec.clear` (stage E3), and the destination is a whole local of
+  shape `e`.
+- `any_step` (`Push.lean`): the move of the receiver, then `run_native_any` (the first
+  element goes to the destination, the rest stays in the buffer, `inv_bufSet`) or
+  `run_native_any_nil` (a fault). `AnyCall` is the last case of `NativeCall`.
+
+No change to the machine. Yield: +34 bodies in the program fragment on the 193 programs of
+the C1 survey (950). On the corpus of `cargo xtask ir-corpus` (195 programs): 1231 and 960
+(343 with a call). Mutations mpa1-mpa3.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.
