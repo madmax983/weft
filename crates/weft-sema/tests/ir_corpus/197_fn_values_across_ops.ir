@@ -287,6 +287,7 @@ body b10: clause h0 run; parent b8; cap_env e0; unwind_exit bb10
     Goto(bb9)
   bb9 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb10)
   bb10 (cleanup):
@@ -359,6 +360,7 @@ body b13: clause h1 run; parent b11; cap_env e0; unwind_exit bb10
     Goto(bb9)
   bb9 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb10)
   bb10 (cleanup):

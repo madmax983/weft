@@ -140,6 +140,7 @@ body b0: fn via_vec; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -274,6 +275,7 @@ body b4: fn via_tuple; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -422,6 +424,7 @@ body b8: fn via_vec_fork; cap_env e0; unwind_exit bb10
     Goto(bb9)
   bb9 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb10)
   bb10 (cleanup):
@@ -603,6 +606,7 @@ body b17: fn bg_write; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -687,6 +691,7 @@ body b19: fn bg_two; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -763,6 +768,7 @@ body b22: fn bg_field; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -955,6 +961,7 @@ body b30: fn bg_job; cap_env e0; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -1177,6 +1184,7 @@ body b38: clause h0 run; parent b36; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -1318,7 +1326,9 @@ body b43: clause h1 run2; parent b41; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -1449,6 +1459,7 @@ body b48: clause h2 run; parent b46; cap_env e0; unwind_exit bb9
     Goto(bb8)
   bb8 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb9)
   bb9 (cleanup):
@@ -1585,6 +1596,7 @@ body b54: clause h3 run; parent b52; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -1668,6 +1680,7 @@ body b58: fn bg_other; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -1782,6 +1795,7 @@ body b62: fn bg_first; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -1995,6 +2009,7 @@ body b70: clause h4 run; parent b68; cap_env e0; unwind_exit bb10
     Goto(bb9)
   bb9 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb10)
   bb10 (cleanup):

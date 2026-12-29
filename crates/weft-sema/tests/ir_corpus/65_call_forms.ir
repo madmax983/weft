@@ -192,7 +192,9 @@ body b4: closure c2; parent b0; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb3)
   bb3 (cleanup):

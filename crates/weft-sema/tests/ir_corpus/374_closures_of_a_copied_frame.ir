@@ -96,6 +96,7 @@ body b0: fn apply; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -114,6 +115,7 @@ body b1: fn thru; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):

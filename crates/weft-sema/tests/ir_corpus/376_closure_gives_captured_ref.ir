@@ -94,6 +94,7 @@ body b0: fn each; cap_env e0; unwind_exit bb10
     Goto(bb9)
   bb9 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb10)

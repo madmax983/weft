@@ -31,8 +31,13 @@
 //! The analysis joins the properties over the whole body, also values that
 //! come later (a closure that is assigned after a read of the local). A
 //! parameter of a function and of a closure gets no properties from its
-//! callers, as in the old value flow: the caller cannot give a `once` or a
-//! linear value there (W0502, W0601 at the call).
+//! callers, as in the old value flow. A caller can give a linear closure
+//! there: the caller checks it with the summary of the callee (W0601 if the
+//! callee can drop it, W0602 if the callee can hold it across an abort,
+//! `Run::before`; W0502 for a `once` closure that the callee can run
+//! twice). So the cleanup gives each parameter that can hold a function
+//! value an `UnwindValue` (`Drop`): the frame of the callee owns the
+//! closure when it aborts (`irbuild/cleanup.rs`).
 //!
 //! The builder reads the properties while it builds (the cleanup gives a
 //! local that can hold a linear closure an `UnwindValue`). So `build` runs

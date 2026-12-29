@@ -70,6 +70,7 @@ body b0: fn run; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -85,6 +86,7 @@ body b1: fn pass_on; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -187,6 +189,7 @@ body b6: clause h0 go; parent b4; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -313,6 +316,7 @@ body b10: clause h1 go; parent b8; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -410,6 +414,7 @@ body b14: clause h2 go; parent b12; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -514,6 +519,7 @@ body b18: clause h3 go; parent b16; cap_env e0; unwind_exit bb8
     Goto(bb7)
   bb7 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb8)
   bb8 (cleanup):
@@ -627,6 +633,7 @@ body b23: clause h4 go; parent b21; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -755,6 +762,7 @@ body b27: clause h5 feed; parent b25; cap_env e0; unwind_exit bb10
     Goto(bb9)
   bb9 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb10)
   bb10 (cleanup):
@@ -960,6 +968,7 @@ body b31: clause h6 maybe; parent b29; cap_env e0; unwind_exit bb15
     Goto(bb14)
   bb14 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb15)
   bb15 (cleanup):
@@ -1046,6 +1055,7 @@ body b33: clause h6 job; parent b29; cap_env e0; unwind_exit bb8
     Goto(bb7)
   bb7 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb8)
   bb8 (cleanup):
@@ -1195,6 +1205,7 @@ body b39: clause h7 again; parent b37; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -1277,6 +1288,7 @@ body b42: clause h8 go; parent b40; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -1433,6 +1445,7 @@ body b46: clause h9 go; parent b44; cap_env e0; unwind_exit bb11
     Goto(bb10)
   bb10 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb11)
   bb11 (cleanup):
@@ -1666,6 +1679,7 @@ body b51: clause h10 maybe; parent b49; cap_env e0; unwind_exit bb15
     Goto(bb14)
   bb14 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb15)
   bb15 (cleanup):
@@ -1741,6 +1755,7 @@ body b53: clause h10 job; parent b49; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -1892,6 +1907,7 @@ body b59: clause h11 again; parent b57; cap_env e0; unwind_exit bb13
     Goto(bb12)
   bb12 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb13)
   bb13 (cleanup):

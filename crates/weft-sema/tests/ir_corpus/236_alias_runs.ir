@@ -59,6 +59,7 @@ body b0: fn y; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
     Dead(_2)
     Dead(_1)
@@ -97,6 +98,7 @@ body b1: fn nolive; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
     Dead(_2)
     Dead(_1)
@@ -140,6 +142,7 @@ body b2: fn two; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_4, Drop)
     Dead(_4)
     Dead(_3)
     Dead(_2)
@@ -182,6 +185,7 @@ body b3: fn in_task; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
     Dead(_2)
     Dead(_1)

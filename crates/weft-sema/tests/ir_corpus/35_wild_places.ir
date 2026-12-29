@@ -47,6 +47,7 @@ body b0: fn via_param; cap_env e0; unwind_exit bb5
   bb4 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -111,6 +112,7 @@ body b1: fn via_param_option; cap_env e0; unwind_exit bb12
   bb11 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb12)
   bb12 (cleanup):
@@ -465,6 +467,7 @@ body b13: fn other_field; cap_env e0; unwind_exit bb5
     Dead(_0)
     Dead(_3)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
