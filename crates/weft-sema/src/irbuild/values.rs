@@ -30,7 +30,7 @@
 //!
 //! - a read of a part of a local (`p.1`) and the result of a call get the
 //!   properties of their type, and for a type that can hold a function value
-//!   also those of the closures of the value ([`super::parts`]): in
+//!   also those of the closures of the value (`irbuild::parts`): in
 //!   `p: (T, fn())` with a linear `T`, `p.1` is no linear value if no closure
 //!   in `p` is linear. A value from a source that the analysis does not see
 //!   (`Val::open`) keeps the properties of the whole value.
