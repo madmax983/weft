@@ -248,8 +248,11 @@ use weft_sema::Options;
 /// to a `multi` callee) adds 23: 7179.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 16: 7195.
-/// The program 444 (the copies of the frames in more shapes) adds 16: 7211.
-const BORROWING_BODIES: usize = 7211;
+/// Program 411 (the handle of a task of a function value, and a call that
+/// changes an object and moves its handle) adds 16: 7211.
+/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
+/// frames in more shapes) bring the count to 7269.
+const BORROWING_BODIES: usize = 7269;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -367,8 +370,12 @@ const BORROWING_BODIES: usize = 7211;
 /// to a `multi` callee) adds 32: 7377.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 17: 7394.
-/// The program 444 (the copies of the frames in more shapes) adds 18: 7412.
-const EFFECTS_BODIES: usize = 7412;
+/// A `Task<T>` handle whose `on abort` comes from a type argument, checked
+/// with no `on abort` (`proof::strict_abort`), brings in 5 bodies of program
+/// 160, and program 411 adds 17: 7416.
+/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
+/// frames in more shapes) bring the count to 7477.
+const EFFECTS_BODIES: usize = 7477;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -389,7 +396,8 @@ const EFFECTS_BODIES: usize = 7412;
 /// The exact count with the programs of main up to the carried values
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
-const EFFECTS_BY_MODEL: usize = 297;
+/// The exact count on main before program 411 is 298.
+const EFFECTS_BY_MODEL: usize = 298;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -557,8 +565,11 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// to a `multi` callee) adds 23: 6762.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 16: 6778.
-/// The program 444 (the copies of the frames in more shapes) adds 16: 6794.
-const PROVED_BODIES: usize = 6794;
+/// The 5 bodies of program 160 with an effects proof now
+/// (`proof::strict_abort`) and program 411 (16) bring in 21: 6799.
+/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
+/// frames in more shapes) bring the count to 6857.
+const PROVED_BODIES: usize = 6857;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -691,8 +702,10 @@ const PROVED_BODIES: usize = 6794;
 /// to a `multi` callee) adds 8: 3217.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 8: 3225.
-/// The program 444 (the copies of the frames in more shapes) adds 8: 3233.
-const PROVED_FUNCTIONS: usize = 3233;
+/// The 5 functions of program 160 and program 411 (15) bring in 20: 3245.
+/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
+/// frames in more shapes) bring the count to 3266.
+const PROVED_FUNCTIONS: usize = 3266;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

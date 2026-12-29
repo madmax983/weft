@@ -1,0 +1,51 @@
+// Parallel chains with a step that is a parameter of the function (stage F4 of
+// ADR 0029).
+struct P { x: u64, y: u64 }
+
+fn each(v: &Vec<P>, f: fn(&P)) / par { v.par_iter().for_each(f) }
+fn via(v: &Vec<P>, f: fn(&P)) / par { each(v, |p| f(p)) }
+fn both(a: &Vec<P>, b: &Vec<P>, f: fn(&P, &P)) / par { a.par_iter().zip(b.par_iter()).for_each(f) }
+fn all(v: &Vec<P>, f: fn(&P) -> u64) -> Vec<u64> / par { v.par_iter().map(f).collect() }
+fn chunks(v: &Vec<P>, f: fn(&[P])) / par { v.par_chunks(2).for_each(f) }
+fn halves(v: &Vec<P>, f: fn(&P)) / par {
+    let (low, high) = v.split_mut(1)
+    fork(|| f(low.get(0)), || f(high.get(0)))
+    ()
+}
+
+test "a step with a capture" {
+    let v = [P { x: 1, y: 10 }, P { x: 2, y: 20 }, P { x: 3, y: 30 }]
+    let k = 100
+    each(&v, |p| { p.x += k })
+    via(&v, |p| { p.x += p.y })
+    print("{v[0].x} {v[1].x} {v[2].x}")
+}
+
+test "two buffers" {
+    let v = [P { x: 1, y: 10 }, P { x: 2, y: 20 }, P { x: 3, y: 30 }]
+    let w = [P { x: 5, y: 0 }, P { x: 6, y: 0 }, P { x: 7, y: 0 }]
+    both(&v, &w, |p, q| {
+        p.x += q.x
+        q.x = 0
+    })
+    print("{v[0].x} {v[1].x} {v[2].x}")
+    print("{w[0].x} {w[1].x} {w[2].x}")
+}
+
+test "chunks" {
+    let v = [P { x: 1, y: 10 }, P { x: 2, y: 20 }, P { x: 3, y: 30 }]
+    chunks(&v, |c| { c[0].x = 9 })
+    print("{v[0].x} {v[1].x} {v[2].x}")
+}
+
+test "a fork" {
+    let v = [P { x: 1, y: 10 }, P { x: 2, y: 20 }, P { x: 3, y: 30 }]
+    halves(&v, |p| { p.x += 1000 })
+    print("{v[0].x} {v[1].x} {v[2].x}")
+}
+
+test "a step that reads the other items" {
+    let v = [P { x: 1, y: 10 }, P { x: 2, y: 20 }, P { x: 3, y: 30 }]
+    let s = all(&v, |p| p.x + v[0].x)
+    print("{s[0]} {s[1]} {s[2]}")
+}
