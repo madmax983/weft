@@ -610,6 +610,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 then_runs: &e.then_runs,
                                 task_hows: &e.task_hows,
                                 during: &e.run_during,
+                                maker_uses: &[],
                                 code_opaque: &e.code_opaque,
                                 task_effects: &e.task_effects,
                                 waits: &e.waits,

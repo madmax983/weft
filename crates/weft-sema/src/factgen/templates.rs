@@ -4712,6 +4712,73 @@ fn places_since(
     (writes, reads)
 }
 
+/// The places of the task of site `site` that the closure of `app` starts at
+/// node `n` in a scope of the maker of this closure body
+/// (`Summary::task_uses`, hole hunt round 26).
+///
+/// # Errors
+///
+/// The errors of σ.
+fn inner_uses(em: &mut Em<'_>, app: &transfer::Applied, site: u32, n: NodeId) -> R {
+    let Some(w) = app.summary.task_uses.get(&site) else {
+        return Ok(());
+    };
+    for (ips, write) in [(&w.writes, true), (&w.reads, false)] {
+        for ip in ips {
+            for place in crate::analysis::apply::iplaces(&mut em.cx(), &app.sigma, ip)? {
+                em.hx.maker_uses.push(crate::analysis::tasks::MakerUse {
+                    site,
+                    node: n,
+                    place,
+                    write,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The places of the task of site `site` of a scope of the maker of a closure
+/// (`Handlers::maker_uses`, hole hunt round 26): the changes and reads at the
+/// nodes `n` and `second` of its run, after the marks `marks`. The task starts
+/// at `start`.
+fn maker_places(
+    em: &mut Em<'_>,
+    (site, start): (u32, NodeId),
+    (n, second): (NodeId, Option<NodeId>),
+    marks: (usize, usize, usize),
+) {
+    let roots = &*em.roots;
+    let facts = &*em.facts;
+    let ours = |m: NodeId, q: PlaceId| {
+        (m == n || Some(m) == second)
+            && facts.places.get(q.index()).is_none_or(|i| {
+                !matches!(
+                    roots.role(i.root),
+                    Some(super::alpha::Role::Caller | super::alpha::Role::Frame(_))
+                )
+            })
+    };
+    let writes = facts.mutates_at[marks.0..]
+        .iter()
+        .chain(&facts.lends_mut[marks.1..])
+        .map(|&(m, q)| (m, q, true));
+    let reads = facts.reads_at[marks.2..]
+        .iter()
+        .map(|&(m, q)| (m, q, false));
+    let uses: Vec<crate::analysis::tasks::MakerUse> = writes
+        .chain(reads)
+        .filter(|&(m, q, _)| ours(m, q))
+        .map(|(_, place, write)| crate::analysis::tasks::MakerUse {
+            site,
+            node: start,
+            place,
+            write,
+        })
+        .collect();
+    em.hx.maker_uses.extend(uses);
+}
+
 /// The places of a value that a task of a scope of a maker runs
 /// (`Applied::maker_tasks`, stage R0f): the run node `n` applied it with the
 /// facts after `marks`; its changes and reads at `n` are the footprint of
@@ -4828,7 +4895,9 @@ fn during_check(
                 }));
         }
     }
-    if app.code {
+    // In a task, the code that runs with the value is a task of the call:
+    // the footprints of the two tasks are compared (W0401).
+    if app.code || em.in_task.is_some() {
         return;
     }
     let given: std::collections::BTreeSet<PlaceId> =
@@ -6775,6 +6844,11 @@ fn emit_apps(
                 em.hx
                     .run_starts
                     .push((site, ended && !app.rest_caught, main));
+                if !em.hx.task_ids.contains_key(&weft_ir::SpawnId(site))
+                    && !(ended && !app.rest_caught)
+                {
+                    inner_uses(em, app, site, n)?;
+                }
                 if let Some(&t) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) {
                     em.facts.spawned_at.push((t, n));
                     if early_start && !em.facts.spawned_at.contains(&(t, main)) {
@@ -6931,7 +7005,7 @@ fn emit_apps(
             if first {
                 maker_task_runs(em, n, app, (mutated, lent, read));
             }
-            if first && em.in_task.is_none() {
+            if first {
                 during_check(em, main, app, (mutated, lent, read));
             }
             if first {
@@ -9673,6 +9747,9 @@ fn task_start(
     em.maker_site = None;
     let frames = frames?;
     inner_hows(em, &out.apps, !em.hx.task_ids.contains_key(&site));
+    if !em.hx.task_ids.contains_key(&site) {
+        maker_places(em, (site.0, start), (n, second), marks);
+    }
     // The `Ret` parts of a run that happens once go to `n`, and those of a
     // run again to the second node (review round 3 of Z9a: else the one-time
     // run of `cb` in `{ twice(f); cb() }` rebinds `a` after its own push).
@@ -9783,10 +9860,9 @@ fn gives_to_code(
             .is_some_and(|d| super::instantiate::inner_bodies(p, d.body).is_empty()),
         // A value that only the closure owns (`AbsVal::inner`): its own runs
         // are not `via_only`.
-        FnVal::Param(_)
-        | FnVal::ParamResult(_)
-        | FnVal::Capture(_)
-        | FnVal::CaptureResult(_) => true,
+        FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::CaptureResult(_) => {
+            true
+        }
         _ => false,
     });
     plain

@@ -1062,6 +1062,112 @@ pub fn maker_hows(
     out.into_values().collect()
 }
 
+/// A place that a task of a scope of the maker of a closure changes or
+/// reads, in the facts of the closure body (hole hunt round 26). The facts
+/// have no task for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MakerUse {
+    /// The spawn site.
+    pub site: u32,
+    /// The node of the closure body where the task starts.
+    pub node: weft_facts::NodeId,
+    /// The place.
+    pub place: weft_facts::PlaceId,
+    /// True for a change, false for a read.
+    pub write: bool,
+}
+
+/// The places `uses` of the tasks of a scope of the maker that run while the
+/// closure body runs a value of its interface as plain code (hole hunt round
+/// 26): `Run::during` of the value gets them.
+///
+/// `run_at` has the runs (the parameter or capture, true for a capture, the
+/// node). A task runs from the nodes after its start to the nodes of `joins`
+/// that join its site: it can run after the closure returns.
+pub fn maker_during(
+    facts: &weft_facts::FnFacts,
+    uses: &[MakerUse],
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+    joins: &[(SpawnId, weft_facts::NodeId)],
+) -> Vec<Inherited> {
+    use std::collections::{BTreeMap, HashMap};
+    use weft_facts::NodeId;
+    let mut out = Vec::new();
+    if uses.is_empty() || run_at.is_empty() {
+        return out;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    let mut starts: BTreeMap<(u32, NodeId), Vec<&MakerUse>> = BTreeMap::new();
+    for u in uses {
+        starts.entry((u.site, u.node)).or_default().push(u);
+    }
+    for ((site, n), us) in starts {
+        let ends: BTreeSet<NodeId> = joins
+            .iter()
+            .filter(|(s, _)| s.0 == site)
+            .map(|&(_, m)| m)
+            .collect();
+        let mut active: BTreeSet<NodeId> = BTreeSet::new();
+        let mut work: Vec<NodeId> = succ.get(&n).cloned().unwrap_or_default();
+        while let Some(q) = work.pop() {
+            if ends.contains(&q) || !active.insert(q) {
+                continue;
+            }
+            work.extend(succ.get(&q).into_iter().flatten().copied());
+        }
+        for &(param, capture, _) in run_at.iter().filter(|(_, _, m)| active.contains(m)) {
+            out.extend(us.iter().map(|u| Inherited {
+                param,
+                capture,
+                place: Some(u.place),
+                write: u.write,
+                rest: false,
+                caught: false,
+                over: false,
+                later: false,
+            }));
+        }
+    }
+    out
+}
+
+/// The values of the interface whose run can come before a run of each value
+/// (`Run::follows`, hole hunt round 26): the pairs (value, earlier value).
+pub fn follows(
+    facts: &weft_facts::FnFacts,
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+) -> BTreeSet<((u32, bool), (u32, bool))> {
+    use std::collections::HashMap;
+    use weft_facts::NodeId;
+    let mut out = BTreeSet::new();
+    if run_at.len() < 2 {
+        return out;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    for &(p, c, n) in run_at {
+        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+        let mut work: Vec<NodeId> = succ.get(&n).cloned().unwrap_or_default();
+        while let Some(q) = work.pop() {
+            if seen.insert(q) {
+                work.extend(succ.get(&q).into_iter().flatten().copied());
+            }
+        }
+        out.extend(
+            run_at
+                .iter()
+                .filter(|&&(p2, c2, m)| (p2, c2) != (p, c) && seen.contains(&m))
+                .map(|&(p2, c2, _)| ((p2, c2), (p, c))),
+        );
+    }
+    out
+}
+
 /// Sets `RawHow::self_via` of each entry of `hows`: true if no task of the
 /// body runs its value with no `Run::self_via` (`unself`, issue #165).
 pub fn mark_self(hows: &mut [RawHow], unself: &BTreeSet<(u32, bool)>) {

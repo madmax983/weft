@@ -4366,14 +4366,9 @@ pub fn value_out_ty(
     // A value of the interface that only a closure of the component owns:
     // the part `runs` of the closure has each run of it (`FnVal::Capture`),
     // so the call is no other run (hole hunt round 26).
-    let closures = callee_val
-        .own_fns()
-        .all(|f| matches!(f, FnVal::Closure(_)));
+    let closures = callee_val.own_fns().all(|f| matches!(f, FnVal::Closure(_)));
     for fv in &fns {
-        if closures
-            && callee_val.inner.contains(fv)
-            && is_iface(fv)
-        {
+        if closures && callee_val.inner.contains(fv) && is_iface(fv) {
             continue;
         }
         let start = apps.out.len();
@@ -6714,8 +6709,7 @@ fn via_up(
     of: &mut RunValues<'_>,
     fns: &BTreeSet<FnVal>,
 ) -> Result<Option<Vec<super::summary::Via>>, AlphaError> {
-    let known =
-        |f: &FnVal| matches!(f, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _));
+    let known = |f: &FnVal| matches!(f, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _));
     if fns.iter().all(|f| matches!(f, FnVal::Unknown))
         || fns.iter().any(known)
         || !run.after.is_empty()
@@ -8051,6 +8045,57 @@ fn nested_how(
     )))
 }
 
+/// Adds to `Applied::during_writes` and `Applied::during_reads` the places of
+/// the tasks that an earlier run of the body starts in a scope of the maker
+/// (`Run::follows`, `Summary::task_uses`, hole hunt round 26):
+/// `let k = || { start(); f() }`. `given` has the apps of each run of `runs`.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn started_before(
+    cx: &mut Cx<'_>,
+    runs: &[super::summary::Run],
+    given: &[(usize, std::ops::Range<usize>)],
+    apps: &mut Apps,
+) -> Result<(), AlphaError> {
+    if runs.iter().all(|r| r.follows.is_empty()) {
+        return Ok(());
+    }
+    // The places that the tasks of each run change and read.
+    let mut uses: BTreeMap<(u32, bool), (Vec<PlaceId>, Vec<PlaceId>)> = BTreeMap::new();
+    for (index, span) in given {
+        let Some(run) = runs.get(*index) else {
+            continue;
+        };
+        for a in apps.out.get(span.clone()).unwrap_or_default() {
+            for (site, w) in &a.summary.task_uses {
+                if a.summary.tasks_ended.contains(site) {
+                    continue;
+                }
+                let have = uses.entry((run.param, run.capture)).or_default();
+                have.0.extend(all_iplaces(cx, &a.sigma, &w.writes)?);
+                have.1.extend(all_iplaces(cx, &a.sigma, &w.reads)?);
+            }
+        }
+    }
+    for (index, span) in given {
+        let Some(run) = runs.get(*index) else {
+            continue;
+        };
+        for (writes, reads) in run.follows.iter().filter_map(|k| uses.get(k)) {
+            for a in apps.out.get_mut(span.clone()).unwrap_or_default() {
+                for (have, more) in [(&mut a.during_writes, writes), (&mut a.during_reads, reads)] {
+                    have.extend(more.iter().copied());
+                    have.sort();
+                    have.dedup();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Applies the runs `runs` of a summary with σ `sigma` at run node `r`
 /// (part `runs`): each function value that the parameter or the capture
 /// holds applies its summary with the places of the run (`run.args`). `of`
@@ -8100,6 +8145,8 @@ fn apply_runs(
     let mut open: BTreeSet<super::summary::RunKey> = BTreeSet::new();
     // The values that each run reaches, by the index of the run.
     let mut per_run: Vec<(usize, Part, (BodyId, Operand))> = Vec::new();
+    // The apps that each run gives (`Run::follows`).
+    let mut given: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
     via_seeds(cx, runs, of)?;
     let mut order = RunOrder::default();
     while let Some(index) = order.next(cx, runs) {
@@ -8508,6 +8555,10 @@ fn apply_runs(
                     .get(&(g.clone(), places.clone(), apps.lane))
                     .map(|&k| (k, false))
             };
+            given.push((index, start..apps.out.len()));
+            if let Some((k, false)) = own {
+                given.push((index, k..k.saturating_add(1)));
+            }
             if let Some(a) = own.and_then(|(k, _)| apps.out.get_mut(k)) {
                 let first = own.is_some_and(|(_, f)| f);
                 if first {
@@ -8902,6 +8953,7 @@ fn apply_runs(
             .push((first, apps.reached.len()));
         per_run.push((index, (first, apps.reached.len()), (src_body, src.clone())));
     }
+    started_before(cx, runs, &given, apps)?;
     // A run after a run of a value that can resume more than once (code of
     // a caller in the body between them, `Run::after`) happens again: each
     // value that it reaches runs again, not in one order only (hole C1-H1

@@ -242,6 +242,9 @@ pub struct Handlers {
     /// true if the task ends before the run does (`Summary::tasks_ended`),
     /// with the node of the run.
     pub run_starts: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The places of the tasks that the body starts in a scope of the maker
+    /// of the closure, which have no task in the facts (hole hunt round 26).
+    pub maker_uses: Vec<super::tasks::MakerUse>,
     /// The tasks that a function value starts in a scope of the component,
     /// with the places that the callee that ran the value accesses after the
     /// run (`crate::factgen::templates::rest_places`).

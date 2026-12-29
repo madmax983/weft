@@ -4218,6 +4218,18 @@ fn closure_summary(
         .copied()
         .chain(clause_at.iter().map(|&(_, x)| x))
         .collect();
+    // The tasks of a scope of the maker that run while the closure runs a
+    // value (hole hunt round 26).
+    let closure_inherited: Vec<crate::analysis::tasks::Inherited> =
+        crate::analysis::tasks::maker_during(
+            &facts,
+            &hx.maker_uses,
+            &closure_after,
+            &hx.join_nodes,
+        )
+        .into_iter()
+        .chain(closure_inherited)
+        .collect();
     let closure_during = crate::analysis::tasks::run_during(
         &facts,
         &closure_after,
@@ -4280,12 +4292,22 @@ fn closure_summary(
             then_runs: &closure_then,
             task_hows: &closure_hows,
             during: &closure_during,
+            maker_uses: &hx.maker_uses,
             code_opaque: &closure_opaque,
             task_effects: &closure_task_effects,
             waits: &closure_waits,
         },
     );
     sum.ret.linear = ret_linear;
+    for (of, before) in crate::analysis::tasks::follows(&facts, &closure_after) {
+        for r in sum
+            .runs
+            .iter_mut()
+            .filter(|r| (r.param, r.capture) == of && !r.result)
+        {
+            r.follows.insert(before);
+        }
+    }
     // The tasks that the body starts in a scope of its maker (part
     // `tasks`, plan stage F19): a node that runs the closure starts them.
     // A task of a scope inside the closure body (stage R0e) starts and
@@ -4762,6 +4784,7 @@ fn merge_handlers(
     into.wait_copies.append(&mut from.wait_copies);
     into.wait_tasks.append(&mut from.wait_tasks);
     into.run_starts.append(&mut from.run_starts);
+    into.maker_uses.append(&mut from.maker_uses);
     into.spawn_nodes.append(&mut from.spawn_nodes);
     into.join_nodes.append(&mut from.join_nodes);
     into.w0314_bodies.append(&mut from.w0314_bodies);

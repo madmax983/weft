@@ -274,6 +274,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         caught: false,
                         then: true,
                         after: std::collections::BTreeSet::new(),
+                        follows: std::collections::BTreeSet::new(),
                         during: super::summary::Wait::default(),
                         rest: super::summary::Wait::default(),
                         rest_caught: false,
@@ -505,6 +506,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 // `with_timeout` can fail after the block started (5.31).
                 then: i == weft_ir::Intrinsic::WithTimeout,
                 after: std::collections::BTreeSet::new(),
+                follows: std::collections::BTreeSet::new(),
                 during: super::summary::Wait::default(),
                 rest: super::summary::Wait::default(),
                 rest_caught: false,
@@ -1192,7 +1194,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.then,
         x.args.len(),
         x.how.clone(),
-        x.after.len(),
+        x.after.len() + x.follows.len(),
         (
             x.during.clone(),
             x.rest.clone(),
@@ -1270,6 +1272,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.late |= r.late;
     x.caught |= r.caught;
     x.after.extend(r.after.iter().copied());
+    x.follows.extend(r.follows.iter().copied());
     for a in &r.args {
         if !x.args.contains(a) {
             x.args.push(a.clone());
@@ -1317,7 +1320,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.then,
             x.args.len(),
             x.how.clone(),
-            x.after.len(),
+            x.after.len() + x.follows.len(),
             (
                 x.during.clone(),
                 x.rest.clone(),

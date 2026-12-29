@@ -838,6 +838,9 @@ pub struct FnParts<'a> {
     /// The places of the tasks that run while the body runs values of its
     /// interface as code that is not a task (`Run::during`, stage R0e fix).
     pub during: &'a [crate::analysis::tasks::RawDuring],
+    /// The places of the tasks of a scope of the maker of the closure (part
+    /// `task_uses`, hole hunt round 26).
+    pub maker_uses: &'a [crate::analysis::tasks::MakerUse],
     /// The tasks that are `opaque` only because they run code of a caller:
     /// they do not make the body pin.
     pub code_opaque: &'a [weft_facts::TaskId],
@@ -1020,6 +1023,7 @@ fn runs_of(
             caught: r.caught,
             then: false,
             after: r.after.clone(),
+            follows: std::collections::BTreeSet::new(),
             // The tasks of a callee that run while code of a caller runs the
             // value that the body gives to it (issue #180): the places of a
             // parameter and of an `rc` group, as `apply_during`.
@@ -3076,6 +3080,17 @@ pub fn closure(
         // The tasks that run while the body runs a value of its interface
         // as plain code (stage R0e fix, OR7), as in [`summarize`].
         apply_during(&mut out.runs, fv.during, &iface);
+        for u in fv.maker_uses {
+            let Some(ip) = iface(&u.place) else {
+                continue;
+            };
+            let w = out.task_uses.entry(u.site).or_default();
+            let have = if u.write { &mut w.writes } else { &mut w.reads };
+            if !have.contains(&ip) {
+                have.push(ip);
+                have.sort();
+            }
+        }
     }
     out.uses = decl
         .captures

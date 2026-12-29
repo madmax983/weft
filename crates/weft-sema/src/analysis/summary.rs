@@ -266,6 +266,11 @@ pub struct Run {
     /// hole C1-H1 of stage C1.1). If the caller gives such a value that can
     /// resume more than once, this run happens again (`many`).
     pub after: std::collections::BTreeSet<RunKey>,
+    /// The values of the interface (the index, true for a capture) whose run
+    /// can come before a run of this value, in the body of a closure. A task
+    /// that such a value starts in a scope of the maker runs while the body
+    /// runs this value (hole hunt round 26).
+    pub follows: std::collections::BTreeSet<(u32, bool)>,
     /// The interface places that the tasks of the body (and of its callees)
     /// change and read while the body runs the value as code that is not a
     /// task (stage R0e fix, OR7). A caller compares them with the places
@@ -856,6 +861,10 @@ pub struct Summary {
     /// each path (a `join` in the body). An abort of the body can leave the
     /// task running.
     pub tasks_ended: BTreeSet<u32>,
+    /// The interface places that each task of `tasks` changes and reads (hole
+    /// hunt round 26): a closure that runs this closure, and then a value of
+    /// its own interface, runs the value while the task runs (`Run::during`).
+    pub task_uses: std::collections::BTreeMap<u32, Wait>,
     /// The body can start a pinned task (a task that captures a
     /// nonportable value, writes through a reference that is not `@ uniq`,
     /// or runs code that the analysis does not follow), or it calls a
