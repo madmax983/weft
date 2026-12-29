@@ -197,6 +197,22 @@ on which item they get; and a race is always between two tasks.
 - Chains nest to four levels, because each level makes two copies of its steps.
 - `reduce` over linear values can give a false W0601.
 
+### 8. F3 as built
+
+- The Lean machine runs a chain as the interpreter does: one task for each item, and the
+  joins `Unit`, `List` and `Tree` (`proofs/lean/Weft/Sem/Machine.lean`, `fanItems`,
+  `treeLevel`). The differential test runs two new programs from `main`
+  (`crates/weft-interp/tests/programs/parallel_runs.wf`, `parallel_fault.wf`).
+- `proofs/lean/Weft/Sem/Fan.lean` proves the first and the third point above. Each pair of
+  items has a split point with one item on each side (`split_sides`); the items are disjoint
+  and cover the source; and if no item of the low side conflicts with an item of the high side
+  for each split point, then no two of the `n` tasks race (`no_race_of_splits`). The same holds
+  for the levels of the tree of `reduce` (`no_race_tree`).
+- The second point is a hypothesis of the proof: the accesses of a task depend only on the
+  number of its item. Each task runs a copy of the closure of the last branch, with only its
+  slices and its index changed. A proof against the facts needs a model of races in the Lean
+  machine (plan doc `docs/plan/lean-soundness.md` 4.4v).
+
 ## Options that we did not take
 
 - **A loop statement**, `par for c in v.chunks(1024) { ... }`. It was the recommendation: a body has

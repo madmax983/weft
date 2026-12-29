@@ -1,0 +1,8 @@
+commit 1
+caught: timeout
+commit 2
+caught: timeout
+commit 3
+commit 4
+caught: timeout
+end

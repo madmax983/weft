@@ -1,0 +1,51 @@
+== for_each changes the items
+12, 1 tags
+13, 2 tags
+== collect keeps the order
+5
+7
+9
+11
+13
+== chunks
+3 7 5, 3 chunks
+1 chunk
+0 2 0 4 0
+== no items
+0
+== a part of a buffer
+3
+4
+2
+== a chain in a chain
+3 rows, 20, 30, 0
+== return and closures
+5 1
+== the tasks can wait
+31 21 11
+== an item fails
+caught: two
+== zip
+10 20 30
+14
+== zip of chunks
+3 7 5
+== collect of two items
+1 2
+== a range
+3
+104
+205
+0
+== reduce
+115
+(s (((1 2) (3 4)) 5))
+7
+== reduce of lists
+6, 10 20 30
+== a source that is a new list
+6
+12
+== the function of reduce fails
+caught: three
+end

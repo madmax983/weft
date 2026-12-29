@@ -418,8 +418,9 @@ structure FanPart where
   size : Option Nat
   deriving Repr, BEq, ToJson, FromJson
 
-/-- The items of a parallel chain (ADR 0029). The machine does not run a chain yet: its
-start `Vec.par_iter` is a native function that the machine does not have (stage F3). -/
+/-- The items of a parallel chain (ADR 0029): the capture of each source (`part`) with the
+capture of its chunk size, the capture of the index, and the join. The machine starts one
+task for each item (`fanItems`, stage F3). -/
 structure Fan where
   parts : Array FanPart
   index : Option Nat

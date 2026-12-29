@@ -11,6 +11,7 @@ import Weft.IR.Init
 import Weft.IR.Mutate
 import Weft.Sem.Shape
 import Weft.Sem.Value
+import Weft.Sem.Fan
 import Weft.Sem.Machine
 import Weft.Spec.Datalog
 import Weft.Spec.Gen

@@ -18251,7 +18251,8 @@ below the handler, and unwound a value that the checker spares there
 
 The fix is in the interpreter. A resume is a check only for the blocks that
 it puts back (`late_timeout_from`, ADR 0010). A block below waits for the
-next check. The Lean machine has the same change (PR #355). The late cases
+next check. The Lean machine has the same change (PR #355). (Since 2026-12-28 a
+resume is no check at all: the block gets the value first, ADR 0010.) The late cases
 of `ref_values.rs` (`_deadline`) run each move case of a linear value in a
 frame of such a handler with a deadline that passed. The refusals R-RT-CLOCK,
 R-PB-CLOCK and R-PC-CLOCK keep one reason only (`Inst::clock_ok`): a perform
@@ -19422,6 +19423,74 @@ In a sample of the rest, most of the remaining bodies of that reason have the va
 of the frame that `f` runs" of a callee. A version of it from `split_rebinds` ends on the edge
 into the `Copy` node, so the `Copy` node reads it unbound, or the descent into an `Rc` object
 for its new value has no handle place in its groups (`rc_ok`).
+
+### The copy of the frame of a callee through an `Rc` handle as built (track P)
+
+A later `resume` of a `multi` operation runs a copy of the frames of the time of the operation,
+also the frame of a callee that waits at the operation (`askg(&b.v[0])`, with `b` an `Rc` handle
+of the function). In a sample of the proof gap of `copied_refs`, correct bodies were out ("a kill
+that is not a binding or the end of a version") for these reasons. The glue fix is in
+`factgen/embed.rs`. No model change, no new theorem, no Verus change. The checker verdicts do not
+change.
+
+- The descent into the object. The variable "the copy of the frame that `askg` runs" has
+  wildcard places, also the handle place `b.*`. The new value of the variable is a choice of
+  borrows at each depth (`descend`). A borrow of the object root must go through the handle
+  (B1rc), but `rc_place` took only a handle place that is not a wildcard group. So the borrow was
+  a plain borrow of a group root, and `rc_ok` failed. Now a wildcard handle place counts too, and
+  the handle place stays a wildcard group in the descent. The reference must then not change
+  below `b.*` at all, so the mirror is only stricter. A plain borrow of a group root fails
+  `rc_ok` in each case, so this changes only mirrors that were out.
+- The argument of a re-entered call (`reentry_value`). The argument has the object group and
+  the wildcard handle place. Before, the handle place was a group of its own in the choice, and a
+  wildcard group put the argument out. Now a group of the object root, with the handle place in
+  the groups of the argument and a handle that the body starts, is one borrow through the handle
+  on the re-entry. The handle place is not a choice of its own: the borrow through the handle
+  gives it. As before, the `Copy` node uses the frame variable, so the facts check the copy of
+  the frame of the callee, and the handle must be live at the borrow.
+- A maker that captures more versions of a part (`h.r` from the result of a call, and a later
+  `h.r = &b.v[0]`). The facts use each version at the `MkClosure` node, but only one version is
+  bound on each edge into it. Now a `MkClosure` is a node of `part_joins` (as a `Call` is): the
+  maker captures the join variable, which has the groups and the `gen` facts of each version,
+  and each closure kind captures the join in place of the versions. Before that, the new value of
+  an ended version after a run (`foreign_ref_binds`) does not count a use at such a join: the use
+  reads the version that is bound on the edge.
+
+The semantics of `split_rebinds` at a re-entry edge (the decision). The facts kill the variable
+"the copy of the frame that `f` runs" also at nodes of a clause body (`handlers::new_at`, a last
+node before the nodes that the operation reaches). So for `Retry::rebinds` it was a variable that
+another island binds. `split_rebinds` gave it a version and ended the version after each node
+that runs code of another island, also after the `Post` node, on the edge into the `Copy` node.
+The `Copy` node then read it unbound. But that kill is not a value that the clause gives: the
+copy of the frame holds the value of the time of the operation, and the clause cannot change it.
+In the facts of the body, no node of the body kills the variable at the `Post` node, and the
+`Copy` node checks it against the changes since its kills in the body (the `Ret` node, the last
+node before the call). So the choice is: `Retry::rebinds` does not split this variable. The
+mirror keeps the kills, the uses and the `gen` facts of the body for it, the same as the facts
+(`frame_runs_var`). It cannot make the checker accept more: the checker does not read the mirror,
+and the mirror must still pass `embed_errors`, `accepts`, `rc_ok` and `refines`. In the
+differential test `copied_refs` it changes no body now: the retries before `rebinds` hold for the
+bodies that had this reason.
+
+Program 388 has the clean shapes and a bad case (W0301: the first run clears the list in the
+object, and the re-entry of `askg` gives back the old reference into it; the oracle finds a read
+of a freed cell). Test: `the_copy_of_a_callee_frame_through_a_handle_is_in`
+(`crates/weft-check/tests/embed.rs`). Mutations: with no borrow through the handle, `rc_ok`
+fails; with no borrow of the argument on the re-entry, or no copy into the join, the mirror has
+an `Unbound` error. The proof gap of `copied_refs` is 993 bodies now (1190 before; "a kill that
+is not a binding or the end of a version": 755 before, 568 after), and no new body.
+
+A checker hole is next to these shapes (W0301 is missing). The facts give the `Copy` node into
+the `Ret` node of `h.r = askg(h.r)` no variable "the copy of the frame that `askg` runs"
+(`handlers::copy_node` finds no place after its filter). So a change after the call of the list
+that `h.r` points into (`u = [9]`, `u.clear()`) is not checked at the re-entry, and the oracle
+finds a read of a freed cell. The proof glue cannot close the bodies of this shape (the mirror
+must read the argument there, and it is unbound). The fix is in the facts, not in the glue.
+
+In a sample of the rest of the reason: most bodies have a version of a part ("value in `h.r`",
+"the copy of the frame that holds the value in `h.r`") that a node reads after its end, at a
+`Copy` node, a `Ret` node or the `Post` node; others have the shadow variable "`rc` object behind
+`h`" unbound at a later node, or a mirror that fails `accepts`.
 
 ## 7. Estimates and risks
 
