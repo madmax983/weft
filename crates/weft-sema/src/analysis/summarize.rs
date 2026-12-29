@@ -1024,6 +1024,7 @@ fn runs_of(
             then: false,
             after: r.after.clone(),
             follows: std::collections::BTreeSet::new(),
+            turns: super::summary::Turns::default(),
             // The tasks of a callee that run while code of a caller runs the
             // value that the body gives to it (issue #180): the places of a
             // parameter and of an `rc` group, as `apply_during`.

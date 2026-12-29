@@ -1341,7 +1341,7 @@ fn reach(
             let active = p
                 .handlers
                 .get(h.index())
-                .is_some_and(|d| clause::spliced_into(p, body, d.handled));
+                .is_some_and(|d| clause::runs_inside(p, body, d.handled));
             if active {
                 out.push(Dest::Handler {
                     handler: h,

@@ -631,6 +631,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         );
                         let mut body = body;
                         body.drops.clone_from(&e.drops);
+                        super::tasks::set_turns(&mut body.runs, &e.turns);
                         body.holds.clone_from(&e.holds);
                         body.lost.clone_from(&e.lost);
                         body.forks.clone_from(&e.forks);

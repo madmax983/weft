@@ -3348,6 +3348,13 @@ pub struct Applied {
     /// node checks the places of the value against them (W0312), and a
     /// value of the interface gives them to the part `runs` of the body.
     pub during_writes: Vec<PlaceId>,
+    /// The values of the interface of the body that the callee can run before
+    /// this value, and between two runs of it (`Run::turns` of the callee,
+    /// hole hunt round 26).
+    pub turns: super::summary::Turns,
+    /// The places that the other values change that the callee can run between
+    /// two runs of this value (hole hunt round 26).
+    pub between: Vec<PlaceId>,
     /// The places that the tasks of the callee read while it runs the value.
     pub during_reads: Vec<PlaceId>,
     /// The places that the callee can change after it runs the value
@@ -8221,6 +8228,69 @@ fn started_before(
     Ok(())
 }
 
+/// Sets `Applied::turns` and `Applied::between` of the apps of the runs `runs`
+/// of a callee (`Run::turns`, hole hunt round 26). `given` has the apps of each
+/// run.
+fn note_turns(
+    runs: &[super::summary::Run],
+    given: &[(usize, std::ops::Range<usize>)],
+    apps: &mut Apps,
+) {
+    if runs
+        .iter()
+        .all(|r| !r.seq && r.turns.earlier.is_empty() && r.turns.between.is_empty())
+    {
+        return;
+    }
+    // The values of the interface of the body, and the changes, of the apps of
+    // each value of the callee.
+    let mut values: BTreeMap<(u32, bool), (BTreeSet<(u32, bool)>, BTreeSet<PlaceId>)> =
+        BTreeMap::new();
+    for (index, span) in given {
+        let Some(run) = runs.get(*index) else {
+            continue;
+        };
+        let have = values.entry((run.param, run.capture)).or_default();
+        for a in apps.out.get(span.clone()).unwrap_or_default() {
+            if let Some(r) = a.run.as_ref().filter(|r| !r.result) {
+                have.0.insert((r.param, r.capture));
+            }
+            have.1.extend(a.muts.iter().map(|x| x.0));
+            have.1.extend(a.lends.iter().copied());
+        }
+    }
+    for (index, span) in given {
+        let Some(run) = runs.get(*index) else {
+            continue;
+        };
+        for a in apps.out.get_mut(span.clone()).unwrap_or_default() {
+            for k in &run.turns.earlier {
+                if let Some((keys, _)) = values.get(k) {
+                    a.turns.earlier.extend(keys.iter().copied());
+                }
+            }
+            for k in &run.turns.between {
+                if let Some((keys, places)) = values.get(k) {
+                    a.turns.between.extend(keys.iter().copied());
+                    a.between.extend(places.iter().copied());
+                }
+            }
+            // One parameter or capture can hold more than one value (a struct, a
+            // list): the callee can run them by turns.
+            let own = a.run.as_ref().map(|r| (r.param, r.capture));
+            if let (true, Some(own), Some((keys, _))) =
+                (run.seq, own, values.get(&(run.param, run.capture)))
+            {
+                a.turns
+                    .between
+                    .extend(keys.iter().copied().filter(|k| *k != own));
+            }
+            a.between.sort();
+            a.between.dedup();
+        }
+    }
+}
+
 /// Applies the runs `runs` of a summary with σ `sigma` at run node `r`
 /// (part `runs`): each function value that the parameter or the capture
 /// holds applies its summary with the places of the run (`run.args`). `of`
@@ -9116,6 +9186,7 @@ fn apply_runs(
         per_run.push((index, (first, apps.reached.len()), (src_body, src.clone())));
     }
     started_before(cx, runs, &given, apps)?;
+    note_turns(runs, &given, apps);
     // A run after a run of a value that can resume more than once (code of
     // a caller in the body between them, `Run::after`) happens again: each
     // value that it reaches runs again, not in one order only (hole C1-H1
@@ -10003,6 +10074,8 @@ fn apply_value_at(
                 closure: None,
                 during_writes: Vec::new(),
                 during_reads: Vec::new(),
+                turns: super::summary::Turns::default(),
+                between: Vec::new(),
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
@@ -10320,6 +10393,8 @@ fn apply_value_at(
                 closure: None,
                 during_writes: Vec::new(),
                 during_reads: Vec::new(),
+                turns: super::summary::Turns::default(),
+                between: Vec::new(),
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
@@ -10722,6 +10797,8 @@ fn apply_value_at(
                 closure: Some(*c),
                 during_writes: Vec::new(),
                 during_reads: Vec::new(),
+                turns: super::summary::Turns::default(),
+                between: Vec::new(),
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,

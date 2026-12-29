@@ -1168,6 +1168,95 @@ pub fn follows(
     out
 }
 
+/// A run of a value of the interface at a node, for [`turns`].
+#[derive(Clone, Debug)]
+pub struct TurnAt {
+    /// The node.
+    pub node: weft_facts::NodeId,
+    /// The value: the index, true for a capture.
+    pub key: (u32, bool),
+    /// What the callee at the node says of the order of its runs.
+    pub turns: super::summary::Turns,
+}
+
+/// The order of the runs `at` of the values of the interface (`Run::turns`,
+/// hole hunt round 26).
+///
+/// Value `h` can run between two runs of value `f`: the runs are at three
+/// nodes in this order, or one node has two of them (`TurnAt::turns` tells
+/// their order), or one node has all of them.
+pub fn turns(
+    facts: &weft_facts::FnFacts,
+    at: &[TurnAt],
+) -> std::collections::BTreeMap<(u32, bool), super::summary::Turns> {
+    use std::collections::{BTreeMap, HashMap};
+    use weft_facts::NodeId;
+    let mut out: BTreeMap<(u32, bool), super::summary::Turns> = BTreeMap::new();
+    let keys: BTreeSet<(u32, bool)> = at.iter().map(|x| x.key).collect();
+    if keys.len() < 2 {
+        return out;
+    }
+    let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    // The nodes of the runs that come after each node of a run.
+    let nodes: BTreeSet<NodeId> = at.iter().map(|x| x.node).collect();
+    let mut after: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
+    for &n in &nodes {
+        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+        let mut work: Vec<NodeId> = succ.get(&n).cloned().unwrap_or_default();
+        while let Some(q) = work.pop() {
+            if seen.insert(q) {
+                work.extend(succ.get(&q).into_iter().flatten().copied());
+            }
+        }
+        after.insert(n, seen.intersection(&nodes).copied().collect());
+    }
+    let comes = |a: NodeId, b: NodeId| after.get(&a).is_some_and(|s| s.contains(&b));
+    // True if a run of `f` at `x` can come before a run of `h` at `y`.
+    let before = |x: &TurnAt, y: &TurnAt| {
+        comes(x.node, y.node) || (x.node == y.node && y.turns.earlier.contains(&x.key))
+    };
+    for x in at {
+        let e = out.entry(x.key).or_default();
+        e.earlier.extend(x.turns.earlier.iter().copied());
+        e.between.extend(x.turns.between.iter().copied());
+    }
+    for h in at {
+        let firsts: Vec<&TurnAt> = at
+            .iter()
+            .filter(|x| x.key != h.key && before(x, h))
+            .collect();
+        let lasts: Vec<&TurnAt> = at
+            .iter()
+            .filter(|x| x.key != h.key && before(h, x))
+            .collect();
+        for x in &lasts {
+            out.entry(x.key).or_default().earlier.insert(h.key);
+            if firsts
+                .iter()
+                .any(|f| f.key == x.key && comes(f.node, x.node))
+            {
+                out.entry(x.key).or_default().between.insert(h.key);
+            }
+        }
+    }
+    out
+}
+
+/// Sets `Run::turns` of the runs `runs` of a summary.
+pub fn set_turns(
+    runs: &mut [super::summary::Run],
+    turns: &std::collections::BTreeMap<(u32, bool), super::summary::Turns>,
+) {
+    for r in runs.iter_mut().filter(|r| !r.result) {
+        if let Some(t) = turns.get(&(r.param, r.capture)) {
+            r.turns.clone_from(t);
+        }
+    }
+}
+
 /// Sets `RawHow::self_via` of each entry of `hows`: true if no task of the
 /// body runs its value with no `Run::self_via` (`unself`, issue #165).
 pub fn mark_self(hows: &mut [RawHow], unself: &BTreeSet<(u32, bool)>) {

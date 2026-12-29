@@ -271,6 +271,9 @@ pub struct Run {
     /// that such a value starts in a scope of the maker runs while the body
     /// runs this value (hole hunt round 26).
     pub follows: std::collections::BTreeSet<(u32, bool)>,
+    /// The order of the runs of this value and of the other values of the
+    /// interface (hole hunt round 26).
+    pub turns: Turns,
     /// The interface places that the tasks of the body (and of its callees)
     /// change and read while the body runs the value as code that is not a
     /// task (stage R0e fix, OR7). A caller compares them with the places
@@ -496,6 +499,21 @@ pub struct TaskHow {
 /// An operation that a body can perform: the effect, and the index of the
 /// operation (`OpIdx`). `None`: each operation of the effect.
 pub type Waited = (String, Option<u32>);
+
+/// The other values of an interface (the index, true for a capture) that a body
+/// can run before a run of one value, and between two runs of it (part `turns`
+/// of a run, hole hunt round 26).
+///
+/// `fn mid(f: fn(), h: fn()) { f(); h(); f() }`: `h` runs between two runs of
+/// `f`. A reference that the first run of `f` keeps can point into a place
+/// that `h` changes. The caller knows the places.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Turns {
+    /// The values that can run before a run of the value.
+    pub earlier: BTreeSet<(u32, bool)>,
+    /// The values that can run between two runs of the value.
+    pub between: BTreeSet<(u32, bool)>,
+}
 
 /// The places of the tasks that can run while a body waits at an operation
 /// of one effect (part `waits`, follow-up F19.5), or while it runs a

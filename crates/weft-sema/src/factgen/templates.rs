@@ -183,6 +183,9 @@ pub struct Em<'a> {
     /// capture): the part `during` of the runs of the callee (`Run::during`,
     /// stage R0e fix, OR7). The body gives them to its own runs.
     pub run_during: Vec<crate::analysis::tasks::Inherited>,
+    /// The runs of the values of the interface, with what the callee says of
+    /// their order (`Run::turns`, hole hunt round 26).
+    pub turn_at: Vec<crate::analysis::tasks::TurnAt>,
     /// The task whose run `emit_apps` emits now, and if it is a `fork`
     /// branch: a run of a function value of the interface there is a run
     /// as a task (`task_runs`).
@@ -6061,6 +6064,24 @@ fn call_tasks(
         // An abort of the callee can come after the run of the task: its
         // edge leaves from `Main`.
         changes_before_abort(em, &nodes.aborts, &[s, d], (marks.0, moves));
+        // The callee can run other values between two runs of this value: a
+        // reference that the first run keeps is invalid at the next run if
+        // they change its place (W0301, hole hunt round 26).
+        let between: BTreeSet<PlaceId> = mine
+            .iter()
+            .flat_map(|a| a.between.iter().copied())
+            .collect();
+        if !between.is_empty() {
+            if seq || slot.twice {
+                em.facts.mutates_at.extend(between.iter().map(|&q| (s, q)));
+            }
+            if plain.contains_key(&(slot.param, cap)) {
+                let main = nodes.main;
+                em.facts
+                    .mutates_at
+                    .extend(between.iter().map(|&q| (main, q)));
+            }
+        }
         let fns = match (slot.key, args.get(slot.param as usize)) {
             // The values of a capture of the closure of the call (plan stage
             // R0z Z9c-B, part 1).
@@ -6829,6 +6850,13 @@ fn emit_apps(
     // task first.
     let alone = apps.len() == 1 && em.task_nodes.is_empty();
     for app in apps {
+        if let Some(r) = app.run.as_ref().filter(|r| !r.result) {
+            em.turn_at.push(crate::analysis::tasks::TurnAt {
+                node: main,
+                key: (r.param, r.capture),
+                turns: app.turns.clone(),
+            });
+        }
         let n_runs = if app.again {
             vec![Some(main), nodes.ret]
         } else if app.late {

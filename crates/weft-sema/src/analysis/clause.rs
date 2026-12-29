@@ -1044,6 +1044,26 @@ pub fn spliced_into(p: &Program, b: BodyId, hb: BodyId) -> bool {
     false
 }
 
+/// [`spliced_into`], also through clauses: the code of a clause runs with the
+/// handlers around its `handle` active, so a node of the clause can run their
+/// clauses (hole hunt round 26).
+pub fn runs_inside(p: &Program, b: BodyId, hb: BodyId) -> bool {
+    let mut at = b;
+    for _ in 0..=p.bodies.len() {
+        if at == hb {
+            return true;
+        }
+        match p.body(at).map(|x| (x.kind, x.parent)) {
+            Some((
+                BodyKind::Handled(_) | BodyKind::Scope(_) | BodyKind::Clause(..),
+                Some(site),
+            )) => at = site,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// A test if a body is inside one of the bodies `roots` (each [`inside`]),
 /// with the result of each body on the way kept: a state has the locals of
 /// many bodies of one chain, and a test for each of them walked the chain

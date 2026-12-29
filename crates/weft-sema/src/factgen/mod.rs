@@ -948,6 +948,8 @@ pub struct Emitted {
     /// function value of the interface as code that is not a task
     /// (`Run::during`, stage R0e fix, OR7).
     pub run_during: Vec<crate::analysis::tasks::RawDuring>,
+    /// The order of the runs of the values of the interface (`Run::turns`).
+    pub turns: std::collections::BTreeMap<(u32, bool), crate::analysis::summary::Turns>,
     /// The tasks that are `opaque` only because they run code of a caller.
     pub code_opaque: Vec<weft_facts::TaskId>,
     /// The effects that a task of the entry body performs through a
@@ -1210,6 +1212,7 @@ pub fn emit_parts(
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_inherited: Vec<crate::analysis::tasks::Inherited>;
+    let fn_turn_at: Vec<crate::analysis::tasks::TurnAt>;
     let mut task_effects: std::collections::BTreeSet<String>;
     let mut fn_waits: crate::analysis::tasks::WaitRaw;
     let mut w0314: Vec<(weft_ir::Span, String)>;
@@ -1256,6 +1259,7 @@ pub fn emit_parts(
             run_at: Vec::new(),
             then_runs: Vec::new(),
             run_during: Vec::new(),
+            turn_at: Vec::new(),
             in_task: None,
             in_task_self: false,
             unself: std::collections::BTreeSet::new(),
@@ -1292,6 +1296,7 @@ pub fn emit_parts(
         fn_run_at = std::mem::take(&mut em.run_at);
         fn_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         fn_inherited = std::mem::take(&mut em.run_during);
+        fn_turn_at = std::mem::take(&mut em.turn_at);
         fn_then = then_runs(em.facts, &fn_run_at, &em.then_runs);
         code_opaque = std::mem::take(&mut em.code_opaque);
         task_effects = std::mem::take(&mut em.task_effects);
@@ -1705,6 +1710,7 @@ pub fn emit_parts(
     // (hole hunt round 25): a change of a clause runs while a task of a value
     // runs, and a task that a clause starts runs while the body or the clause
     // runs a value. The clause has nodes of its own too.
+    let fn_turns = crate::analysis::tasks::turns(facts, &fn_turn_at);
     let more = crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &[]);
     crate::analysis::tasks::add_inner(&mut task_hows, &more);
     let fn_during = crate::analysis::tasks::add_during(
@@ -1885,6 +1891,7 @@ pub fn emit_parts(
         then_runs: fn_then,
         task_hows,
         run_during: fn_during,
+        turns: fn_turns,
         code_opaque,
         task_effects,
         waits: fn_waits,
@@ -2770,9 +2777,9 @@ fn has_unstable_parts(tys: &weft_ir::ty::TyTable, t: weft_ir::TyId, depth: usize
         Some(Ty::Unit | Ty::Bool | Ty::Never | Ty::Int(_) | Ty::Ref(_) | Ty::Fn(_)) => false,
         Some(Ty::Tuple(ts)) => ts.iter().any(|&x| has_unstable_parts(tys, x, depth + 1)),
         Some(Ty::Adt(a, _)) => match tys.adts().get(a.index()).map(|d| &d.kind) {
-            Some(AdtKind::Struct(fs)) => fs
-                .iter()
-                .any(|f| has_unstable_parts(tys, f.ty, depth + 1)),
+            Some(AdtKind::Struct(fs)) => {
+                fs.iter().any(|f| has_unstable_parts(tys, f.ty, depth + 1))
+            }
             _ => true,
         },
         _ => true,
@@ -3906,6 +3913,7 @@ fn closure_summary(
     let closure_maker_runs: Vec<crate::analysis::tasks::MakerRun>;
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inherited: Vec<crate::analysis::tasks::Inherited>;
+    let closure_turn_at: Vec<crate::analysis::tasks::TurnAt>;
     let closure_opaque: Vec<weft_facts::TaskId>;
     let closure_made_kept: Vec<crate::analysis::apply::Pair>;
     let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
@@ -3951,6 +3959,7 @@ fn closure_summary(
             run_at: Vec::new(),
             then_runs: Vec::new(),
             run_during: Vec::new(),
+            turn_at: Vec::new(),
             in_task: None,
             in_task_self: false,
             unself: std::collections::BTreeSet::new(),
@@ -3990,6 +3999,7 @@ fn closure_summary(
         closure_maker_runs = std::mem::take(&mut em.maker_runs);
         closure_run_at = em.run_at.clone();
         closure_inherited = std::mem::take(&mut em.run_during);
+        closure_turn_at = std::mem::take(&mut em.turn_at);
         closure_made_kept = std::mem::take(&mut em.made_kept);
         closure_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         closure_opaque = std::mem::take(&mut em.code_opaque);
@@ -4357,6 +4367,8 @@ fn closure_summary(
         },
     );
     sum.ret.linear = ret_linear;
+    let turns = crate::analysis::tasks::turns(&facts, &closure_turn_at);
+    crate::analysis::tasks::set_turns(&mut sum.runs, &turns);
     for (of, before) in crate::analysis::tasks::follows(&facts, &closure_after) {
         for r in sum
             .runs
@@ -4677,6 +4689,7 @@ fn emit_closure(
         run_at: Vec::new(),
         then_runs: Vec::new(),
         run_during: Vec::new(),
+        turn_at: Vec::new(),
         in_task: None,
         in_task_self: false,
         unself: std::collections::BTreeSet::new(),
@@ -5184,6 +5197,7 @@ fn emit_clause(
         run_at: Vec::new(),
         then_runs: Vec::new(),
         run_during: Vec::new(),
+        turn_at: Vec::new(),
         in_task: None,
         in_task_self: false,
         unself: std::collections::BTreeSet::new(),
