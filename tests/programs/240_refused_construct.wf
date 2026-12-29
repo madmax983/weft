@@ -3,8 +3,8 @@
 // that a closure of the task gives back, and that closure runs `h`. The facts
 // do not model a task that runs a callback more than once there, so they could
 // miss an error. The checker refuses the program. It does not accept a
-// program that it cannot check. Here the code is bad: `h` pushes to `w` (a
-// push can move the items) while `f` keeps a reference into `w`.
+// program that it cannot check. Here the code is good: `h` pushes to `z`, and
+// `f` keeps a reference into `w`.
 fn mid(f: fn(), h: fn()) / async {
     scope { s =>
         s.spawn(|| {
@@ -19,9 +19,10 @@ fn mid(f: fn(), h: fn()) / async {
 fn main() / async {
     let w = Vec.new()
     w.push(1)
+    let z = [3]
     let a: Option<&u64> = None
     mid(|| {
         match a { Some(y) => print(y), None => print(0) }
         a = Some(&w[0])
-    }, || w.push(2))
+    }, || z.push(2))
 }
