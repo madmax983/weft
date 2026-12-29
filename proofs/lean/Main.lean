@@ -203,6 +203,7 @@ def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
     let hasCall (bd : Weft.IR.Body) : Bool :=
       bd.blocks.any fun blk => (blk.term.kind matches .Call ..)
     let calls := bs.filter fun b => (d.program.bodies[b]?.map hasCall).getD false
+    if (← IO.getEnv "WEFTIR_SET").isSome then IO.eprintln s!"{path}: progset {bs}"
     return (d.program.bodies.size, n, bs.length, calls.length)
 
 /-- The name of the first projection of a place, or `local`. -/
@@ -786,7 +787,6 @@ def rwhyOne (path : String) : IO (List String) := do
         out := ((if tag then s!"{path} b{b}: " else "") ++ rootOf b) :: out
     return out
 
-||||||| base
 /-- A trial check of the cleanup blocks of a body (step D part 1, a measure only): the
 first reason a cleanup block is refused, or none. -/
 def cleanupWhy (tys : Tys) (bd : Body) : Option String := Id.run do
@@ -1001,6 +1001,14 @@ def main (args : List String) : IO UInt32 := do
       | _ => none
     IO.println s!"why: {only.length} bodies with one reason only:"
     for (n, k) in histogram only do
+      IO.println s!"  {n}  {k}"
+    return 0
+  | "whyall" :: files@(_ :: _) =>
+    let mut all : List (List String) := []
+    for f in files do
+      all := all ++ (← whyOne f)
+    let sets := all.map fun rs => " | ".intercalate ((rs.map fun r => (r.take 60).toString).eraseDups)
+    for (n, k) in histogram sets do
       IO.println s!"  {n}  {k}"
     return 0
   | "cwhy" :: files@(_ :: _) =>
