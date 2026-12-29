@@ -1100,10 +1100,9 @@ struct Retry {
     /// above it ([`foreign_ref_binds`], `fresh_results`,
     /// [`KILL_NOT_BOUND`]).
     foreign_rets: bool,
-    /// The copy of the frame that holds `h` gets a borrow of its one group
-    /// right after a node that runs no code where the facts kill it, and a
-    /// `Copy` node copies it into an `h` that the mirror can have unbound
-    /// there from the entry ([`frame_copy_binds`], [`KILL_NOT_BOUND`]).
+    /// The copy of a frame that holds a reference gets a borrow of its one
+    /// group right after a node that runs no code where the facts kill it
+    /// ([`frame_copy_binds`], [`KILL_NOT_BOUND`]).
     idle_frames: bool,
     /// A move of a part of a local (`x = move t.1`) whose source no used
     /// variable holds, at a node where the facts move the one variable of
@@ -7289,7 +7288,7 @@ fn one_body_with(
         &mut out,
         &mut ends,
         (&is_frame_copy, &holds),
-        (&copy_nodes, retry.part_versions, &params, retry.idle_frames),
+        (&copy_nodes, retry.part_versions, retry.idle_frames),
         &group_of,
     );
     let joins = part_joins(&out, &ends, &params, &|i| {
@@ -7873,18 +7872,22 @@ fn one_body_with(
     // A change that B1 states with more invalidations than the checker
     // (`coarse`): each node gets the invalidations of its instruction in
     // its `gen` facts (`coarse_gens`). The guard below decides the body.
-    // A mirror whose check of the embedding fails only with `Gen` errors
-    // gets them too: with a wildcard group, B1 invalidates a reference to
-    // the same place as the mutable argument, but rule 3 of the checker
-    // needs a strict child place. More `gen` facts only make the mirror
-    // stricter, and `accepts` decides the body.
-    if coarse.is_some() || retry.handles || only_gen_errors(&m) {
+    if coarse.is_some() || retry.handles {
         coarse_gens(&mut m);
     }
     // A copy of a joined closure value (a field of a struct with more
     // closure values): the mirror must hold with the larger change.
     if joined_copy_gens(&mut m) && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(JOINED_COPY);
+    }
+    // A mirror whose check of the embedding fails only with `Gen` errors
+    // gets each invalidation of its instructions too: with a wildcard
+    // group, B1 invalidates a reference to the same place as the mutable
+    // argument, but rule 3 of the checker needs a strict child place. More
+    // `gen` facts only make the mirror stricter, and `accepts` decides the
+    // body.
+    if only_gen_errors(&m) {
+        coarse_gens(&mut m);
     }
     // A variable of joined versions has the facts of each version. The
     // checker found no error for each version, but the facts of the joined
@@ -10093,7 +10096,7 @@ fn frame_copy_binds<'g>(
     out: &mut Vec<EmbedNode>,
     ends: &mut Vec<(usize, usize)>,
     (is_frame_copy, holds): (&dyn Fn(usize) -> bool, &FrameHolds<'_>),
-    (copy_nodes, versions, params, idle_frames): (&[usize], bool, &[usize], bool),
+    (copy_nodes, versions, idle_frames): (&[usize], bool, bool),
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
 ) -> bool {
     let read: Vec<(usize, usize)> = ends
@@ -10217,9 +10220,6 @@ fn frame_copy_binds<'g>(
     // node, and the new nodes stay only if together they bind `h` for each
     // read.
     let mut plan: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
-    // The references that the mirror can have unbound at a `Copy` node from
-    // the entry (no end of them is read).
-    let mut entry_bound: BTreeSet<usize> = BTreeSet::new();
     for &c in copy_nodes {
         let Some(d) = out.get(c) else { continue };
         let ws: Vec<usize> = d
@@ -10229,34 +10229,12 @@ fn frame_copy_binds<'g>(
             .filter(|&w| is_frame_copy(w))
             .collect();
         for w in ws {
-            let mut read: BTreeSet<usize> = ends
+            let read: BTreeSet<usize> = ends
                 .iter()
                 .copied()
                 .filter(|&(n, h)| holds(w, h) && !ends_unread(out, &[(n, h)]))
                 .map(|(_, h)| h)
                 .collect();
-            // A reference `h` that a node after the `Copy` node reads, and
-            // that the mirror can have unbound at the `Copy` node from the
-            // entry: a local of the handled body that a path to the end of
-            // the body does not bind (a loop with no turn). The copy of the
-            // frame holds its value of the time of the operation.
-            if read.is_empty() && idle_frames {
-                let used: BTreeSet<usize> =
-                    out.iter().flat_map(|x| x.uses.iter().copied()).collect();
-                read = used
-                    .into_iter()
-                    .filter(|&h| {
-                        h != w
-                            && holds(w, h)
-                            && !params.contains(&h)
-                            && !ends_unread(out, &[(c, h)])
-                            && unbound_at(out, ends, params, h).get(c) == Some(&true)
-                    })
-                    .collect();
-                if !read.is_empty() {
-                    entry_bound.extend(read.iter().copied());
-                }
-            }
             let fits: Vec<usize> = read
                 .iter()
                 .copied()
@@ -10288,7 +10266,7 @@ fn frame_copy_binds<'g>(
             .copied()
             .filter(|&(n, x)| x == h && !ends_unread(out, &[(n, x)]))
             .collect();
-        if read.is_empty() && !entry_bound.contains(&h) {
+        if read.is_empty() {
             continue;
         }
         let k = out.len();

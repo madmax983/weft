@@ -1,10 +1,9 @@
 // A later `resume` of a `multi` operation runs a copy of the frames of the
 // time of the operation. The proof glue gives the copies of the frames and
 // the versions of a part their values in more shapes: a callee frame that
-// holds a reference below a parameter, a copy of the frame of a local of a
-// loop, a clause that is not run, a write of a part with no later read, and
-// two borrows of one wildcard group of an `Rc` object. The clean functions
-// have a proof (track P).
+// holds a reference below a parameter, a part that a loop gives a new
+// value, a clause that is not run, a write of a part with no later read, and
+// two borrows of one wildcard group of an `Rc` object. The clean functions have a proof (track P).
 
 effect Choice { multi fn pick() -> bool }
 
@@ -46,34 +45,42 @@ fn below_a_parameter_changed(w: &Vec<u64>) / mut(w) {
     }
 }
 
-// Clean: a local of a loop holds a reference at the operation. The copy of
-// the frame gives it back on each re-entry.
-fn local_of_a_loop() {
+// Clean: a part of a local gets a new value in a loop. The facts kill the
+// copy of the frame that holds it at a node that runs no code.
+fn part_of_a_loop() {
     let z = [5]
+    let b = Rc.new(S { v: [2] })
     handle Choice { fn pick() {
         resume(true)
         resume(false)
     } } in {
+        let h = H { r: &b.v[0], n: 1 }
         for i in 0..2 {
-            let h = &z[0]
-            pick()
-            print(h)
+            h.r = &z[0]
+            if pick() {
+                print(3)
+            }
+            print(h.r)
         }
     }
 }
 
 // Bad: the first run changes `z` after the read, and the copy of the frame
 // reads the old reference.
-fn local_of_a_loop_changed() {
+fn part_of_a_loop_changed() {
     let z = [5]
+    let b = Rc.new(S { v: [2] })
     handle Choice { fn pick() {
         resume(true)
         resume(false)
     } } in {
+        let h = H { r: &b.v[0], n: 1 }
         for i in 0..2 {
-            let h = &z[0]
-            pick()   //~ W0301
-            print(h)   //~ W0301
+            h.r = &z[0]
+            if pick() {   //~ W0301
+                print(3)
+            }
+            print(h.r)
             z.push(1)
         }
     }
@@ -125,7 +132,7 @@ fn two_changes_of_an_object() {
 fn main() {
     let w = [1]
     below_a_parameter(&w)
-    local_of_a_loop()
+    part_of_a_loop()
     clause_with_no_run()
     part_with_no_read()
     two_changes_of_an_object()

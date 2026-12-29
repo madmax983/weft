@@ -342,8 +342,8 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// nothing (`Retry::unread`), the copy of the frame of a callee below a
 /// parameter borrows from the parameter (`embed::base_chain`), a mirror with
 /// only `Gen` errors gets each invalidation (`embed::only_gen_errors`), and
-/// the copy of the frame of a local of a loop gets a borrow after a node that
-/// runs no code (`Retry::idle_frames`, program 444): 667, 476 of them with
+/// the copy of the frame that holds a part of a loop gets a borrow after a
+/// node that runs no code (`Retry::idle_frames`, program 444): 667, 476 of them with
 /// the same reason.
 const GAP_BODIES: usize = 667;
 

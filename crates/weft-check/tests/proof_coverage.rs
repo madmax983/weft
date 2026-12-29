@@ -1030,7 +1030,7 @@ fn fn_proof(src: &str, name: &str) -> weft_check::proof::FnProof {
 
 /// The copies of the frames and the versions of a part get their values in
 /// more shapes (program 444): a callee frame below a parameter
-/// (`embed::base_chain`), a local of a loop (`Retry::idle_frames`), a clause
+/// (`embed::base_chain`), a part of a loop (`Retry::idle_frames`), a clause
 /// that no perform runs, a write of a part with no later read
 /// (`Retry::unread`), and two borrows of one wildcard group of an `Rc`
 /// object (`embed::only_gen_errors`). Each body of the clean functions gets
@@ -1044,7 +1044,7 @@ fn the_copied_frame_bindings_are_proved() {
     let src = std::fs::read_to_string(path).expect("program 444");
     for f in [
         "below_a_parameter",
-        "local_of_a_loop",
+        "part_of_a_loop",
         "clause_with_no_run",
         "part_with_no_read",
         "two_changes_of_an_object",

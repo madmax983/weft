@@ -19381,19 +19381,19 @@ no Verus change. The checker verdicts do not change. Each new mirror must still 
   rule 3 of the checker needs a strict child place, so the check of the embedding had a `Gen`
   error. A mirror with only `Gen` errors now gets each invalidation of its instructions
   (`coarse_gens`, `only_gen_errors`): it is only stricter.
-- A local of a loop of the handled body (`for i in 0..2 { let h = &z[0]; pick(); print(h) }`).
-  The facts kill "the copy of the frame that holds `h`" at a node that runs no code (a start
-  of the `handle`), and the mirror can have `h` unbound at the `Copy` node from the entry (a
-  loop with no turn). With the new retry `Retry::idle_frames` (the last step of the stage of
-  "a kill that is not a binding or the end of a version"), the copy gets a borrow of its one
-  group right after that node, and the `Copy` node copies it into `h` (`frame_copy_binds`).
+- A part that a loop of the handled body gives a new value (`for i in 0..2 { h.r = &z[0];
+  pick(); print(h.r) }`). The facts kill "the copy of the frame that holds the value in `h.r`"
+  at a node that runs no code (a start of the `handle`). With the new retry
+  `Retry::idle_frames` (the last step of the stage of "a kill that is not a binding or the end
+  of a version"), the copy gets a borrow of its one group right after that node
+  (`frame_copy_binds`). The copy is valid at the `Copy` node only if the group does not change
+  after the node.
 
 Program 444 has the clean shapes and two bad cases (W0301: the first run clears `w` after the
-call of `ask`, or changes `z` after the read of `h` in the loop; the oracle finds a read of a
+call of `ask`, or changes `z` after the read of `h.r` in the loop; the oracle finds a read of a
 freed cell). Test: `the_copied_frame_bindings_are_proved` (`proof_coverage`). Mutations: with
 no `coarse_gens` for `Gen` errors, no borrow from the parameter, no part write that binds
-nothing, no borrow after the node that runs no code, or no copy into the `h` of the entry, one
-clean function of program 444 has no proof; with the old rule for the clause, so does
+nothing, or no borrow after the node that runs no code, one clean function of program 444 has no proof; with the old rule for the clause, so does
 `clause_with_no_run`. The proof gap
 of `copied_refs` is 667 bodies now (900 before): "a captured reference with no use at a run"
 138 to 0, "no version fits the binding" 92 to 28, "a kill that is not a binding or the end of a
@@ -19405,6 +19405,12 @@ two versions of a part at a read (`if pick() { h.r = ask(h.r) }`, then `print(h.
 handle at a node that runs no code (two groups, so no borrow of one group); and a re-entry
 into a call with no variable "the copy of the frame that `f` runs" (the argument is unbound at
 the `CallRet` node, the facts fix of "the copy of the frame of a callee through an `Rc` handle").
+
+A local of a loop of the handled body (`for i in 0..2 { let h = &z[0]; pick(); print(h) }`)
+stays in the gap. Its facts do not meet the hypothesis `bound_before_use` of the link (B6): the
+`Copy` node from the entry uses `h` (a loop with no turn), and no node binds `h` before it. The
+checker rejects the bad case of this shape, so it is not a hole, but a proof of it needs a fix of
+the facts first.
 
 ## 7. Estimates and risks
 
