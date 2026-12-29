@@ -8325,6 +8325,7 @@ b19187a8813719390703168153868aed983f3595e7685a5665a355cdeeb087fd	not-runnable	no
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
 e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/programs/410_field_frame_copies.wf
+751ddce89d21564412522f97c148a7c39fb26624759a6679c30d1178b6be5c89	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/411_opaque_tasks_and_moved_handles.wf:109:5	tests/programs/411_opaque_tasks_and_moved_handles.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
 67a56b0fd7745dc7d0effd95e806341da9d768006821a8db0e9f0eb379cc98de	not-runnable	no `main` and no test block	tests/programs/420_parallel_steps.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf

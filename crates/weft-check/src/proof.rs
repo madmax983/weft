@@ -180,6 +180,11 @@ pub const REST_FAILS: &str = "a W0301 error is at a node that is in no mirror";
 pub const EFF_REFINE_FAILS: &str =
     "the effects mirror does not hold the state of the facts of the checker";
 
+/// The reason of a body with a linear value whose `on abort` comes from a
+/// type argument (a `Task<T>` handle) that the effects check fails on when
+/// the value has no `on abort` (`strict_abort`).
+pub const EFF_GENERIC_ABORT: &str = "a linear value whose flags depend on a type parameter";
+
 /// The reason of a body of a component with an effects error at a node in
 /// no body: a node that the glue cuts from the islands (`eff_rest`).
 pub const EFF_REST_FAILS: &str = "an effects error is at a node that is in no effects mirror";
@@ -777,13 +782,64 @@ fn one(
         Err(e) => return whole(c, i, n, Unproved::Outside(e.to_string())),
     };
     let borrowing = fit(borrowing(&prog.program, comp, facts, &full, r, n), n);
-    let effects = fit(effects(prog, comp, facts, &full, r, &c.diags, n), n);
+    let effects = match strict_abort(comp, facts) {
+        // A failure on the stricter facts is outside the proof (the checker
+        // saw the value with `on abort`), unless the checker rejects the
+        // body with an effects error at a node of it (`full` and `r` are the
+        // reports on the facts that the checker saw).
+        Some((sc, sf)) => effects(prog, &sc, &sf, &full, r, &c.diags, n)
+            .into_iter()
+            .map(|s| match s {
+                Err(Unproved::Outside(_) | Unproved::Disagreement(_)) => {
+                    Err(Unproved::Outside(EFF_GENERIC_ABORT.into()))
+                }
+                s => s,
+            })
+            .collect(),
+        None => effects(prog, comp, facts, &full, r, &c.diags, n),
+    };
+    let effects = fit(effects, n);
     let bodies = borrowing
         .into_iter()
         .zip(effects)
         .map(|(borrowing, effects)| BodyProof { borrowing, effects })
         .collect();
     fn_proof(c, i, bodies)
+}
+
+/// The component `comp` and the pruned facts `pruned` with no `on abort`
+/// for each linear value whose `on abort` comes from a type argument (a
+/// `Task<T>` handle of a generic body). `None` if there is no such value.
+///
+/// A type argument with no `on abort` gives the value no `on abort`. The
+/// rules of the spec read `has_on_abort` only in a negation, so the facts
+/// without the flag have each error of the facts with it. The effects proof
+/// on these facts thus holds for each type argument.
+fn strict_abort(
+    comp: &weft_sema::factgen::Component,
+    pruned: &FnFacts,
+) -> Option<(weft_sema::factgen::Component, FnFacts)> {
+    let generic = |i: &weft_facts::VarInfo| {
+        i.flags.linear
+            && i.flags.has_on_abort
+            && i.generic.linear.is_empty()
+            && !i.generic.on_abort.is_empty()
+    };
+    if !comp.facts.vars.iter().any(generic) {
+        return None;
+    }
+    let clear = |f: &mut FnFacts| {
+        for i in &mut f.vars {
+            if generic(i) {
+                i.flags.has_on_abort = false;
+            }
+        }
+    };
+    let mut c = comp.clone();
+    clear(&mut c.facts);
+    let mut p = pruned.clone();
+    clear(&mut p);
+    Some((c, p))
 }
 
 /// The borrowing certificate of each body of component `comp`. `pruned`

@@ -279,6 +279,21 @@
 //! (`call_stores`). The mirror is used only if `embed_errors`, `accepts`,
 //! `held_ok`, `stores_ok` and `refines` hold for it.
 //!
+//! Tasks of a function value and moves of a changed handle
+//! (`docs/plan/core-ir.md` 6, "Tasks of function values and moved handles
+//! as built"):
+//!
+//! - the handle of a task whose `spawn` runs nothing of the mirror (a
+//!   function value of a caller, `s.spawn(f)`) is the result of the
+//!   `spawn`: a new node right after it binds the handle, as the `Ret` node
+//!   of a call (`opaque_task_binds`), or as a closure value with no
+//!   captures;
+//! - a call that changes an `rc` object and moves a handle of the object
+//!   gets a mutable reference to the handle itself (`moved_cells`), so
+//!   B1rc takes the object away there (`fp_handle`). In the retry
+//!   `Retry::moved_handles`, a moved handle with no handle place gets a
+//!   group of its own also when other handles of the object have one.
+//!
 //! A body that the fragment does not cover gives an error with the
 //! reason. The verified check proves nothing about it.
 
@@ -1159,6 +1174,12 @@ struct Retry {
     /// ([`frame_copy_binds`]). A retry whose mirror is out runs again with
     /// it (`mirrors`).
     part_versions: bool,
+    /// A handle local of an `rc` group root with handle places, with no
+    /// handle place itself, that a node moves gets a group of its own
+    /// below its root (as `handles`, [`NO_REF`]): a call that changes the
+    /// object and moves the handle gets a mutable reference to the handle
+    /// (`moved_cells`).
+    moved_handles: bool,
 }
 
 impl Retry {
@@ -3939,7 +3960,9 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
         // A call that changes an `rc` group root with no handle place: a new
         // reference through each handle local of the type (`handles`). Else
         // a reference variable that a node of another island binds gets a
-        // version too (`rebinds`).
+        // version too (`rebinds`). Else a handle local that a node moves
+        // gets a group of its own (`moved_handles`), with the retries of the
+        // reasons of its mirror.
         (
             vec![NO_REF, BORROW_OUT],
             vec![
@@ -3950,6 +3973,13 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
                         ..wide
                     },
                     false,
+                ),
+                (
+                    Retry {
+                        moved_handles: true,
+                        ..wide
+                    },
+                    true,
                 ),
             ],
         ),
@@ -5719,8 +5749,19 @@ fn one_body_with(
             ) else {
                 continue;
             };
-            if rc_handles.contains_key(&r) {
-                continue;
+            // A root with handle places: a handle local of its type with
+            // no handle place gets a group of its own too, if a node moves
+            // it (`Retry::moved_handles`).
+            if let Some(hs) = rc_handles.get(&r) {
+                let moves = || {
+                    f.owner.iter().any(|&(q, w)| {
+                        usize::try_from(f.place(q).root.0).is_ok_and(|x| x == h)
+                            && f.moved_at.iter().any(|&(v, _)| v == w)
+                    })
+                };
+                if !retry.moved_handles || hs.iter().any(|x| x.0 == h) || !moves() {
+                    continue;
+                }
             }
             made.entry(r).or_default().push((
                 h,
@@ -5731,7 +5772,9 @@ fn one_body_with(
                 }),
             ));
         }
-        rc_handles.extend(made);
+        for (r, hs) in made {
+            rc_handles.entry(r).or_default().extend(hs);
+        }
         nest_handles(c, &mut rc_handles);
     }
     // The `rc` group roots: B1rc borrows from them only through a handle.
@@ -6665,11 +6708,25 @@ fn one_body_with(
                                             && !(retry.handles
                                                 && moved.is_some_and(|x| x.contains(&h)))
                                     });
-                                    if made.is_empty() {
+                                    // A handle of the object that the
+                                    // call moves (`Retry::handles`): the
+                                    // new reference is a mutable reference
+                                    // to the handle itself, so B1rc takes
+                                    // the object away at the call
+                                    // (`fp_handle`). The mirror must then
+                                    // hold (`cell_temps`).
+                                    let cells = moved_cells(t, m, mut_groups, &rc_handles, &|h| {
+                                        in_scope(n, h)
+                                            && retry.handles
+                                            && moved.is_some_and(|x| x.contains(&h))
+                                    });
+                                    if made.is_empty() && cells.is_empty() {
                                         return Err(why);
                                     }
+                                    cell_temps |= !cells.is_empty();
                                     made.into_iter()
                                         .map(|(instr, g, h, hg)| (instr, g, Some((h, hg))))
+                                        .chain(cells.into_iter().map(|(instr, g)| (instr, g, None)))
                                         .collect()
                                 }
                             }
@@ -7122,6 +7179,14 @@ fn one_body_with(
         &local_of,
         (retry.clo_rets, retry.fn_tasks),
     );
+    let task_bound = opaque_task_binds(
+        &mut out,
+        &ends,
+        (&keys, nodes, p),
+        &|i| is_clo(i),
+        &local_of,
+        &mut fresh,
+    ) || task_bound;
     // A closure value that a run of another body gives a new value
     // (`foreign_clo_binds`): a new node right after the run makes it again,
     // with new borrows of the groups of its places. The places are the
@@ -10388,6 +10453,40 @@ fn handle_temps(
     out
 }
 
+/// The new references of a call that changes place `m` of an `rc` object
+/// and moves a handle of the object: for each handle `h` of the group
+/// root of `m` (`handles`) with `moved(h)`, a mutable borrow of the handle
+/// itself (`Borrow` of the root group `h`). B1rc can take the object away
+/// from `h` at the call (`fp_handle`, `spec_cell_call` of
+/// `weft_verified::ir_rc`). Empty if the root of `m` has no such handle.
+fn moved_cells(
+    t: usize,
+    m: PlaceId,
+    mut_groups: &BTreeMap<PlaceId, Result<EmbedGroup, Out>>,
+    handles: &RcHandles,
+    moved: &dyn Fn(usize) -> bool,
+) -> Vec<(EmbedInstr, EmbedGroup)> {
+    let Some(Ok(g)) = mut_groups.get(&m) else {
+        return Vec::new();
+    };
+    handles
+        .get(&g.root)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter(|(h, _)| moved(*h))
+        .map(|&(h, _)| {
+            (
+                EmbedInstr::Borrow { dst: t, x: h },
+                EmbedGroup {
+                    root: h,
+                    path: Vec::new(),
+                    wild: false,
+                },
+            )
+        })
+        .collect()
+}
+
 /// Puts a new node with instruction `instr` (a borrow of a new reference,
 /// or a `Child` of a chain) before node `n` of the mirror `out`: each edge
 /// into `n` goes to the new node, and the new node goes to `n`. The new
@@ -10484,6 +10583,73 @@ fn insert_from(
 /// The caller uses the mirror only if `embed_errors` and `accepts` hold.
 ///
 /// Returns true if a node is new.
+/// The handle of a task whose `spawn` node runs no closure value and no
+/// reference of the mirror (a function value of a caller, such as `f` of
+/// `fn a<T>(f: fn() -> T)`). The handle holds the references of the result
+/// of the task, so it is a result of the `spawn`: a new node right after
+/// the `spawn` node binds it, as the `Ret` node of a call with a result
+/// (`fresh_results`). Only for a handle `h` that is a reference variable of
+/// the destination local, that the `spawn` node ends and that a later node
+/// reads, and only if the `spawn` node has one successor. A handle that is
+/// a closure value is a closure value with no captures (`MkClosure`).
+///
+/// The caller uses the mirror only if `embed_errors` and `accepts` hold.
+///
+/// Returns true if a node is new.
+fn opaque_task_binds(
+    out: &mut Vec<EmbedNode>,
+    ends: &[(usize, usize)],
+    (keys, nodes, p): (&BTreeMap<usize, NodeKey>, &[usize], &weft_ir::Program),
+    is_clo: &dyn Fn(usize) -> bool,
+    local_of: &dyn Fn(usize) -> Option<(BodyId, LocalId)>,
+    fresh: &mut Vec<usize>,
+) -> bool {
+    let mut any = false;
+    for (n, g) in nodes.iter().enumerate() {
+        let Some((_, dest)) = keys.get(g).and_then(|&k| spawn_locals(p, k)) else {
+            continue;
+        };
+        let Some(d) = out.get(n) else { continue };
+        // A run of a closure value or of a reference: `task_binds`.
+        if !matches!(d.instr, EmbedInstr::Nop) || !d.uses.is_empty() {
+            continue;
+        }
+        let hs: Vec<usize> = ends
+            .iter()
+            .filter(|&&(m, v)| {
+                let into_dest = local_of(v) == Some(dest);
+                m == n && into_dest && !ends_unread(out, &[(m, v)])
+            })
+            .map(|&(_, v)| v)
+            .collect();
+        let (&[h], &[next]) = (hs.as_slice(), d.succs.as_slice()) else {
+            continue;
+        };
+        let k = out.len();
+        // A handle that is a closure value holds the captured references of
+        // the task: the task is a value with none in the mirror, so the
+        // handle is a closure value with no captures.
+        let instr = if is_clo(h) {
+            EmbedInstr::MkClosure {
+                clo: h,
+                caps: Vec::new(),
+            }
+        } else {
+            EmbedInstr::Ret { dst: h, call: k }
+        };
+        insert_from(out, &mut Some(vec![n]), next, instr);
+        if let Some(x) = out.get_mut(k) {
+            x.kill = vec![h];
+            x.uses = Vec::new();
+        }
+        if !is_clo(h) {
+            fresh.push(k);
+        }
+        any = true;
+    }
+    any
+}
+
 fn task_binds(
     out: &mut Vec<EmbedNode>,
     ends: &[(usize, usize)],
