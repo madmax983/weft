@@ -227,6 +227,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
             let how = super::summary::TaskHow {
                 thread: false,
                 twice: true,
+                apart: None,
                 with: fns
                     .iter()
                     .filter(|&&j| j != u(i))
@@ -1185,7 +1186,8 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.how.thread |= r.how.thread;
     x.how.foreign |= r.how.foreign;
     x.how.no_body |= r.how.no_body;
-    x.how.twice |= r.how.twice;
+    let more = (r.how.twice, r.how.apart.as_ref());
+    super::apart::join(&mut x.how.twice, &mut x.how.apart, more);
     x.how.with.extend(r.how.with.iter().copied());
     for &t in &r.how.tasks {
         if !x.how.tasks.contains(&t) {

@@ -526,9 +526,11 @@ fn apply_hows(
         // (issue #165).
         r.self_via &= h.self_via || h.maker;
         r.how.thread |= h.thread;
-        r.how.twice |= h.twice;
+        let more = (h.twice, h.apart.as_ref());
+        super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
         r.how.with.extend(h.with.iter().copied());
-        let ws: Vec<IPlace> = h.writes.iter().filter_map(iface).collect();
+        let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
+        let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
         let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
         // A value can have a how of the body and one of a maker.
         for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {

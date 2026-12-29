@@ -19491,6 +19491,51 @@ In a sample of the rest of the reason: most bodies have a version of a part ("va
 "the copy of the frame that holds the value in `h.r`") that a node reads after its end, at a
 `Copy` node, a `Ret` node or the `Post` node; others have the shadow variable "`rc` object behind
 `h`" unbound at a later node, or a mirror that fails `accepts`.
+### Tasks of function values and moved handles as built (track P)
+
+The hole hunt found two shapes of correct bodies with no proof.
+
+A generic body that spawns a function value of a caller (`fn a<T>(f: fn() -> T)` with
+`s.spawn(f)`). The handle `t` is a `Task<T>`: it can hold references of the result of the task,
+so the facts give it the places of a result of the `spawn` ("a result of `s`.."). The `spawn`
+node runs no closure value and no reference of the mirror (`f` holds no reference), so it was a
+`Nop` that ended `t`, and the `detach` or `join` read `t` unbound ("a kill that is not a binding
+or the end of a version"). The effects proof was out too: the `on abort` of the handle comes from
+the type argument ("a linear value whose flags depend on a type parameter").
+
+- `opaque_task_binds` (`embed.rs`): if the `spawn` node is a `Nop` with no use, a new node right
+  after it binds the handle as the `Ret` node of a call (`fresh_results`: a borrow, a descent or
+  a new parameter, as for a call result). A handle that is a closure value (`s.spawn(|| f())`)
+  is a closure value with no captures: the task captures nothing of the mirror.
+- `proof::strict_abort` (`weft-check`): for a linear value whose `on abort` comes only from a
+  type argument, the effects proof runs on the facts with no `on abort` for it. The rules of the
+  spec read `has_on_abort` only in a negation, so these facts have each error of the facts that
+  the checker saw: the proof holds for each type argument. A failure there is outside the proof
+  (or rejected, if the checker rejects the body). The glue (`eff_embed.rs`) refuses a value with
+  a generic `on abort` only if it still has the flag. The mirror has no rule for portability.
+
+A body that moves an `Rc` handle into a call that changes the object (`let c = new(); f(c)` with
+`f(c: Rc<Cache>) / mut(Cache)`, where `new` puts `&c.data[0]` into `c.refs`). The call changes
+`Cache`, whose root is no local, so it needs a new reference through a handle. The retry
+`Retry::handles` gives no such reference through a handle that the call moves (B1rc has no move
+of a handle, `spec_rc_moves_ok`), so the body was out ("a change of a place with no reference to
+it"). `f(c.clone())` was in.
+
+- `moved_cells` (`embed.rs`): for each handle of the object that the call moves, the new
+  reference is a mutable `Borrow` of the handle itself (its root group). `spec_cell_call` of
+  `ir_rc` accepts the move there: B1rc takes the object away from the handle at the call
+  (`fp_handle`).
+- `Retry::moved_handles` (the last try of the stage of `NO_REF`): with a second handle of the
+  object (`let d = c.clone()`), only `d` had a handle place in the facts, so `c` had no group
+  `h.*` and the call of `new` had no handle in scope. A handle local with no handle place that a
+  node moves now gets a group of its own too. As the first try, it moved `184_rc_handle_copy`
+  `main` out, so it runs only after the other tries.
+
+Each mirror is still decided by `embed_errors`, `accepts`, `rc_ok` (with `rc_moves_ok`) and
+`refines`. Program 411 has the clean shapes and a bad case (W0301: a call changes the object
+through the moved handle, and a reference into the object through another handle is read after
+it; the oracle faults with a read of a freed cell). The effects proof now covers 5 more bodies of
+program 160 (`undo_d`, `undo_f`, `undo_gen_ret`, `undo_o`, `undo_w`). No body moves out.
 
 ## 7. Estimates and risks
 

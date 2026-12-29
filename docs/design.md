@@ -162,7 +162,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 / par {
 - `for_each(f)`, `collect()` and `reduce(start, g)` end the chain. `reduce` joins neighbours in a tree whose shape comes from the number of items only, so a sum of floats is the same in each run. `g(start, value)` runs one time, at the end.
 - A step can change its own item. It can read what no item changes. `out[i]` with the index of `enumerate` is not its own item: use `zip`. The checker takes any two items as the two branches of a `fork` over the two sides of a split.
 - The runtime chooses how many threads run the tasks. The program cannot see it.
-- A step that is a parameter of the function, `f: fn(&T)`, cannot get the items yet (W0405).
+- A step can be a parameter of the function: `fn each_enemy(w: &World, f: fn(&Enemy)) / par { w.enemies.par_iter().for_each(f) }`. The caller checks what the step captures. The elements must hold no reference, no function value and no type parameter (else W0405).
 
 ## Linear and immovable types
 

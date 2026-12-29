@@ -969,7 +969,9 @@ pub fn sigma_with(
 /// `s: &Vec<&Vec<&Vec<u64>>>` changes a place two steps behind the
 /// argument.
 ///
-/// The first step goes from each place of `start`. A later step goes from a
+/// The first step goes from each place of `start`, but not from a place behind
+/// a parameter whose type says that no reference is there
+/// ([`data_behind`], ADR 0029 stage F4). A later step goes from a
 /// place only if [`walk_on`] is true for it and for the place before it.
 /// Thus the walk does not go on from the places that a value with a
 /// function value gives: these can be the references of the environment of
@@ -984,7 +986,7 @@ pub(crate) fn held_closure(cx: &mut Cx<'_>, st: &State, start: &[PlaceId]) -> Ve
     let mut seen: std::collections::BTreeSet<PlaceId> = std::collections::BTreeSet::new();
     let mut work: Vec<(PlaceId, bool)> = Vec::new();
     for &q in start {
-        work.push((q, true));
+        work.push((q, !data_behind(cx, q)));
     }
     let mut steps = 0usize;
     while let Some((q, go)) = work.pop() {
@@ -1047,18 +1049,34 @@ fn walk_on(cx: &Cx<'_>, st: &State, q: PlaceId) -> bool {
 /// change there is no change that the signature of `world: &World` (no
 /// reference field) can permit.
 fn no_refs_behind(cx: &Cx<'_>, q: PlaceId) -> bool {
+    param_ty(cx, q).is_some_and(|t| is_ref(cx.tys, t) && !pointee_refs(cx.tys, t))
+}
+
+/// True if place `q` is behind a parameter (`Param`, `Held`) of a type of
+/// [`plain_data`].
+fn data_behind(cx: &Cx<'_>, q: PlaceId) -> bool {
+    param_ty(cx, q).is_some_and(|t| plain_data(cx.tys, t))
+}
+
+/// True if `t` is a reference to a value with no reference, no function
+/// value and no type parameter in it: no caller can put a reference there.
+pub(super) fn plain_data(tys: &TyTable, t: TyId) -> bool {
+    is_ref(tys, t)
+        && !pointee_refs(tys, t)
+        && !tys.mentions_param(t)
+        && !crate::props::ir_has_fns(tys, t)
+}
+
+/// The type of the parameter that place `q` is behind (`Param`, `Held`).
+fn param_ty(cx: &Cx<'_>, q: PlaceId) -> Option<TyId> {
     use crate::factgen::alpha::Role;
-    let Some(root) = cx.facts.places.get(q.index()).map(|i| i.root) else {
-        return false;
-    };
+    let root = cx.facts.places.get(q.index()).map(|i| i.root)?;
     match cx.roots.role(root) {
         Some(Role::Param(b, i) | Role::Held(b, i)) => {
-            cx.p.bodies
-                .get(b.index())
-                .and_then(|body| body.params.get(i as usize).and_then(|&l| body.local(l)))
-                .is_some_and(|d| is_ref(cx.tys, d.ty) && !pointee_refs(cx.tys, d.ty))
+            let body = cx.p.bodies.get(b.index())?;
+            Some(body.local(*body.params.get(i as usize)?)?.ty)
         }
-        _ => false,
+        _ => None,
     }
 }
 

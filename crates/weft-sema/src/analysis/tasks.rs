@@ -916,11 +916,17 @@ pub struct RawHow {
     pub thread: bool,
     /// Two tasks of the value can run at the same time.
     pub twice: bool,
+    /// `TaskHow::apart` ([`super::apart`]).
+    pub apart: Option<super::apart::Cross>,
     /// The values of the interface that the body runs while the task runs
     /// (the parameter or capture, true for a capture).
     pub with: BTreeSet<(u32, bool)>,
     /// The places that the body changes or lends while the task runs.
     pub writes: BTreeSet<weft_facts::PlaceId>,
+    /// The places that only runs of values of the interface can change while
+    /// the task runs. With `apart` they are no part of `TaskHow::writes`: the
+    /// caller compares the runs of the values (`twice`, `with`).
+    pub run_writes: BTreeSet<weft_facts::PlaceId>,
     /// The places that the body reads while the task runs.
     pub reads: BTreeSet<weft_facts::PlaceId>,
     /// Each task of the value is a task of a call slot whose run of the
@@ -933,6 +939,14 @@ pub struct RawHow {
     /// The task is a task of a scope of the maker of the closure
     /// ([`maker_hows`]): the value is no task run of the body itself.
     pub maker: bool,
+}
+
+impl RawHow {
+    /// Two runs of the value can be at the same time, with the part `apart`
+    /// of these two runs.
+    fn again(&mut self, apart: Option<&super::apart::Cross>) {
+        super::apart::join(&mut self.twice, &mut self.apart, (true, apart));
+    }
 }
 
 /// The hows of the values of the interface that a clause of the body runs as
@@ -1016,7 +1030,7 @@ pub fn maker_hows(
                 continue;
             }
             if (p2, c2) == (param, capture) {
-                how.twice = true;
+                how.again(None);
             } else {
                 how.with.insert((p2, c2));
                 pairs.insert(((p2, c2), (param, capture)));
@@ -1065,11 +1079,14 @@ pub fn mark_self(hows: &mut [RawHow], unself: &BTreeSet<(u32, bool)>) {
 /// `with` has the values of the interface that run while a task of a call
 /// slot runs, outside the window of the task (plan stage R0z Z9c-A, C1):
 /// [`add_with`] adds them.
+///
+/// `aparts` says which runs of one value get separate places.
 pub fn task_hows(
     facts: &weft_facts::FnFacts,
     task_runs: &[(weft_facts::TaskId, u32, bool, bool)],
     run_at: &[(u32, bool, weft_facts::NodeId)],
     with: &[(weft_facts::TaskId, u32, bool)],
+    aparts: &super::apart::Aparts,
 ) -> Vec<RawHow> {
     use std::collections::{BTreeMap, HashMap};
     use weft_facts::NodeId;
@@ -1123,7 +1140,8 @@ pub fn task_hows(
         for &(u, p2, c2, _) in task_runs {
             if spawns_of(u).iter().any(|n| active.contains(n)) {
                 if (p2, c2) == (param, capture) {
-                    how.twice = true;
+                    let apart = aparts.pair((t, u), (param, capture));
+                    how.again(apart.as_ref());
                 } else {
                     how.with.insert((p2, c2));
                 }
@@ -1134,14 +1152,19 @@ pub fn task_hows(
                 // A run of the value itself while its task runs: two runs
                 // at the same time.
                 if (p2, c2) == (param, capture) {
-                    how.twice = true;
+                    how.again(None);
                 } else {
                     how.with.insert((p2, c2));
                 }
             }
         }
-        for &(n, q) in facts.mutates_at.iter().chain(&facts.lends_mut) {
-            if active.contains(&n) {
+        for &(_, q) in facts.mutates_at.iter().filter(|x| active.contains(&x.0)) {
+            how.writes.insert(q);
+        }
+        for &(n, q) in facts.lends_mut.iter().filter(|x| active.contains(&x.0)) {
+            if aparts.run_lend(n, q) {
+                how.run_writes.insert(q);
+            } else {
                 how.writes.insert(q);
             }
         }
@@ -1163,13 +1186,13 @@ pub fn task_hows(
             if !overlap {
                 continue;
             }
-            how.writes.extend(
-                facts
-                    .task_writes
-                    .iter()
-                    .filter(|(x, _)| *x == u)
-                    .map(|(_, q)| *q),
-            );
+            for &(_, q) in facts.task_writes.iter().filter(|(x, _)| *x == u) {
+                if aparts.run_write(u, q) {
+                    how.run_writes.insert(q);
+                } else {
+                    how.writes.insert(q);
+                }
+            }
             how.reads.extend(
                 facts
                     .task_reads
@@ -1284,6 +1307,9 @@ pub fn add_with(
         };
         let new = compose(&old, &more);
         how.thread = new.thread;
+        if more.twice {
+            how.again(None);
+        }
         how.twice = new.twice;
         how.with = new.with.into_iter().map(|x| (x / 2, x % 2 == 1)).collect();
     }
@@ -1310,9 +1336,13 @@ pub fn add_inner(hows: &mut [RawHow], inner: &[RawHow]) {
         };
         how.thread |= x.thread;
         how.foreign |= x.foreign;
-        how.twice |= x.twice;
+        super::apart::join(&mut how.twice, &mut how.apart, (x.twice, x.apart.as_ref()));
+        // The body of the closure of the task compares its captures as
+        // separate places, and here they can be one place.
+        how.apart = None;
         how.with.extend(x.with.iter().copied());
         how.writes.extend(x.writes.iter().copied());
+        how.run_writes.extend(x.run_writes.iter().copied());
         how.reads.extend(x.reads.iter().copied());
     }
 }

@@ -2138,6 +2138,28 @@ As built (`irbuild/task.rs`, plan stage B11):
   `par_iter`. The type pass reports it (W0115). A chain can be inside three others: each
   level makes two copies of the steps below it.
 
+**A step that is a parameter (stage F4).** `fn each(v: &Vec<P>, f: fn(&P)) { v.par_iter().for_each(f) }`
+runs `f` in two tasks at one time (`TaskHow::twice`). The body lends the item to `f` in each task, so
+its own W0405 check shows that the two items are separate. Three parts keep this fact:
+
+- `analysis::apart::Aparts` finds it for each pair of tasks. Each place that `f` gets must be in a
+  local of the body, or behind a parameter `&T` with no reference, function value or type parameter in
+  `T` (`apply::plain_data`). Such a parameter is one object at each call.
+- `TaskHow::apart` of the summary has the pairs of parameters whose places the two runs get. With it,
+  `TaskHow::writes` has no place that the body only lends to values of its interface
+  (`RawHow::run_writes`).
+- `transfer::apart_apps` checks at the call of an item that the arguments of each pair are separate
+  (`f(v, v, step)` is not), also for the places that the callee itself uses. Then it applies the value
+  one more time with no places for its arguments. These are the places of its captures.
+
+In `templates::call_tasks`, the first task has all places of the value. The second task node has only
+the places of the captures, so a change of a captured counter is W0405 and a change of the item is
+not. A second task with the places of the captures runs at the end node, where the places that the
+callee itself uses are. If one check fails, the call has the facts of `twice` as before.
+
+These forms still give an error for a correct step: two parameters where one uses what the other one
+changes in the item (`{ f(p); g(p) }`), and a closure value as the helper.
+
 ### 5.30 `sim.run` [2.29]
 
 `sim.run(seed, workers) { body } => t = call sim.run(seed, workers, move tclosure)`.
@@ -6266,7 +6288,7 @@ the body that leaves it), `Caller` (a place of a caller), `Group(adt)`.
 | `performs` | the operations and their capability interface, with their arguments | `performs`, `op_args`, `cap_runs`, `callee_ops` |
 | `aborts` | the abort destinations (by capability interface), `assert`, failures (`raises`) | `abortive`, `abortive_local`, `raises` |
 | `multi` | the capability interfaces through which the body can resume more than once | `multi`, `reach_repeats` |
-| `runs` | each function value of the interface that the body runs: once or many, as a task or not, with which places (and, for a task, the places that the body writes and reads while it runs), if the body can perform or abort after the run (`then`, follow-up F19.4), and the places that the tasks of the body write and read while it runs the value as plain code (`during`, stage R0e fix); for a value that the body only gives to code of a caller, the values and arguments of that code (`via_only`, `via`, stage R0e fix 3); for a closure, the spawn sites of a task of a scope of its maker that runs the value (`TaskHow::tasks`, stage R0f); a run of a function with no body (`TaskHow::no_body`, stage R0f) | `lent`, `repeats`, `task_runs`, `op_fns`, `held_run` |
+| `runs` | each function value of the interface that the body runs: once or many, as a task or not, with which places (and, for a task, the places that the body writes and reads while it runs), if the body can perform or abort after the run (`then`, follow-up F19.4), and the places that the tasks of the body write and read while it runs the value as plain code (`during`, stage R0e fix); for a value that the body only gives to code of a caller, the values and arguments of that code (`via_only`, `via`, stage R0e fix 3); for a closure, the spawn sites of a task of a scope of its maker that runs the value (`TaskHow::tasks`, stage R0f); a run of a function with no body (`TaskHow::no_body`, stage R0f); if the runs at one time get separate places (`TaskHow::apart`, ADR 0029 stage F4, 5.29) | `lent`, `repeats`, `task_runs`, `op_fns`, `held_run` |
 | `waits` | for each effect: the places that the tasks that can run while the body waits at an operation of the effect for a handler of a caller change and read (follow-up F19.5, 6.4). A key with no places: such a task runs, but it touches no place of the interface | none (the old pipeline misses R3-1 and R3-2) |
 | `tasks` | the footprints of the tasks that the body starts in a scope that it does not own, and the capabilities that they hold; the task handles of the interface (parameters, captures) that the body joins on each normal path (a must part: `joined_at` at the run node, O3-9), and those of them that it joins on each path of an abort too (`abort_joins`, a must part, follow-up F19.3: else `joined_at` at `Ret` of the run node) | `spawns`, `tasks`, `task_effects`, `pins` |
 | `ret` | the abstract value of `_0`: places, closures (their environment in interface terms), capabilities, tasks (`ret.tasks`, follow-up F19.3: the spawn sites of the part `tasks` whose handle `_0` holds at each `Return`, and no other value), results of code of a caller | `ret`, `RetFn`, `ret_refs` |
@@ -6552,7 +6574,8 @@ in the default set):
   arguments reach, more than once. As built (F13-fix): it also reads (`reads_at`, no `lends_mut`) the wildcard
   places of the parameters of the body and of the `rc` groups that their types reach
   (`transfer::caller_reads`): the value of a caller can point there, and the summary oracle
-  found the reads (`let g = h.f; g()` reads `Hook.data[]`). A change there through the value
+  found the reads (`let g = h.f; g()` reads `Hook.data[]`). A run in a task has no such reads (ADR
+  0029, stage F4): the caller compares the places of the value with `TaskHow`. A change there through the value
   is not in the facts of the body: the caller applies the value that it gives, and its W0312
   check rejects a value that changes a place of another argument (map N2).
 - Part `runs`: each run node of a `Param(i)` or `Capture(k)` value records a run with the places of
