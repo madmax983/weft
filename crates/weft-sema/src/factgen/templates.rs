@@ -187,6 +187,13 @@ pub struct Em<'a> {
     /// node of the body and after whose run the callee can perform or abort
     /// (`Run::then` of the callee, follow-up F19.4).
     pub then_runs: Vec<(u32, bool)>,
+    /// The values of the interface (index, capture) that a callee runs at a
+    /// node of the body and that the callee can hold across an abort before
+    /// its run (`Run::before` of the callee).
+    pub before_runs: Vec<(u32, bool)>,
+    /// The nodes of each run of a value of the interface (index, capture):
+    /// their aborts are those of the run (`Run::before`).
+    pub before_at: Vec<(u32, bool, NodeId)>,
     /// The places that the tasks of a callee change (`true`) and read while
     /// it runs a function value of the interface of the body (index,
     /// capture): the part `during` of the runs of the callee (`Run::during`,
@@ -3798,12 +3805,14 @@ pub fn call(
         let mut by_value = None;
         if !props.linear {
             for (op, &pt) in args.iter().zip(&decl.params) {
-                if !crate::props::ir_linear_params(em.tys, pt).contains(&j) {
+                if !crate::props::ir_part_linear_params(em.tys, pt).contains(&j) {
                     continue;
                 }
-                let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+                // Only the function parts of the argument: a linear part
+                // with no function part has its own check by its type.
+                let (v, inside) = fn_parts(em, (body, st), op, (pt, Some(j)))?;
                 if v.linear && !v.fns.is_empty() {
-                    by_value = Some(v);
+                    by_value = Some((v, inside));
                     break;
                 }
             }
@@ -3834,8 +3843,9 @@ pub fn call(
         info.generic.linear =
             super::vars::generic_linear(em.tys, targ, crate::props::ir_strict_linear(em.tys, targ))
                 .1;
-        if let Some(v) = &by_value {
-            info.flags.has_on_abort = closure_on_abort(em, v);
+        info.generic.parts = super::vars::generic_parts(em.tys, targ);
+        if let Some((v, inside)) = &by_value {
+            info.flags.has_on_abort = !inside && closure_on_abort(em, v);
             info.generic.linear = fns_generic(em, v);
             // The value is a closure: the diagnostic says so.
             info.callable = true;
@@ -3853,6 +3863,8 @@ pub fn call(
         (at, &callee),
     )?;
     given_out(em, st, nodes, (sum, &decl.params), args, (at, &callee))?;
+    let before = |i: usize| runs_before(sum, i);
+    held_closures(em, (st, main), &decl.params, args, (at, &callee), &before)?;
     // A value of a type parameter in `forks`: a `fork` branch of the callee
     // captures it (OL-NR-ptrfork). A nonportable type argument is W0401: a
     // branch of its own captures a variable of the type.
@@ -4277,7 +4289,7 @@ fn held_args(
         let given: Vec<usize> = params
             .iter()
             .enumerate()
-            .filter(|(_, &t)| crate::props::ir_linear_params(em.tys, t).contains(&j))
+            .filter(|(_, &t)| crate::props::ir_part_linear_params(em.tys, t).contains(&j))
             .map(|(i, _)| i)
             .collect();
         if given.is_empty() {
@@ -4297,7 +4309,9 @@ fn held_args(
         }
         let mut held = Vec::new();
         for &i in &given {
-            let Some(op) = args.get(i) else { continue };
+            let (Some(op), Some(&pt)) = (args.get(i), params.get(i)) else {
+                continue;
+            };
             let name = match op {
                 Operand::Copy(q) | Operand::Move(q) => {
                     em.base_var(body, q)?.map(|v| em.facts.var(v).name.clone())
@@ -4305,14 +4319,17 @@ fn held_args(
                 Operand::Const(_) => None,
             }
             .unwrap_or_else(|| "temporary".to_string());
-            let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
-            let named = (name.clone(), !v.empty);
+            let whole = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+            let named = (name.clone(), !whole.empty);
             if let Some(x) = super::generic::held_var(em.facts, em.tys, at, named, targ) {
                 held.push(x);
                 continue;
             }
             // A closure in the argument: the type argument can be plain
-            // data (`fn()`), but the value is linear or `once`.
+            // data (`fn()`), but the value is linear or `once`. Only the
+            // function parts of the argument count: a linear part with no
+            // function part has its own check by its type.
+            let (v, inside) = fn_parts(em, (body, st), op, (pt, Some(j)))?;
             let once = v.fns.iter().any(|f| transfer::once_value(em.p, f));
             if v.fns.is_empty() || !(v.linear || once) {
                 continue;
@@ -4322,7 +4339,7 @@ fn held_args(
             info.flags.linear = v.linear;
             info.flags.once = once;
             if v.linear {
-                info.flags.has_on_abort = closure_on_abort(em, &v);
+                info.flags.has_on_abort = !inside && closure_on_abort(em, &v);
                 info.generic.linear = fns_generic(em, &v);
             }
             held.push(em.facts.add_var(info));
@@ -4333,6 +4350,77 @@ fn held_args(
         }
     }
     Ok(())
+}
+
+/// The linear closures in the arguments of a call with node `main` that the
+/// callee holds across an abort before it runs them (`before` of the index
+/// of the argument, from `Run::before` of the summary of the callee): a
+/// parameter of a function type (plain data, so the callee
+/// does not know that the value is linear) whose value the callee can still
+/// hold where it aborts. Then the unwinder finishes the closure, so each
+/// linear value that it moved needs `on abort` (W0602), as for a value of a
+/// type parameter in the part `holds` ([`held_args`]). A variable of the
+/// closure is live across a node of its own that gets the abort and the
+/// `multi` of `main` (`super::generic::held_node`). A parameter of a type
+/// parameter has its check in [`held_args`].
+///
+/// # Errors
+///
+/// The errors of α.
+fn held_closures(
+    em: &mut Em<'_>,
+    (st, main): (&State, NodeId),
+    params: &[weft_ir::TyId],
+    args: &[Operand],
+    (at, callee): (Span, &str),
+    before: &dyn Fn(usize) -> bool,
+) -> R {
+    let body = em.body;
+    let mut held = Vec::new();
+    for (i, op) in args.iter().enumerate() {
+        let Some(&declared) = params.get(i) else {
+            continue;
+        };
+        if !crate::props::ir_has_fns(em.tys, declared) || em.tys.mentions_param(declared) {
+            continue;
+        }
+        if !before(i) {
+            continue;
+        }
+        // Only the function parts of the argument: a linear part with no
+        // function part has its own check by its type.
+        let (v, inside) = fn_parts(em, (body, st), op, (declared, None))?;
+        if !v.linear || v.fns.is_empty() {
+            continue;
+        }
+        let name = match op {
+            Operand::Copy(q) | Operand::Move(q) => {
+                em.base_var(body, q)?.map(|v| em.facts.var(v).name.clone())
+            }
+            Operand::Const(_) => None,
+        }
+        .unwrap_or_else(|| "the closure".to_string());
+        let mut info =
+            weft_facts::VarInfo::plain(name, weft_facts::VarKind::Temp, at, em.tys.show(declared));
+        info.flags.linear = true;
+        info.flags.has_on_abort = !inside && closure_on_abort(em, &v);
+        info.generic.linear = fns_generic(em, &v);
+        info.callable = true;
+        held.push(em.facts.add_var(info));
+    }
+    for v in held {
+        let a = super::generic::held_node(em.facts, at, v, callee);
+        em.holders.held_like(a, main);
+    }
+    Ok(())
+}
+
+/// True if the body of summary `sum` can abort before it runs the value of
+/// its parameter `i` (`Run::before`).
+fn runs_before(sum: &crate::analysis::Summary, i: usize) -> bool {
+    sum.runs
+        .iter()
+        .any(|r| !r.capture && !r.result && r.param as usize == i && r.before)
 }
 
 /// The arguments of a call whose function values the callee can give back
@@ -4391,16 +4479,22 @@ fn given_out(
             continue;
         }
         // A value of a type parameter that the callee holds has its node
-        // already (`held_args`, part `holds`).
-        let by_holds = params.get(i as usize).is_some_and(|&t| {
-            let ps = crate::props::ir_linear_params(em.tys, t);
-            sum.holds.iter().any(|j| ps.contains(j))
-        });
-        if by_holds {
-            continue;
+        // already (`held_args`, part `holds`). Only the closures in those
+        // parts have it: a closure in another part of the argument (a
+        // field `fn()` next to `A`) gets a node here.
+        let mut covered = BTreeSet::new();
+        if let Some(&t) = params.get(i as usize) {
+            let ps = crate::props::ir_part_linear_params(em.tys, t);
+            for &j in sum.holds.iter().filter(|j| ps.contains(j)) {
+                let (v, _) = fn_parts(em, (body, st), op, (t, Some(j)))?;
+                covered.extend(v.fns);
+            }
         }
         let fns = transfer::reach_fns(&mut em.cx(), body, st, op)?;
-        if !fns.iter().any(|f| transfer::once_value(em.p, f)) {
+        if !fns
+            .iter()
+            .any(|f| !covered.contains(f) && transfer::once_value(em.p, f))
+        {
             continue;
         }
         let name = match op {
@@ -6197,6 +6291,18 @@ fn value_run(
         }
     }
     let mut drops = dropped_fn_args(em, (main, at, &name), st, fn_params, args, &out.apps)?;
+    // A linear closure in an argument that an item or a closure of the callee
+    // holds across an abort before it runs it (`Run::before`, W0602). Code
+    // of a caller can drop the closure: `dropped_fn_args` gives W0601 there.
+    let before = |i: usize| {
+        out.apps.iter().any(|a| {
+            matches!(
+                a.kind,
+                crate::analysis::apply::RunKind::Item | crate::analysis::apply::RunKind::Closure
+            ) && runs_before(&a.summary, i)
+        })
+    };
+    held_closures(em, (st, main), fn_params, args, (at, &name), &before)?;
     if let Some(r) = nodes.ret {
         held_refs(em, r, st, args)?;
         bind_dest(em, r, st, dest, ret)?;
@@ -6744,6 +6850,12 @@ fn emit_apps(
             // (`RunOf::kept`, stage ALIASRUN, `super::kept_runs`).
             r.nodes.push(main);
             r.nodes.extend(nodes.ret);
+            for &n in &r.nodes {
+                em.before_at.push((r.param, r.capture, n));
+            }
+            if app.before {
+                em.before_runs.push((r.param, r.capture));
+            }
             // A closure that the node runs starts a task of a scope of this
             // body, or of a maker of this body, and the task runs the value.
             let (tasks, sites) = maker_sites(em, app);
@@ -7682,6 +7794,231 @@ fn all_params(tys: &TyTable, t: TyId) -> Vec<u32> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The function parts of the value of operand `op` of body `body` in state
+/// `st`: the join of the parts of its tree whose types have a function part.
+/// A part of the value with no function part (a linear value with its own
+/// `on abort`, data) does not count. A part whose type the tree does not
+/// show joins as a whole.
+///
+/// The flag is true if the cleanup chain of the callee does not drop the
+/// function parts: `declared`, the type of the parameter in the callee, is
+/// linear and not a function type. Then the chain finishes only the linear
+/// parts of the value (`UnwindValue` of each part, `docs/ir.md` 5.1.6), and
+/// no `on abort` of a capture of a closure in another part runs (as class
+/// H-LIN of the review of stage F13). A type that is not linear drops as a
+/// whole, and the drop of a closure runs the `on abort` functions of its
+/// captures.
+///
+/// # Errors
+///
+/// The errors of α.
+fn fn_parts(
+    em: &mut Em<'_>,
+    (body, st): (BodyId, &State),
+    op: &Operand,
+    (declared, only): (TyId, Option<u32>),
+) -> Result<(crate::analysis::AbsVal, bool), AlphaError> {
+    let inside =
+        !matches!(em.tys.try_get(declared), Some(Ty::Fn(_))) && ir_props(em.tys, declared).linear;
+    let tree = transfer::operand(&mut em.cx(), body, st, op)?;
+    let ty = match op {
+        Operand::Copy(q) | Operand::Move(q) => transfer::place_ty(&mut em.cx(), body, q)?,
+        Operand::Const(_) => return Ok((tree.flat(), inside)),
+    };
+    let v = match only {
+        Some(j) => param_fn_parts(em, &tree, ty, (declared, j), 0),
+        None => fn_parts_of(em, &tree, ty),
+    };
+    Ok((v, inside))
+}
+
+/// [`fn_parts_of`] of only the parts of the tree `tree` (a value of type
+/// `ty`) that the type parameter `j` of the declared type `decl` gives. A
+/// part whose declared type has no linear part of `j` does not count. A part
+/// that the declared type does not show part by part joins as a whole.
+/// `depth` stops a type that grows.
+fn param_fn_parts(
+    em: &mut Em<'_>,
+    tree: &Tree,
+    ty: TyId,
+    (decl, j): (TyId, u32),
+    depth: u32,
+) -> crate::analysis::AbsVal {
+    if matches!(em.tys.try_get(decl), Some(Ty::Param(k)) if *k == j) {
+        return fn_parts_of(em, tree, ty);
+    }
+    if depth > 64 || !crate::props::ir_part_linear_params(em.tys, decl).contains(&j) {
+        return crate::analysis::AbsVal::none();
+    }
+    let pair = (em.tys.try_get(ty).cloned(), em.tys.try_get(decl).cloned());
+    let (ts, ds) = match pair {
+        (Some(Ty::Tuple(ts)), Some(Ty::Tuple(ds))) if ts.len() == ds.len() => (ts, ds),
+        (Some(Ty::Adt(a, args)), Some(Ty::Adt(b, dargs))) if a == b => {
+            let kind = em.tys.adts().get(a.index()).map(|x| x.kind.clone());
+            match kind {
+                Some(AdtKind::Struct(fs)) => {
+                    let ts = fs.iter().map(|f| subst(em.tys, f.ty, &args)).collect();
+                    let ds = fs.iter().map(|f| subst(em.tys, f.ty, &dargs)).collect();
+                    (ts, ds)
+                }
+                // An enum: each variant has a payload of fields.
+                Some(AdtKind::Enum(vs)) => {
+                    // The top of the tree can hold a payload of any variant.
+                    let mut v = agg_top(tree);
+                    for (step, kid) in &tree.kids {
+                        let var = match step {
+                            PathStep::Variant(n) => vs.get(*n as usize),
+                            PathStep::Field(_) => None,
+                        };
+                        let Some(var) = var else {
+                            v.join(&kid.flat());
+                            continue;
+                        };
+                        let ts: Vec<TyId> = var
+                            .fields
+                            .iter()
+                            .map(|&f| subst(em.tys, f, &args))
+                            .collect();
+                        let ds: Vec<TyId> = var
+                            .fields
+                            .iter()
+                            .map(|&f| subst(em.tys, f, &dargs))
+                            .collect();
+                        v.join(&param_fields(em, kid, (&ts, &ds), j, depth));
+                    }
+                    return v;
+                }
+                _ => return fn_parts_of(em, tree, ty),
+            }
+        }
+        _ => return fn_parts_of(em, tree, ty),
+    };
+    param_fields(em, tree, (&ts, &ds), j, depth)
+}
+
+/// [`param_fn_parts`] of the fields of the tree `tree`: field `k` has the
+/// type `ts[k]` and the declared type `ds[k]`. A field with no kid in the
+/// tree has the value of the top of the tree.
+fn param_fields(
+    em: &mut Em<'_>,
+    tree: &Tree,
+    (ts, ds): (&[TyId], &[TyId]),
+    j: u32,
+    depth: u32,
+) -> crate::analysis::AbsVal {
+    let mut v = crate::analysis::AbsVal::none();
+    let mut fields = 0_usize;
+    let mut seen = BTreeSet::new();
+    for (step, kid) in &tree.kids {
+        let part = match step {
+            PathStep::Field(k) => {
+                seen.insert(*k);
+                match (ts.get(*k as usize), ds.get(*k as usize)) {
+                    (Some(&t), Some(&d)) => param_fn_parts(em, kid, t, (d, j), depth + 1),
+                    _ => kid.flat(),
+                }
+            }
+            PathStep::Variant(_) => kid.flat(),
+        };
+        if !part.fns.is_empty() {
+            fields = fields.saturating_add(1);
+        }
+        v.join(&part);
+    }
+    // A field with no kid: its value is in the top of the tree. Count the
+    // top if such a field can hold a part of `j`.
+    let open = ds.iter().enumerate().any(|(k, &d)| {
+        u32::try_from(k).is_ok_and(|k| !seen.contains(&k))
+            && crate::props::ir_part_linear_params(em.tys, d).contains(&j)
+    });
+    if open {
+        let top = agg_top(tree);
+        if !top.fns.is_empty() {
+            fields = fields.saturating_add(1);
+        }
+        v.join(&top);
+    }
+    v.many |= fields > 1;
+    v
+}
+
+/// The top of a node of tree `t` of an aggregate, for [`fn_parts_of`]: a top
+/// with no function value holds no closure, so its `linear` (a struct that
+/// is linear by its type) does not count.
+fn agg_top(t: &Tree) -> crate::analysis::AbsVal {
+    let mut v = t.top.clone();
+    if v.fns.is_empty() {
+        v.linear = false;
+    }
+    v
+}
+
+/// [`fn_parts`] of the tree `tree` of a value of type `ty`.
+fn fn_parts_of(em: &mut Em<'_>, tree: &Tree, ty: TyId) -> crate::analysis::AbsVal {
+    if !crate::props::ir_has_fns(em.tys, ty) {
+        return crate::analysis::AbsVal::none();
+    }
+    match em.tys.try_get(ty).cloned() {
+        Some(Ty::Tuple(ts)) => fields_fn_parts(em, tree, &ts),
+        Some(Ty::Adt(a, args)) => {
+            let kind = em.tys.adts().get(a.index()).map(|x| x.kind.clone());
+            match kind {
+                Some(AdtKind::Struct(fs)) => {
+                    let ts: Vec<TyId> = fs.iter().map(|f| subst(em.tys, f.ty, &args)).collect();
+                    fields_fn_parts(em, tree, &ts)
+                }
+                // Each variant has a payload of fields.
+                Some(AdtKind::Enum(vs)) => {
+                    let mut v = agg_top(tree);
+                    for (step, kid) in &tree.kids {
+                        let var = match step {
+                            PathStep::Variant(n) => vs.get(*n as usize),
+                            PathStep::Field(_) => None,
+                        };
+                        let Some(var) = var else {
+                            v.join(&kid.flat());
+                            continue;
+                        };
+                        let ts: Vec<TyId> = var
+                            .fields
+                            .iter()
+                            .map(|&f| subst(em.tys, f, &args))
+                            .collect();
+                        v.join(&fields_fn_parts(em, kid, &ts));
+                    }
+                    v
+                }
+                _ => tree.flat(),
+            }
+        }
+        _ => tree.flat(),
+    }
+}
+
+/// [`fn_parts_of`] of the tree `tree` of a value whose field `k` has type
+/// `ts[k]`. As [`Tree::flat`], two fields with function values make a value
+/// that holds more than one (`many`).
+fn fields_fn_parts(em: &mut Em<'_>, tree: &Tree, ts: &[TyId]) -> crate::analysis::AbsVal {
+    let mut v = agg_top(tree);
+    let mut fields = 0_usize;
+    for (step, kid) in &tree.kids {
+        let t = match step {
+            PathStep::Field(k) => ts.get(*k as usize).copied(),
+            PathStep::Variant(_) => None,
+        };
+        let part = match t {
+            Some(t) => fn_parts_of(em, kid, t),
+            None => kid.flat(),
+        };
+        if !part.fns.is_empty() {
+            fields = fields.saturating_add(1);
+        }
+        v.join(&part);
+    }
+    v.many |= fields > 1;
+    v
 }
 
 /// True if each linear closure that the value `v` can be finishes its linear

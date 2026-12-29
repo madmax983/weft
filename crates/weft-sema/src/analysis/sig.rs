@@ -271,6 +271,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         multi: fn_multi(tys, t),
                         maybe: false,
                         then: true,
+                        before: true,
                         after: std::collections::BTreeSet::new(),
                         during: super::summary::Wait::default(),
                         rest: super::summary::Wait::default(),
@@ -498,6 +499,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 maybe: false,
                 // `with_timeout` can fail after the block started (5.31).
                 then: i == weft_ir::Intrinsic::WithTimeout,
+                before: false,
                 after: std::collections::BTreeSet::new(),
                 during: super::summary::Wait::default(),
                 rest: super::summary::Wait::default(),
@@ -1146,7 +1148,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.task,
         x.multi,
         x.maybe,
-        x.then,
+        (x.then, x.before),
         x.args.len(),
         x.how.clone(),
         x.after.len(),
@@ -1182,6 +1184,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     join_via(x, r);
     x.task |= r.task;
     x.then |= r.then;
+    x.before |= r.before;
     x.rest_caught |= r.rest_caught;
     x.how.thread |= r.how.thread;
     x.how.foreign |= r.how.foreign;
@@ -1268,7 +1271,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.task,
             x.multi,
             x.maybe,
-            x.then,
+            (x.then, x.before),
             x.args.len(),
             x.how.clone(),
             x.after.len(),

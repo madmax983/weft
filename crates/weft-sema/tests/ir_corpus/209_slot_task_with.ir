@@ -67,7 +67,9 @@ body b0: fn both; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -138,7 +140,9 @@ body b2: fn both2; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -211,7 +215,9 @@ body b4: fn seqf; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -274,7 +280,9 @@ body b6: fn pick; cap_env e0; unwind_exit bb7
   bb6 (cleanup):
     Dead(_0)
     Dead(_3)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -332,6 +340,7 @@ body b8: fn sp_before; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -383,7 +392,9 @@ body b10: fn par; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -401,7 +412,9 @@ body b11: fn par2; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -417,6 +430,7 @@ body b12: fn par_same; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -434,7 +448,9 @@ body b13: fn par_clause; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -548,7 +564,9 @@ body b17: fn par_before; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -616,7 +634,9 @@ body b20: fn par_seq; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -637,7 +657,9 @@ body b21: fn par_pick; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_3)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):

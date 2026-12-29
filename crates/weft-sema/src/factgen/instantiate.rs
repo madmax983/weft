@@ -6637,7 +6637,12 @@ impl Inst<'_> {
                     let named = ps
                         .iter()
                         .any(|q| q.local == g || q.proj.contains(&Proj::Index(g)));
-                    if named && !matches!(st.kind, StmtKind::Live(_) | StmtKind::Dead(_)) {
+                    // The cleanup chain finishes the parameter on an abort
+                    // (`docs/ir.md` 5.1.6): no use of the value.
+                    let quiet = matches!(st.kind, StmtKind::Live(_) | StmtKind::Dead(_))
+                        || (blk.cleanup
+                            && matches!(&st.kind, StmtKind::UnwindValue(q, _) if *q == whole));
+                    if named && !quiet {
                         return false;
                     }
                 }

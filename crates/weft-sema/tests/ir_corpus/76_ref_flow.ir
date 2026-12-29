@@ -1773,6 +1773,7 @@ body b34: fn apply_opt; cap_env e0; unwind_exit bb5
   bb4 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):

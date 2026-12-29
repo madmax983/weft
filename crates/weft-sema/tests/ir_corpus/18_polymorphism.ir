@@ -71,6 +71,7 @@ body b0: fn map; cap_env e0; unwind_exit bb13
     Goto(bb12)
   bb12 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb13)

@@ -285,6 +285,7 @@ body b9: fn give; cap_env e0; unwind_exit bb3
     Dead(_0)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -334,7 +335,9 @@ body b10: fn split; cap_env e0; unwind_exit bb7
     Dead(_0)
     UnwindValue(_3, Drop)
     Dead(_3)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):

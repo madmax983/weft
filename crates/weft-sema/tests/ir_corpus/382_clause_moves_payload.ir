@@ -1430,6 +1430,7 @@ body b36: fn give; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -1469,6 +1470,7 @@ body b37: fn passes_on; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     UnwindValue(_1, Drop)
     Dead(_1)

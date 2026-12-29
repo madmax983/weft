@@ -3374,6 +3374,8 @@ pub struct Applied {
     /// (`Run::then`, follow-up F19.4): code of a handler of the caller can
     /// run at the node while a task that the value starts runs.
     pub then: bool,
+    /// The callee can abort before its run of the value (`Run::before`).
+    pub before: bool,
     /// A run of a function value of the interface: code of a caller here,
     /// and an entry of the part `runs` of the summary of the body.
     pub run: Option<RunOf>,
@@ -8716,6 +8718,7 @@ fn apply_runs(
                     }
                 }
                 a.then |= run.then;
+                a.before |= run.before;
                 a.rest_caught |= run.rest_caught;
                 a.via_twice |= twice_via;
                 a.add_maker(&maker_tasks, maker_how.as_ref());
@@ -9788,6 +9791,7 @@ fn apply_value_at(
                 order: false,
                 late: false,
                 then: false,
+                before: false,
                 run,
                 code: true,
                 lends: env,
@@ -10094,6 +10098,7 @@ fn apply_value_at(
                 order: false,
                 late: false,
                 then: false,
+                before: false,
                 run: None,
                 code: false,
                 lends: Vec::new(),
@@ -10487,6 +10492,7 @@ fn apply_value_at(
                 order: false,
                 late: false,
                 then: false,
+                before: false,
                 run: None,
                 code: false,
                 lends: Vec::new(),

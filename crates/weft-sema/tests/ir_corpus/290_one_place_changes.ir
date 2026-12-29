@@ -361,6 +361,7 @@ body b5: fn lend_one; cap_env e0; unwind_exit bb29
     Goto(bb28)
   bb28 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb29)
@@ -528,6 +529,7 @@ body b7: fn lend_one_plain; cap_env e0; unwind_exit bb18
     Goto(bb17)
   bb17 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb18)

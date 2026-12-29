@@ -166,6 +166,14 @@ fn clear_of(p: &Program, tys: &TyTable, body: BodyId, task: &Operand) -> Option<
                 if matches!(st.kind, StmtKind::Live(_) | StmtKind::Dead(_)) {
                     continue;
                 }
+                // The cleanup chain finishes a parameter that can hold a
+                // function value on an abort (`docs/ir.md` 5.1.6): the value
+                // goes nowhere, as at its `Dead`.
+                if let StmtKind::UnwindValue(q, weft_ir::UnwindAction::Drop) = &st.kind {
+                    if blk.cleanup && q.is_local() {
+                        continue;
+                    }
+                }
                 if let StmtKind::Assign(_, Rvalue::Aggregate(AggKind::Closure(c), _)) = &st.kind {
                     if *c == c0 {
                         continue;

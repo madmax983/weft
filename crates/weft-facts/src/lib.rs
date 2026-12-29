@@ -146,6 +146,12 @@ pub struct Generic {
     /// generator clears `linear` after it finds the parts `drops` and
     /// `holds`.
     pub linear: Vec<u32>,
+    /// The value is linear by its type, and parts of it are linear through
+    /// these type parameters (a parameter `p: (A, T)` with a linear `T`).
+    /// The type gives the check of the value itself. A caller can give a
+    /// linear type argument for the parts, so the body drops or holds them
+    /// with the value (parts `drops` and `holds`).
+    pub parts: Vec<u32>,
     /// The value is linear, and it has `on abort` only if the type arguments
     /// of these type parameters have it (a `Task<T>` handle).
     pub on_abort: Vec<u32>,
@@ -158,13 +164,17 @@ impl Generic {
     /// No flag depends on a type parameter.
     pub const NONE: Self = Self {
         linear: Vec::new(),
+        parts: Vec::new(),
         on_abort: Vec::new(),
         nonportable: Vec::new(),
     };
 
     /// True if no flag depends on a type parameter.
     pub fn is_empty(&self) -> bool {
-        self.linear.is_empty() && self.on_abort.is_empty() && self.nonportable.is_empty()
+        self.linear.is_empty()
+            && self.parts.is_empty()
+            && self.on_abort.is_empty()
+            && self.nonportable.is_empty()
     }
 }
 

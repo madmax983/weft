@@ -259,8 +259,13 @@ use weft_sema::Options;
 /// changes an object and moves its handle) adds 16.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 7526.
-/// Program 446 (the properties of the parts of a value) adds 24.
-const BORROWING_BODIES: usize = 7550;
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) bring the count to 7619.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// brings the count to 7635.
+/// Program 446 (the properties of the parts of a value) brings the count
+/// to 7635.
+const BORROWING_BODIES: usize = 7635;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -390,8 +395,13 @@ const BORROWING_BODIES: usize = 7550;
 /// 160, and program 411 adds 17.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 7774.
-/// Program 446 (the properties of the parts of a value) adds 19.
-const EFFECTS_BODIES: usize = 7793;
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) bring the count to 7830.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// brings the count to 7843.
+/// Program 446 (the properties of the parts of a value) brings the count
+/// to 7843.
+const EFFECTS_BODIES: usize = 7843;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -413,9 +423,11 @@ const EFFECTS_BODIES: usize = 7793;
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
 /// The exact count on main before program 411 is 298.
-/// The bad cases of program 446 (the properties of the parts of a value)
-/// add five: 303.
-const EFFECTS_BY_MODEL: usize = 303;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 2: 300.
+/// Program 446 (the properties of the parts of a value) brings the count
+/// to 300.
+const EFFECTS_BY_MODEL: usize = 300;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -594,8 +606,13 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// (`proof::strict_abort`) and program 411 (16) bring in 21.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 7114.
-/// Program 446 (the properties of the parts of a value) adds 19.
-const PROVED_BODIES: usize = 7133;
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) bring the count to 7170.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// brings the count to 7183.
+/// Program 446 (the properties of the parts of a value) brings the count
+/// to 7183.
+const PROVED_BODIES: usize = 7183;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -738,8 +755,13 @@ const PROVED_BODIES: usize = 7133;
 /// The 5 functions of program 160 and program 411 (15) bring in 20.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 3386.
-/// Program 446 (the properties of the parts of a value) adds 16.
-const PROVED_FUNCTIONS: usize = 3402;
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) bring the count to 3412.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// brings the count to 3421.
+/// Program 446 (the properties of the parts of a value) brings the count
+/// to 3421.
+const PROVED_FUNCTIONS: usize = 3421;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

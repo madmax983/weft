@@ -9,7 +9,7 @@ fn rb<T>(x: T, f: fn(), g: fn()) -> T { f(); g(); x }
 fn main() {
     handle Pick { fn pick() { resume(true); resume(false) } } in {
         let t = Tx { id: 7 }
-        let n = rb(1, || { if pick() { print(1) } }, || commit(t))   //~ W0502 W0503
+        let n = rb(1, || { if pick() { print(1) } }, || commit(t))   //~ W0502 W0503 W0602
         print(n)
     }
 }

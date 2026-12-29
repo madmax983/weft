@@ -821,6 +821,27 @@ How the builder applies the table (`irbuild/cleanup.rs`, plan stage B8):
   closure). A field of an environment is not a place of the IR, so the action is one
   for the whole closure.
 - A parameter that is not plain data gets its `UnwindValue` too, before its `Dead`.
+- A parameter that can hold a function value (a function type, or a type with a
+  function type in a part; not a reference) gets `UnwindValue(p, Drop)` too, also if it
+  is plain data. A parameter gets no properties from its callers, so the body does not
+  know if the value is a linear closure. A caller can give a linear closure there (the
+  shape `fn h(f: fn()) / fail { may(1); f() }`, called as `h(|| close(t))`). The
+  closure moves into the frame of the callee at the call, so the chain of the callee
+  finishes it when the callee aborts: the `Drop` of the closure runs the `on abort` of
+  each linear value that it moved. The caller checks that each such value has an
+  `on abort`: a run of a parameter in the summary has `Run::before` if the body can abort
+  before it runs the value (an operation of a local handler with no `escapes_at` does
+  not count: it aborts only its handled body), and a linear closure in the argument is
+  then live across the call (W0602, `templates::held_closures`), as a value of a type
+  parameter in `holds` is. Only the function parts of the argument count
+  (`templates::fn_parts`): a linear part of a tuple, a struct or a payload, with its own
+  `on abort`, is no error there. A parameter of a linear type with a function part
+  (`(T, fn())`) gets the `UnwindValue` of its linear parts only (`unwind_parts`), so
+  the chain does not drop a closure in another part: such a closure gets no
+  `on abort`, and it is W0602 also if its captures have one (program 442b). The variable gets the abort and the `multi` of the call
+  (`generic::copy_held`), but it is not `once`, so W0503 does not apply to it: a `multi`
+  operation after the run gives no error (`once` closures have their checks in
+  `templates::given_out` and `Run::after`).
 - `_0` has a value from the write of the frame value (the frame end) or of a `return`
   value, to the `Return`. In a scope body `ScopeWait` comes between (5.29), so its chain
   starts with the cancel and then `_0`. `Dead(_0)` with no value has no `UnwindValue`.
@@ -1524,6 +1545,21 @@ parameter; V075, V056). Each `Const::Fn(f, tys)` gets the checks of a call of `f
 argument in `holds` across a node that can abort or resume more than once, and a dropped
 value of a type argument in `drops`. A call of `f` applies the parts with its type
 arguments (6.4 `Call`).
+
+As built (hole H2 of the review of #441): a value that is linear by its own type can
+have a part of a type parameter: `p: (A, T)` with a linear `T`, a struct `S<A>` with a
+field `t: T`, `Option<(A, T)>`. Before the fix, `props::ir_linear_params` of such a
+type was empty, so a call did not find the argument that gives the type argument of
+`A` (`held_args`, the part `drops` of a closure), and the facts did not show the part
+`A` of the value. Now `props::ir_part_linear_params` gives the type parameters of the
+parts also for such a type. The call uses it to find the argument. The variable of the
+value keeps `linear`, and `Generic::parts` names the type parameters of its parts:
+`generic::finish` adds them to `drops` if the value goes away, and to `holds` if it is
+live across a node that can abort or resume more than once. (The part `holds` of a
+value whose `on abort` comes from a type argument was there before, through
+`Generic::on_abort`.) The effects proof refuses a body that holds such a value across
+an abort (`proof::EFF_GENERIC_ABORT`), so the cases of `holds` are in
+`crates/weft-check/tests/data/generics/held_parts.wf`, not in the corpus.
 
 As built (issue #139): the result of a call of a function value keeps the function values
 and the places of their environments (`transfer::with_fns`) when its type can hold a

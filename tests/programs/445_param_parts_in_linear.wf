@@ -1,0 +1,58 @@
+// A parameter of a generic function whose type is linear by its own type
+// (`T`) and has a part of a type parameter (`A`): `(A, T)` or a struct.
+// The value holds the part of the caller. A callee that drops the part `A`
+// drops the value of the caller (part `drops`): a linear closure there is
+// W0601 at the call. A type argument with no linear value is no error. A
+// value that the parts of a type parameter of such a parameter hold across
+// an abort is W0602 at the call too (part `holds`). The program
+// `crates/weft-check/tests/data/generics/held_parts.wf` has those cases:
+// the effects proof refuses the body of such a callee, because the
+// `on abort` of the value comes from a type argument.
+linear struct T { id: u64 } on abort = close
+fn close(l: T) { let T(i) = l; print(i) }
+fn noop() { }
+fn drop_it<A>(a: A) { }
+
+// The callee drops the part `A`.
+fn dropped<A>(p: (A, T)) { let (a, t) = p; close(t); drop_it(a) }
+struct S<A> { a: A, t: T }
+fn dropped_rec<A>(p: S<A>) { let S(a, t) = p; close(t) }
+
+fn bad_dropped() {
+    let t = T { id: 11 }
+    let u = T { id: 12 }
+    dropped((|| close(u), t))       //~ W0601
+}
+fn bad_dropped_rec() {
+    let t = T { id: 13 }
+    let u = T { id: 14 }
+    dropped_rec(S { a: || close(u), t: t }) //~ W0601
+}
+
+// Two type parameters: the callee drops only `A` and gives back `B`. The
+// closure in the part `B` does not go away at the call.
+fn keep<A, B>(p: (A, B, T)) -> B { let (a, b, t) = p; close(t); drop_it(a); b }
+fn kept_other() {
+    let t = T { id: 28 }
+    let u = T { id: 29 }
+    let f = keep((1, || close(u), t))
+    f()
+}
+fn bad_kept_dropped() {
+    let t = T { id: 30 }
+    let u = T { id: 31 }
+    let f = keep((|| close(u), noop, t)) //~ W0601
+    f()
+}
+
+fn clean() {
+    let g = T { id: 26 }
+    dropped((noop, g))
+    let h = T { id: 27 }
+    dropped_rec(S { a: 3, t: h })
+}
+
+fn main() {
+    clean()
+    kept_other()
+}

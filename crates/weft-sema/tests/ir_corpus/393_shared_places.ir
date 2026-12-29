@@ -116,6 +116,7 @@ body b1: fn give; cap_env e0; unwind_exit bb3
     Dead(_0)
     Dead(_3)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -139,6 +140,7 @@ body b2: fn give_all; cap_env e0; unwind_exit bb3
     Dead(_3)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -172,7 +174,9 @@ body b3: fn in_turn; cap_env e0; unwind_exit bb5
     Dead(_4)
     UnwindValue(_3, Drop)
     Dead(_3)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -202,6 +206,7 @@ body b4: fn swap; cap_env e0; unwind_exit bb5
     Dead(_0)
     Dead(_3)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -271,6 +276,7 @@ body b7: fn read_in_a_task; cap_env e0; unwind_exit bb3
     Dead(_0)
     Dead(_3)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
