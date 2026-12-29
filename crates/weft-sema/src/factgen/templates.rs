@@ -5940,6 +5940,7 @@ fn call_tasks(
             }
         }
         let bad = task_w0314(em, mine, origin, (Some(callee), slot.foreign));
+        let moves = em.facts.moved_at.len();
         let marks = (
             em.facts.mutates_at.len(),
             em.facts.lends_mut.len(),
@@ -6026,7 +6027,7 @@ fn call_tasks(
         em.facts.task_reads.extend(reads.iter().map(|&q| (t, q)));
         // An abort of the callee can come after the run of the task: its
         // edge leaves from `Main`.
-        changes_before_abort(em, &nodes.aborts, &[s, d], marks.0);
+        changes_before_abort(em, &nodes.aborts, &[s, d], (marks.0, moves));
         let fns = match (slot.key, args.get(slot.param as usize)) {
             // The values of a capture of the closure of the call (plan stage
             // R0z Z9c-B, part 1).
@@ -6712,7 +6713,17 @@ fn gives_linear(em: &Em<'_>, fns: &std::collections::BTreeSet<FnVal>) -> bool {
 /// the changed place is invalid after the `handle` too. The change is at the
 /// `FrameEnd` node of each path, and not at `Main`: the late nodes can give
 /// the reference a new value before they use it.
-fn changes_before_abort(em: &mut Em<'_>, aborts: &[NodeId], runs: &[NodeId], from: usize) {
+///
+/// The rows of `facts.moved_at` from row `moved` on are the same (hole hunt
+/// round 26): a run moves its `once` value, so the code after the `handle`
+/// cannot use the value. The abort can also come before the run, so a linear
+/// value is still live there (`rest_linear`).
+fn changes_before_abort(
+    em: &mut Em<'_>,
+    aborts: &[NodeId],
+    runs: &[NodeId],
+    (from, moved): (usize, usize),
+) {
     let late: std::collections::BTreeSet<PlaceId> = em
         .facts
         .mutates_at
@@ -6723,6 +6734,25 @@ fn changes_before_abort(em: &mut Em<'_>, aborts: &[NodeId], runs: &[NodeId], fro
         .collect();
     for q in late {
         em.facts.mutates_at.extend(aborts.iter().map(|&a| (a, q)));
+    }
+    let moves: std::collections::BTreeSet<VarId> = em
+        .facts
+        .moved_at
+        .iter()
+        .skip(moved)
+        .filter(|(_, n)| runs.contains(n))
+        .map(|&(v, _)| v)
+        .collect();
+    for v in moves {
+        for &a in aborts {
+            if em.facts.moved_at.contains(&(v, a)) {
+                continue;
+            }
+            em.facts.moved_at.push((v, a));
+            if em.facts.var(v).flags.linear {
+                em.facts.rest_linear.push((v, a));
+            }
+        }
     }
 }
 
@@ -6885,6 +6915,7 @@ fn emit_apps(
                 waits_at(em, main, &app.summary.waits, &app.sigma)?;
             }
             let mutated = em.facts.mutates_at.len();
+            let moves = em.facts.moved_at.len();
             let lent = em.facts.lends_mut.len();
             let read = em.facts.reads_at.len();
             let multi = em.facts.multi_at.len();
@@ -6991,12 +7022,6 @@ fn emit_apps(
                     }
                 }
             }
-            // The abort edges of the call leave from `Main`. A late run that
-            // aborts, or that comes before an abort of the callee, changes
-            // its places on these edges too (hole hunt, round 17).
-            if n != main && then {
-                changes_before_abort(em, &nodes.aborts, &[n], mutated);
-            }
             // The tasks of the callee that run while it runs the value
             // (`Run::during`, stage R0e fix, OR7).
             // A value that runs in a task of the call can also run in a task
@@ -7051,6 +7076,12 @@ fn emit_apps(
                         em.facts.moved_at.push((v, n));
                     }
                 }
+            }
+            // The abort edges of the call leave from `Main`. A late run that
+            // aborts, or that comes before an abort of the callee, changes
+            // its places on these edges too (hole hunt, round 17).
+            if n != main && then {
+                changes_before_abort(em, &nodes.aborts, &[n], (mutated, moves));
             }
             for (k, _) in &app.rebinds {
                 let linear =
