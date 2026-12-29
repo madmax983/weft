@@ -1990,6 +1990,7 @@ pub fn call_out(
         stores.extend(super::apply::stores(cx, &summary, &sigma, &muts)?);
         stores.extend(put_gives(cx, &summary, &sigma, &[])?.stores);
     }
+    apps.settle();
     add_served(cx, (body, block), &mut apps.out);
     let late = nested_slots(
         cx,
@@ -3936,7 +3937,13 @@ struct Apps {
     /// Each value that the node applies, with `None` for a value of the
     /// callee (`Given::Args`) and the places of a run (`Given::Opaque`), and
     /// the lane of the run ([`Self::lane`]).
-    modes: BTreeSet<(FnVal, Option<Vec<PlaceId>>, Option<usize>)>,
+    ///
+    /// The index of its app, for [`Self::again`].
+    modes: BTreeMap<(FnVal, Option<Vec<PlaceId>>, Option<usize>), usize>,
+    /// The other ways to the apps of `out`: a value that the node applied
+    /// before with the same places runs again from another frame
+    /// (hole hunt round 26). [`Self::settle`] joins them into the apps.
+    ways: Vec<Way>,
     /// The lane of the run that [`apply_runs`] applies now: the index of the
     /// entry of the part `runs` of the callee, if the callee runs that value
     /// as a task or while a task runs, else none. A value that two lanes
@@ -3995,6 +4002,18 @@ struct Apps {
     /// the references there point into too (`Held`). [`apply_value_at`]
     /// takes it.
     run_args: bool,
+}
+
+/// The frames of one more way from the run node to an app
+/// ([`Apps::ways`]).
+#[derive(Clone, Debug)]
+struct Way {
+    /// The index of the app.
+    app: usize,
+    /// As [`Applied::handled`].
+    handled: BTreeSet<String>,
+    /// As [`Applied::sealed`].
+    sealed: bool,
 }
 
 /// A part of [`Apps::reached`]: the first index and the index after the last.
@@ -4064,6 +4083,46 @@ impl Apps {
                 }
             }
             work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
+    /// Notes one more way to app `k` of value `v`, and to the apps of the
+    /// values that it runs. A value that is no function item runs its values
+    /// with its own handlers, so the walk stops there.
+    fn again(&mut self, v: &FnVal, k: usize) {
+        let mut done: BTreeSet<usize> = BTreeSet::from([k]);
+        let mut work = vec![(v.clone(), k)];
+        while let Some((v, k)) = work.pop() {
+            self.ways.push(Way {
+                app: k,
+                handled: BTreeSet::new(),
+                sealed: false,
+            });
+            if !matches!(v, FnVal::Item(..)) {
+                continue;
+            }
+            for g in self.inner.get(&v).into_iter().flatten() {
+                if let Some(&j) = self.seen.get(g) {
+                    if done.insert(j) {
+                        work.push((g.clone(), j));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Joins the ways into the apps: an effect of an app is handled on the way
+    /// only if it is handled on each way.
+    fn settle(&mut self) {
+        for w in std::mem::take(&mut self.ways) {
+            let Some(a) = self.out.get_mut(w.app) else {
+                continue;
+            };
+            a.sealed |= w.sealed;
+            a.handled.retain(|e| w.handled.contains(e));
+            if let Some(x) = a.run.as_mut() {
+                x.handled.retain(|e| w.handled.contains(e));
+            }
         }
     }
 
@@ -4488,6 +4547,7 @@ pub fn value_out_ty(
         ret = with_fns(cx, ret, ret_ty, (f, q.into_iter().collect()));
     }
     let ret = back_ret(cx, inst, ret, ret_ty);
+    apps.settle();
     let late = capture_slots(cx, (body, block), st, &fns, &apps.out)?;
     Ok(ValueOut {
         apps: apps.out,
@@ -5142,6 +5202,7 @@ pub fn given_back_apps(
             }
         }
     }
+    apps.settle();
     Ok(apps.out)
 }
 
@@ -5222,6 +5283,7 @@ pub fn op_value_out(
         0,
         &mut apps,
     )?;
+    apps.settle();
     let ret = apps
         .out
         .first()
@@ -8549,10 +8611,11 @@ fn apply_runs(
             if task && run.how.foreign && !run.how.no_body && !run.via_only && task_unsafe(cx, g) {
                 note_task_run();
             }
+            let ways = apps.ways.len();
             let start = apps.out.len();
             let fresh = !apps
                 .modes
-                .contains(&(g.clone(), Some(places.clone()), apps.lane));
+                .contains_key(&(g.clone(), Some(places.clone()), apps.lane));
             let asked = apps.reached.len();
             let outer = OuterMany::enter(run_many);
             // The entry of the callee for the nested slots of depth 1 (plan
@@ -8755,6 +8818,19 @@ fn apply_runs(
                 if got.iter().any(|v| !have.is_some_and(|h| h.contains(v))) || have.is_none() {
                     apps.touch(g);
                     apps.inner.entry(g.clone()).or_default().extend(got);
+                }
+            }
+            for w in apps.ways.iter_mut().skip(ways) {
+                if task || (run.via_only && !plain_via) || nested_now.is_some() {
+                    w.sealed = true;
+                }
+                if !w.sealed {
+                    let more = if run.via_only {
+                        &via_served
+                    } else {
+                        &run.handled
+                    };
+                    w.handled.extend(more.iter().cloned());
                 }
             }
             // The run has more than one value: each one runs on some paths
@@ -9480,7 +9556,10 @@ fn apply_value(
     apps: &mut Apps,
 ) -> Result<(), AlphaError> {
     let at = apps.out.len();
+    let ways = apps.ways.len();
     let out = apply_value_at(cx, r, fv, (callee, cb), given, ret_ty, depth, apps);
+    // The node applied the value before: the first new way is the value itself.
+    let own = usize::from(apps.out.len() == at);
     // A closure of the component runs its values with the handlers of the
     // body that made it (plan stage R0z O97B, part 1): a local handler there
     // serves an effect of a value that the closure runs.
@@ -9502,6 +9581,11 @@ fn apply_value(
                         x.handled.extend(served.iter().cloned());
                     }
                 }
+                for w in apps.ways.iter_mut().skip(ways + own) {
+                    if !w.sealed {
+                        w.handled.extend(served.iter().cloned());
+                    }
+                }
             }
         }
     }
@@ -9519,6 +9603,10 @@ fn apply_value(
             if !(code && i == at) {
                 a.sealed = true;
             }
+        }
+        let own = if code { own } else { 0 };
+        for w in apps.ways.iter_mut().skip(ways + own) {
+            w.sealed = true;
         }
     }
     out
@@ -9600,10 +9688,17 @@ fn apply_value_at(
     if let Some(Some(kids)) = apps.kids.get_mut(depth) {
         kids.insert(fv.clone());
     }
-    if !apps.modes.insert((fv.clone(), given.places(), apps.lane)) {
-        return Ok(());
-    }
     let at = apps.out.len();
+    match apps.modes.entry((fv.clone(), given.places(), apps.lane)) {
+        std::collections::btree_map::Entry::Occupied(e) => {
+            let k = *e.get();
+            apps.again(fv, k);
+            return Ok(());
+        }
+        std::collections::btree_map::Entry::Vacant(e) => {
+            e.insert(at);
+        }
+    }
     apps.note_app(fv, at);
     let p = cx.p;
     let (body, st) = (r.body, r.st);
