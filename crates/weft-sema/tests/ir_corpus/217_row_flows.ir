@@ -178,13 +178,13 @@ body b4: fn runw; cap_env e0; unwind_exit bb4
 
 body b5: fn option_bad; cap_env e0; unwind_exit bb5
   _0: () (Return)
-  _1: Option<fn(u64) -> () / main.Tick> (Temp(Operand))
+  _1: Option<fn(u64) -> () / main.Tick, main.Aux> (Temp(Operand))
   _2: fn(u64) -> () / main.Tick (Temp(Operand))
   bb0:
     Live(_1)
     Live(_2)
     _2 = const work
-    _1 = Option<fn(u64) -> () / main.Tick>::Some(move _2)
+    _1 = Option<fn(u64) -> () / main.Tick, main.Aux>::Some(move _2)
     _0 = call runo(move _1) / e0 -> [bb1, unwind: bb2]
   bb1:
     Dead(_2)
@@ -230,20 +230,20 @@ body b6: fn option_ok; cap_env e0; unwind_exit bb5
 
 body b7: fn vec_bad; cap_env e0; unwind_exit bb6
   _0: () (Return)
-  _1: Vec<fn(u64) -> () / main.Tick> (User `fs`)
+  _1: Vec<fn(u64) -> () / main.Tick, main.Aux> (User `fs`)
   _2: () (Temp(Discarded))
   _3: fn(u64) -> () / main.Tick (Temp(Operand))
-  _4: &Vec<fn(u64) -> () / main.Tick> (Temp(Receiver))
+  _4: &Vec<fn(u64) -> () / main.Tick, main.Aux> (Temp(Receiver))
   bb0:
     Live(_1)
-    _1 = call Vec.new<fn(u64) -> () / main.Tick>() / e0 -> [bb1]
+    _1 = call Vec.new<fn(u64) -> () / main.Tick, main.Aux>() / e0 -> [bb1]
   bb1:
     Live(_2)
     Live(_3)
     _3 = const work
     Live(_4)
     _4 = &_1
-    _2 = call Vec.push<fn(u64) -> () / main.Tick>(move _4, move _3) / e0 -> [bb2]
+    _2 = call Vec.push<fn(u64) -> () / main.Tick, main.Aux>(move _4, move _3) / e0 -> [bb2]
   bb2:
     Dead(_4)
     Dead(_3)
@@ -298,13 +298,13 @@ body b8: fn vec_ok; cap_env e0; unwind_exit bb6
 
 body b9: fn generic_struct_bad; cap_env e0; unwind_exit bb5
   _0: () (Return)
-  _1: W<fn(u64) -> () / main.Tick> (Temp(Operand))
+  _1: W<fn(u64) -> () / main.Tick, main.Aux> (Temp(Operand))
   _2: fn(u64) -> () / main.Tick (Temp(Operand))
   bb0:
     Live(_1)
     Live(_2)
     _2 = const work
-    _1 = W<fn(u64) -> () / main.Tick> { move _2 }
+    _1 = W<fn(u64) -> () / main.Tick, main.Aux> { move _2 }
     _0 = call runw(move _1) / e0 -> [bb1, unwind: bb2]
   bb1:
     Dead(_2)
@@ -344,7 +344,7 @@ body b12: fn nested_result_bad; cap_env e0; unwind_exit bb1
   bb0:
     Live(_1)
     _1 = const work
-    _0 = Option<fn(u64) -> () / main.Tick>::Some(move _1)
+    _0 = Option<fn(u64) -> () / main.Tick, main.Aux>::Some(move _1)
     Dead(_1)
     Return
   bb1 (cleanup):
@@ -850,21 +850,21 @@ body b37: fn store_elem; cap_env e0; unwind_exit bb1
 
 body b38: fn elem_bound_bad; cap_env e0; unwind_exit bb7
   _0: () (Return)
-  _1: Vec<fn(u64) -> () / main.Tick> (User `fs`)
+  _1: Vec<fn(u64) -> ()> (User `fs`)
   _2: () (Temp(Discarded))
   _3: fn(u64) -> () / main.Tick (Temp(Operand))
-  _4: &Vec<fn(u64) -> () / main.Tick> (Temp(Receiver))
+  _4: &Vec<fn(u64) -> ()> (Temp(Receiver))
   _5: S (User `s`)
   bb0:
     Live(_1)
-    _1 = call Vec.new<fn(u64) -> () / main.Tick>() / e0 -> [bb1]
+    _1 = call Vec.new<fn(u64) -> ()>() / e0 -> [bb1]
   bb1:
     Live(_2)
     Live(_3)
     _3 = const work
     Live(_4)
     _4 = &_1
-    _2 = call Vec.push<fn(u64) -> () / main.Tick>(move _4, move _3) / e0 -> [bb2]
+    _2 = call Vec.push<fn(u64) -> ()>(move _4, move _3) / e0 -> [bb2]
   bb2:
     Dead(_4)
     Dead(_3)
@@ -991,7 +991,7 @@ body b45: fn let_ok; cap_env e0; unwind_exit bb10
   _1: fn(u64) -> () / main.Tick (User `g`)
   _2: fn(u64) -> () / main.Tick (User `h`)
   _3: fn(u64) -> () / main.Tick (Temp(Operand))
-  _4: fn(u64) -> () / main.Aux (User `k`)
+  _4: fn(u64) -> () / main.Tick, main.Aux (User `k`)
   _5: fn(u64) -> () / main.Aux (Temp(Operand))
   _6: fn(u64) -> () / main.Tick (Temp(Operand))
   bb0:
@@ -1008,7 +1008,7 @@ body b45: fn let_ok; cap_env e0; unwind_exit bb10
     _5 = const helper
     Live(_6)
     _6 = const work
-    _4 = call pick<fn(u64) -> () / main.Aux>(const false, move _5, move _6) / e0 -> [bb2, unwind: bb3]
+    _4 = call pick<fn(u64) -> () / main.Tick, main.Aux>(const false, move _5, move _6) / e0 -> [bb2, unwind: bb3]
   bb2:
     Dead(_6)
     Dead(_5)

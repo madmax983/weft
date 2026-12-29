@@ -10501,7 +10501,15 @@ fn apply_value_at(
                     depth,
                     apps,
                 );
-                return ret_changed_into(cx, apps, first, back, &whole);
+                ret_changed_into(cx, apps, first, back, &whole)?;
+                return once_moves(
+                    cx,
+                    r,
+                    (*c, true),
+                    &runs,
+                    (ret_ty, &ret_fns_out, &put_fns_out),
+                    (apps, first),
+                );
             }
             let maker = decl.maker;
             // The `ByMove` captures: the value of the closure holds their
@@ -10564,92 +10572,141 @@ fn apply_value_at(
                 apps,
             );
             ret_changed_into(cx, apps, first, back, &whole)?;
-            // The captures whose function values the closure copies out of the
-            // variable: into its result, or into a place of the caller.
-            let owned = ret_ty.is_none_or(|t| super::apply::owns_fns(cx.tys, t));
-            let has_fn = ret_ty.is_some_and(|t| super::apply::has_fn(cx.tys, t));
-            let copied = |f: &super::summary::RetFn| match f {
-                super::summary::RetFn::Capture(k) => Some(*k),
-                _ => None,
-            };
-            let copies: BTreeSet<u32> = ret_fns_out
-                .iter()
-                .filter(|_| owned)
-                .chain(put_fns_out.iter().flat_map(|(_, fs)| fs))
-                .filter_map(copied)
-                .collect();
-            // A `once` value that the closure runs through a capture moves.
-            for (k, cap) in decl.captures.iter().enumerate() {
-                let k = u32::try_from(k).unwrap_or(u32::MAX);
-                // The closure can also copy the value out of the variable, into
-                // its result or into a place of the caller (`|| fs[0]`).
-                let out = cap.mode != weft_ir::CaptureMode::ByMove && copies.contains(&k);
-                if !out && !runs.iter().any(|x| x.capture && x.param == k) {
-                    continue;
-                }
-                let v = place_value(cx, maker, st, &cap.source)?.flat();
-                if v.fns.iter().any(|g| once_value(p, g)) {
-                    // The variable can hold several function values.
-                    let several = (v.many || v.own_fns().count() > 1) && {
-                        let t = place_ty(cx, maker, &cap.source)?;
-                        super::apply::several_fns(cx.tys, t)
-                    };
-                    if let Some(a) = apps.out.get_mut(first) {
-                        // The value goes into the result for sure only if the
-                        // result is the value.
-                        let whole = has_fn
-                            && ret_fns_out.len() == 1
-                            && ret_fns_out.first().and_then(copied) == Some(k);
-                        let sure = runs.iter().any(|x| {
-                            x.capture && x.param == k && !x.maybe && !x.task && !x.via_only
-                        });
-                        let twice = runs
-                            .iter()
-                            .any(|x| x.capture && x.param == k && x.many && x.seq);
-                        // One run takes one closure out of a variable that
-                        // holds several. Two runs can take the same one: the
-                        // body does not say which one a run takes.
-                        let all =
-                            whole && ret_ty.is_some_and(|t| super::apply::several_fns(cx.tys, t));
-                        if (!sure && !whole) || (several && !twice && !all) {
-                            a.once_unsure.push((maker, cap.source.clone()));
-                        }
-                        a.once.push((maker, cap.source.clone()));
-                        // The closure runs the value two times (`|| { f();
-                        // f() }`): the second run uses the moved value.
-                        if twice {
-                            a.once_twice.push((maker, cap.source.clone()));
-                        }
-                    }
-                }
-                // A `once` closure behind a reference of the capture. The
-                // value of a `ByMove` capture is not in the state of the
-                // maker now: σ of the run has its places.
-                let at = |x: &[Vec<PlaceId>]| x.get(k as usize).cloned().unwrap_or_default();
-                let behind: BTreeSet<PlaceId> = apps
-                    .out
-                    .get(first)
-                    .into_iter()
-                    .flat_map(|a| [at(&a.sigma.cap_helds), at(&a.sigma.cap_deeps)])
-                    .flatten()
-                    .collect();
-                let behind: Vec<PlaceId> = behind
-                    .into_iter()
-                    .filter(|&q| fns_at(cx, st, q).iter().any(|g| once_value(p, g)))
-                    .collect();
-                if !behind.is_empty() {
-                    let sure = runs
-                        .iter()
-                        .any(|x| x.capture && x.param == k && !x.maybe && !x.task && !x.via_only);
-                    if let Some(a) = apps.out.get_mut(first) {
-                        a.once_refs.extend(behind);
-                        a.once_refs_unsure |= !sure;
-                    }
-                }
-            }
+            once_moves(
+                cx,
+                r,
+                (*c, false),
+                &runs,
+                (ret_ty, &ret_fns_out, &put_fns_out),
+                (apps, first),
+            )?;
             Ok(())
         }
     }
+}
+
+/// Notes the `once` closures that a run of closure `c` takes out of its
+/// captures: [`Applied::once`] and [`Applied::once_refs`] of the value
+/// `first` of `apps`.
+///
+/// `runs` are the runs of its summary, and `back` has the type and the
+/// function values of its result and of its changes. `made`: the closure
+/// comes from a callee or from another closure.
+///
+/// # Errors
+///
+/// The errors of α.
+fn once_moves(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    (c, made): (weft_ir::ClosureId, bool),
+    runs: &[super::summary::Run],
+    (ret_ty, ret_fns, put_fns): (
+        Option<TyId>,
+        &[super::summary::RetFn],
+        &[(super::summary::IPlace, Vec<super::summary::RetFn>)],
+    ),
+    (apps, first): (&mut Apps, usize),
+) -> Result<(), AlphaError> {
+    use super::{apply, summary};
+    let (p, st) = (cx.p, r.st);
+    let Some(decl) = p.closures.get(c.index()) else {
+        return Ok(());
+    };
+    let maker = decl.maker;
+    // The captures whose function values the closure copies out of the
+    // variable: into its result, or into a place of the caller.
+    let owned = ret_ty.is_none_or(|t| apply::owns_fns(cx.tys, t));
+    let has_fn = ret_ty.is_some_and(|t| apply::has_fn(cx.tys, t));
+    let copied = |f: &summary::RetFn| match f {
+        summary::RetFn::Capture(k) => Some(*k),
+        _ => None,
+    };
+    let copies: BTreeSet<u32> = ret_fns
+        .iter()
+        .filter(|_| owned)
+        .chain(put_fns.iter().flat_map(|(_, fs)| fs))
+        .filter_map(copied)
+        .collect();
+    // A `once` value that the closure runs through a capture moves.
+    for (k, cap) in decl.captures.iter().enumerate() {
+        let k = u32::try_from(k).unwrap_or(u32::MAX);
+        // The closure can also copy the value out of the variable, into
+        // its result or into a place of the caller (`|| fs[0]`).
+        let out = cap.mode != weft_ir::CaptureMode::ByMove && copies.contains(&k);
+        if !out && !runs.iter().any(|x| x.capture && x.param == k) {
+            continue;
+        }
+        // A closure of a closure has a capture of the outer closure as
+        // its source. The value is in the variable of this body
+        // (`let q = || || first(&fs); q()()`, hole hunt round 25).
+        let (maker, source) = made
+            .then(|| {
+                let k = k as usize;
+                apply::frame_capture_source(p, c, k, r.body)
+                    .or_else(|| apply::maker_capture_source(p, c, k, r.body))
+            })
+            .flatten()
+            .unwrap_or_else(|| (maker, cap.source.clone()));
+        let v = place_value(cx, maker, st, &source)?.flat();
+        if v.fns.iter().any(|g| once_value(p, g)) {
+            // The variable can hold several function values.
+            let several = (v.many || v.own_fns().count() > 1) && {
+                let t = place_ty(cx, maker, &source)?;
+                apply::several_fns(cx.tys, t)
+            };
+            if let Some(a) = apps.out.get_mut(first) {
+                // The value goes into the result for sure only if the
+                // result is the value.
+                let whole =
+                    has_fn && ret_fns.len() == 1 && ret_fns.first().and_then(copied) == Some(k);
+                let sure = runs
+                    .iter()
+                    .any(|x| x.capture && x.param == k && !x.maybe && !x.task && !x.via_only);
+                let twice = runs
+                    .iter()
+                    .any(|x| x.capture && x.param == k && x.many && x.seq);
+                // One run takes one closure out of a variable that
+                // holds several. Two runs can take the same one: the
+                // body does not say which one a run takes.
+                let all = whole && ret_ty.is_some_and(|t| apply::several_fns(cx.tys, t));
+                if (!sure && !whole) || (several && !twice && !all) {
+                    a.once_unsure.push((maker, source.clone()));
+                }
+                a.once.push((maker, source.clone()));
+                // The closure runs the value two times (`|| { f();
+                // f() }`): the second run uses the moved value.
+                if twice {
+                    a.once_twice.push((maker, source.clone()));
+                }
+            }
+        }
+        // A `once` closure behind a reference of the capture. The
+        // value of a `ByMove` capture is not in the state of the
+        // maker now: σ of the run has its places.
+        let at = |x: &[Vec<PlaceId>]| x.get(k as usize).cloned().unwrap_or_default();
+        let behind: BTreeSet<PlaceId> = apps
+            .out
+            .get(first)
+            .into_iter()
+            .flat_map(|a| [at(&a.sigma.cap_helds), at(&a.sigma.cap_deeps)])
+            .flatten()
+            .collect();
+        let behind: Vec<PlaceId> = behind
+            .into_iter()
+            .filter(|&q| fns_at(cx, st, q).iter().any(|g| once_value(p, g)))
+            .collect();
+        if !behind.is_empty() {
+            let sure = runs
+                .iter()
+                .any(|x| x.capture && x.param == k && !x.maybe && !x.task && !x.via_only);
+            if let Some(a) = apps.out.get_mut(first) {
+                a.once_refs.extend(behind);
+                a.once_refs_unsure |= !sure;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// True if `fns` has closure `c` as a closure that a callee made.

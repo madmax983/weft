@@ -2270,6 +2270,29 @@ pub fn copy_node(
             })
             .collect();
         places.extend(cells);
+        // A variable that points only into the copied frames gets a new
+        // value at the copy, but a local that it points to can hold a
+        // reference into another place (`let g = of_field(&h); g()` with
+        // `h = H { f: || reads(p) }`): the walk below starts at it too.
+        let bound: HashSet<VarId> = em
+            .facts
+            .uses
+            .iter()
+            .filter(|(v, n)| *n == main && !used.contains(v))
+            .map(|(v, _)| *v)
+            .collect();
+        let locals: Vec<PlaceId> = em
+            .facts
+            .points_into
+            .iter()
+            .filter(|(v, _)| bound.contains(v))
+            .map(|(_, q)| *q)
+            .filter(|&q| match em.roots.role(em.facts.place(q).root) {
+                Some(Role::Local(k) | Role::Cell(k)) => in_frames(k.0),
+                _ => false,
+            })
+            .collect();
+        places.extend(locals);
         // A reference to a local of the copied frames: the copy of the local
         // holds the same references into the other places (hole hunt round
         // 25: `let k = K { f: || search(p) }; run(&k); p.clear()`).
