@@ -3952,6 +3952,11 @@ struct Apps {
     /// a second run of it). [`apply_runs`] finds a value that two runs reach
     /// with it (class H-ORD of the final check of group C: `both(h, || h())`).
     reached: Vec<FnVal>,
+    /// The values that the node applied only because another value of a run
+    /// owns them or can hold them (`own_fns`, `made_held`), and the values
+    /// inside them: the first run of
+    /// one of them is no second run ([`Apps::give_again`]).
+    owned: BTreeSet<FnVal>,
     /// The node applies a value deeper than [`SHALLOW_DEPTH`] (plan stage
     /// R0z Z10): it can ask for at most [`DEEP_ASKS`] values.
     deep: bool,
@@ -4059,6 +4064,62 @@ impl Apps {
                 }
             }
             work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+        }
+    }
+
+    /// Value `g`, which the node applied before, runs again (hole hunt round
+    /// 26): `two(|| h(f), || h(f))`. With `up`, the callee gives it to that
+    /// code of a caller ([`via_up`]).
+    ///
+    /// If the node gave the value to code of a caller before (issue #180),
+    /// `Run::via` gets the code of the new run, and an entry of code that gets
+    /// the value again says so (`Via::again`). Each value that `g` runs runs
+    /// again too.
+    fn give_again(&mut self, g: &FnVal, up: Option<&[super::summary::Via]>) {
+        let mut done: BTreeSet<FnVal> = BTreeSet::new();
+        let mut work = vec![g.clone()];
+        while let Some(v) = work.pop() {
+            if !done.insert(v.clone()) {
+                continue;
+            }
+            work.extend(self.inner.get(&v).into_iter().flatten().cloned());
+            if self.owned.remove(&v) || matches!(v, FnVal::Unknown) {
+                continue;
+            }
+            let app = self.seen.get(&v).and_then(|&k| self.out.get_mut(k));
+            let run = app
+                .map(|a| {
+                    a.again = true;
+                    a.seq = true;
+                    a.seq_loop = true;
+                    a.order = false;
+                    a
+                })
+                .and_then(|a| a.run.as_mut())
+                .filter(|x| x.via_only && !x.via.is_empty());
+            if let Some(x) = run {
+                match up.filter(|_| v == *g) {
+                    // Code with no name: the worst way.
+                    Some([]) => x.via.clear(),
+                    Some(more) => {
+                        for m in more {
+                            let same = x.via.iter_mut().find(|h| {
+                                (h.value, h.capture, h.arg) == (m.value, m.capture, m.arg)
+                            });
+                            match same {
+                                Some(h) => h.again = true,
+                                None => x.via.push(m.clone()),
+                            }
+                        }
+                        x.via.sort();
+                    }
+                    None => {
+                        for h in &mut x.via {
+                            h.again = true;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -6694,6 +6755,8 @@ fn is_iface(f: &FnVal) -> bool {
 /// run node of the body that gives `f` to `h` in `h(|| f(..))`, and the
 /// callers of the body check the run.
 ///
+/// `again`: the body can do the run more than once (`Via::again`).
+///
 /// The result has an entry for each parameter and each capture that the
 /// code can be. It has no entry (the worst way: code with no name for the
 /// callers) if `run.via` has none (what the value gives back can go to code
@@ -6707,7 +6770,7 @@ fn via_up(
     run: &super::summary::Run,
     runs: &[super::summary::Run],
     of: &mut RunValues<'_>,
-    fns: &BTreeSet<FnVal>,
+    (fns, again): (&BTreeSet<FnVal>, bool),
 ) -> Result<Option<Vec<super::summary::Via>>, AlphaError> {
     let known = |f: &FnVal| matches!(f, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _));
     if fns.iter().all(|f| matches!(f, FnVal::Unknown))
@@ -6744,7 +6807,7 @@ fn via_up(
                 value,
                 capture,
                 arg: v.arg,
-                again: v.again,
+                again: v.again || again,
             });
         }
     }
@@ -8292,7 +8355,10 @@ fn apply_runs(
         // closure gives a capture to code of a caller, and both are values
         // of the body.
         let up = if task && run.how.foreign && run.via_only {
-            via_up(cx, run, runs, of, &fns)?
+            // The node runs again in a loop, or a run around this one happens
+            // more than once: the code gets the value again.
+            let again = cx.cycles.has(r.body, r.block) || OUTER_MANY.with(std::cell::Cell::get) > 0;
+            via_up(cx, run, runs, of, (&fns, again))?
         } else {
             None
         };
@@ -8845,6 +8911,26 @@ fn apply_runs(
                         x.caught = true;
                     }
                 }
+            }
+            // The value of a closure that a callee made holds the values of its
+            // captures (`made_held`), and does not tell which one is where.
+            let held = values
+                .iter()
+                .any(|v| v != g && matches!(v, FnVal::Made(_, _)));
+            let made = matches!(g, FnVal::Made(_, _));
+            let unclear = held || (values.len() > 1 && (run.result || in_value(run)));
+            if fresh && (held || !values.contains(g)) {
+                let inner = apps.reached.get(asked..).unwrap_or_default().to_vec();
+                apps.owned.extend(inner);
+                apps.owned.insert(g.clone());
+            } else if !fresh && made && values.contains(g) {
+                // Two closures of one maker are one value here (`wrap(f)` and
+                // `wrap(h)`): only the values that this one holds run again.
+                for v in values.iter().filter(|v| !matches!(v, FnVal::Made(_, _))) {
+                    apps.give_again(v, None);
+                }
+            } else if !fresh && values.contains(g) && !unclear {
+                apps.give_again(g, up.as_deref());
             }
             // A value that the node applied before: its apps and the apps of
             // the values that it runs get the places after this run too.
