@@ -6856,6 +6856,8 @@ in the default set):
   handler of the callee can catch such an abort: the node has `may_abort` then also if the
   call node has none. The part `lost` (`Summary::lost`) says the same for a type parameter
   of the part `holds` (hole hunt round 18, program 400).
+  `Run::before` (track P) is about the value of the parameter in the frame of the callee, and
+  counts an operation of a caller too. The two parts came from two branches, and both stay.
 - A closure maker whose result is linear (`Ret::linear` of one of its values, also
   through a maker of makers, `templates::gives_linear`) that goes to a callee is
   W0601 at the call, also when the callee runs the maker: the callee does not know
