@@ -80,6 +80,16 @@ pub const KEPT_CHANGE: u32 = 6 * KIND + 1;
 /// into it (W0312).
 pub const KEPT_OP: u32 = 6 * KIND + 2;
 
+/// The root of the places that a task of the callee and other code of the
+/// callee have at the same time (`Clash::Task`), with a change by one of the
+/// two (root [`KEPT_CHANGE`]): W0312.
+pub const KEPT_TASK: u32 = 6 * KIND + 3;
+
+/// The root of a place that the body of a closure gives to a call which
+/// changes the other place of the pair (`Clash::Call`, the change has the
+/// root [`KEPT_CHANGE`]): W0312.
+pub const KEPT_CALL: u32 = 6 * KIND + 4;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,7 +110,11 @@ mod tests {
         assert_eq!(KEPT / KIND, 6);
         assert_eq!(KEPT_CHANGE / KIND, 6);
         assert_eq!(KEPT_OP / KIND, 6);
+        assert_eq!(KEPT_TASK / KIND, 6);
+        assert_eq!(KEPT_CALL / KIND, 6);
         assert_ne!(KEPT, KEPT_CHANGE);
+        assert_ne!(KEPT_TASK, KEPT_CHANGE);
+        assert_ne!(KEPT_CALL, KEPT_CHANGE);
         assert_ne!(KEPT_OP, KEPT);
         assert_ne!(KEPT_OP, KEPT_CHANGE);
         // The first roots: the old numbers 800 + i, 810 + i, 900 + a and

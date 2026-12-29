@@ -1,0 +1,124 @@
+// A closure that code keeps in a place that lives longer than the locals that
+// the closure reads (hole hunt round 16). The place gets the places that the
+// environment of the closure points into (W0301 at a run of it).
+struct Job { f: fn(), n: u64 }
+effect Keep { fn keep(k: fn()) }
+
+// These give a callback a closure over a local, or over a parameter.
+fn hold(f: fn(fn())) { let u = [1]
+    f(|| print(u[0])) }
+fn hold_job(f: fn(Job)) { let u = [1]
+    f(Job { f: || print(u[0]), n: 1 }) }
+fn hold_param(u: &Vec<u64>, f: fn(fn())) { f(|| print(u[0])) }
+fn add(l: &Vec<fn()>, h: fn()) / mut(l) { l.push(h) }
+fn run(f: fn()) { f() }
+
+// A closure stores a closure over its own local.
+fn own_local() {
+    let g = || print(0)
+    let k = || {
+        let u = [1]
+        g = || print(u[0])
+    }
+    k()
+    g()   //~ W0301
+}
+
+// The callback keeps its argument in a variable.
+fn in_a_variable() {
+    let g = || print(0)
+    hold(|h| { g = h })
+    g()   //~ W0301
+}
+
+// The callback keeps it in a list, an option or a struct.
+fn in_a_list() {
+    let l: Vec<fn()> = []
+    hold(|h| { l.push(h) })
+    let g = l[0]   //~ W0301
+    g()
+}
+
+fn through_a_callee() {
+    let l: Vec<fn()> = []
+    hold(|h| add(&l, h))
+    let g = l[0]   //~ W0301
+    g()
+}
+
+fn in_an_option() {
+    let o: Option<fn()> = None
+    hold(|h| { o = Some(h) })
+    match o { Some(g) => g(), None => () }   //~ W0301
+}
+
+fn a_part_of_the_argument() {
+    let g = || print(0)
+    hold_job(|j| { g = j.f })
+    g()   //~ W0301
+}
+
+// The closure reads a list of the caller, and the list is gone.
+fn list_of_the_caller() {
+    let g = || print(0)
+    if 1 == 1 {
+        let u = [1]
+        hold_param(&u, |h| { g = h })
+    }
+    g()   //~ W0301
+}
+
+// A clause in the callback keeps a closure that holds its parameter.
+fn in_a_clause() {
+    let l: Vec<fn()> = []
+    hold(|h| {
+        handle Keep { fn keep(k) { l.push(|| k()); resume(()) } } in { keep(h) }
+    })
+    let g = l[0]   //~ W0301
+    g()
+}
+
+// Clean: the callback runs its argument, or keeps it in its own local.
+fn runs_it() {
+    let n = 0
+    hold(|h| { h(); n += 1 })
+    hold(|h| { let l = [h]; let g = l[0]; g() })
+    print(n)
+}
+
+// Clean: the closure reads a list that is still there. The callee does not
+// run what the list `l` holds, so it does not change `u`.
+fn list_is_there() {
+    let u = [1]
+    let l: Vec<fn()> = []
+    hold_param(&u, |h| { l.push(h) })
+    let g = l[0]
+    g()
+    print(u[0])
+}
+
+// Clean: a list of plain closures holds no linear value.
+fn plain_closures() {
+    let l = [|| print(0)]
+    let j = Job { f: || print(1), n: 1 }
+    let q = || { l[0] = || print(2) }
+    q()
+    run(|| { j.f = || print(3) })
+    let g = l[0]
+    g()
+    print(j.n)
+}
+
+fn main() {
+    own_local()
+    in_a_variable()
+    in_a_list()
+    through_a_callee()
+    in_an_option()
+    a_part_of_the_argument()
+    list_of_the_caller()
+    in_a_clause()
+    runs_it()
+    list_is_there()
+    plain_closures()
+}

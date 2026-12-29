@@ -1,0 +1,145 @@
+// A clause runs a function that an operation gives it, after its `resume`
+// (hole hunt round 15). The handled body is at its end then, so the locals that
+// the function captures are gone. The parameter of the clause points into the
+// places of the environment of the function (W0301).
+struct Job { f: fn(), n: u64 }
+effect Later { fn go(f: fn()) }
+effect Feed { fn feed(f: fn(&u64)) }
+effect Jobs { fn maybe(o: Option<fn()>), fn list(l: Vec<fn()>), fn job(j: Job) }
+effect Again { multi fn again(f: fn()) }
+
+fn run(f: fn()) { f() }
+fn pass_on(f: fn()) / Later { go(f) }
+fn make(r: &u64) -> fn() { || print(r) }
+
+// The local of the handled body is gone at the call of `f`.
+fn direct() {
+    handle Later { fn go(f) { resume(()); f() } } in {   //~ W0301
+        let u = [1]
+        go(|| print(u[0]))
+    }
+}
+
+// The local of an inner block.
+fn in_a_block() {
+    handle Later { fn go(f) { resume(()); f() } } in {   //~ W0301
+        if 1 == 1 {
+            let u = [1]
+            go(|| print(u[0]))
+        }
+        print(2)
+    }
+}
+
+// The clause gives the function to another function.
+fn through_a_call() {
+    handle Later { fn go(f) { resume(()); run(f) } } in {   //~ W0301
+        let u = [1]
+        go(|| print(u[0]))
+    }
+}
+
+// A closure of the clause runs it.
+fn through_a_closure() {
+    handle Later { fn go(f) { let g = |n: u64| f(); resume(()); g(1) } } in {   //~ W0301
+        let u = [1]
+        go(|| print(u[0]))
+    }
+}
+
+// A callee does the operation.
+fn through_a_callee() {
+    handle Later { fn go(f) { resume(()); f() } } in {   //~ W0301
+        let u = [1]
+        pass_on(|| print(u[0]))
+    }
+}
+
+// The function has a parameter.
+fn with_an_argument() {
+    let v = [1]
+    handle Feed { fn feed(f) { resume(()); f(&v[0]) } } in {   //~ W0301
+        let u = [1]
+        feed(|x| print(x + u[0]))
+    }
+}
+
+// The function is in an option, a list or a struct.
+fn in_a_value() {
+    handle Jobs {
+        fn maybe(o) { resume(()); match o { Some(g) => g(), None => () } }   //~ W0301
+        fn list(l) { resume(()); let g = l[0]; g() }   //~ W0301
+        fn job(j) { resume(()); let g = j.f; g() }   //~ W0301
+    } in {
+        let u = [1]
+        maybe(Some(|| print(u[0])))
+        list([|| print(u[0])])
+        job(Job { f: || print(u[0]), n: 1 })
+    }
+}
+
+// A `multi` operation: the frames stay, but the list outside is empty.
+fn list_outside() {
+    let v = [1]
+    handle Again { fn again(f) { resume(()); f() } } in {   //~ W0301
+        again(make(&v[0]))
+        v.clear()
+    }
+}
+
+// Clean: the function runs before the `resume`.
+fn before() {
+    handle Later { fn go(f) { f(); resume(()) } } in {
+        let u = [1]
+        go(|| print(u[0]))
+    }
+}
+
+// Clean: the local is outside the `handle`, and each side changes it.
+fn local_outside() {
+    let v = [1]
+    handle Later { fn go(f) { f(); v.push(2); resume(()); v = [3]; f() } } in {
+        go(|| print(v[0]))
+        v.push(4)
+        go(|| v.push(5))
+    }
+}
+
+// Clean: the function that runs after the `resume` reads no local.
+fn the_other_one() {
+    let v = [1]
+    handle Jobs {
+        fn maybe(o) { resume(()); match o { Some(g) => g(), None => () } }
+        fn list(l) { let g = l[0]; g(); resume(()) }
+        fn job(j) { resume(()); print(j.n) }
+    } in {
+        let u = [1]
+        maybe(None)
+        list([|| print(u[0])])
+        maybe(Some(|| print(v[0])))
+        job(Job { f: || print(v[0]), n: 1 })
+    }
+}
+
+// Clean: a `resume` of a `multi` operation runs a copy of the frames.
+fn copied_frames() {
+    handle Again { fn again(f) { resume(()); f(); resume(()); f() } } in {
+        let u = [1]
+        again(|| print(u[0]))
+    }
+}
+
+fn main() {
+    direct()
+    in_a_block()
+    through_a_call()
+    through_a_closure()
+    through_a_callee()
+    with_an_argument()
+    in_a_value()
+    list_outside()
+    before()
+    local_outside()
+    the_other_one()
+    copied_frames()
+}

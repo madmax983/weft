@@ -77,7 +77,7 @@ fn reads_the_items(v: &Vec<P>) -> u64 / mut(v[].x), par {
 }
 
 fn changes_an_alias(v: &Vec<P>, w: &Vec<P>) / mut(w[].x), par {
-    let r = v.par_iter().map(|p| w.get(0)).reduce(w.get(0), |a, b| {   //~ W0403 W0405 W0405
+    let r = v.par_iter().map(|p| w.get(0)).reduce(w.get(0), |a, b| {   //~ W0312 W0403 W0405 W0405
         a.x += 1
         a
     })
