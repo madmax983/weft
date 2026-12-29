@@ -8357,7 +8357,7 @@ a73efa72ec84b1483636ce2b1cb304dc2530c49f38916d624f135f23ead0b909	clean		tests/pr
 78bfe1aac4bd2698a4faae96d0ca7ae24eff772969fa4b1dda8ea4b172530285	clean		tests/programs/455_repeated_values.wf
 5b7baeaacd5fe81519786ed9b3cbc81826ecf9966ce87dd109cf9a3045c571b1	clean		tests/programs/456_multi_runs.wf
 e02a3c5c12d8cb106ba6990cebd97411142b08c9655f2d2433d23a66a7f245ce	not-runnable	no `main` and no test block	tests/programs/457_inner_closure_tasks.wf
-7c665d88d87eef3b4232c13ca42961c089475b02fed9897dfe9ab6b5e897357f	not-runnable	no `main` and no test block	tests/programs/458_callbacks_by_turns.wf
+01de894b230dc824833769a245f07921c9e273d8a719c99780e621c7462364ae	not-runnable	no `main` and no test block	tests/programs/458_callbacks_by_turns.wf
 b4e53d54ad124bc7c1534368760718563ed47fc9edfd9e2d0b8f948641cb310f	not-runnable	no `main` and no test block	tests/programs/459_clause_outer_handler.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf

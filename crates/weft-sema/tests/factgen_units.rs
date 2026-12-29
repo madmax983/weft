@@ -1770,6 +1770,12 @@ fn check_templates(f: &FnFacts, what: &str) -> BTreeMap<String, BTreeSet<&'stati
                 .iter()
                 .any(|&(a, b)| a == n && matches!(f.node(b).kind.as_str(), "call" | "perform"))
     };
+    // A task that a callee starts before it fails starts at the end of the
+    // frame on the path of the abort too: a clause can run after that node
+    // while the task runs (program 454).
+    let start_at_abort = |n: NodeId, label: &str| {
+        label.ends_with("(abort)") && !f.joined_at.iter().any(|&(_, m)| m == n)
+    };
     // The changes and the moves of a clause that an abort leaves come at the
     // first node of the cleanup copy (`handlers::abort_nodes_of`, program 450).
     // A late run before the abort can resume more than once there
@@ -1787,7 +1793,7 @@ fn check_templates(f: &FnFacts, what: &str) -> BTreeMap<String, BTreeSet<&'stati
             assert!(
                 normal.contains(r)
                     || cleanup.contains(r)
-                    || (*r == "task" && before_call(n))
+                    || (*r == "task" && (before_call(n) || start_at_abort(n, &label)))
                     || after_abort(&label, r),
                 "{what}: `{label}` emits {r}"
             );
