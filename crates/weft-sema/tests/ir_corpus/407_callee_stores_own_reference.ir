@@ -331,6 +331,7 @@ body b8: fn link_rc_then_run; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     UnwindValue(_1, Drop)
     Dead(_1)
@@ -1349,6 +1350,7 @@ body b33: fn grow_and_give; cap_env e0; unwind_exit bb4
     Return
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb4)
@@ -1464,6 +1466,7 @@ body b37: fn two_times; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):

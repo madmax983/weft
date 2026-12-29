@@ -232,6 +232,7 @@ pub fn summarize(
     changed.self_kept = group_pairs(fv.self_kept, &place);
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
+        r.before = fv.before_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface as a task (plan stage F19):
     // the places of a parameter and of an `rc` group (a caller gives the
@@ -835,6 +836,9 @@ pub struct FnParts<'a> {
     /// The values of the interface (index, capture) after whose run the
     /// body can perform or abort (`Run::then`, follow-up F19.4).
     pub then_runs: &'a [(u32, bool)],
+    /// The values of the interface (index, capture) that the body can hold
+    /// across an abort before it runs them (`Run::before`).
+    pub before_runs: &'a [(u32, bool)],
     /// How the body runs values of its interface as tasks (plan stage F19).
     pub task_hows: &'a [crate::analysis::tasks::RawHow],
     /// The places of the tasks that run while the body runs values of its
@@ -1024,6 +1028,7 @@ fn runs_of(
             late: r.late,
             caught: r.caught,
             then: false,
+            before: false,
             after: r.after.clone(),
             follows: std::collections::BTreeSet::new(),
             turns: super::summary::Turns::default(),
@@ -3056,6 +3061,7 @@ pub fn closure(
     }
     for r in &mut out.runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
+        r.before = fv.before_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface in a task of a scope
     // inside it, or in a branch of a `fork` (stage R0e, as in

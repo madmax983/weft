@@ -59,6 +59,7 @@ body b1: fn run_and_print; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -77,6 +78,7 @@ body b2: fn deeper; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -95,6 +97,7 @@ body b3: fn give; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):

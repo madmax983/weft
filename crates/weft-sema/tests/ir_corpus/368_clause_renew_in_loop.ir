@@ -94,6 +94,7 @@ body b2: fn renew_in_loop; cap_env e0; unwind_exit bb13
     Goto(bb12)
   bb12 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb13)
   bb13 (cleanup):
@@ -205,6 +206,7 @@ body b5: fn renew_from_call; cap_env e0; unwind_exit bb13
     Goto(bb12)
   bb12 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb13)
   bb13 (cleanup):
@@ -338,6 +340,7 @@ body b8: fn move_in_loop; cap_env e0; unwind_exit bb13
     Goto(bb12)
   bb12 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb13)
   bb13 (cleanup):

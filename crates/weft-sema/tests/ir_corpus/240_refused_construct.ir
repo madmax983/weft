@@ -31,7 +31,9 @@ body b0: fn mid; cap_env e0; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):

@@ -66,6 +66,7 @@ body b0: fn cw; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -313,6 +314,7 @@ body b9: fn cw; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -486,6 +488,7 @@ body b16: fn call; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -511,6 +514,7 @@ body b17: fn cw; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -714,6 +718,7 @@ body b25: fn cw; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -899,6 +904,7 @@ body b32: fn cw; cap_env e0; unwind_exit bb4
   bb3 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):

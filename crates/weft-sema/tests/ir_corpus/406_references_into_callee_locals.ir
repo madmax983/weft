@@ -128,6 +128,7 @@ body b0: fn apply; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb6)
   bb6 (cleanup):
@@ -143,6 +144,7 @@ body b1: fn apply2; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -198,6 +200,7 @@ body b2: fn apply_elem; cap_env e0; unwind_exit bb9
     Goto(bb8)
   bb8 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb9)
   bb9 (cleanup):
@@ -1483,6 +1486,7 @@ body b48: fn apply_to; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb6)
@@ -1501,6 +1505,7 @@ body b49: fn apply_to2; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb3)

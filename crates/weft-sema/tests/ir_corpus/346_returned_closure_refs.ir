@@ -112,6 +112,7 @@ body b5: fn call; cap_env e0; unwind_exit bb3
     Dead(_0)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -676,6 +677,7 @@ body b23: fn runs_a_parameter; cap_env e0; unwind_exit bb4
     Dead(_0)
     Dead(_3)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):

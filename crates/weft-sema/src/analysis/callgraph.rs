@@ -608,6 +608,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 joins: &e.joins,
                                 abort_joins: &e.abort_joins,
                                 then_runs: &e.then_runs,
+                                before_runs: &e.before_runs,
                                 task_hows: &e.task_hows,
                                 during: &e.run_during,
                                 maker_uses: &[],

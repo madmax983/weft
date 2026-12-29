@@ -3791,15 +3791,16 @@ mod r0z8 {
     /// handled body (`REST_NOT_FOUND`), and the view of `c25_dead_closure_bad`
     /// with the copies of the callees went to the fallback (the old pipeline
     /// misses its fault). `c26`: a closure that other code runs captures the
-    /// dead closure. The bad twin is in scope and rejected (W0314 of the
-    /// analysis; the check adds W0301, as main); the clean twin keeps the
-    /// fallback, as main.
+    /// dead closure. The bad twin was W0314. From hole hunt round 26 on, a
+    /// clause that gives a closure to a callee is no W0314
+    /// (`clause::runs_inside`), so the bad twin keeps the fallback (W0708),
+    /// as the clean twin does.
     #[test]
     fn a_dead_closure_keeps_the_pending_escape() {
         for name in ["c25_dead_closure_bad.wf", "c26_dead_capture_bad.wf"] {
             let (fallback, _, codes) = check(name);
-            assert!(fallback.is_none(), "{name}: {fallback:?}");
-            assert!(codes.iter().any(|c| c == "W0314"), "{name}: {codes:?}");
+            assert!(codes.is_empty(), "{name}: {codes:?}");
+            assert!(fallback.is_some(), "{name}");
         }
         let (fallback, pending, codes) = check("c25_dead_closure_ok.wf");
         assert!(codes.is_empty(), "{codes:?}");
@@ -4677,7 +4678,8 @@ mod r0z9a {
     /// The census rows `j01_again_ok` and `c09_cc_during_ok` and the e03 and
     /// g05 pairs have a clear frame (stage RCODE-P3, `factgen::code_frame`):
     /// their spawn notes only the marker `clause::CODE_FRAME`, so the program
-    /// gets a record of markers with the reason of main.
+    /// gets a record of markers with the reason of main. The pair i01 has
+    /// full facts from hole hunt round 26 on (`transfer::via_up`).
     #[test]
     fn the_refusals_of_review_round_3_keep_the_rule_of_r0j() {
         for name in [
@@ -4695,8 +4697,9 @@ mod r0z9a {
                 p.reason
             );
         }
+        let i01 = check("fixes/r0z9a/i01_code_ref_across_param_ok.wf");
+        assert_eq!(i01, (None, None));
         for name in [
-            "fixes/r0z9a/i01_code_ref_across_param_ok.wf",
             "fixes/r0z9a/i03_task_multi_after_ok.wf",
             "fixes/r0z9a/i04_once_beside_twice_ok.wf",
         ] {
@@ -5155,7 +5158,9 @@ mod r0z9cb {
     /// (`b22`, `b23`, `b27`) and an `rc` handle (`b25`, `b26`). The review
     /// probes of Z9c-A and of round 1 with values of the interface (`a03`,
     /// `b13`) keep it too. With no refusal each bad twin was a HOLE, and the
-    /// task cover failed on `b25` and `b26`.
+    /// task cover failed on `b25` and `b26`. From hole hunt round 26 on, `b27`
+    /// has the reason `TASK_AGAIN`: the callee runs the value of its caller two
+    /// times.
     #[test]
     fn a_value_of_the_interface_gets_no_capture_slot() {
         for form in [
@@ -5172,10 +5177,12 @@ mod r0z9cb {
                 let (fallback, pending) = check(&path);
                 assert_eq!(fallback, None, "{path}");
                 let p = pending.unwrap_or_default();
-                assert!(
-                    p.contains("runs a value of its arguments as a task"),
-                    "{path}: {p}"
-                );
+                let reason = if form.starts_with("b27") {
+                    "a task that runs a callback more than once"
+                } else {
+                    "runs a value of its arguments as a task"
+                };
+                assert!(p.contains(reason), "{path}: {p}");
             }
         }
     }
@@ -5492,6 +5499,10 @@ mod r0z9cc {
     /// the W0502 of rule E, H2). F1 (R-NONE): a `once` parameter at nested
     /// slots on exclusive paths keeps it too (a slot gave a false W0502).
     /// Each probe fails with the fix off (in scope with no reason).
+    ///
+    /// From hole hunt round 26 on, a value that code of a caller gives to other
+    /// code of the caller is a run of the callee (`transfer::via_up`), so most
+    /// H2 probes have full facts. The bad ones are W0502.
     #[test]
     fn the_probes_of_review_round_1_keep_the_reason_of_main() {
         // The form of c10 itself (`Core_S2/probes/crash/c10.wf`) is in scope
@@ -5512,8 +5523,15 @@ mod r0z9cc {
         names.sort();
         assert_eq!(names.len(), 25, "{names:?}");
         paths.extend(names.into_iter().map(|n| format!("fixes/r0z9cc/{n}")));
+        let full = [
+            "h2_f03_", "h2_f03c_", "h2_f03d_", "h2_f03f_", "h2_f03h_", "h2_f03i_", "h2_f03l_",
+        ];
         for path in &paths {
             let list = reasons(path);
+            if full.iter().any(|f| path.contains(f)) {
+                assert!(list.is_empty(), "{path}: {list:?}");
+                continue;
+            }
             assert!(
                 list.iter().any(|r| r.contains("with no nested slot")),
                 "{path}: {list:?}"
@@ -5984,8 +6002,8 @@ mod r0znref {
             }
         }
         // Plan stage R0z R29: the plain run in the scope keeps the reason;
-        // `n16_struct_fn_call_h_ok` has full facts now (`r0zr29::`).
-        paths.push("fixes/r0znref/n16_struct_fn_call_h_bad.wf".to_string());
+        // `n16_struct_fn_call_h_ok` has full facts now (`r0zr29::`), and
+        // `n16_struct_fn_call_h_bad` too (hole hunt round 26, W0405).
         for path in &paths {
             assert!(keeps_the_reason(path), "{path}");
         }
@@ -6055,17 +6073,16 @@ mod r0znref {
 
     /// Plan stage R0z R29, the refusals: a plain run while the task runs
     /// (`TaskHow::with`, R-NBUSY), a plain run of a closure that runs
-    /// another value, and a plain run that happens two times keep
-    /// `NESTED_TASK_RUN`.
+    /// another value, and a plain run that happens two times kept
+    /// `NESTED_TASK_RUN`. From hole hunt round 26 on, the summary has the
+    /// places of the task (`Summary::task_uses`), and only the second form
+    /// keeps the reason. `r02_call_h_during_bad` is W0405.
     #[test]
-    fn r29_refuses_a_busy_a_running_or_a_repeated_plain_run() {
-        for n in [
-            "r02_call_h_during_bad",
-            "r06_plain_runs_value_ok",
-            "r07_plain_twice_ok",
-        ] {
+    fn r29_refuses_a_running_plain_run() {
+        assert!(keeps_the_reason("fixes/r0zr29/r06_plain_runs_value_ok.wf"));
+        for n in ["r02_call_h_during_bad", "r07_plain_twice_ok"] {
             let path = format!("fixes/r0zr29/{n}.wf");
-            assert!(keeps_the_reason(&path), "{path}");
+            assert_eq!(check(&path), (None, None), "{path}");
         }
     }
 }
@@ -7171,7 +7188,8 @@ mod r0zc16 {
     /// generator, the program of the fact oracle and `check --reasons` agree
     /// on each probe of the stage. The view applies to the two rows of the
     /// census and to the probes of the forms in scope, and not to a program
-    /// that is in scope with the copies of the callees.
+    /// that is in scope with the copies of the callees. From hole hunt round 26
+    /// on, 16 probes take the view: the others have full facts with no view.
     #[test]
     fn the_three_users_of_the_view_agree() {
         let mut taken = 0;
@@ -7180,11 +7198,10 @@ mod r0zc16 {
             assert_eq!((run, comps), (why, why), "{path}: {run} {comps} {why}");
             taken += usize::from(run);
         }
-        assert!(taken >= 30, "only {taken} probes take the view");
+        assert!(taken >= 16, "only {taken} probes take the view");
         for path in [
             "fixes/r0kb1/c16_c2_nested_bad.wf",
             "fixes/r0kb1/c16_c2_nested_ok.wf",
-            "fixes/r0zc16/a01_maker_nested_ok.wf",
             "fixes/r0zc16/b01_two_handlers_local_ok.wf",
             // The facts of the view are full; their check gives the
             // W0405 of ADR 0006 (`weft-check`).
@@ -7193,6 +7210,7 @@ mod r0zc16 {
             assert_eq!(users(path), (true, true, true), "{path}");
         }
         for path in [
+            "fixes/r0zc16/a01_maker_nested_ok.wf",
             "fixes/r0zc16/z01_in_scope_nested_known_ok.wf",
             "fixes/r0zc16/r02_scope_run_ok.wf",
             "fixes/r0zc16/r07_three_levels_ok.wf",
