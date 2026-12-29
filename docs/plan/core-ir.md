@@ -19583,6 +19583,16 @@ Programs 455 to 459 have the forms, with a clean case for each. `moved_calls.rs`
 with a fault and 11 clean ones in 30 forms now. `callback_turns.rs` makes 2,000 random functions. With
 no `Run::turns`, the checker accepts 19 of 6,000 such programs that have a fault.
 
+### References that a type does not show as built (hole hunt round 27)
+
+`enum E { A(&u64), B }` holds a reference, but the name `E` does not show it. The summary of a
+function item looks at the type of the result: if a reference of the type has no stated place, the
+result points into the arguments (`sig::ret_of`). The count of the references of a type
+(`sig::count_refs`) looked only at the type arguments, so `fn mk(v: &Vec<u64>) -> E` gave a value with no
+places, and also `fn id(e: E) -> E`, a struct with such an enum, and `Option<E>`. The caller then accepted
+`let e = mk(&v); v.clear(); show(e)`. Now a definition with a reference in a part of its own counts as one
+more reference. No verdict of an older program of the repository changes. Program 460 has the forms.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

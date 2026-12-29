@@ -66,7 +66,9 @@ pub fn byval_refs(tys: &TyTable, t: TyId) -> bool {
     !is_ref(tys, t) && !matches!(tys.try_get(t), Some(Ty::Fn(_))) && holds_refs(tys, t)
 }
 
-/// The number of reference types in type `t`.
+/// The number of reference types in type `t`. A definition with a reference
+/// in a part of its own (`enum E { A(&u64) }`) counts as one more: the type
+/// does not name that reference (hole hunt round 27).
 fn count_refs(tys: &TyTable, t: TyId, depth: usize) -> usize {
     if depth > 32 {
         return 1;
@@ -74,7 +76,14 @@ fn count_refs(tys: &TyTable, t: TyId, depth: usize) -> usize {
     let deep = |x: &TyId| count_refs(tys, *x, depth + 1);
     match tys.try_get(t) {
         Some(Ty::Ref(x)) => 1 + deep(x),
-        Some(Ty::Tuple(ts) | Ty::Adt(_, ts)) => ts.iter().map(deep).sum(),
+        Some(Ty::Tuple(ts)) => ts.iter().map(deep).sum(),
+        Some(Ty::Adt(a, ts)) => {
+            let own = tys
+                .adts()
+                .get(a.index())
+                .is_some_and(|d| d.row(weft_ir::ty::TyProp::Refs).always);
+            usize::from(own) + ts.iter().map(deep).sum::<usize>()
+        }
         Some(Ty::Slice(x) | Ty::Array(x, _)) => deep(x),
         _ => 0,
     }

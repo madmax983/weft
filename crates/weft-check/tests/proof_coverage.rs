@@ -269,7 +269,7 @@ use weft_sema::Options;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 81.
-const BORROWING_BODIES: usize = 8767;
+const BORROWING_BODIES: usize = 8782;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -409,7 +409,7 @@ const BORROWING_BODIES: usize = 8767;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 81.
-const EFFECTS_BODIES: usize = 8987;
+const EFFECTS_BODIES: usize = 9012;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -622,7 +622,7 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
 /// The program 454 (calls that move into other code) adds 77.
-const PROVED_BODIES: usize = 8229;
+const PROVED_BODIES: usize = 8244;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -775,7 +775,7 @@ const PROVED_BODIES: usize = 8229;
 /// The program 452 (tasks in clauses) adds 23.
 /// The program 453 (generic functions with tasks) adds 22.
 /// The program 454 (calls that move into other code) adds 29.
-const PROVED_FUNCTIONS: usize = 3862;
+const PROVED_FUNCTIONS: usize = 3876;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
