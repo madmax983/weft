@@ -2882,3 +2882,48 @@ fn a_lost_use_of_an_invalid_slice_fails_the_fault_cover() {
     assert!(m.starts_with("fact oracle (C6)"), "{m}");
     assert!(m.contains("`invalidated_at("), "{m}");
 }
+
+/// C6 on the facts of `src` (a program that the checker rejects with an
+/// error of memory safety) as the generator gives them, and with no `uses`.
+/// The test removes the diagnostics, so only the facts count. With the facts
+/// as they are, C6 checks the read of the dead cell and passes. With no
+/// `uses`, the error goes, and C6 fails.
+fn assert_lost_use_fails_the_fault_cover(src: &str) {
+    let mut c = check(src);
+    assert!(!c.ok(), "the checker rejects the program");
+    c.diags.clear();
+    let ok = run_main_with_facts(&c, &opts(), |_| {});
+    assert!(failure(&ok).is_none(), "{:?}", failure(&ok));
+    let report = ok.err().and_then(|e| e.outcome.fact_oracle).unwrap();
+    assert!(report.faults > 0, "{report:?}");
+    assert_eq!(report.fault_rejected, 0, "{report:?}");
+    let bad = run_main_with_facts(&c, &opts(), |f| f.uses.clear());
+    let m = failure(&bad).unwrap_or_default();
+    assert!(m.starts_with("fact oracle (C6)"), "{m}");
+    assert!(m.contains("`invalidated_at("), "{m}");
+}
+
+/// The scalar local form of
+/// [`a_lost_use_of_an_invalid_reference_fails_the_fault_cover`]: a
+/// reference outlives the scope of a local with a copy value. The end of the
+/// scope does not free the slot of the cell (a closure can still read a
+/// captured copy value), but the life of the local ends there. C6 must check
+/// the read through the reference.
+#[test]
+fn a_lost_use_of_a_reference_to_an_ended_local_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "fn main() {\n let r = &0\n {\n let x = 5\n r = &x\n }\n print(r)\n}\n",
+    );
+}
+
+/// The `Rc` form of
+/// [`a_lost_use_of_an_invalid_reference_fails_the_fault_cover`]: the last
+/// strong handle goes, but a weak handle keeps the slot of the object. The
+/// life of the object ends there. C6 must check the read through a reference
+/// into the object.
+#[test]
+fn a_lost_use_of_a_reference_into_a_dropped_rc_with_a_weak_handle_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "struct G { x: u64 }\nfn main() {\n let a = Rc.new(G { x: 5 })\n let w = a.downgrade()\n let r = &a.x\n a = Rc.new(G { x: 6 })\n print(r)\n match w.upgrade() { Some(b) => print(b.x), None => print(0) }\n}\n",
+    );
+}

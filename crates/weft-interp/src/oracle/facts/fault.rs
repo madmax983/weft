@@ -8,6 +8,13 @@
 //! - The oracle records the time of each free (`HeapEvent::Free`, also the
 //!   old buffer of a `Vec` that the memory oracle moves) and, for each
 //!   frame, the nodes of each location in the order of the run.
+//! - A free is the end of the life of a cell ([`Heap::is_ended`]), not only
+//!   the free of its slot: the end of the scope of a local keeps a copy
+//!   value in the slot, and a weak handle keeps the slot of an `Rc` object
+//!   after its last strong handle goes. A reference into such a cell
+//!   dangles too: the heap records each access through a reference into
+//!   it (`Heap::check_ref`). A closure that reads a captured copy value
+//!   after the scope of its local is not a fault.
 //! - Each accessor of the heap records an access of a freed cell
 //!   (`HeapEvent::Freed`), also when the access fails: a read or a write
 //!   through a place, the elements of a buffer (a `Vec` or a slice: a
@@ -211,14 +218,20 @@ impl FactOracle {
         // (`Freed`: the elements of a buffer, the target of a box).
         let mut cells: Vec<CellId> = Vec::new();
         for e in events {
-            let c = match e {
-                HeapEvent::Read(p) => p.cell,
-                HeapEvent::Freed(c) => *c,
+            // A read of a place counts if the slot of its cell is free. An
+            // access through a reference (`Freed`) counts also if the life
+            // of the cell ended while its slot stays (a local with a copy
+            // value after its scope, or an `Rc` object that a weak handle
+            // keeps): the heap records it only for a reference.
+            let (c, freed) = match e {
+                HeapEvent::Read(p) => (
+                    p.cell,
+                    heap.slot(p.cell)
+                        .is_ok_and(|x| x.kind == crate::heap::SlotKind::Free),
+                ),
+                HeapEvent::Freed(c) => (*c, heap.is_ended(*c)),
                 _ => continue,
             };
-            let freed = heap
-                .slot(c)
-                .is_ok_and(|x| x.kind == crate::heap::SlotKind::Free);
             let this_op = events
                 .iter()
                 .any(|x| matches!(x, HeapEvent::Free(f) if *f == c));

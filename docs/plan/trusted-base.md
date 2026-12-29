@@ -61,7 +61,10 @@ Each item has one of these risks:
   (`oracle/facts/fault.rs`), compares the result of the run with the result of the
   checker. When a tracked frame reads or writes a freed cell (a dangling reference:
   through a place, the elements of a `Vec` or a slice, or the target of a box or an
-  `Rc`; each accessor of the heap records it, also when the access fails), a frame
+  `Rc`; each accessor of the heap records it, also when the access fails), or a cell
+  whose life ended while its slot stays (a local with a copy value after the end of
+  its scope, or an `Rc` object that a weak handle keeps after its last strong handle
+  goes: `Heap::is_ended`), a frame
   that was alive at the free must have an error of memory safety (W0301, W0302,
   W0304, W0312, W0402, W0405, W0703, W0203, W0204) in its facts, at a node of its
   path from the free to now. The frames are the frame of the read, the frames below

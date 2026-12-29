@@ -8163,7 +8163,9 @@ table, the roots, the variables, the versions of the parts, the entry node).
   that unwinds a frame with a live linear value has `may_abort` at the aborting node. The
   checks of a node take the facts of each phase of its location.
 - C6 (fault cover, `oracle/facts/fault.rs`): a read of a cell that an earlier op freed
-  (a dangling reference) needs an error of memory safety (W0301 and the others) in the
+  (a dangling reference; also a cell whose life ended while its slot stays: a local
+  with a copy value after its scope, or an `Rc` object that only a weak handle keeps)
+  needs an error of memory safety (W0301 and the others) in the
   facts of a frame that was alive at the free (the frame of the read, a frame below it,
   or a frame of the continuation of a clause), at a node of its path from the free to
   the read. For a rejected program, an error at a node that the run went through, or a

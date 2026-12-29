@@ -65,6 +65,12 @@ pub struct Heap {
     /// With the fact oracle on: the accesses since the last
     /// [`Heap::take_facts_log`] (`crate::oracle::facts`).
     facts_log: Option<RefCell<Vec<HeapEvent>>>,
+    /// With the fact oracle on: the cells whose life ended while their
+    /// slot stays (C6, the fault cover). The end of the scope of a local
+    /// with a copy value keeps the value in the slot, and a weak handle
+    /// keeps the slot of an `Rc` object after its last strong handle goes.
+    /// A reference into such a cell dangles, as into a freed one.
+    ended: BTreeSet<CellId>,
 }
 
 impl Heap {
@@ -76,6 +82,7 @@ impl Heap {
             oracle: None,
             dropped_tasks: BTreeSet::new(),
             facts_log: None,
+            ended: BTreeSet::new(),
         }
     }
 
@@ -172,8 +179,15 @@ impl Heap {
     }
 
     /// With the oracle checks on, notes a violation if a reference to `p` is
-    /// followed after the scope of its local ended.
+    /// followed after the scope of its local ended. With the fact oracle
+    /// on, records the access (`HeapEvent::Freed`, C6) if the life of the
+    /// cell of `p` ended while its slot stays ([`Heap::is_ended`]). Only a
+    /// reference counts: a closure can read a captured copy value after the
+    /// end of the scope of its local, and that is not a fault.
     pub fn check_ref(&self, p: &Place) {
+        if self.facts_log.is_some() && self.ended.contains(&p.cell) {
+            self.log_fact(|| HeapEvent::Freed(p.cell));
+        }
         if let Some(o) = &self.oracle {
             let ended = o.borrow().ended(p.cell);
             if ended {
@@ -258,6 +272,14 @@ impl Heap {
     pub fn alloc(&mut self, kind: SlotKind, val: Value) -> CellId {
         self.slots.push(Slot { val, kind });
         self.slots.len() - 1
+    }
+
+    /// Returns true if the life of cell `c` ended: its slot is free, or
+    /// (with the fact oracle on) the cell ended while its slot stays (the
+    /// local of a scope that ended, or an `Rc` object with no strong
+    /// handle). A reference into such a cell dangles.
+    pub fn is_ended(&self, c: CellId) -> bool {
+        self.ended.contains(&c) || self.slots.get(c).is_some_and(|s| s.kind == SlotKind::Free)
     }
 
     /// Returns the number of cells ever allocated.
@@ -493,6 +515,10 @@ impl Heap {
                                 let w = *weak;
                                 if w == 0 {
                                     s.kind = SlotKind::Free;
+                                } else if self.facts_log.is_some() {
+                                    // A weak handle keeps the slot, but the
+                                    // life of the object ends.
+                                    self.ended.insert(c);
                                 }
                                 work.push(take_moved(&mut s.val));
                                 freed = true;
@@ -533,11 +559,15 @@ impl Heap {
         let s = self.slots.get(c)?;
         let copy = self.is_copy(&s.val);
         self.log_fact(|| HeapEvent::Free(c));
+        // A reference into the cell dangles now, also for a copy value.
+        let dangles = s.kind == SlotKind::Local || !copy;
         if let Some(o) = &self.oracle {
-            // A reference into the cell dangles now, also for a copy value.
-            if s.kind == SlotKind::Local || !copy {
+            if dangles {
                 o.borrow_mut().end_cell(c);
             }
+        }
+        if dangles && self.facts_log.is_some() {
+            self.ended.insert(c);
         }
         if copy {
             return None;
@@ -758,6 +788,48 @@ mod tests {
         h.end_cell(local);
         assert!(h.list(buf).is_err());
         assert!(h.slot(1000).is_err());
+    }
+
+    /// C6 (the fault cover): with the fact oracle on, the life of a cell
+    /// ends when its slot stays. A local with a copy value keeps the value
+    /// in the slot at the end of its scope, and a weak handle keeps the slot
+    /// of an `Rc` object with no strong handle. A capture cell with a copy
+    /// value stays alive. The end of a local and of an `Rc` object logs
+    /// `HeapEvent::Free`, and a reference into them logs `HeapEvent::Freed`.
+    #[test]
+    fn the_life_of_a_cell_ends_when_its_slot_stays() {
+        let mut h = heap();
+        h.enable_facts_log();
+        let local = h.alloc(SlotKind::Local, Value::Int(5));
+        let cap = h.alloc(SlotKind::Capture, Value::Int(6));
+        let rc = h.alloc(SlotKind::Rc { strong: 1, weak: 1 }, Value::Int(7));
+        h.end_cell(local);
+        h.end_cell(cap);
+        h.drop_value(Value::Rc(rc));
+        assert!(h.slot(local).is_ok_and(|s| s.kind == SlotKind::Local));
+        assert!(h.slot(rc).is_ok_and(|s| s.kind != SlotKind::Free));
+        assert!(h.is_ended(local) && h.is_ended(rc) && !h.is_ended(cap));
+        let frees = h
+            .take_facts_log()
+            .iter()
+            .filter(|e| matches!(e, HeapEvent::Free(c) if *c == local || *c == rc))
+            .count();
+        assert_eq!(frees, 2);
+        // A reference into the cell records the access; a capture does not.
+        for c in [local, cap, rc] {
+            h.check_ref(&Place::root(c));
+        }
+        let accesses: Vec<CellId> = h
+            .take_facts_log()
+            .iter()
+            .filter_map(|e| match e {
+                HeapEvent::Freed(c) => Some(*c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(accesses, vec![local, rc]);
+        h.drop_value(Value::Weak(rc));
+        assert!(h.is_ended(rc));
     }
 
     /// Issue #94: a copy of a frame takes the capture cells of a closure
