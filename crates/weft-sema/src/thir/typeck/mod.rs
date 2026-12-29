@@ -294,7 +294,7 @@ impl<'p> Tc<'p> {
         me.bodies = 1;
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
-            let l = me.new_local(&p.name, p.ty.clone());
+            let l = me.new_local(&p.name, &p.ty);
             me.rec_bind(super::Binder::Param(idx(i)), l);
             params.push(l);
         }
@@ -716,8 +716,8 @@ impl<'p> Tc<'p> {
         }
     }
 
-    fn new_local(&mut self, name: &str, ty: Ty) -> usize {
-        let ty = self.open_fns(&ty);
+    fn new_local(&mut self, name: &str, ty: &Ty) -> usize {
+        let ty = self.open_fns(ty);
         let var = VarId(self.vars);
         self.vars = self.vars.saturating_add(1);
         self.locals.push(Local {

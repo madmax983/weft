@@ -19477,6 +19477,53 @@ A generic body does not know if a value of `T` holds an `Rc`. Two holes came fro
 Program 453 has the forms. `crates/weft-cli/tests/generic_tasks.rs` makes programs with such functions,
 and checks that a value with no `Rc` gets no W0401.
 
+### Calls that move into other code as built (hole hunt round 25)
+
+A generator took a call of a correct or faulty program and put it into a closure, a clause, a callee,
+a list or a scope. The program does the same as before, so a fault stays a fault. The checker
+accepted some of these programs. Thirteen holes had these causes:
+
+- **Clauses of the maker, in a closure.** A call in a closure runs the clauses of the handlers around
+  the closure. `emit_closure` did not give the rows of such a call to the summary, and
+  `Em::waits` had no such handler. So a task that the callee starts could run at the same time as the
+  clause with no W0405 (`frames::add_tasks`, `handlers::captured_calls`).
+- **Groups of `Rc` objects.** The part `row_refs` of a callee that runs a function value of its caller
+  does not name the groups that the frames of this value hold (`handlers::named_row_refs`). Then
+  `held_groups` takes each group that the call uses.
+- **Changes of a linear field in a handled body.** `templates::fn_typed` looked for the local in the
+  body itself only. A call in a clause or in a handled body that writes over a linear closure of a
+  body around it now gives W0601.
+- **Rows of function types.** `let g = calm; g = work` had the row of `calm`. A function type of a
+  place is now a type variable that is bound (`Tc::open_fn`). Its row gets the effects of each value
+  that goes into the place (`Tc::fn_joins`, `join_rows`). So types in the core IR can differ in the
+  stated rows only (`TyTable::same_but_rows`).
+- **A clause that runs while a task of the interface runs.** `clause_perform_run_at` counts the run of
+  a clause at a call that can perform its operation. The how-parts of the tasks (`task_hows`) are
+  computed again after the summary has its places, for functions and for closures.
+- **The code after a run.** `fn step(f, p) { f(p); p.clear() }`: the first `resume` runs `p.clear()`,
+  and a later one continues a copy of the frame of `f`, which has an old reference into `p`. The part
+  `runs` has the changes after the run (`Run::later`), and the caller that knows `f` compares them
+  with the places that `f` keeps across the operation (`templates::rest_copies`, W0312 with the root
+  `roots::KEPT_COPY`).
+- **The copy of the frame and values in values.** The variable "the copy of the frame" now also
+  points into the places that the locals of the copied frames point into
+  (`let h = H { f: || reads(p) }; field(&h)`), also if the callee value itself points only to such a
+  local (`handlers::copy_node`).
+- **`once` closures behind two references.** `once_vars` follows three levels, and a run gives the
+  places behind its captures (`Applied::once_refs`). The owner of the place moves (W0302).
+- **Closures that a closure or a callee makes.** A capture of such a closure can be a value that holds
+  a function value. `transfer::made_fns` takes the function values from the variable of the capture,
+  or from the places that the capture points into. `transfer::once_moves` does the same for the `once`
+  closures that the run takes.
+
+Limits: with an `Rc` object that has a changed part and another part that is read, a call of a
+function value gives a false W0301, because the callee does not name the part. A callee that waits
+at a `multi` operation and then reads a length gets the same error as one that keeps a reference.
+
+Program 454 has the forms. `crates/weft-cli/tests/moved_calls.rs` makes 3,000 programs from 21 base
+programs and 26 forms of code around the call. The check before this round accepts all eleven
+marked calls of program 454.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

@@ -2300,9 +2300,8 @@ pub fn copy_node(
         let mut next = 0;
         while let Some(&q) = places.get(next) {
             next += 1;
-            let k = match em.roots.role(em.facts.place(q).root) {
-                Some(Role::Local(k) | Role::Cell(k)) => k,
-                _ => continue,
+            let Some(Role::Local(k) | Role::Cell(k)) = em.roots.role(em.facts.place(q).root) else {
+                continue;
             };
             if !in_frames(k.0) || !seen.insert(k) {
                 continue;

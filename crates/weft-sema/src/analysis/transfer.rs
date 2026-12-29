@@ -10585,6 +10585,14 @@ fn apply_value_at(
     }
 }
 
+/// The type of the result of a run, and the function values of the result and
+/// of the changes of the run ([`once_moves`]).
+type RunResults<'a> = (
+    Option<TyId>,
+    &'a [super::summary::RetFn],
+    &'a [(super::summary::IPlace, Vec<super::summary::RetFn>)],
+);
+
 /// Notes the `once` closures that a run of closure `c` takes out of its
 /// captures: [`Applied::once`] and [`Applied::once_refs`] of the value
 /// `first` of `apps`.
@@ -10601,11 +10609,7 @@ fn once_moves(
     r: Run0<'_>,
     (c, made): (weft_ir::ClosureId, bool),
     runs: &[super::summary::Run],
-    (ret_ty, ret_fns, put_fns): (
-        Option<TyId>,
-        &[super::summary::RetFn],
-        &[(super::summary::IPlace, Vec<super::summary::RetFn>)],
-    ),
+    (ret_ty, ret_fns, put_fns): RunResults<'_>,
     (apps, first): (&mut Apps, usize),
 ) -> Result<(), AlphaError> {
     use super::{apply, summary};

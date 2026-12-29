@@ -6661,6 +6661,10 @@ in the default set):
   an operation in `OpPlaces::kept` (with the effect of the operation). The caller compares these
   places with what the callback or the clause changes at the call: W0312 (`roots::KEPT`,
   `roots::KEPT_OP`; programs 380 and 381, test `kept_rc_refs.rs`).
+  - A callee can change a place after it runs a value. If the value waits at a `multi` operation, a
+    later `resume` continues a copy of its frame. So the summary has the changes after a run
+    (`Run::later`), and the caller that knows the value compares them with `OpPlaces::kept`: W0312
+    (`roots::KEPT_COPY`, `templates::rest_copies`; program 454, test `moved_calls.rs`).
   - The handles on the way to an argument (`Sigma::deps`) are kept places too: a new value of an
     `Rc` handle can free the object behind it (`apply::kept_places`).
   - The code around a clause waits while the clause runs. So a run or an operation in a clause

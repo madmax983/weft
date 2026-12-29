@@ -98,11 +98,10 @@ pub const KEPT_CALL: u32 = 6 * KIND + 4;
 /// W0312.
 pub const KEPT_SELF: u32 = 6 * KIND + 5;
 
-/// The root of a place that a function value keeps a reference into across a
-/// `multi` operation, where the callee changes the place after it runs the
-/// value (the change has the root [`KEPT_CHANGE`]): W0312.
+/// The root of a place that a function value keeps across a `multi`
+/// operation, and that the callee changes after the run: W0312.
 ///
-/// A later `resume` continues a copy of the frame of the value, with the old
+/// The change has the root [`KEPT_CHANGE`]. A later `resume` continues a copy of the frame of the value, with the old
 /// reference (hole hunt round 25).
 pub const KEPT_COPY: u32 = 6 * KIND + 6;
 

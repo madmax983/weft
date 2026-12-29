@@ -196,7 +196,7 @@ impl Tc<'_> {
     /// The old lowering adds a hidden local for the iterator of a `for` over
     /// elements with places: it takes a variable.
     fn hidden_iterator(&mut self, ty: &Ty) {
-        let l = self.new_local("{iterator}", ty.clone());
+        let l = self.new_local("{iterator}", ty);
         let v = Val::of(ty.clone());
         self.assign_local(l, &v);
     }
@@ -371,7 +371,7 @@ impl Tc<'_> {
         self.rec.pat_ty(pat.id, &v.ty);
         match &pat.kind {
             PatternKind::Bind(id) => {
-                let l = self.new_local(&id.name, v.ty.clone());
+                let l = self.new_local(&id.name, &v.ty);
                 self.rec_bind(Binder::Pat(pat.id), l);
                 self.assign_local(l, v);
             }
