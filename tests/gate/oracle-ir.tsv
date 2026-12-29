@@ -51,6 +51,7 @@ e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	clean		crates/w
 91afb3da387e4fc7000c30b57c2feb574b739fbe0791e41fe4a98a6e13244187	benign	seed 1, workers 1: runtime error: `zip` of 3 and 2 items at crates/weft-interp/tests/programs/parallel_fault.wf:7:36	crates/weft-interp/tests/programs/parallel_fault.wf
 3634ee8d6f4f4c6a903d8c589ee4b131603e4c1a33dfd897553268a00ef0512c	fail	seed 1, workers 1: test `the function of reduce fails`: failed: three	crates/weft-interp/tests/programs/parallel_joins.wf
 f9d3b4fce9c2a69c35455a6ce7fddcefe468cd95fe923ec4e59ebc406021283d	clean		crates/weft-interp/tests/programs/parallel_runs.wf
+ff00740cb253e3f1d36be3932484cbd3a90d70e464385539bd2c8b585d955c83	clean		crates/weft-interp/tests/programs/parallel_steps.wf
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	clean		crates/weft-interp/tests/programs/place_statements.wf
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	clean		crates/weft-interp/tests/programs/places.wf
 ccf2dad62588751ddddf25639be1c277064fb276506ab1b67d8dd7a979180493	clean		crates/weft-interp/tests/programs/preempt.wf
@@ -8325,10 +8326,11 @@ b19187a8813719390703168153868aed983f3595e7685a5665a355cdeeb087fd	not-runnable	no
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
 e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/programs/410_field_frame_copies.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
+67a56b0fd7745dc7d0effd95e806341da9d768006821a8db0e9f0eb379cc98de	not-runnable	no `main` and no test block	tests/programs/420_parallel_steps.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	not-runnable	no `main` and no test block	tests/programs/43_loops.wf
 4b45544a3ca0aad853086a7f15f159671ce4a8151985132646d540639f258d47	clean		tests/programs/442_fn_param_cleanup.wf
-47f52323eb6ded7383be74325afb86f5957f0b02b54a4326782b2019d85f6dc9	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
+d5edeef9bfac3181b414f9acda6808d502bc1ba1ab0903dcd0b737a425178ee7	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf

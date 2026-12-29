@@ -137,6 +137,12 @@ pub struct Em<'a> {
     /// applies the value that it gives there, so the summary has no row
     /// for them (`crate::analysis::summary_check`).
     pub value_lends: Vec<(NodeId, PlaceId)>,
+    /// The rows of `lends_mut` that `call_tasks` copies from a task whose
+    /// lend is a row of `run_lends`.
+    pub copy_lends: Vec<(NodeId, PlaceId)>,
+    /// The rows of `task_writes` that only the runs of values of the
+    /// interface make (`run_only`): `analysis::apart::Aparts`.
+    pub run_writes: std::collections::BTreeSet<(weft_facts::TaskId, PlaceId)>,
     /// The tasks of the body that run a function value of the interface
     /// (code of a caller, plan stage F19): the task, the parameter (or
     /// capture) and if it is a capture, and if the task is a `fork` branch.
@@ -148,6 +154,9 @@ pub struct Em<'a> {
     /// runs at `Ret` or at the task nodes of another slot of the call
     /// (`analysis::tasks::add_with`).
     pub task_with: Vec<(weft_facts::TaskId, u32, bool)>,
+    /// The task of the second run of a call slot whose two runs get separate
+    /// places (`TaskSlot::caps_only`), and the task of the first run.
+    pub second: BTreeMap<weft_facts::TaskId, weft_facts::TaskId>,
     /// The pairs of `Summary::cap_kept` of the closures that the body makes,
     /// in the places of the body (`made_kept`).
     pub made_kept: Vec<(PlaceId, PlaceId)>,
@@ -3689,7 +3698,7 @@ pub fn call(
         emit_apps(em, nodes, st, block, args, &out.apps, at, &spans, &bases)?
     };
     if tasks {
-        let slots = item_slots(em, sum, &out.sigma, &out.apps)?;
+        let slots = item_slots(em, sum, &out.sigma, (&out.apps, &out.caps_only))?;
         call_tasks(
             em,
             nodes,
@@ -4617,6 +4626,21 @@ fn places_since(
     (writes, reads)
 }
 
+/// The places of `writes` that only runs of values of the interface lend, in
+/// the facts after `marks` (the lengths of `mutates_at` and `lends_mut`) and
+/// the rows of `run_lends` after `runs`.
+fn run_only(em: &Em<'_>, marks: (usize, usize), runs: usize, writes: &[PlaceId]) -> Vec<PlaceId> {
+    let count = |rows: &[(NodeId, PlaceId)], q: PlaceId| rows.iter().filter(|r| r.1 == q).count();
+    let mutated = em.facts.mutates_at.get(marks.0..).unwrap_or_default();
+    let lent = em.facts.lends_mut.get(marks.1..).unwrap_or_default();
+    let mine = em.run_lends.get(runs..).unwrap_or_default();
+    writes
+        .iter()
+        .copied()
+        .filter(|&q| count(mutated, q) == 0 && count(lent, q) == count(mine, q))
+        .collect()
+}
+
 /// The places of a value that a task of a scope of a maker runs
 /// (`Applied::maker_tasks`, stage R0f): the run node `n` applied it with the
 /// facts after `marks`; its changes and reads at `n` are the footprint of
@@ -4665,6 +4689,7 @@ fn maker_task_runs(
     reads.dedup();
     for &t in &tasks {
         for &q in &writes {
+            em.hx.own_writes.insert((t, q));
             if !em.facts.task_writes.contains(&(t, q)) {
                 em.facts.task_writes.push((t, q));
             }
@@ -5155,6 +5180,9 @@ struct TaskSlot {
     pub thread: bool,
     /// Two tasks of the value can run at the same time.
     pub twice: bool,
+    /// The two tasks get separate places (`transfer::TaskOf::apart`): the
+    /// apps of the second one, with the places of the captures only.
+    pub caps_only: Option<Vec<transfer::Applied>>,
     /// The callee can run the value more than once (`Run::many`).
     pub many: bool,
     /// `many`, and not only by the worst way of a function with no body
@@ -5263,8 +5291,10 @@ fn inner_how(
         capture: run.capture,
         thread: how.thread,
         twice: how.twice || same,
+        apart: None,
         with,
         writes: how.writes.iter().copied().collect(),
+        run_writes: std::collections::BTreeSet::new(),
         reads: how.reads.iter().copied().collect(),
         self_via: false,
         foreign: how.clause,
@@ -5297,7 +5327,7 @@ fn item_slots(
     em: &mut Em<'_>,
     sum: &crate::analysis::Summary,
     sigma: &crate::analysis::apply::Sigma,
-    apps: &[transfer::Applied],
+    (apps, caps_only): (&[transfer::Applied], &[transfer::Applied]),
 ) -> Result<Vec<TaskSlot>, AlphaError> {
     let mut out = Vec::new();
     for (k, (idx, run)) in super::frames::task_runs(sum).enumerate() {
@@ -5324,6 +5354,17 @@ fn item_slots(
             key: None,
             thread: run.how.thread,
             twice: run.how.twice || code_twice,
+            caps_only: (!mine.is_empty()
+                && mine
+                    .iter()
+                    .all(|a| a.task_how.as_ref().is_some_and(|h| h.apart)))
+            .then(|| {
+                caps_only
+                    .iter()
+                    .filter(|a| a.task_run == Some(idx))
+                    .cloned()
+                    .collect()
+            }),
             many: run.many,
             own_many: mine
                 .iter()
@@ -5363,6 +5404,7 @@ fn value_slots(apps: &[transfer::Applied], slots: &[u32]) -> Option<Vec<TaskSlot
                 key: None,
                 thread: false,
                 twice: false,
+                caps_only: None,
                 many: false,
                 own_many: false,
                 seq: false,
@@ -5429,6 +5471,7 @@ fn capture_slots(
             key: Some(*key),
             thread: false,
             twice: false,
+            caps_only: None,
             many: false,
             own_many: false,
             seq: false,
@@ -5521,6 +5564,7 @@ fn nested_slots(
             key: Some(*key),
             thread: how.thread,
             twice: how.twice,
+            caps_only: None,
             many: how.many,
             own_many: how.own_many,
             seq: how.seq,
@@ -5565,7 +5609,10 @@ fn shared_frame(out: &transfer::CallOut) -> Option<PlaceId> {
 ///   `opaque` for code of a caller and a callee that pins;
 /// - the second start, if the callee can run two tasks of the value at the
 ///   same time (`twice`): the task starts again, and the node changes and
-///   reads the footprint of the task;
+///   reads the footprint of the task. If the two tasks get separate places
+///   (`caps_only`), the node has the footprint of a run with no argument, a
+///   task of its own stands for that run from the third node to the end, and
+///   the places of the callee itself are at the end;
 /// - the code that runs at the same time: the node changes (`lends_mut`)
 ///   and reads the places of each value that the callee runs while the
 ///   task runs (`with`: a task of the call, or a value that runs as plain
@@ -5599,6 +5646,9 @@ fn call_tasks(
     let body = em.body;
     let mut places = plain.clone();
     let mut started = Vec::new();
+    // The places of each value that only runs of values of the interface of
+    // the body lend.
+    let mut lent: BTreeMap<(u32, bool), Vec<PlaceId>> = BTreeMap::new();
     for slot in slots {
         // A value that the run node runs as plain code (`transfer::via_plain`)
         // has no values in the slot: no task, and its plain places stay in
@@ -5673,6 +5723,7 @@ fn call_tasks(
             }
         }
         let bad = task_w0314(em, mine, origin, (Some(callee), slot.foreign));
+        let run_mark = em.run_lends.len();
         let marks = (
             em.facts.mutates_at.len(),
             em.facts.lends_mut.len(),
@@ -5755,8 +5806,45 @@ fn call_tasks(
                 })
         };
         let (writes, reads) = places_since(em.facts, marks, shared);
+        let only = run_only(em, (marks.0, marks.1), run_mark, &writes);
+        em.run_writes.extend(only.iter().map(|&q| (t, q)));
+        lent.insert((slot.param, cap), only);
         em.facts.task_writes.extend(writes.iter().map(|&q| (t, q)));
         em.facts.task_reads.extend(reads.iter().map(|&q| (t, q)));
+        // The second run gets other places than the first one (ADR 0029,
+        // stage F4): the second start node has only the places that the
+        // value reaches through its captures.
+        let again = if let Some(more) = slot.caps_only.as_ref().filter(|_| slot.twice) {
+            let at_d = CallNodes {
+                main: d,
+                ret: None,
+                frame_end: nodes.frame_end,
+                aborts: nodes.aborts.clone(),
+                may_abort: false,
+                values: Vec::new(),
+                local_code: true,
+            };
+            let t2 = em.facts.add_task(kind, span_of);
+            let marks = (
+                em.facts.mutates_at.len(),
+                em.facts.lends_mut.len(),
+                em.facts.reads_at.len(),
+            );
+            em.in_task = Some((t2, slot.thread));
+            let frames = emit_apps(em, &at_d, st, block, &[], more, at, &[], &[]);
+            em.in_task = None;
+            let frames = frames?;
+            end_frames(em, &at_d, &frames);
+            let (w, r) = places_since(em.facts, marks, |q| {
+                writes.contains(&q) || reads.contains(&q)
+            });
+            em.facts.task_writes.extend(w.iter().map(|&q| (t2, q)));
+            em.facts.task_reads.extend(r.iter().map(|&q| (t2, q)));
+            em.second.insert(t2, t);
+            Some(t2)
+        } else {
+            None
+        };
         let fns = match (slot.key, args.get(slot.param as usize)) {
             // The values of a capture of the closure of the call (plan stage
             // R0z Z9c-B, part 1).
@@ -5804,14 +5892,14 @@ fn call_tasks(
         }
         places.insert((slot.param, cap), (writes.clone(), reads.clone()));
         started.push((
-            (slot.twice, slot.with, slot.writes, slot.reads),
+            ((slot.twice, again), slot.with, slot.writes, slot.reads),
             t,
             (d, x, e),
             writes,
             reads,
         ));
     }
-    for ((twice, with, how_writes, how_reads), t, (d, x, e), writes, reads) in started {
+    for (((twice, again), with, how_writes, how_reads), t, (d, x, e), writes, reads) in started {
         // The values of the interface that the callee runs while the task
         // runs (`with`) run outside the window of the task: at `Ret`, or at
         // the task nodes of another slot. The how of the value of the task
@@ -5835,7 +5923,7 @@ fn call_tasks(
                 }
             }
         }
-        if twice {
+        if twice && again.is_none() {
             em.facts.spawned_at.push((t, d));
             em.facts.lends_mut.extend(writes.iter().map(|&q| (d, q)));
             em.facts
@@ -5845,17 +5933,32 @@ fn call_tasks(
         for &j in &with {
             if let Some((w, r)) = places.get(&j) {
                 em.facts.lends_mut.extend(w.iter().map(|&q| (x, q)));
+                let only = lent.get(&j).into_iter().flatten();
+                em.copy_lends.extend(only.map(|&q| (x, q)));
                 em.facts.reads_at.extend(w.iter().chain(r).map(|&q| (x, q)));
             }
         }
+        // The body of the callee compares its own places with the places
+        // that a run of the value gets. With `caps_only`, that check is
+        // enough for them (`transfer::apart_apps`), so the task of the
+        // second run, with the places of the captures, is alone at the end
+        // node.
+        let own = if let Some(t2) = again {
+            em.facts.joined_at.push((t, x));
+            em.facts.spawned_at.push((t2, x));
+            em.facts.joined_at.push((t2, e));
+            e
+        } else {
+            em.facts.joined_at.push((t, e));
+            x
+        };
         for &q in &how_writes {
-            em.facts.lends_mut.push((x, q));
-            em.facts.reads_at.push((x, q));
+            em.facts.lends_mut.push((own, q));
+            em.facts.reads_at.push((own, q));
         }
         for &q in &how_reads {
-            em.facts.reads_at.push((x, q));
+            em.facts.reads_at.push((own, q));
         }
-        em.facts.joined_at.push((t, e));
     }
     Ok(())
 }
@@ -6546,7 +6649,13 @@ fn emit_apps(
             // Code of a caller reads the places behind the parameters of the
             // body and the `rc` groups that they reach (no slot use: the
             // caller applies the value that it gives).
-            em.facts.reads_at.extend(app.reads.iter().map(|&q| (n, q)));
+            // A task that runs a value of the interface has no such reads
+            // (ADR 0029, stage F4): the caller applies the value as a task
+            // (part `runs`) and compares its places with the places that the
+            // body accesses at the same time (`TaskHow`).
+            if em.in_task.is_none() || app.run.is_none() {
+                em.facts.reads_at.extend(app.reads.iter().map(|&q| (n, q)));
+            }
             let places: Vec<PlaceId> = changed.iter().map(|(q, _)| *q).collect();
             fn_linear_args(em, st, args, &places, &app.summary, &[])?;
             put_linear(em, &app.put_fns);
@@ -9092,6 +9201,7 @@ fn task_start(
     // A spawn of the body is no task of code of a value (issue #165).
     em.in_task_self = false;
     em.maker_site = em.in_task.is_none().then_some(site.0);
+    let run_mark = em.run_lends.len();
     let frames = emit_apps(em, &nodes, st, block, &[], &out.apps, at, &[], &[]);
     em.in_task = None;
     em.maker_site = None;
@@ -9160,6 +9270,8 @@ fn task_start(
             .collect();
         reads.sort();
         reads.dedup();
+        let only = run_only(em, (marks.0, marks.1), run_mark, &writes);
+        em.run_writes.extend(only.iter().map(|&q| (t, q)));
         em.facts.task_writes.extend(writes.iter().map(|&q| (t, q)));
         em.facts.task_reads.extend(reads.iter().map(|&q| (t, q)));
         let keeps = task_captures(em, (st, block, n), t, &fns, &writes)?;
@@ -10040,6 +10152,7 @@ pub fn task_ends(em: &mut Em<'_>) {
         for q in places {
             em.facts.task_reads.push((t, q));
             if through {
+                em.hx.own_writes.insert((t, q));
                 em.facts.task_writes.push((t, q));
             }
         }
