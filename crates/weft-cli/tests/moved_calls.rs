@@ -51,7 +51,7 @@ fn picks() / M { if m() { print(1) } }
 
 /// The base programs that have a fault: the code of `main`, with the marked
 /// call between `«` and `»`. The items before `main` are in the first part.
-const FAULTY: [(&str, &str); 22] = [
+const FAULTY: [(&str, &str); 24] = [
     // A clause that a callee runs clears the list of `r`.
     ("", "let v = [1, 2]; let r = &v[0]; handle Log { fn log(m) { v.clear(); resume(()) } } in { «work()» }; print(r)"),
     ("", "let v = [1, 2]; let r = &v[0]; handle Log { fn log(m) { v.clear(); resume(()) } } in { let h = H { f: || log(1) }; «field(&h)» }; print(r)"),
@@ -84,10 +84,13 @@ const FAULTY: [(&str, &str); 22] = [
     ("", "let b = Buf { items: [1] }; let f = id(|| eat(b)); handle Fail { fn fail(m) { () } } in { fails(|| { «f()» }) }; f()"),
     ("fn step() / M { let b = Buf { items: [1] }; let h = || eat(b); handle Fail { fn fail(m) { () } } in { fails(|| { «picks()» }) }; h() }\n", "handle M { fn m() { resume(true); resume(false) } } in { step() }"),
     ("", "let v = [1, 2]; let w = [3]; let r = &w[0]; handle Fail { fn fail(m) { () } } in { fails(|| { «call(|| { r = &v[0] })» }) }; v.clear(); print(r)"),
+    // A value keeps a reference into a local of the callee.
+    ("fn step(f: fn(&Vec<u64>), g: fn()) { let v = [1]; «f(&v)»; v.clear(); g() }\n", "let e = 0; let s = &e; step(|x| { s = &x[0] }, || print(s))"),
+    ("fn step(f: fn(&Vec<u64>), g: fn()) { let v = [1]; f(&v); v.clear(); «g()» }\n", "let e = [1]; let s: Vec<&u64> = []; step(|x| { s.push(&x[0]) }, || print(s[0]))"),
 ];
 
 /// The base programs that have no fault.
-const CLEAN: [(&str, &str); 10] = [
+const CLEAN: [(&str, &str); 11] = [
     ("", "let v = [1, 2]; let r = &v[0]; handle Log { fn log(m) { print(v.len()); resume(()) } } in { «work()» }; print(r)"),
     ("", "let v = [1, 2]; let u = [1]; let r = &v[0]; handle Log { fn log(m) { u.clear(); resume(()) } } in { let h = H { f: || log(1) }; «field(&h)» }; print(r)"),
     ("", "let v = [1, 2]; let l = [|| v.clear()]; «first(&l)»; print(v.len())"),
@@ -98,6 +101,7 @@ const CLEAN: [(&str, &str); 10] = [
     ("", "let w = [1]; «gives(|x: fn()| { let r = &w[0]; print(r); x() }, || w.clear())»"),
     ("fn both(f: fn(), g: fn()) { let c = || f(); «two(around(c), g)» }\n", "let b = Buf { items: [1] }; let d = Buf { items: [1] }; both(|| eat(b), || eat(d))"),
     ("", "let b = Buf { items: [1] }; let f = id(|| eat(b)); handle Fail { fn fail(m) { () } } in { fails(|| { «f()» }) }; f = work; print(1)"),
+    ("fn step(f: fn(&Vec<u64>), g: fn()) { let v = [1]; «f(&v)»; v.clear(); g() }\n", "let e = 0; step(|x| { e += x[0] }, || print(1))"),
 ];
 
 /// Code that runs the call `@` one time.
@@ -142,7 +146,13 @@ fn moved(rng: &mut Rng, text: &str) -> String {
     let (call, after) = rest.split_once('»').expect("the end of the call");
     let mut code = call.to_string();
     for _ in 0..rng.below(4) {
-        code = rng.pick(&AROUND).replace('@', &code);
+        let form = rng.pick(&AROUND);
+        // A call that fails would go to the clause of the form, and not to the
+        // clause of the base program.
+        if form.contains("handle Fail") && call.contains("fails(") {
+            continue;
+        }
+        code = form.replace('@', &code);
     }
     format!("{before}{code}{after}")
 }

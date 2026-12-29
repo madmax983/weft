@@ -42,3 +42,23 @@ fn multi_before_abort_ok() / Pick {
     let h = || take(v)
     h()
 }
+
+// 3: a value waits at a `multi` operation, the callee fails, and the code
+// after the `handle` changes the place that the value reads.
+fn reads(p: &Vec<u64>) / Pick { let r = &p[0]; pick(); print(r) }
+fn step(f: fn(&Vec<u64>), p: &Vec<u64>) / Pick, mut(p) {
+    handle Fail { fn fail(m) { () } } in { then_fails(|| f(p)) }
+    p.clear()
+}
+fn reads_across_abort() {
+    let p = [1]
+    handle Pick { fn pick() { resume(true); resume(false) } } in { step(reads, &p) } //~ W0312
+}
+fn reads_before() {
+    let p = [1]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        step(|q| print(q.len()), &p)
+    }
+}
+
+fn main() { }

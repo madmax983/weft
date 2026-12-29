@@ -172,3 +172,41 @@ fn once_before_abort_ok() {
     f = || print(1)
     f()
 }
+
+// 9: a value keeps a reference that the callee gives it, and the callee
+// changes the place before a later run. An abort can be between the runs.
+fn gives_and_clears(f: fn(&Vec<u64>), g: fn()) {
+    let v = [1]
+    f(&v)
+    v.clear()
+    g()
+}
+fn keeps_an_element() {
+    let e = 0
+    let s = &e
+    gives_and_clears(|x| { s = &x[0] }, || print(s)) //~ W0312 W0312
+}
+fn keeps_no_element() {
+    let e = 0
+    gives_and_clears(|x| { e += x[0] }, || print(1))
+    print(e)
+}
+fn gives_fails_and_clears(f: fn(&Vec<u64>), g: fn()) {
+    let v = [1]
+    handle Fail { fn fail(m) { () } } in { then_fails(|| f(&v)) }
+    v.clear()
+    g()
+}
+fn keeps_across_abort() {
+    let e = 0
+    let s = &e
+    gives_fails_and_clears(|x| { s = &x[0] }, || print(s)) //~ W0312 W0312
+}
+fn adds_one(f: fn(&u64)) { let n = 1; f(&n); n += 1; f(&n) }
+fn keeps_a_number() {
+    let e = 0
+    let s = &e
+    adds_one(|x| { print(s); s = x })
+}
+
+fn main() { }
