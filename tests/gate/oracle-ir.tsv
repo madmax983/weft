@@ -8365,6 +8365,8 @@ b4e53d54ad124bc7c1534368760718563ed47fc9edfd9e2d0b8f948641cb310f	not-runnable	no
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 7276b6f10ccfe373c5570b47c82bf34dcd2d95edd41c19d818bf38fcc00ac53d	clean		tests/programs/460_hidden_references.wf
 9c3781e9170f1ca22dd98324ea1fb955549799f7f83d802c28fe3f47c5ef459c	not-runnable	no `main` and no test block	tests/programs/461_turns_of_callees.wf
+3c64d9f9fd25aea50b9ef9beaad24709c388a8862e2b66818562cfd7d99e1260	not-runnable	no `main` and no test block	tests/programs/462_closure_local_given.wf
+4a354c34e2c6dd1d8ed3c55a22a8df508dcfef70cc36387546f56ccda63c9560	not-runnable	no `main` and no test block	tests/programs/463_kept_then_changed.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf

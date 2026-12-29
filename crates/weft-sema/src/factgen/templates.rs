@@ -6230,6 +6230,19 @@ fn call_tasks(
                     .extend(between.iter().map(|&q| (main, q)));
             }
         }
+        // The references that this value stores come into their places at
+        // `Ret`, after each task. So the changes of the values that run after it
+        // come there too (W0301, hole hunt round 28).
+        if let Some(ret) = nodes.ret {
+            let behind: BTreeSet<PlaceId> = mine
+                .iter()
+                .filter(|a| !a.stores.is_empty() || !a.rebinds.is_empty())
+                .flat_map(|a| a.behind.iter().copied())
+                .collect();
+            em.facts
+                .mutates_at
+                .extend(behind.into_iter().map(|q| (ret, q)));
+        }
         // The second run gets other places than the first one (ADR 0029,
         // stage F4): the second start node has only the places that the
         // value reaches through its captures.

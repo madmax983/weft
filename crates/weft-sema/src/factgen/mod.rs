@@ -1630,16 +1630,7 @@ pub fn emit_parts(
     // `Holders::finish`, which gives the owner row of a local to each
     // version of the local: the root of the local holds the value of each
     // version (`owner(Rt, V)`, `spec/weft.dl`).
-    let owners: Vec<(PlaceId, weft_facts::VarId)> = roots
-        .local_roots()
-        .filter_map(|(k, r)| vars.get(&vars::VarKey::S(k.0, k.1)).map(|v| (r, v)))
-        .chain(
-            roots
-                .cell_roots()
-                .filter_map(|(k, r)| vars.get(&vars::VarKey::C(k.0, k.1)).map(|v| (r, v))),
-        )
-        .collect();
-    facts.owner.extend(owners);
+    owned_locals(facts, &roots, &vars);
     // The values that callees hold get the abort and the `multi` of their
     // call nodes (follow-up F20.2).
     let held = holders.held().to_vec();
@@ -2647,6 +2638,18 @@ fn kept_runs(
     hx.op_places.read.extend(read_ops);
     hx.op_places.read.sort();
     hx.op_places.read.dedup();
+}
+
+/// Gives each local with a root, and each cell of a local that a closure
+/// captures `ByRef`, its `owner` row.
+fn owned_locals(facts: &mut FnFacts, roots: &alpha::Roots, vars: &vars::Vars) {
+    let locals = roots
+        .local_roots()
+        .filter_map(|(k, r)| vars.get(&vars::VarKey::S(k.0, k.1)).map(|v| (r, v)));
+    let cells = roots
+        .cell_roots()
+        .filter_map(|(k, r)| vars.get(&vars::VarKey::C(k.0, k.1)).map(|v| (r, v)));
+    facts.owner.extend(locals.chain(cells));
 }
 
 /// The changes of a body that can make a reference in a heap slot invalid:
@@ -4197,16 +4200,7 @@ fn closure_summary(
             &hx,
         );
         hx.op_places.clause_changes = late.clause_changes();
-        let owners: Vec<(PlaceId, weft_facts::VarId)> = roots
-            .local_roots()
-            .filter_map(|(k, r)| vars.get(&vars::VarKey::S(k.0, k.1)).map(|v| (r, v)))
-            .chain(
-                roots
-                    .cell_roots()
-                    .filter_map(|(k, r)| vars.get(&vars::VarKey::C(k.0, k.1)).map(|v| (r, v))),
-            )
-            .collect();
-        facts.owner.extend(owners);
+        owned_locals(&mut facts, &roots, &vars);
         handlers::continuations(
             &handlers::Tables {
                 p,
@@ -4238,6 +4232,8 @@ fn closure_summary(
             &clause_holds,
             &late,
         );
+    } else {
+        owned_locals(&mut facts, &roots, &vars);
     }
     runs_after(&mut runs, &cycles);
     let slot_holds = holders.slot_holds(&facts);

@@ -6720,6 +6720,9 @@ in the default set):
   it, and between two runs of it. A caller emits the task of each value alone, so it changes the
   places of the values in between before the next run (`Applied::between`; programs 458 and 461, test
   `callback_turns.rs`).
+- The references that a value stores come into their places at `Ret`. `Applied::behind` has the places
+  that other values change that the callee can run later: a task slot changes them at `Ret` too
+  (program 463, test `callback_refs.rs`).
 - A closure can start a task in a scope of its maker. `Summary::task_uses` has the places of the
   task, and `Run::follows` has the values that can run after the start (program 455).
 - A function can keep a reference while code of its caller runs. A run gives this in `Run::kept`,

@@ -3365,6 +3365,9 @@ pub struct Applied {
     /// The places that the other values change that the callee can run between
     /// two runs of this value (hole hunt round 26).
     pub between: Vec<PlaceId>,
+    /// The places that the other values change that the callee can run after a
+    /// run of this value (hole hunt round 28).
+    pub behind: Vec<PlaceId>,
     /// The places that the tasks of the callee read while it runs the value.
     pub during_reads: Vec<PlaceId>,
     /// The places that the callee can change after it runs the value
@@ -8245,7 +8248,8 @@ fn started_before(
     Ok(())
 }
 
-/// Sets `Applied::turns` and `Applied::between` of the apps of the runs `runs`
+/// Sets `Applied::turns`, `Applied::between` and `Applied::behind` of the apps
+/// of the runs `runs`
 /// of a callee (`Run::turns`, hole hunt round 26). `given` has the apps of each
 /// run.
 fn note_turns(
@@ -8281,7 +8285,19 @@ fn note_turns(
         let Some(run) = runs.get(*index) else {
             continue;
         };
+        // The values that the callee can run after a run of this one. With more
+        // than one value in one parameter, a second run can be of another one.
+        let key = (run.param, run.capture);
+        let behind: BTreeSet<PlaceId> = runs
+            .iter()
+            .filter(|r| !r.result && r.turns.earlier.contains(&key))
+            .map(|r| (r.param, r.capture))
+            .chain((run.seq && span.len() > 1).then_some(key))
+            .filter_map(|k| values.get(&k))
+            .flat_map(|v| v.1.iter().copied())
+            .collect();
         for a in apps.out.get_mut(span.clone()).unwrap_or_default() {
+            a.behind = behind.iter().copied().collect();
             for k in &run.turns.earlier {
                 if let Some((keys, _)) = values.get(k) {
                     a.turns.earlier.extend(keys.iter().copied());
@@ -10196,6 +10212,7 @@ fn apply_value_at(
                 during_reads: Vec::new(),
                 turns: super::summary::Turns::default(),
                 between: Vec::new(),
+                behind: Vec::new(),
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
@@ -10517,6 +10534,7 @@ fn apply_value_at(
                 during_reads: Vec::new(),
                 turns: super::summary::Turns::default(),
                 between: Vec::new(),
+                behind: Vec::new(),
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
@@ -10922,6 +10940,7 @@ fn apply_value_at(
                 during_reads: Vec::new(),
                 turns: super::summary::Turns::default(),
                 between: Vec::new(),
+                behind: Vec::new(),
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,

@@ -19601,6 +19601,23 @@ at one node. Now the stated order counts together with each run of a call before
 forms. The second test of `callback_turns.rs` makes up to three functions that call each other: the old build
 accepts 12 of 2,000 such programs that have a fault, and the new one accepts none of 15,000.
 
+### References that callbacks keep as built (hole hunt round 28)
+
+`callback_refs.rs` makes random functions that give references to the callbacks of the caller and get
+references from them. It found two holes.
+
+- **A local of a closure.** `call(|| { { let l = [7]; keep(&l[0]) }; read() })`: `Run::lost` says that a place
+  that `keep` got is gone at the run of `read`. The end of a local comes from its `owner` row, but the facts of
+  a closure had these rows only when the closure has a handler. Now each closure has them
+  (`factgen::owned_locals`). Program 462.
+- **Keep and then change, in a task.** `s.spawn(|| { keep(); change() })`: the references that `keep` stores
+  come into their places at the `Ret` node of the call, but the change of the task of `change` came before
+  `Ret`. So the caller read the reference after the call with no error. `Applied::behind` has the places that
+  the values change that the callee can run after a value (from `Run::turns`), and the change is at `Ret` too
+  if the value stores a reference. Program 463.
+
+A run of 12,000 programs has 2,077 with a fault, and the checker accepts none of them.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
