@@ -1,5 +1,5 @@
 //! A differential test of the checker for a call that moves into other code
-//! (hole hunt round 25).
+//! (hole hunt rounds 25 and 26).
 //!
 //! Each program is a small base program with one marked call. The test puts
 //! the call into closures, clauses, callees, lists and scopes. The program
@@ -44,11 +44,14 @@ fn reads_part(c: &Rc<Ct>) { let r = &c.n[0]; m(); print(r) }
 fn sees(p: &Vec<u64>) { print(p.len()) }
 fn on(f: fn(&Vec<u64>), p: &Vec<u64>) { f(p) }
 fn fails(g: fn()) / fail { g(); fail(\"x\") }
+fn gives<T>(g: fn(T), t: T) { call(|| { g(t) }) }
+fn id(f: fn()) -> fn() { f }
+fn picks() / M { if m() { print(1) } }
 ";
 
 /// The base programs that have a fault: the code of `main`, with the marked
 /// call between `«` and `»`. The items before `main` are in the first part.
-const FAULTY: [(&str, &str); 14] = [
+const FAULTY: [(&str, &str); 22] = [
     // A clause that a callee runs clears the list of `r`.
     ("", "let v = [1, 2]; let r = &v[0]; handle Log { fn log(m) { v.clear(); resume(()) } } in { «work()» }; print(r)"),
     ("", "let v = [1, 2]; let r = &v[0]; handle Log { fn log(m) { v.clear(); resume(()) } } in { let h = H { f: || log(1) }; «field(&h)» }; print(r)"),
@@ -68,10 +71,23 @@ const FAULTY: [(&str, &str); 14] = [
     ("fn both(f: fn(), v: &Vec<u64>) / async, mut(v) { scope { s => s.spawn(|| f()); handle Ask { fn ask(k) { v.clear(); resume(1) } } in { «asks()» }; () } }\n", "let w = [1, 2]; both(|| print(w.len()), &w)"),
     ("fn both(f: fn(), v: &Vec<u64>) / async, mut(v) { scope { s => handle Ask { fn ask(k) { s.spawn(|| v.clear()); resume(1) } } in { asks() }; «f()»; () } }\n", "let w = [1, 2]; both(|| print(w.len()), &w)"),
     ("", "let st = St { k: 0 }; scope { s => handle Ask { fn ask(k) { s.spawn(|| st.k += 1); resume(1) } } in { asks(); «print(st.k)» }; () }"),
+    // Round 26: a callee gives a closure to a closure argument.
+    ("", "let w = [1]; «gives(|x: fn()| { let r = &w[0]; x(); print(r) }, || w.clear())»"),
+    ("", "let b = Buf { items: [1] }; «gives(|x: fn()| { x(); x() }, || eat(b))»"),
+    // A task starts a task and runs a value of the caller.
+    ("fn both(f: fn(), v: &Vec<u64>) / async, mut(v) { scope { s => let k = || { s.spawn(|| v.clear()); «f()» }; s.spawn(k); () } }\n", "let w = [1, 2]; both(|| print(w[0]), &w)"),
+    // Two closures hold one parameter.
+    ("fn both(f: fn()) { let c = || f(); «two(around(c), c)» }\n", "let b = Buf { items: [1] }; both(|| eat(b))"),
+    // A closure of an outer handler runs below an inner handler.
+    ("", "let v = [1]; handle Log { fn log(m) { v.clear(); resume(()) } } in { let c = around(work); let r = &v[0]; handle Log { fn log(m) { resume(()) } } in { «c()» }; print(r) }"),
+    // The callee fails after it ran a value.
+    ("", "let b = Buf { items: [1] }; let f = id(|| eat(b)); handle Fail { fn fail(m) { () } } in { fails(|| { «f()» }) }; f()"),
+    ("fn step() / M { let b = Buf { items: [1] }; let h = || eat(b); handle Fail { fn fail(m) { () } } in { fails(|| { «picks()» }) }; h() }\n", "handle M { fn m() { resume(true); resume(false) } } in { step() }"),
+    ("", "let v = [1, 2]; let w = [3]; let r = &w[0]; handle Fail { fn fail(m) { () } } in { fails(|| { «call(|| { r = &v[0] })» }) }; v.clear(); print(r)"),
 ];
 
 /// The base programs that have no fault.
-const CLEAN: [(&str, &str); 7] = [
+const CLEAN: [(&str, &str); 10] = [
     ("", "let v = [1, 2]; let r = &v[0]; handle Log { fn log(m) { print(v.len()); resume(()) } } in { «work()» }; print(r)"),
     ("", "let v = [1, 2]; let u = [1]; let r = &v[0]; handle Log { fn log(m) { u.clear(); resume(()) } } in { let h = H { f: || log(1) }; «field(&h)» }; print(r)"),
     ("", "let v = [1, 2]; let l = [|| v.clear()]; «first(&l)»; print(v.len())"),
@@ -79,10 +95,13 @@ const CLEAN: [(&str, &str); 7] = [
     ("fn step(p: &Vec<u64>) / M, mut(p) { «on(sees, p)»; m(); p.clear() }\n", "let p = [1]; handle M { fn m() { resume(true) } } in { step(&p) }"),
     ("", "let b = Buf { items: [1] }; let fs = Vec.new(); fs.push(|| print(b.items.len())); «first(&fs)»; first(&fs)"),
     ("", "let st = St { k: 0 }; let o = St { k: 0 }; scope { s => handle Fail { fn fail(m) { print(o.k) } } in { «fails(|| { s.spawn(|| st.k += 1); () })» } }"),
+    ("", "let w = [1]; «gives(|x: fn()| { let r = &w[0]; print(r); x() }, || w.clear())»"),
+    ("fn both(f: fn(), g: fn()) { let c = || f(); «two(around(c), g)» }\n", "let b = Buf { items: [1] }; let d = Buf { items: [1] }; both(|| eat(b), || eat(d))"),
+    ("", "let b = Buf { items: [1] }; let f = id(|| eat(b)); handle Fail { fn fail(m) { () } } in { fails(|| { «f()» }) }; f = work; print(1)"),
 ];
 
 /// Code that runs the call `@` one time.
-const AROUND: [&str; 26] = [
+const AROUND: [&str; 30] = [
     "{ let g = || { @ }; g() }",
     "call(|| { @ })",
     "{ let g = || { @ }; call(g) }",
@@ -97,6 +116,10 @@ const AROUND: [&str; 26] = [
     "{ let l: Vec<fn()> = [|| { @ }]; let g = l[0]; g() }",
     "{ let l: Vec<fn()> = [|| { @ }]; first(&l) }",
     "gen(1, || { @ })",
+    "gives(|x: fn()| x(), || { @ })",
+    "gives(|x: fn()| { let g = || x(); g() }, || { @ })",
+    "handle Fail { fn fail(m) { () } } in { fails(|| { @ }) }",
+    "handle Fail { fn fail(m) { () } } in { call(|| fails(|| { @ })) }",
     "two(|| { @ }, || { () })",
     "two(|| { () }, || { @ })",
     "for i in 0..1 { @ }",

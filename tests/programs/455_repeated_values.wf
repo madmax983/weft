@@ -1,0 +1,174 @@
+// Function values that a run node runs again, late, or from more than one
+// frame (hole hunt round 26). Each bad case has a clean case beside it.
+
+effect Peek { fn peek() }
+effect Op { fn op() }
+effect Log { fn log(m: i64) }
+linear struct Tx { id: u64 }
+
+fn call(f: fn()) { f() }
+fn two(f: fn(), g: fn()) { f(); g() }
+fn id(x: fn()) -> fn() { x }
+fn done(t: Tx) { let Tx(i) = t }
+fn take(v: Vec<u64>) { print(v.len()) }
+
+// 1: a generic callee gives a closure to a closure argument, which runs it
+// as two tasks, two times, or not at all.
+fn give<T>(g: fn(T), t: T) / async { call(|| { g(t) }) }
+fn gives<T>(g: fn(T), t: T) { call(|| { g(t) }) }
+fn given_task_twice() / async {
+    let n = 0
+    give(|x: fn()| { scope { s => s.spawn(x); s.spawn(x); () } }, || n += 1) //~ W0403 W0405 W0405
+    print(n)
+}
+fn given_task_once() / async {
+    let n = 0
+    give(|x: fn()| { scope { s => s.spawn(x); () } }, || print(n))
+    print(n)
+}
+fn given_not_run() {
+    let t = Tx { id: 1 }
+    gives(|x: fn()| { () }, || done(t)) //~ W0601
+}
+fn given_run_twice() {
+    let v = [1]
+    gives(|x: fn()| { x(); x() }, || take(v)) //~ W0502 W0502
+}
+fn given_run_once() {
+    let t = Tx { id: 1 }
+    let v = [1]
+    gives(|x: fn()| x(), || done(t))
+    gives(|x: fn()| x(), || take(v))
+}
+
+// 2: the closure argument holds a reference while it runs the other one.
+fn given_clears() {
+    let w = Vec.new()
+    w.push(1)
+    gives(|x: fn()| { let r = &w[0]; x(); print(r) }, || w.clear()) //~ W0301
+}
+fn given_clears_after() {
+    let w = Vec.new()
+    w.push(1)
+    gives(|x: fn()| { let r = &w[0]; print(r); x() }, || w.clear())
+}
+
+// 3: a task starts a task, then runs a callback of the caller.
+fn task_then_callback(f: fn(), v: &Vec<u64>) / async, mut(v) {
+    scope { s =>
+        let k = || { s.spawn(|| v.clear()); f() }
+        s.spawn(k)
+        ()
+    }
+}
+fn callback_reads_other() / async {
+    let w = [1, 2]
+    task_then_callback(|| print(w[0]), &w) //~ W0405
+}
+fn callback_reads_own() / async {
+    let w = [1, 2]
+    let u = [3]
+    task_then_callback(|| print(u[0]), &w)
+}
+
+// A task gives a callback to a callback.
+fn task_gives(g: fn(fn()), f: fn()) / async { scope { s => s.spawn(|| g(f)) } }
+fn given_in_task() / async {
+    let w = Vec.new()
+    w.push(1)
+    task_gives(|x| { let r = &w[0]; x(); print(r) }, || w.push(3)) //~ W0301
+}
+fn given_in_task_ok() / async {
+    let w = Vec.new()
+    w.push(1)
+    task_gives(|x| { let r = &w[0]; print(r); x() }, || w.push(3))
+}
+
+// 4: the result of a branch goes to a callback after another callback.
+fn result_then_use<T>(k: fn() -> T, h: fn(), u: fn(T)) / async, par {
+    let r = fork(|| k(), || ()).0
+    h()
+    u(r)
+}
+fn result_is_cleared() / async, par {
+    let w = [1]
+    result_then_use(|| w.get(0), || w.clear(), |r| print(r)) //~ W0312
+}
+fn result_is_kept() / async, par {
+    let w = [1]
+    result_then_use(|| w.get(0), || print(w.len()), |r| print(r))
+}
+
+// 5: a clause performs in a scope, and the outer clause keeps a reference.
+fn peek_in_scope() {
+    let v = [1]
+    handle Peek {
+        fn peek() { let y = &v[0]; resume(()); print(y + 1) } //~ W0301
+    } in {
+        handle Op { fn op() { scope { s => peek(); () } } } in { op() }
+        v.clear()
+    }
+}
+fn peek_in_scope_ok() {
+    let v = [1]
+    handle Peek {
+        fn peek() { let y = &v[0]; print(y + 1); resume(()) }
+    } in {
+        handle Op { fn op() { scope { s => peek(); () } } } in { op() }
+        v.clear()
+    }
+}
+
+// 6: two closures of a callee hold the same parameter, and both run.
+fn wrap(f: fn()) -> fn() { || f() }
+fn both_wrapped(f: fn(), h: fn()) { let c = || f(); two(wrap(c), c) }
+fn one_wrapped(f: fn(), h: fn()) { let c = || f(); two(wrap(c), h) }
+fn wrapped_twice() {
+    let v = [1]
+    let u = [2]
+    both_wrapped(|| take(v), || take(u)) //~ W0502
+}
+fn wrapped_once() {
+    let v = [1]
+    let u = [2]
+    one_wrapped(|| take(v), || take(u))
+}
+
+// 7: a closure runs an item in its own frame and through a made closure: the
+// made closure performs to the outer handler.
+fn work() { log(1) }
+fn mk(f: fn()) -> fn() { || f() }
+fn made_outside() {
+    let v = [1]
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let c = mk(work)
+        let r = &v[0]
+        handle Log { fn log(m) { resume(()) } } in { call(|| c()) }
+        print(r + 0) //~ W0301
+    }
+}
+fn made_inside() {
+    let v = [1]
+    handle Log { fn log(m) { v.clear(); resume(()) } } in {
+        let r = &v[0]
+        handle Log { fn log(m) { resume(()) } } in { call(|| work()) }
+        print(r + 0)
+    }
+}
+
+// 8: the callee runs the value and then fails: the code after the `handle`
+// sees that the value moved.
+fn then_fails(f: fn()) / fail { f(); fail("q") }
+fn once_before_abort() {
+    let v = [1]
+    let f = id(|| take(v))
+    handle Fail { fn fail(m) { () } } in { then_fails(|| f()) }
+    f() //~ W0502
+}
+fn once_before_abort_ok() {
+    let v = [1]
+    let f = id(|| take(v))
+    handle Fail { fn fail(m) { () } } in { then_fails(|| f()) }
+    f = || print(1)
+    f()
+}

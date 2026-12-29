@@ -17,7 +17,7 @@ fn ask_with_task(f: fn()) / Ask, async {
 fn a_task_of_a_callee() / async {
     let v = [1, 2]
     handle Ask { fn ask() { print(v.len()); resume(1) } } in {
-        run(|| ask_with_task(|| v.push(3)))   //~ W0405
+        run(|| ask_with_task(|| v.push(3)))   //~ W0405 W0405
     }
 }
 
@@ -25,7 +25,7 @@ fn a_task_of_a_callee() / async {
 fn a_deeper_task() / async {
     let v = [1, 2]
     handle Ask { fn ask() { print(v.len()); resume(1) } } in {
-        run_and_ask(|| run(|| ask_with_task(|| v.push(3))))   //~ W0405
+        run_and_ask(|| run(|| ask_with_task(|| v.push(3))))   //~ W0405 W0405 W0405
     }
 }
 

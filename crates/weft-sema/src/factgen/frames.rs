@@ -2338,7 +2338,8 @@ fn in_run_of(p: &Program, b: BodyId, handled: BodyId) -> bool {
 /// property, or the result of a call of a function item with an IR body
 /// through such an environment whose result can be closures that the callee
 /// makes and function items only (part `ret.fns`, not empty: a declaration
-/// such as `Vec.pop` gives no part). No write of a part, no reference to the
+/// such as `Vec.pop` gives no part), if each argument with a function part
+/// has the same property. No write of a part, no reference to the
 /// local, and no closure that shares its cell (`shares_cell`): a callee or
 /// the closure could put another value into it.
 fn made_under(
@@ -2429,7 +2430,15 @@ fn made_under(
                 }
             }
             if let Some(q) = term_dest(&blk.term.kind).filter(|q| is_owner(bid, q)) {
-                if !q.proj.is_empty() || !maker(&blk.term.kind) {
+                // A closure that the callee makes can hold the arguments, also
+                // behind a reference (`of_field(&h)`): it runs their
+                // values with the handlers where they were made (hole hunt
+                // round 26).
+                let args_ok = match &blk.term.kind {
+                    TermKind::Call { args, .. } => args.iter().all(&part_ok),
+                    _ => false,
+                };
+                if !q.proj.is_empty() || !maker(&blk.term.kind) || !args_ok {
                     return false;
                 }
                 any = true;
