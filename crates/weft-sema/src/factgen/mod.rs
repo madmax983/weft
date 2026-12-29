@@ -1759,7 +1759,7 @@ pub fn emit_parts(
     let left = (&slot_holds, &return_nodes(&table, entry, body)[..]);
     let own_nodes = add_aborts(&table, &mut runs);
     kept_runs(facts, (p, &tys, &roots), &table, &mut hx, &mut runs, left);
-    lost_runs(facts, &mut hx.op_places, &mut runs);
+    lost_runs(facts, (p, &tys, &roots), &mut hx.op_places, &mut runs);
     let stale = slot_holds.stale(
         facts,
         &return_nodes(&table, entry, body),
@@ -2609,8 +2609,14 @@ fn slot_changes(facts: &FnFacts) -> Vec<(weft_facts::NodeId, PlaceId)> {
 ///
 /// The operations that a handler of a caller handles (`ops`) are such runs
 /// too: the clause can keep what it gets.
+///
+/// The value can also keep a reference into a part of the place that it gets
+/// (`|x| s = &x[0]`). So a change of a local of the body counts too if a part
+/// of the local can move or go away (`has_unstable_parts`, hole hunt round
+/// 26). A caller sees a change of its own places itself.
 fn lost_runs(
     facts: &FnFacts,
+    (p, tys, roots): (&weft_ir::Program, &weft_ir::ty::TyTable, &alpha::Roots),
     ops: &mut crate::analysis::clause::OpNodes,
     runs: &mut [(crate::analysis::transfer::RunOf, bool)],
 ) {
@@ -2680,6 +2686,21 @@ fn lost_runs(
         .chain(facts.moved_part.iter().map(|&(p, n)| (n, p)))
         .chain(facts.releases_at.iter().copied())
         .collect();
+    // The places of a run that are, or are in, a local with parts that a
+    // change of the local can move.
+    let parts: BTreeSet<PlaceId> = given
+        .iter()
+        .flat_map(|(_, ps)| ps.iter().copied())
+        .filter(|&q| {
+            let root = facts.place(q).root;
+            matches!(
+                roots.role(root),
+                Some(alpha::Role::Local(_) | alpha::Role::Cell(_))
+            ) && roots
+                .root_ty(p, root)
+                .is_none_or(|t| has_unstable_parts(tys, t, 0))
+        })
+        .collect();
     let mut lost: Vec<BTreeSet<PlaceId>> = vec![BTreeSet::new(); given.len()];
     // One walk for the runs of one call.
     let mut steps: BTreeMap<&BTreeSet<weft_facts::NodeId>, BTreeSet<PlaceId>> = BTreeMap::new();
@@ -2693,7 +2714,10 @@ fn lost_runs(
             let gone: BTreeSet<weft_facts::NodeId> = changes
                 .iter()
                 .filter(|&&(n, m)| {
-                    from.contains(&n) && crate::analysis::apply::may_invalidate(facts, m, q)
+                    from.contains(&n)
+                        && (crate::analysis::apply::may_invalidate(facts, m, q)
+                            || (parts.contains(&q)
+                                && crate::analysis::apply::may_free(facts, m, q)))
                 })
                 .chain(frees.iter().filter(|&&(n, m)| {
                     from.contains(&n) && crate::analysis::apply::may_free(facts, m, q)
@@ -2731,6 +2755,27 @@ fn lost_runs(
             }
         }
         r.lost.sort();
+    }
+}
+
+/// True if a value of type `t` can have a part that a change of the value
+/// moves or frees (an unstable step: an element of a list, the data of a
+/// variant). What a reference points into is no part.
+fn has_unstable_parts(tys: &weft_ir::ty::TyTable, t: weft_ir::TyId, depth: usize) -> bool {
+    use weft_ir::{ty::AdtKind, Ty};
+    if depth > 16 {
+        return true;
+    }
+    match tys.try_get(t) {
+        Some(Ty::Unit | Ty::Bool | Ty::Never | Ty::Int(_) | Ty::Ref(_) | Ty::Fn(_)) => false,
+        Some(Ty::Tuple(ts)) => ts.iter().any(|&x| has_unstable_parts(tys, x, depth + 1)),
+        Some(Ty::Adt(a, _)) => match tys.adts().get(a.index()).map(|d| &d.kind) {
+            Some(AdtKind::Struct(fs)) => fs
+                .iter()
+                .any(|f| has_unstable_parts(tys, f.ty, depth + 1)),
+            _ => true,
+        },
+        _ => true,
     }
 }
 
@@ -4100,7 +4145,7 @@ fn closure_summary(
         &mut runs,
         left,
     );
-    lost_runs(&facts, &mut hx.op_places, &mut runs);
+    lost_runs(&facts, (p, &tys, &roots), &mut hx.op_places, &mut runs);
     let stale = slot_holds.stale(
         &facts,
         &return_nodes(&table, cb, body),
