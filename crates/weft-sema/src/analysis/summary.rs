@@ -438,6 +438,11 @@ pub struct TaskHow {
     /// Two tasks of the value can run at the same time (a spawn in a loop,
     /// two spawns): each run of the task conflicts with the other one.
     pub twice: bool,
+    /// With `twice`: any two runs of the value that can be at the same time
+    /// get separate places, and the body checks it (ADR 0029, stage F4,
+    /// [`super::apart`]). It holds if the arguments of each pair of
+    /// parameters here are separate at the caller. `None` if it is not known.
+    pub apart: Option<super::apart::Cross>,
     /// The function values of the interface (the parameter or the capture,
     /// true for a capture) that the body runs while the task runs. A closure
     /// body has values of both kinds.
