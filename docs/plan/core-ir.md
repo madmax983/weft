@@ -19524,6 +19524,65 @@ Program 454 has the forms. `crates/weft-cli/tests/moved_calls.rs` makes 3,000 pr
 programs and 26 forms of code around the call. The check before this round accepts all eleven
 marked calls of program 454.
 
+### Runs again, late runs and runs by turns as built (hole hunt round 26)
+
+The generator of round 25 ran on each program of the repository that has a fault. Then 20 to 50
+small programs by hand looked at the area of each hole. A second generator makes random functions
+that run two callbacks. Together they found twenty accepted faults. The causes:
+
+- **A value that a node applies more than one time.** A call applies each function value one time
+  for each set of places. If another frame runs the same value, the app now joins both ways
+  (`Apps::ways`, `Apps::again`, `Apps::settle`): it runs again, a handler counts only if it is
+  around each way, and code that must stay closed stays closed. Two closures that hold one parameter are two
+  runs (`Apps::owned`), and a value that code of a caller gives to other code of the caller goes
+  up as a run of the body (`transfer::via_up`).
+- **Tasks of a scope of the maker.** A closure can start a task in a scope of its maker and then
+  run a callback. The task has no row in the facts of the closure. Its places are in
+  `Handlers::maker_uses`, and the callback gets them in `Run::during`
+  (`tasks::maker_during`). The summary gives the places to the maker (`Summary::task_uses`), and
+  `Run::follows` says which callback can come after the start (`transfer::started_before`). A closure
+  that a closure body makes can start a task in a scope of that body. This task has a row, but its
+  code is not in the facts, so its places also come from the summary
+  (`Handlers::made_sites`, `templates::made_task_uses`; program 457).
+- **Aborts after a late run.** The abort edges of a call leave from `Main`, and late runs are at
+  `Ret`. So each effect of a late run must also be at the abort nodes: the moves of `once` values
+  (`templates::changes_before_abort`), and the runs that can resume more than once. The runs at an
+  abort node also count for the changes that come after them (`NodeTable::abort_twins`).
+- **Made closures and handlers.** A closure that a callee made performs to the handlers around the
+  place where the callee ran, not to the handlers of the node that runs it. The arguments of the
+  callee must be from there too (`frames::made_under`).
+- **References that a value keeps.** `f(&v); v.clear(); g()` where `f` keeps `&x[0]`: the part `lost` of the
+  summary now also has the parts of a local that a change makes invalid
+  (`factgen::lost_runs`, W0312). Before, it had only the locals that ended or got a new value.
+- **Closures in a clause.** A clause gives a closure to a callee, and the closure performs an
+  operation of a handler around the `handle` of the clause. The node now runs the clause of that
+  handler (`clause::runs_inside`; program 459). Before, a closure with the capability was refused
+  (W0708), and a function value in a field was accepted with a fault. The refusal is gone.
+- **Runs by turns.** `s.spawn(|| { f(); h(); f(); h() })`: `f` keeps a reference, and `h` changes the
+  place before `f` runs again. A call emits the task of each callback alone, so no node had the
+  change between two runs of `f`. `Run::turns` says which other callbacks can run before a run and
+  between two runs (`tasks::turns`, from the order of the nodes, the order in each callee and the
+  clauses that a node runs). The caller changes the places of the callbacks in between
+  before the next run (`Applied::between`, W0301; program 458).
+
+`tasks::task_hows` runs a second time after the facts have the code of the clauses. With the separate
+places of parallel iterators (ADR 0029, stage F4), `tasks::add_same` joins the second result, and
+the nodes that run a clause keep no lend of a run only (`Aparts::with_clauses`).
+
+Limits (correct programs that the checker refuses):
+
+- A task that runs one callback again and another one only one time is W0708, as before
+  (`templates::two_runs`; program 240).
+- A closure whose maker is a call with an argument from outside an inner handler, but that
+  runs only inside it, can get a false W0301 (`frames::made_under`).
+- A callback that keeps `x` itself (not a part of it) gets W0312 when the callee changes the list and
+  runs another callback that reads only the list.
+- A program that already has an error can get a second one that is not correct (W0405, W0314).
+
+Programs 455 to 459 have the forms, with a clean case for each. `moved_calls.rs` has 24 programs
+with a fault and 11 clean ones in 30 forms now. `callback_turns.rs` makes 2,000 random functions. With
+no `Run::turns`, the checker accepts 19 of 6,000 such programs that have a fault.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

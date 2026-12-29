@@ -6680,6 +6680,12 @@ in the default set):
     (`handlers::late_uses`): the changes of the callee, and the ends of the locals of the runs.
   - An abort path of a call has the changes of its late runs and tasks at `FrameEnd`
     (`templates::changes_before_abort`; program 398, test `runs_and_handlers.rs`).
+- `Run::turns` of a function value has the other values of the interface that the body can run before
+  it, and between two runs of it. A caller emits the task of each value alone, so it changes the
+  places of the values in between before the next run (`Applied::between`; program 458, test
+  `callback_turns.rs`).
+- A closure can start a task in a scope of its maker. `Summary::task_uses` has the places of the
+  task, and `Run::follows` has the values that can run after the start (program 455).
 - A function can keep a reference while code of its caller runs. A run gives this in `Run::kept`,
   an operation in `OpPlaces::kept` (with the effect of the operation). The caller compares these
   places with what the callback or the clause changes at the call: W0312 (`roots::KEPT`,
