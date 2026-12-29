@@ -7636,8 +7636,7 @@ theorem taskFrames_resumeState {s : State} {k : Nat} {r : ContRec} (hk : s.conts
 theorem run_resume_fresh (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hm : r.multi = false) :
     StateT.run (ExceptT.run (resume env k v)) s =
-      StateT.run (ExceptT.run (deliver env v >>= fun _ => lateTimeoutFrom s.frames.length >>=
-        fun _ => pure ())) (resumeState s k r) := by
+      StateT.run (ExceptT.run (deliver env v)) (resumeState s k r) := by
   unfold resume
   simp only [run_bind, run_get, hk, hst, hm, Bool.false_eq_true, ↓reduceIte, run_modify, run_pure]
   simp only [resumeState, hm]
@@ -7749,9 +7748,7 @@ theorem outerMark_some {p : SFrame → Bool} :
 
 /-- `lateTimeout` fires (U5b): a live mark of the running task whose id expired starts an
 unwinding of the frames up to it, then `fail("timeout")` with the handlers of the mark.
-At a `checkInterrupt` it is the outermost such mark. At a `resume` it is the outermost
-such mark in the frames that the resume put back, so a mark below it can also have an
-expired id (`lateTimeoutFrom`). -/
+At a `checkInterrupt` it is the outermost such mark. A `resume` is no check (ADR 0010). -/
 def LateFire (s s' : State) : Prop :=
   ∃ id h pre rest, s.frames = pre ++ .timeout id h :: rest ∧
     (∀ x ∈ pre, isUnwind x = false) ∧ id ∈ s.expired ∧
@@ -7827,35 +7824,6 @@ theorem safe_lateTimeoutF (s : State) :
     | timeout id h =>
       simp only [run_bind, run_modify, run_pure]
       exact .inr ⟨trivial, id, h, pre, rest, hfr, hpre, List.elem_iff.mp hpm, rfl⟩
-    | _ => simp at hpm
-
-/-- `lateTimeoutFrom` at a `resume` has no UB: it changes nothing, or a mark in the top
-frames fires. -/
-theorem safe_lateTimeoutFromF (b : Nat) (s : State) :
-    Safe (lateTimeoutFrom b) s fun r s' => (r = false ∧ s' = s) ∨ (r = true ∧ LateFire s s') := by
-  unfold lateTimeoutFrom
-  unfold Safe
-  by_cases he : s.expired.isEmpty = true
-  · simp only [run_bind, run_get, he, ↓reduceIte, run_pure]
-    exact .inl ⟨trivial, trivial⟩
-  simp only [run_bind, run_get, he, Bool.false_eq_true, ↓reduceIte]
-  cases ho : outerMark (fun f => match f with
-      | SFrame.timeout x _ => s.expired.contains x
-      | _ => false) (s.frames.take (s.frames.length - b)) with
-  | none =>
-    simp only [run_pure]
-    exact .inl ⟨trivial, trivial⟩
-  | some t =>
-    obtain ⟨pre, m, rest⟩ := t
-    obtain ⟨hfr, hpre, hpm, -⟩ := outerMark_some ho
-    cases m with
-    | timeout id h =>
-      simp only [run_bind, run_modify, run_pure]
-      refine .inr ⟨trivial, id, h, pre, rest ++ s.frames.drop (s.frames.length - b), ?_, hpre,
-        List.elem_iff.mp hpm, rfl⟩
-      have e := List.take_append_drop (s.frames.length - b) s.frames
-      rw [hfr] at e
-      exact e.symm.trans (by simp)
     | _ => simp at hpm
 
 /-- An interrupt of the running task whose mark is `mk` (stage X4): a timeout mark whose id
@@ -8434,7 +8402,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact absurd hrst hne
   have e := run_resume_fresh env _ k' r'' v hk'' hst'' (hr2.trans hrm)
   unfold Safe; rw [e]
-  change Safe (deliver env v >>= fun _ => lateTimeoutFrom _ >>= fun _ => pure ())
+  change Safe (deliver env v)
     (resumeState (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) k' r'') _
   -- The state after the `resume`: the parked frames on top of the clause frame.
   have hs1f : s1.frames = .code f :: ws := by
@@ -8744,16 +8712,14 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h2 := store_inv h1 l0 b hbc vk hkl0 v hvv hlsz
   have hbs : b < s3.heap.size := addr_lt h1 hbc
   -- The value goes to the parked frame.
-  refine safe_bind _ _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
+  refine safe_mono _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
     (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
   rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
-  -- After the value goes to the frame, an expired timeout can fire (U5b.2a).
-  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutFromF _ s4) ?_
-  intro _ s5 h5
-  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2) (fun h => h.2)⟩
+  -- A `resume` is no check (ADR 0010): a deadline holds at the next check of the task.
+  refine ⟨s4, ?_, .inl rfl⟩
   have h3 := inv_move (s' := s4)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)
@@ -8883,14 +8849,14 @@ def DelivOut (f0 : Frame) (W : List SFrame) (s3 s4 : State) : Prop :=
 the end of `stack_resume` for any stack): the stack gets `StackInv0`. -/
 theorem deliver_parked (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s3 : State)
-    (f0 : Frame) (W W0 : List SFrame) (vk : VTy) (v : Val) (back : Nat)
+    (f0 : Frame) (W W0 : List SFrame) (vk : VTy) (v : Val)
     (h3fr : s3.frames = .code f0 :: W) (hpk3 : Parked env tys B ann s3 f0 W0 vk)
     (hmem3 : ∀ w ∈ W0, w ∈ W) (hhd : W.head? = W0.head?)
     (hch3 : Chain env tys B ann s3 f0.body f0.henv W)
     (hd3 : List.Pairwise Disj s3.frames) (hown3 : OwnInv s3)
     (hks3 : s3.kept.size ≤ s3.heap.size) (hvv : ValOk vk v)
     (hid0 : ∀ p ∈ f0.henv, p.2 < s3.nextId) (hNF3 : NoFresh s3) (htys : env.tys = tys) :
-    Safe (deliver env v >>= fun _ => lateTimeoutFrom back >>= fun _ => pure ()) s3 fun _ s' =>
+    Safe (deliver env v) s3 fun _ s' =>
       ∃ s4, ((StackInv0 env tys B ann s4 ∧ NoFresh s4) ∧ PreMoveS env tys s4 ∧
         DelivOut f0 W s3 s4) ∧ (s' = s4 ∨ LateFire s4 s') := by
   obtain ⟨hvw0, hB0, hwo0, htk0, bd0, blk0, c00, i00, cap, op, args, l0, n0, u0, hb0, hblk0, hc00, hi00,
@@ -8938,16 +8904,14 @@ theorem deliver_parked (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← h1.fsz]; exact lt_of_getElem? hbc
   have h2 := store_inv h1 l0 b hbc vk hkl0 v hvv hlsz
   -- The value goes to the parked frame.
-  refine safe_bind _ _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
+  refine safe_mono _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
     (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
   rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, -⟩
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; rw [htl] at hxs
-  -- After the value goes to the frame, an expired timeout can fire (U5b.2a).
-  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutFromF _ s4) ?_
-  intro _ s5 h5
-  refine safe_pure _ _ _ ⟨s4, ?_, h5.imp (fun h => h.2) (fun h => h.2)⟩
+  -- A `resume` is no check (ADR 0010): a deadline holds at the next check of the task.
+  refine ⟨s4, ?_, .inl rfl⟩
   have h3 := inv_move (s' := s4)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)

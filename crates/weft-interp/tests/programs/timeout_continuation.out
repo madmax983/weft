@@ -1,5 +1,6 @@
 caught: timeout
-caught: timeout
+block finished with no check
+v = 1
 v = 1
 fast
 caught timeout

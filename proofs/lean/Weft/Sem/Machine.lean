@@ -21,6 +21,7 @@ of the top frame, or one step of an unwinding or a `fork`. `runAll` is the
 scheduler loop.
 -/
 import Weft.Sem.Value
+import Weft.Sem.Fan
 import Weft.IR.Wf
 
 namespace Weft.Sem
@@ -185,6 +186,14 @@ structure Task where
   shape : Option Weft.Safety.VTy := none
   deriving Repr, Inhabited
 
+/-- The scope of a `fork` of a parallel chain waits for the tasks of its items (ADR
+0029): how their results join, and for a `reduce`, the next level of the tree (`TreeLevel`):
+the closure, the chain and the buffer of the list of the values. -/
+structure FanWait where
+  join : FanJoin
+  again : Option (Val × Fan × Addr) := none
+  deriving Repr
+
 /-- A scope (`ScopeRec`). -/
 structure ScopeRec where
   owner : Nat
@@ -192,6 +201,8 @@ structure ScopeRec where
   failure : Option String := none
   propagated : Bool := false
   henv : HEnv
+  /-- The chain that the `fork` of this scope runs, if any (ADR 0029). -/
+  fan : Option FanWait := none
   deriving Repr, Inhabited
 
 /-- A timer (`Timer`). -/
@@ -1097,6 +1108,45 @@ def native (env : Env) (name : String) (args : List Val) (dest : Place) : M Val 
     let (a, lo, hi) ← elemsOf (arg 0)
     if m < 0 || lo + m.toNat > hi then fault "the split point is out of bounds"
     return .tuple [.slice a lo (lo + m.toNat), .slice a (lo + m.toNat) hi]
+  | "Vec.append" =>
+    let (a, _, _) ← elemsOf (arg 0)
+    let (b, _, _) ← elemsOf (arg 1)
+    match ← load ⟨b, []⟩ with
+    | .list tb ys =>
+      store ⟨b, []⟩ (.list tb [])
+      match ← load ⟨a, []⟩ with
+      | .list t xs => store ⟨a, []⟩ (.list t (xs ++ ys)); return .unit
+      | _ => ub "a Vec buffer that is not a list"
+    | _ => ub "a Vec buffer that is not a list"
+  -- The slice of all elements: a chain starts one task for each item of it (`Fork` with
+  -- a `Fan`, ADR 0029).
+  | "Vec.par_iter" | "Slice.par_iter" =>
+    let (a, lo, hi) ← elemsOf (arg 0)
+    return .slice a lo hi
+  | "Vec.par_chunks" | "Slice.par_chunks" =>
+    if (← intOf (arg 1)) < 1 then fault "a chunk needs at least 1 element"
+    let (a, lo, hi) ← elemsOf (arg 0)
+    return .slice a lo hi
+  | "Vec.par_range" =>
+    let (a, _, _) ← elemsOf (arg 0)
+    match ← load ⟨a, []⟩ with
+    | .list _ [x, y] =>
+      let lo ← intOf x
+      let hi ← intOf y
+      let ns := (List.range (hi - lo).toNat).map fun (k : Nat) => Val.int (lo + Int.ofNat k)
+      return .vec (← alloc (.list none ns)) none
+    | .list _ _ => fault "internal: a range has two ends"
+    | _ => ub "a Vec buffer that is not a list"
+  | "Vec.par_any" =>
+    let (a, _, _) ← elemsOf (arg 0)
+    match ← load ⟨a, []⟩ with
+    | .list t (x :: xs) => store ⟨a, []⟩ (.list t xs); return x
+    | .list _ [] => fault "internal: a `reduce` has no value"
+    | _ => ub "a Vec buffer that is not a list"
+  | "Vec.par_item" | "Slice.par_item" =>
+    let (a, lo, hi) ← elemsOf (arg 0)
+    if lo ≥ hi then fault "internal: a task of a chain has no item"
+    return .ref ⟨a, [lo]⟩
   | "Box.new" => return .boxed (← alloc (arg 0))
   | "Rc.new" =>
     let a ← alloc (arg 0)
@@ -1594,23 +1644,6 @@ def lateTimeout : M Bool := do
     return true
   | _ => return false
 
-/-- `lateTimeout` at a `resume`: only a live mark in the top frames, above the `back`
-frames that were on the stack before the resume, can time out. These are the frames that
-the resume put back (ADR 0010). A mark below them did not leave the stack: its deadline
-holds at the next check (`late_timeout_from`). -/
-def lateTimeoutFrom (back : Nat) : M Bool := do
-  let st ← get
-  if st.expired.isEmpty then return false
-  let isExp (f : SFrame) : Bool := match f with
-    | .timeout x _ => st.expired.contains x
-    | _ => false
-  let n := st.frames.length - back
-  match outerMark isExp (st.frames.take n) with
-  | some (pre, .timeout id h, rest) =>
-    modify fun s => lateState s pre id h (rest ++ st.frames.drop n)
-    return true
-  | _ => return false
-
 /-- A child of scope `sid` failed: the frames of the scope unwind, then `fail(msg)`
 runs with the handlers of the scope (`scope_fail_unwind`). -/
 def scopeFailUnwind (sid : Nat) : M Bool := do
@@ -2027,12 +2060,10 @@ def resume (env : Env) (k : Nat) (v : Val) : M Unit := do
     else do
       modify fun s => { s with conts := s.conts.set! k { r with st := .resumed, frames := [] } }
       pure r.frames
-  let back := (← get).frames.length
   modify fun s => { s with frames := frames ++ s.frames }
+  -- A resume is no check: a deadline that passed while a block was in the continuation
+  -- holds at the next check of the task (ADR 0010).
   deliver env v
-  -- A deadline that passed while the block was in the continuation holds now. Only a
-  -- block that the resume put back times out here.
-  let _ ← lateTimeoutFrom back
 
 /-- Performs `fail(msg)` with the handlers `henv` (`fail`). -/
 def failWith (env : Env) (msg : String) (henv : HEnv) : M Unit := do
@@ -2090,6 +2121,139 @@ def failAfterResults (env : Env) (ts : List Nat) (msg : String) (henv : HEnv) : 
   push (.unwind [] [] (.fail msg henv) true [])
   addToUnwind [] (← doneResults env ts)
 
+/-- `isCopyV.go fuel v`: a copy of `v` is a value of its own (`is_copy`). -/
+def isCopyV.go : Nat → Val → Bool
+  | 0, _ => false
+  | n + 1, v => match v with
+    | .tuple vs => vs.all (isCopyV.go n)
+    | .strct _ fs lin => lin.isNone && fs.all (isCopyV.go n)
+    | .enm _ _ fs => fs.all (isCopyV.go n)
+    | .list .. | .vec .. | .boxed _ | .rc _ | .weak _ | .task _ | .iter _ => false
+    | _ => true
+
+@[inherit_doc isCopyV.go]
+def isCopyV (v : Val) : Bool := isCopyV.go deepFuel v
+
+/-- The cell of capture `i` of a closure value. -/
+def captureAt (cells : List Addr) (i : Nat) : M Addr :=
+  match cells[i]? with
+  | some a => return a
+  | none => fault "internal: a chain has no such capture"
+
+/-- A copy of closure `v` with its own copy of the plain data that the closure owns
+(`copy_closure`). -/
+def copyClosure (v : Val) : M Val := do
+  let .closure c cells owned h := v | fault "internal: a chain has no closure"
+  let mut cells := cells
+  let mut mine : List Addr := []
+  for o in owned do
+    let x ← load ⟨o, []⟩
+    if !isCopyV x then
+      mine := mine ++ [o]
+      continue
+    let a ← alloc x
+    cells := cells.map fun c => if c == o then a else c
+    mine := mine ++ [a]
+  return .closure c cells mine h
+
+/-- Closure `v` with capture `i` set to `x`, by value or by reference as before
+(`set_capture`). -/
+def setCapture (v : Val) (i : Nat) (x : Val) : M Val := do
+  let .closure c cells owned h := v | fault "internal: a chain has no closure"
+  let old ← captureAt cells i
+  let byRef := match ← load ⟨old, []⟩ with
+    | .ref _ => true
+    | _ => false
+  let mut cell ← alloc x
+  modify fun s => { s with capture := s.capture.set! cell true }
+  if byRef then
+    let r ← alloc (.ref ⟨cell, []⟩)
+    modify fun s => { s with capture := s.capture.set! r true }
+    cell := r
+  return .closure c (cells.set i cell) (owned.filter (· != old)) h
+
+/-- One closure for each item of a parallel chain: a copy of `v` whose captures hold
+the slices and the number of the item (`fan_items`). There are `itemCount` items, and item
+`i` gets the slice `itemRange` of each source (`Fan.lean`). -/
+def fanItems (v : Val) (fan : Fan) : M (List Val) := do
+  let .closure _ cells _ _ := v | fault "internal: a chain has no closure"
+  let mut parts : List (Nat × Addr × Nat × Nat × Nat) := []
+  let mut count : Option Nat := none
+  for p in fan.parts.toList do
+    let size ← match p.size with
+      | none => pure 1
+      | some i => do
+        let n ← intOf (← load ⟨← captureAt cells i, []⟩)
+        pure (max 1 n.toNat)
+    let (buf, lo, hi) ← elemsOf (← load ⟨← captureAt cells p.part, []⟩)
+    let n := itemCount lo hi size
+    if let some m := count then
+      if m != n then fault s!"`zip` of {m} and {n} items"
+    count := some n
+    parts := parts ++ [(p.part, buf, lo, hi, size)]
+  let mut out : List Val := []
+  for i in List.range (count.getD 0) do
+    let mut item ← copyClosure v
+    for (part, buf, lo, hi, size) in parts do
+      let r := itemRange lo hi size i
+      item ← setCapture item part (.slice buf r.1 r.2)
+    if let some k := fan.index then item ← setCapture item k (.int i)
+    out := out ++ [item]
+  return out
+
+/-- Starts a task for each closure of `fs` in a new scope, and pushes the mark that
+waits for them (`start_fork`). -/
+def startFork (env : Env) (fs : List Val) (fw : Option FanWait) : M Unit := do
+  let henv := (← top).henv
+  let sid ← newScope henv
+  modify fun s => { s with scopes := s.scopes.modify sid fun sc => { sc with fan := fw } }
+  let mut ts : List Nat := []
+  for fv in fs do
+    let t ← spawnTask env sid fv
+    setTask t fun x => { x with handle := .consumed }
+    ts := ts ++ [t]
+  push (.fork sid ts henv)
+
+/-- The value of the `fork` of a chain: an empty list and the list `vs`. The items stand
+for the second branch. -/
+def pairOfLists (vs : List Val) : M Val := do
+  let a ← alloc (.list none [])
+  let b ← alloc (.list none vs)
+  return .tuple [.vec a none, .vec b none]
+
+/-- The buffer of the list of a `reduce`: capture `part` of the first part of the chain. -/
+def treeList (v : Val) (fan : Fan) : M Addr := do
+  let .closure _ cells _ _ := v | fault "internal: a chain has no closure"
+  let some p := fan.parts[0]? | fault "internal: a `reduce` has no list"
+  let (a, _, _) ← elemsOf (← load ⟨← captureAt cells p.part, []⟩)
+  return a
+
+/-- One level of the tree of a `reduce` (`tree_level`): a task for each pair of
+neighbours of the list. A last value with no neighbour stays in the list. With at most one
+value, the tree is done. -/
+def treeLevel (env : Env) (v : Val) (fan : Fan) : M Unit := do
+  let some p := fan.parts[0]? | fault "internal: a `reduce` has no list"
+  let list ← treeList v fan
+  let .list t vals ← load ⟨list, []⟩ | fault "internal: a chain has no list"
+  store ⟨list, []⟩ (.list t [])
+  if vals.length ≤ 1 then
+    deliver env (← pairOfLists vals)
+    return
+  let mut fs : List Val := []
+  let mut rest := vals
+  for _ in vals do
+    match rest with
+    | a :: b :: more =>
+      let pair ← alloc (.list none [a, b])
+      let f ← copyClosure v
+      fs := fs ++ [← setCapture f p.part (.vec pair none)]
+      rest := more
+    | [a] =>
+      store ⟨list, []⟩ (.list t [a])
+      rest := []
+    | [] => pure ()
+  startFork env fs (some { join := .Tree, again := some (v, fan, list) })
+
 /-- A step of a `fork` mark on top (`fork_step`). -/
 def forkStep (env : Env) : M Unit := do
   let some (.fork sid ts henv) := (← get).frames.head? | ub "no fork on top"
@@ -2113,8 +2277,25 @@ def forkStep (env : Env) : M Unit := do
       setTask t fun x => { x with result := none }
       vals := vals ++ [v]
     | _ => vals := vals ++ [.unit]
+  match sc.fan with
+  | some { join := .Unit, .. } => deliver env (.tuple [.unit, .unit])
+  | some { again, .. } =>
+    let mut all : List Val := []
+    for v in vals do
+      let (a, _, _) ← elemsOf v
+      match ← load ⟨a, []⟩ with
+      | .list t xs => store ⟨a, []⟩ (.list t []); all := all ++ xs
+      | _ => ub "a Vec buffer that is not a list"
+    match again with
+    | some (c, fan, list) =>
+      -- The value with no neighbour is the last one.
+      match ← load ⟨list, []⟩ with
+      | .list t xs => store ⟨list, []⟩ (.list t (all ++ xs))
+      | _ => fault "internal: a chain has no list"
+      treeLevel env c fan
+    | none => deliver env (← pairOfLists all)
   -- A `fork` gives a tuple of the branch values.
-  deliver env (.tuple vals)
+  | none => deliver env (.tuple vals)
 
 /-- `join` on a task that is done (`join`). -/
 def joinDone (env : Env) (t : Nat) (henv : HEnv) : M Unit := do
@@ -2557,8 +2738,18 @@ def execTerm (env : Env) (bd : Body) (t : TermKind) : M Unit := do
       setTask t fun x => { x with handle := .consumed }
     | _ => pure ()
     goto env next
-  | .Fork _ branches dest next _ =>
+  | .Fork sites branches dest next _ =>
     let fs ← branches.toList.mapM readOperand
+    let fan := (sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan)
+    if let some fan := fan then
+      -- The items of a chain are tasks of the last branch (ADR 0029).
+      let some c := fs.getLast? | fault "internal: a chain has no closure"
+      await dest (some next)
+      if fan.join == .Tree then
+        treeLevel env c fan
+      else
+        startFork env (← fanItems c fan) (some { join := fan.join })
+      return
     let henv := (← top).henv
     let sid ← newScope henv
     let mut ts : List Nat := []
