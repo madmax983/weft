@@ -9924,9 +9924,11 @@ fn two_runs(
     // run node applies it at both nodes (each order), so its own change at
     // the first node ends a reference that it reads at the second one (a
     // false W0301; a call has the same old gap).
+    // The same for a value that runs one time on more than one exclusive path
+    // (`again` with no `seq`, hole hunt round 26).
     if apps
         .iter()
-        .any(|a| a.again && a.order && !(a.code && frame))
+        .any(|a| a.again && (a.order || !a.seq) && !(a.code && frame))
     {
         return false;
     }
