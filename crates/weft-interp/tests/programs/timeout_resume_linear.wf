@@ -1,0 +1,72 @@
+// A resume that puts a `with_timeout` block back after its deadline gives the
+// block the value of the operation (issue #78, ADR 0010). The value can be linear
+// with no `on abort`: a timeout at the resume would lose it. The block holds the
+// value after the resume, and times out at its next check.
+linear struct Tx { id: u64 }
+fn commit(t: Tx) { let Tx(i) = t; print("commit {i}") }
+effect Begin { fn begin() -> Tx }
+effect Tick { fn tick() }
+
+// The clause sleeps past the deadline.
+fn one() / clock, fail, Begin {
+    with_timeout(5.ms) {
+        let t = begin()
+        commit(t)
+        sleep(1.ms)
+        print("not here")
+    }
+}
+
+// The block ends with the value, with no check.
+fn gives() / clock, fail, Begin {
+    let t = with_timeout(5.ms) { begin() }
+    commit(t)
+}
+
+// Two blocks: the outer one times out at the check after the inner one ends.
+fn two_blocks() / clock, fail, Begin {
+    with_timeout(5.ms) {
+        let t = with_timeout(3.ms) { begin() }
+        commit(t)
+        sleep(1.ms)
+        print("not here")
+    }
+}
+
+fn late() / io {
+    handle Fail { fn fail(m) { print("caught: {m}") } } in {
+        handle Begin { fn begin() { sleep(10.ms); resume(Tx { id: 1 }) } } in { one() }
+    }
+}
+
+// The resume is in the handled body of a local handler of the clause.
+fn late_nested() / io {
+    handle Fail { fn fail(m) { print("caught: {m}") } } in {
+        handle Begin {
+            fn begin() {
+                sleep(10.ms)
+                handle Tick { fn tick() { resume(()) } } in { resume(Tx { id: 2 }) }
+            }
+        } in { one() }
+    }
+}
+
+fn late_result() / io {
+    handle Fail { fn fail(m) { print("caught: {m}") } } in {
+        handle Begin { fn begin() { sleep(10.ms); resume(Tx { id: 3 }) } } in { gives() }
+    }
+}
+
+fn late_two() / io {
+    handle Fail { fn fail(m) { print("caught: {m}") } } in {
+        handle Begin { fn begin() { sleep(10.ms); resume(Tx { id: 4 }) } } in { two_blocks() }
+    }
+}
+
+fn main() / io {
+    late()
+    late_nested()
+    late_result()
+    late_two()
+    print("end")
+}

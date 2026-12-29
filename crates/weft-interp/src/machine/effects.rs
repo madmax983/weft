@@ -384,16 +384,11 @@ impl super::Machine<'_, '_> {
         } else {
             std::mem::take(&mut rec.frames)
         };
-        let back = self.task().frames.len();
         self.task().frames.extend(frames);
-        let flow = self.deliver(v)?;
-        // A `with_timeout` deadline that passed while the block was in the
-        // continuation holds now: the block times out (ADR 0010). Only a
-        // block that the resume puts back, at index `back` or above it.
-        if let Some(f) = self.late_timeout_from(back) {
-            return Ok(f);
-        }
-        Ok(flow)
+        // A resume is no check of the deadlines: a `with_timeout` block that it
+        // puts back after its deadline gets the value `v`, which can be linear,
+        // and times out at the next check of the task (ADR 0010).
+        self.deliver(v)
     }
 
     /// Gives a value to the frame on top. Marks pass it down.

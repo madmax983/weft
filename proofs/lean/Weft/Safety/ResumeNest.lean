@@ -531,7 +531,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact absurd hrst hne
   have e := run_resume_fresh env _ k r'' v hk'' hst'' (hr2.trans hrm)
   unfold Safe; rw [e]
-  change Safe (deliver env v >>= fun _ => lateTimeoutFrom _ >>= fun _ => pure ())
+  change Safe (deliver env v)
     (resumeState (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) k r'') _
   -- The state after the `resume`: the parked frames on top of the clause frame.
   have hs1f : s1.frames = .code f :: ws := by
@@ -1023,21 +1023,14 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h2 := store_inv h1 l0 b hbc vk hkl0 v hvv hlsz
   have hbs : b < s3.heap.size := addr_lt h1 hbc
   -- The value goes to the parked frame.
-  refine safe_bind _ _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
+  refine safe_mono _ s3 _ _ (deliver_dropN env s3 f0 _ v l0 b old n0 h3fr hch0 hpend0
     (plain_of_inv h1 hbc) ho hown3 hrg (hcv.notTask (tskOf_of_kind hkl0))) ?_
   rintro _ s4 ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, hfl4⟩
   rw [hdrop] at hheap
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
-  -- After the value goes to the frame, no timeout fires: the program has no timeout.
-  refine safe_bind _ _ s4 _ _ (safe_lateTimeoutFromF _ s4) ?_
-  intro _ s5 h5
-  refine safe_pure _ _ _ ?_
   suffices H : ((FreshInv env tys B ann s4 ∧ Still s s4) ∧ OthersStep s s4) ∧
-      ∀ s', LateFire s4 s' → False by
-    rcases h5 with ⟨-, rfl⟩ | ⟨-, hL⟩
-    · exact H.1
-    · exact (H.2 _ hL).elim
+      ∀ s', LateFire s4 s' → False from H.1
   have h3 := inv_move (s' := s4)
     (g := { f0 with pending := none, chain := false, block := n0, stmt := 0 })
     h2 ⟨_, hxs⟩ rfl rfl rfl hheap hkept hcapt (by rw [hxs]; show _ = s3.frames.tail; rw [h3fr]; rfl)
