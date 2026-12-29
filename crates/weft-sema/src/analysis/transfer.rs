@@ -3937,6 +3937,10 @@ fn frame_held(
     Ok(())
 }
 
+/// A value that a node applies, with the places of the run (`None` for a value
+/// of the callee) and the lane of the run (`Apps::lane`).
+type Mode = (FnVal, Option<Vec<PlaceId>>, Option<usize>);
+
 /// The applications of one run node: the summaries in order, and the value
 /// that each one is for. A value applies one time as a value of the callee
 /// (with the arguments of the call) and one time for each set of places
@@ -3956,7 +3960,7 @@ struct Apps {
     /// the lane of the run ([`Self::lane`]).
     ///
     /// The index of its app, for [`Self::again`].
-    modes: BTreeMap<(FnVal, Option<Vec<PlaceId>>, Option<usize>), usize>,
+    modes: BTreeMap<Mode, usize>,
     /// The other ways to the apps of `out`: a value that the node applied
     /// before with the same places runs again from another frame
     /// (hole hunt round 26). [`Self::settle`] joins them into the apps.
@@ -4164,14 +4168,13 @@ impl Apps {
             }
             let app = self.seen.get(&v).and_then(|&k| self.out.get_mut(k));
             let run = app
-                .map(|a| {
+                .and_then(|a| {
                     a.again = true;
                     a.seq = true;
                     a.seq_loop = true;
                     a.order = false;
-                    a
+                    a.run.as_mut()
                 })
-                .and_then(|a| a.run.as_mut())
                 .filter(|x| x.via_only && !x.via.is_empty());
             if let Some(x) = run {
                 match up.filter(|_| v == *g) {
@@ -6815,7 +6818,7 @@ fn via_sure(
 
 /// True if `f` is a value of the interface of the body: a parameter, a
 /// capture or a result of one.
-fn is_iface(f: &FnVal) -> bool {
+const fn is_iface(f: &FnVal) -> bool {
     matches!(
         f,
         FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::CaptureResult(_)
@@ -8248,6 +8251,8 @@ fn note_turns(
     given: &[(usize, std::ops::Range<usize>)],
     apps: &mut Apps,
 ) {
+    /// The index of a value of an interface, true for a capture.
+    type Key = (u32, bool);
     if runs
         .iter()
         .all(|r| !r.seq && r.turns.earlier.is_empty() && r.turns.between.is_empty())
@@ -8256,8 +8261,7 @@ fn note_turns(
     }
     // The values of the interface of the body, and the changes, of the apps of
     // each value of the callee.
-    let mut values: BTreeMap<(u32, bool), (BTreeSet<(u32, bool)>, BTreeSet<PlaceId>)> =
-        BTreeMap::new();
+    let mut values: BTreeMap<Key, (BTreeSet<Key>, BTreeSet<PlaceId>)> = BTreeMap::new();
     for (index, span) in given {
         let Some(run) = runs.get(*index) else {
             continue;

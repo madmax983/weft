@@ -4096,9 +4096,9 @@ fn code_drops(
             let keeps = |s: &crate::analysis::Summary| {
                 s.ret.fns.contains(&RetFn::Param(v.arg))
                     || s.runs.iter().any(|r| {
-                        !r.capture
+                        v.arg == r.param
+                            && !r.capture
                             && !r.result
-                            && r.param == v.arg
                             && !r.maybe
                             && !r.task
                             && !r.via_only
@@ -7036,18 +7036,12 @@ fn emit_apps(
             };
             for &site in &app.summary.tasks {
                 em.started.push(site);
-                let ended = app.summary.tasks_ended.contains(&site);
-                em.hx
-                    .run_starts
-                    .push((site, ended && !app.rest_caught, main));
-                if !em.hx.task_ids.contains_key(&weft_ir::SpawnId(site))
-                    && !(ended && !app.rest_caught)
-                {
+                let ended = app.summary.tasks_ended.contains(&site) && !app.rest_caught;
+                em.hx.run_starts.push((site, ended, main));
+                if !ended && !em.hx.task_ids.contains_key(&weft_ir::SpawnId(site)) {
                     inner_uses(em, app, site, n)?;
                 }
-                if em.hx.made_sites.contains(&weft_ir::SpawnId(site))
-                    && !(ended && !app.rest_caught)
-                {
+                if !ended && em.hx.made_sites.contains(&weft_ir::SpawnId(site)) {
                     made_task_uses(em, app, site)?;
                 }
                 if let Some(&t) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) {

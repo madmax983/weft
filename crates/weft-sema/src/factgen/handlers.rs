@@ -4638,9 +4638,11 @@ pub fn clause_run_at(
 }
 
 /// The runs `clause_turns` of values of the interface in clauses, at the nodes
-/// that run the clauses ([`clause_run_at`], for `Run::turns`; hole hunt round
-/// 26). The order in the clause itself goes to `TurnAt::turns`. A call can run
-/// a clause more than once.
+/// that run the clauses.
+///
+/// See [`clause_run_at`]. They are for `Run::turns` (hole hunt round 26). The
+/// order in the clause itself goes to `TurnAt::turns`. A call can run a clause
+/// more than once.
 pub fn clause_turns(
     p: &Program,
     table: &NodeTable,

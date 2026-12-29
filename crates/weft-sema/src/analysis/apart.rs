@@ -175,6 +175,7 @@ impl Aparts {
 
     /// The nodes `nodes` have the code of clauses too, which is code of the body:
     /// no lend there counts as a lend of a run only.
+    #[must_use]
     pub fn with_clauses(&self, nodes: &BTreeSet<NodeId>) -> Self {
         let mut out = self.clone();
         out.lends.retain(|(n, _)| !nodes.contains(n));
