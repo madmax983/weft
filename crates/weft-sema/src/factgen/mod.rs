@@ -1381,6 +1381,7 @@ pub fn emit_parts(
         .collect();
     clause_bodies.sort();
     let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
+    let mut fn_clause_turns = Vec::new();
     let mut fn_clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
     let mut fn_clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     for &cb in &clause_bodies {
@@ -1417,6 +1418,7 @@ pub fn emit_parts(
                 task_frames: &mut task_frames,
                 waits: &mut fn_waits,
                 task_effects: &mut task_effects,
+                turns: &mut fn_clause_turns,
             },
             (&mut hx, &frames, &splices),
             cb,
@@ -1479,6 +1481,7 @@ pub fn emit_parts(
                 task_frames: &mut task_frames,
                 waits: &mut fn_waits,
                 task_effects: &mut task_effects,
+                turns: &mut fn_clause_turns,
             },
             (cb, unit),
             &mut hx,
@@ -1710,6 +1713,14 @@ pub fn emit_parts(
     // (hole hunt round 25): a change of a clause runs while a task of a value
     // runs, and a task that a clause starts runs while the body or the clause
     // runs a value. The clause has nodes of its own too.
+    let mut fn_turn_at = fn_turn_at;
+    fn_turn_at.extend(handlers::clause_turns(
+        p,
+        &table,
+        &hx,
+        facts,
+        &fn_clause_turns,
+    ));
     let fn_turns = crate::analysis::tasks::turns(facts, &fn_turn_at);
     let more = crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &[]);
     crate::analysis::tasks::add_inner(&mut task_hows, &more);
@@ -3629,6 +3640,9 @@ struct ClosureOut<'a, 'b> {
     /// The effects that a task of a clause performs through a handler of a
     /// caller (part `task_effects`, hole hunt round 23).
     task_effects: &'b mut std::collections::BTreeSet<String>,
+    /// The runs of the values of the interface in a clause
+    /// ([`templates::Em::turn_at`]).
+    turns: &'b mut Vec<(weft_ir::BodyId, crate::analysis::tasks::TurnAt)>,
 }
 
 /// The `CaptureHeld` root of capture `k` of closure body `cb`, if its type
@@ -4028,6 +4042,7 @@ fn closure_summary(
     let (mut runs, mut made) = (runs, made);
     let mut clause_started: Vec<u32> = Vec::new();
     let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
+    let mut clause_turns = Vec::new();
     let mut clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
     let mut clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     // The clauses inside the closure body (stage R0d): their facts, then the
@@ -4072,6 +4087,7 @@ fn closure_summary(
                     task_frames: &mut frames_of,
                     waits: &mut closure_waits,
                     task_effects: &mut closure_task_effects,
+                    turns: &mut clause_turns,
                 },
                 (&mut hx, &frames, &splices),
                 c,
@@ -4367,6 +4383,14 @@ fn closure_summary(
         },
     );
     sum.ret.linear = ret_linear;
+    let mut closure_turn_at = closure_turn_at;
+    closure_turn_at.extend(handlers::clause_turns(
+        p,
+        &table,
+        &hx,
+        &facts,
+        &clause_turns,
+    ));
     let turns = crate::analysis::tasks::turns(&facts, &closure_turn_at);
     crate::analysis::tasks::set_turns(&mut sum.runs, &turns);
     for (of, before) in crate::analysis::tasks::follows(&facts, &closure_after) {
@@ -5235,6 +5259,8 @@ fn emit_clause(
     let waits = waits_of_calls(std::mem::take(&mut em.waits), out.table);
     out.waits.add(waits);
     out.task_effects.append(&mut em.task_effects);
+    out.turns
+        .extend(std::mem::take(&mut em.turn_at).into_iter().map(|t| (cb, t)));
     out.w0314.append(&mut em.w0314);
     out.task_ends.append(&mut em.task_end_list);
     out.task_frames.append(&mut em.task_frames);

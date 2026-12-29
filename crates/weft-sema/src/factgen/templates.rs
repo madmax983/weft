@@ -6855,6 +6855,8 @@ fn emit_apps(
                 node: main,
                 key: (r.param, r.capture),
                 turns: app.turns.clone(),
+                clause: None,
+                again: app.again && !app.order,
             });
         }
         let n_runs = if app.again {

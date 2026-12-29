@@ -1177,6 +1177,10 @@ pub struct TurnAt {
     pub key: (u32, bool),
     /// What the callee at the node says of the order of its runs.
     pub turns: super::summary::Turns,
+    /// The clause whose code has the run, at a node that runs the clause.
+    pub clause: Option<weft_ir::BodyId>,
+    /// The node can run the value more than once.
+    pub again: bool,
 }
 
 /// The order of the runs `at` of the values of the interface (`Run::turns`,
@@ -1184,7 +1188,8 @@ pub struct TurnAt {
 ///
 /// Value `h` can run between two runs of value `f`: the runs are at three
 /// nodes in this order, or one node has two of them (`TurnAt::turns` tells
-/// their order), or one node has all of them.
+/// their order), or one node has all of them. A node that runs a callee and
+/// the code of a clause can run them in each order.
 pub fn turns(
     facts: &weft_facts::FnFacts,
     at: &[TurnAt],
@@ -1216,7 +1221,18 @@ pub fn turns(
     let comes = |a: NodeId, b: NodeId| after.get(&a).is_some_and(|s| s.contains(&b));
     // True if a run of `f` at `x` can come before a run of `h` at `y`.
     let before = |x: &TurnAt, y: &TurnAt| {
-        comes(x.node, y.node) || (x.node == y.node && y.turns.earlier.contains(&x.key))
+        comes(x.node, y.node)
+            || (x.node == y.node && (x.clause != y.clause || y.turns.earlier.contains(&x.key)))
+    };
+    // True if `f` can run at `a`, and then again at `b`, with a run of `h`
+    // between them (`before(a, h)` and `before(h, b)`).
+    let two = |a: &TurnAt, h: &TurnAt, b: &TurnAt| {
+        if comes(a.node, b.node) {
+            return true;
+        }
+        a.node == b.node
+            && (a.clause != b.clause
+                || (a.again && (h.clause != a.clause || (h.clause.is_some() && h.again))))
     };
     for x in at {
         let e = out.entry(x.key).or_default();
@@ -1234,10 +1250,7 @@ pub fn turns(
             .collect();
         for x in &lasts {
             out.entry(x.key).or_default().earlier.insert(h.key);
-            if firsts
-                .iter()
-                .any(|f| f.key == x.key && comes(f.node, x.node))
-            {
+            if firsts.iter().any(|f| f.key == x.key && two(f, h, x)) {
                 out.entry(x.key).or_default().between.insert(h.key);
             }
         }

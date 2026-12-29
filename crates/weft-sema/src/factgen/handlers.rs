@@ -4637,6 +4637,49 @@ pub fn clause_run_at(
     runs_at(p, table, hx, clause_runs, None)
 }
 
+/// The runs `clause_turns` of values of the interface in clauses, at the nodes
+/// that run the clauses ([`clause_run_at`], for `Run::turns`; hole hunt round
+/// 26). The order in the clause itself goes to `TurnAt::turns`. A call can run
+/// a clause more than once.
+pub fn clause_turns(
+    p: &Program,
+    table: &NodeTable,
+    hx: &Handlers,
+    facts: &FnFacts,
+    clause_turns: &[(BodyId, crate::analysis::tasks::TurnAt)],
+) -> Vec<crate::analysis::tasks::TurnAt> {
+    use crate::analysis::tasks::{turns, TurnAt};
+    let mut by: BTreeMap<BodyId, Vec<TurnAt>> = BTreeMap::new();
+    for (c, t) in clause_turns {
+        by.entry(*c).or_default().push(t.clone());
+    }
+    let calls: BTreeSet<NodeId> = hx
+        .runs
+        .iter()
+        .filter(|r| r.given.is_some())
+        .map(|r| r.node)
+        .collect();
+    let mut out = Vec::new();
+    for (c, at) in by {
+        let inside = turns(facts, &at);
+        let runs: Vec<(BodyId, (u32, bool, NodeId))> =
+            at.iter().map(|t| (c, (t.key.0, t.key.1, t.node))).collect();
+        for (param, capture, node) in clause_run_at(p, table, hx, &runs) {
+            let key = (param, capture);
+            let one = |t: &TurnAt| t.key == key && t.again;
+            let many = at.iter().filter(|t| t.key == key).count() > 1;
+            out.push(TurnAt {
+                node,
+                key,
+                turns: inside.get(&key).cloned().unwrap_or_default(),
+                clause: Some(c),
+                again: many || at.iter().any(one) || calls.contains(&node),
+            });
+        }
+    }
+    out
+}
+
 /// The runs of [`clause_run_at`] at a perform of the operation of the clause.
 ///
 /// A run before the first resume point counts if its node performs the
