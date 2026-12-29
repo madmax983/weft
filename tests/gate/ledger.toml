@@ -11648,3 +11648,10 @@ files = [
 codes = ["W0301", "W0601", "W0602"]
 reason = "A callee that can abort or perform before it runs a function argument holds the linear closure of the argument across the abort (`Run::before`, `templates::held_closures`). The closure moves a linear value with no `on abort`, so the `ir` pipeline now gives W0602 at the call next to W0502 and W0503 (here the callee first runs another function value or performs a `multi` operation). The program stays rejected"
 stage = "Track P, fn parameter cleanup"
+
+[[entry]]
+class = "moved"
+files = ["tests/gate/probes/verify/s5/R3a/p/rt1.wf"]
+codes = ["W0601"]
+reason = "hole H2 (the parts of a type parameter in a value that is linear by its own type): `generic_pair<T>(p: (Tx, T))` consumes only `p.0`, so it drops the part `T` (part `drops`, `Generic::parts`). The call `generic_pair((begin(1), Lock { id: 2 }))` (line 79) is now W0601: the `Lock` goes away with no consume (true positive). The program stays rejected with the same codes"
+stage = "Track P, type parameter parts"

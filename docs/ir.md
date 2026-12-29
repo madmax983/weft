@@ -1538,6 +1538,21 @@ argument in `holds` across a node that can abort or resume more than once, and a
 value of a type argument in `drops`. A call of `f` applies the parts with its type
 arguments (6.4 `Call`).
 
+As built (hole H2 of the review of #441): a value that is linear by its own type can
+have a part of a type parameter: `p: (A, T)` with a linear `T`, a struct `S<A>` with a
+field `t: T`, `Option<(A, T)>`. Before the fix, `props::ir_linear_params` of such a
+type was empty, so a call did not find the argument that gives the type argument of
+`A` (`held_args`, the part `drops` of a closure), and the facts did not show the part
+`A` of the value. Now `props::ir_part_linear_params` gives the type parameters of the
+parts also for such a type. The call uses it to find the argument. The variable of the
+value keeps `linear`, and `Generic::parts` names the type parameters of its parts:
+`generic::finish` adds them to `drops` if the value goes away, and to `holds` if it is
+live across a node that can abort or resume more than once. (The part `holds` of a
+value whose `on abort` comes from a type argument was there before, through
+`Generic::on_abort`.) The effects proof refuses a body that holds such a value across
+an abort (`proof::EFF_GENERIC_ABORT`), so the cases of `holds` are in
+`crates/weft-check/tests/data/generics/held_parts.wf`, not in the corpus.
+
 As built (issue #139): the result of a call of a function value keeps the function values
 and the places of their environments (`transfer::with_fns`) when its type can hold a
 function value or names a type parameter. Before, a call `f()` with `f: fn() -> T` in a

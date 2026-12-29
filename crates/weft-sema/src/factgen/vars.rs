@@ -265,6 +265,20 @@ pub fn generic_linear(tys: &TyTable, t: TyId, strict: bool) -> (bool, Vec<u32>) 
     (!ps.is_empty(), ps)
 }
 
+/// The type parameters of the parts of a value of type `t` that is linear by
+/// its type (`Generic::parts`).
+///
+/// Empty outside a generic body, and if `t` is not linear by its type (then
+/// [`generic_linear`] gives them).
+pub fn generic_parts(tys: &TyTable, t: TyId) -> Vec<u32> {
+    if !crate::props::params_linear() || !crate::props::ir_strict_linear(tys, t) {
+        return Vec::new();
+    }
+    crate::props::ir_part_linear_params(tys, t)
+        .into_iter()
+        .collect()
+}
+
 /// The type parameters that give a linear value of type `t` its `on abort`
 /// in a generic body (`Generic::on_abort`): empty outside a generic body.
 pub fn generic_abort(tys: &TyTable, t: TyId) -> Vec<u32> {
@@ -554,7 +568,7 @@ impl Vars {
                 // the result (plan stage F18, as the old lowering). A bound
                 // handle that moves there is dropped (W0601).
                 let spawned = task && spawn_dest(p, b, l);
-                let (linear, on_abort) = match (spawned, d.kind) {
+                let found = match (spawned, d.kind) {
                     (true, LocalKind::Temp(TempKind::Discarded)) => {
                         // A result that is a handle again (a task whose value
                         // is the handle of a spawn on the scope) drops only
@@ -568,9 +582,19 @@ impl Vars {
                         }
                         let pr = ir_props(tys, ret);
                         let strict = crate::props::ir_strict_linear(tys, ret);
-                        (generic_linear(tys, ret, strict), pr.on_abort)
+                        (generic_linear(tys, ret, strict), pr.on_abort, ret)
                     }
-                    _ => (generic_linear(tys, d.ty, d.props.linear), d.props.on_abort),
+                    _ => (
+                        generic_linear(tys, d.ty, d.props.linear),
+                        d.props.on_abort,
+                        d.ty,
+                    ),
+                };
+                let (linear, on_abort, own) = found;
+                let parts = if linear.0 {
+                    generic_parts(tys, own)
+                } else {
+                    Vec::new()
                 };
                 let (linear, generic) = linear;
                 // An operand temporary that a call takes is an argument, as
@@ -610,6 +634,7 @@ impl Vars {
                         },
                         nonportable: generic_nonportable(tys, d.ty),
                         linear: generic,
+                        parts,
                     },
                 };
                 let plain_ref = matches!(tys.try_get(d.ty), Some(Ty::Ref(_)));
@@ -880,6 +905,7 @@ impl Vars {
                 info.flags.has_on_abort = linear && props.on_abort;
                 info.flags.once = linear && generic.is_empty();
                 info.generic.linear = generic;
+                info.generic.parts = ty.map_or_else(Vec::new, |t| generic_parts(tys, t));
                 self.add(facts, VarKey::D(bid, block, at), info);
             }
             // `detach` drops the result of the task (ADR 0007, plan stage
@@ -908,6 +934,7 @@ impl Vars {
                 info.flags.has_on_abort = linear && props.on_abort;
                 info.flags.once = linear && generic.is_empty();
                 info.generic.linear = generic;
+                info.generic.parts = ret.map_or_else(Vec::new, |t| generic_parts(tys, t));
                 self.add(facts, VarKey::D(bid, block, super::nodes::TERM), info);
             }
             // A spawn statement that does not name its scope has no
@@ -947,6 +974,7 @@ impl Vars {
                     // a `multi` node later is no error of the pair.
                     info.flags.has_on_abort = linear;
                     info.generic.linear = generic;
+                    info.generic.parts = generic_parts(tys, t);
                     self.add(facts, VarKey::D(bid, block, super::nodes::TERM), info);
                 }
             }
@@ -1199,6 +1227,7 @@ impl Vars {
                 }
                 info.generic.nonportable = generic_nonportable(tys, t);
                 info.generic.linear = generic;
+                info.generic.parts = generic_parts(tys, t);
                 info.flags.nonportable = props.nonportable;
                 // A move of the capture in the body moves the value again.
                 info.flags.immovable = props.immovable;
