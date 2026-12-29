@@ -248,7 +248,8 @@ use weft_sema::Options;
 /// to a `multi` callee) adds 23: 7179.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 16: 7195.
-const BORROWING_BODIES: usize = 7195;
+/// The program 444 (the copies of the frames in more shapes) adds 16: 7211.
+const BORROWING_BODIES: usize = 7211;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -366,7 +367,8 @@ const BORROWING_BODIES: usize = 7195;
 /// to a `multi` callee) adds 32: 7377.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 17: 7394.
-const EFFECTS_BODIES: usize = 7394;
+/// The program 444 (the copies of the frames in more shapes) adds 18: 7412.
+const EFFECTS_BODIES: usize = 7412;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -555,7 +557,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// to a `multi` callee) adds 23: 6762.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 16: 6778.
-const PROVED_BODIES: usize = 6778;
+/// The program 444 (the copies of the frames in more shapes) adds 16: 6794.
+const PROVED_BODIES: usize = 6794;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -688,7 +691,8 @@ const PROVED_BODIES: usize = 6778;
 /// to a `multi` callee) adds 8: 3217.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 8: 3225.
-const PROVED_FUNCTIONS: usize = 3225;
+/// The program 444 (the copies of the frames in more shapes) adds 8: 3233.
+const PROVED_FUNCTIONS: usize = 3233;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1022,6 +1026,32 @@ fn fn_proof(src: &str, name: &str) -> weft_check::proof::FnProof {
         .into_iter()
         .find(|f| f.name == name)
         .unwrap_or_else(|| panic!("no function `{name}`"))
+}
+
+/// The copies of the frames and the versions of a part get their values in
+/// more shapes (program 444): a callee frame below a parameter
+/// (`embed::base_chain`), a local of a loop (`Retry::idle_frames`), a clause
+/// that no perform runs, a write of a part with no later read
+/// (`Retry::unread`), and two borrows of one wildcard group of an `Rc`
+/// object (`embed::only_gen_errors`). Each body of the clean functions gets
+/// the proofs.
+#[test]
+fn the_copied_frame_bindings_are_proved() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/programs/444_copied_frame_bindings.wf"
+    );
+    let src = std::fs::read_to_string(path).expect("program 444");
+    for f in [
+        "below_a_parameter",
+        "local_of_a_loop",
+        "clause_with_no_run",
+        "part_with_no_read",
+        "two_changes_of_an_object",
+    ] {
+        let p = fn_proof(&src, f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
 }
 
 /// Two makers capture the same versions of a part (program 388). Each maker

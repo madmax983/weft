@@ -1100,6 +1100,11 @@ struct Retry {
     /// above it ([`foreign_ref_binds`], `fresh_results`,
     /// [`KILL_NOT_BOUND`]).
     foreign_rets: bool,
+    /// The copy of the frame that holds `h` gets a borrow of its one group
+    /// right after a node that runs no code where the facts kill it, and a
+    /// `Copy` node copies it into an `h` that the mirror can have unbound
+    /// there from the entry ([`frame_copy_binds`], [`KILL_NOT_BOUND`]).
+    idle_frames: bool,
     /// A move of a part of a local (`x = move t.1`) whose source no used
     /// variable holds, at a node where the facts move the one variable of
     /// the local (a second part of a value that an earlier node moves from
@@ -1241,8 +1246,10 @@ impl Retry {
                 r.values = true;
             } else if !r.fn_tasks {
                 r.fn_tasks = true;
-            } else {
+            } else if !r.foreign_rets {
                 r.foreign_rets = true;
+            } else {
+                r.idle_frames = true;
             }
         } else {
             return None;
@@ -2198,6 +2205,13 @@ fn unread_version(
     f.rebound_at
         .iter()
         .any(|&(v, m)| m.index() == n && left_out.contains(&v) && locals.get(&v) == Some(&l))
+}
+
+/// True if the statement `st` writes a part of a local through fields
+/// only (`h.r = ...`).
+fn part_write(st: &StmtKind) -> bool {
+    matches!(st, StmtKind::Assign(lhs, _)
+        if !lhs.proj.is_empty() && lhs.proj.iter().all(|x| matches!(x, Proj::Field(_))))
 }
 
 /// The binding of a move `lhs = move o` of a whole local `o` whose
@@ -6045,6 +6059,9 @@ fn one_body_with(
     // The nodes of `fresh` that copy a local that the mirror does not
     // follow (`untracked`): only a new parameter can stand for it.
     let mut untracked: Vec<usize> = Vec::new();
+    // The `Ret` nodes of the new values of the copy of the frame that a
+    // callee runs (`foreign_ref_binds`).
+    let mut frame_rets: Vec<usize> = Vec::new();
     // The `Ret` nodes of values with no reference (`More::Empty`).
     let mut empties: Vec<usize> = Vec::new();
     // The nodes of `untracked` that load a value of the caller, each with
@@ -6325,6 +6342,21 @@ fn one_body_with(
                             if why == NO_VERSION
                                 && retry.unread
                                 && unread_version(p, f, (&left_out, locals), (sb, st), global) =>
+                        {
+                            None
+                        }
+                        // `Retry::unread`: a write of a part whose versions
+                        // at the node have no use in the facts. The node
+                        // binds nothing, and each kill of the node is the
+                        // end of a version (`ends_unread`).
+                        Err(why)
+                            if why == NO_VERSION
+                                && retry.unread
+                                && part_write(st)
+                                && cands.iter().all(|&d| {
+                                    vars.get(d)
+                                        .is_some_and(|v| !f.uses.iter().any(|&(w, _)| w == *v))
+                                }) =>
                         {
                             None
                         }
@@ -7218,7 +7250,9 @@ fn one_body_with(
         (&keys, nodes),
         &|i| is_clo(i),
         &foreign_groups,
-        retry.foreign_rets.then_some((&mut fresh, &mut untracked)),
+        retry
+            .foreign_rets
+            .then_some((&mut fresh, &mut untracked, &mut frame_rets)),
         &|i| {
             !is_clo(i)
                 && vars.get(i).is_some_and(|v| {
@@ -7255,7 +7289,7 @@ fn one_body_with(
         &mut out,
         &mut ends,
         (&is_frame_copy, &holds),
-        (&copy_nodes, retry.part_versions),
+        (&copy_nodes, retry.part_versions, &params, retry.idle_frames),
         &group_of,
     );
     let joins = part_joins(&out, &ends, &params, &|i| {
@@ -7353,8 +7387,14 @@ fn one_body_with(
                     if !retry.unrun || is_clo(i) || gen_here {
                         return Err(UNRUN);
                     }
-                    unrun.push(i);
-                    continue;
+                    // A variable that the body reads and then gives a new
+                    // value keeps a place in the instruction of the binding,
+                    // so it has a mirror variable: a parameter, as for a
+                    // use at a run (the node reads the value of the maker).
+                    if !kill.iter().flatten().any(|&k| k == i) {
+                        unrun.push(i);
+                        continue;
+                    }
                 }
                 params.push(i);
             }
@@ -7608,7 +7648,7 @@ fn one_body_with(
         &mut groups,
         &mut clos,
         &mut params,
-        (&fresh, &untracked, &loads),
+        (&fresh, &untracked, &loads, &frame_rets),
         (&empties, retry.empties),
         (
             retry.late.then_some(&own_root as &LateOwn<'_>),
@@ -7833,7 +7873,12 @@ fn one_body_with(
     // A change that B1 states with more invalidations than the checker
     // (`coarse`): each node gets the invalidations of its instruction in
     // its `gen` facts (`coarse_gens`). The guard below decides the body.
-    if coarse.is_some() || retry.handles {
+    // A mirror whose check of the embedding fails only with `Gen` errors
+    // gets them too: with a wildcard group, B1 invalidates a reference to
+    // the same place as the mutable argument, but rule 3 of the checker
+    // needs a strict child place. More `gen` facts only make the mirror
+    // stricter, and `accepts` decides the body.
+    if coarse.is_some() || retry.handles || only_gen_errors(&m) {
         coarse_gens(&mut m);
     }
     // A copy of a joined closure value (a field of a struct with more
@@ -8470,6 +8515,12 @@ type RcPlace<'a> = dyn Fn(&[EmbedGroup], &EmbedGroup) -> Option<(usize, EmbedGro
 /// `fresh_results` (`Retry::late`).
 type LateOwn<'a> = dyn Fn(usize) -> Option<usize> + 'a;
 
+/// The calls of [`fresh_results`]: the calls with a new result, the copies of
+/// a local that the mirror does not follow, the loads of a value of the
+/// caller (the call and the source), and the `Ret` nodes of the copy of the
+/// frame that a callee runs.
+type FreshSets<'a> = (&'a [usize], &'a [usize], &'a [(usize, usize)], &'a [usize]);
+
 /// The `Ret` nodes of the calls `fresh`: no argument of the call is above
 /// the result (for example a function value of a parameter that returns a
 /// function value, or `Vec.new()` for a vector of references). The callee
@@ -8526,7 +8577,7 @@ fn fresh_results(
     groups: &mut Vec<Vec<EmbedGroup>>,
     clos: &mut Vec<VarKind>,
     params: &mut Vec<usize>,
-    (fresh, copies, loads): (&[usize], &[usize], &[(usize, usize)]),
+    (fresh, copies, loads, frames): FreshSets<'_>,
     (empties, empty_descents): (&[usize], bool),
     (late, rc_result, rc_place, through): (
         Option<&LateOwn<'_>>,
@@ -8615,7 +8666,7 @@ fn fresh_results(
                 let t = groups.len();
                 groups.push(copy_groups(gd));
                 clos.push(None);
-                descents.push((r, t, rc));
+                descents.push((r, t, rc, Vec::new()));
                 if let Some(d) = out.get_mut(r) {
                     d.uses.push(t);
                 }
@@ -8642,6 +8693,36 @@ fn fresh_results(
                     }
                     if let Some(d) = out.get_mut(r) {
                         d.instr = EmbedInstr::Nop;
+                    }
+                    continue;
+                }
+                // The copy of the frame that a callee runs (`frames`), with
+                // groups whose roots are the roots of parameters: the callee
+                // made the references of the frame from what it got, so the
+                // new value is a choice of borrows at each depth below each
+                // group, from the parameter (`descend`, `base_chain`). The
+                // check needs the parameter bound and valid at the node.
+                let bases: Vec<Option<usize>> = gd
+                    .iter()
+                    .map(|g| {
+                        params.iter().copied().find(|&b| {
+                            clos.get(b).is_some_and(Option::is_none)
+                                && groups.get(b).is_some_and(|bg| {
+                                    matches!(bg.as_slice(), [x] if x.root == g.root && x.path.is_empty() && !x.wild)
+                                })
+                        })
+                    })
+                    .collect();
+                if frames.contains(&call) && bases.iter().all(Option::is_some) {
+                    let rc = vec![None; gd.len()];
+                    let all = copy_groups(gd);
+                    let t = groups.len();
+                    groups.push(all);
+                    clos.push(None);
+                    descents.push((r, t, rc, bases));
+                    if let Some(d) = out.get_mut(r) {
+                        d.uses.push(t);
+                        d.instr = EmbedInstr::Copy { dst, src: t };
                     }
                     continue;
                 }
@@ -8680,8 +8761,8 @@ fn fresh_results(
             }
         }
     }
-    for (r, t, rc) in descents {
-        descend(out, (groups, clos), r, (t, &rc), through);
+    for (r, t, rc, bases) in descents {
+        descend(out, (groups, clos), r, (t, &rc, &bases), through);
     }
     Ok((probe, descended))
 }
@@ -8807,10 +8888,14 @@ fn descend(
     out: &mut Vec<EmbedNode>,
     (groups, clos): (&mut Vec<Vec<EmbedGroup>>, &mut Vec<VarKind>),
     r: usize,
-    (t, rc): (usize, &[Option<usize>]),
+    (t, rc, bases): (usize, &[Option<usize>], &[Option<usize>]),
     through: &mut RcBorrows,
 ) {
     let labels = all_labels(out, groups);
+    // The nodes that stand for a borrow from a base variable: the node,
+    // the base, the group and the variable that the chain binds, and the
+    // next node (`base_chain`).
+    let mut chains: Vec<(usize, usize, EmbedGroup, usize, usize)> = Vec::new();
     let all = groups.get(t).map(|g| copy_groups(g)).unwrap_or_default();
     // Each edge into `r` goes to the first new node.
     let first = out.len();
@@ -8844,8 +8929,14 @@ fn descend(
         if let Some(h) = h {
             through.push((out.len(), h));
         }
+        let base = bases.get(i).copied().flatten().filter(|_| h.is_none());
         if !g.wild {
             starts.push(out.len());
+            if let Some(b) = base {
+                chains.push((out.len(), b, copy_group(g), t, r));
+                out.push(node(EmbedInstr::Nop, Vec::new(), Vec::new(), Vec::new()));
+                continue;
+            }
             out.push(node(
                 borrow(t, g.root, g.path.clone(), h),
                 vec![r],
@@ -8874,12 +8965,17 @@ fn descend(
         let head = b + 1;
         let exit = b + 2;
         starts.push(b);
-        out.push(node(
-            borrow(u, g.root, g.path.clone(), h),
-            vec![head],
-            vec![u],
-            Vec::new(),
-        ));
+        if let Some(base) = base {
+            chains.push((b, base, copy_group(g), u, head));
+            out.push(node(EmbedInstr::Nop, Vec::new(), Vec::new(), Vec::new()));
+        } else {
+            out.push(node(
+                borrow(u, g.root, g.path.clone(), h),
+                vec![head],
+                vec![u],
+                Vec::new(),
+            ));
+        }
         out.push(node(EmbedInstr::Nop, vec![exit], Vec::new(), Vec::new()));
         out.push(node(
             EmbedInstr::Copy { dst: t, src: u },
@@ -8913,6 +9009,82 @@ fn descend(
     if let Some(f) = out.get_mut(fork) {
         f.succs = starts;
     }
+    for (at, base, g, dst, next) in chains {
+        let start = base_chain(out, (groups, clos), (base, &g), (dst, next));
+        if let Some(d) = out.get_mut(at) {
+            d.succs = vec![start];
+        }
+    }
+}
+
+/// A copy of the group `g`.
+fn copy_group(g: &EmbedGroup) -> EmbedGroup {
+    EmbedGroup {
+        root: g.root,
+        path: g.path.clone(),
+        wild: g.wild,
+    }
+}
+
+/// Puts new nodes into `out` that give `dst` a reference into the group of
+/// `g` (its root and path, not as a wildcard group) from the variable
+/// `base`, whose one group is the root of `g`: a `Copy` for an empty path,
+/// else a `Child` for each label of the path, through a new variable for
+/// each group above `g`. The last node goes to `next`. Gives the first new
+/// node. The borrow is from a variable that is bound at the node, so the
+/// check of the mirror needs `base` there and valid (`descend`).
+fn base_chain(
+    out: &mut Vec<EmbedNode>,
+    (groups, clos): (&mut Vec<Vec<EmbedGroup>>, &mut Vec<VarKind>),
+    (base, g): (usize, &EmbedGroup),
+    (dst, next): (usize, usize),
+) -> usize {
+    let start = out.len();
+    let node = |instr: EmbedInstr, succs: Vec<usize>, kill: usize, src: usize| EmbedNode {
+        instr,
+        succs,
+        kill: vec![kill],
+        uses: vec![src],
+        gen: Vec::new(),
+    };
+    if g.path.is_empty() {
+        out.push(node(
+            EmbedInstr::Copy { dst, src: base },
+            vec![next],
+            dst,
+            base,
+        ));
+        return start;
+    }
+    let mut cur = base;
+    for (j, &label) in g.path.iter().enumerate() {
+        let last = j + 1 == g.path.len();
+        let target = if last {
+            dst
+        } else {
+            let v = groups.len();
+            groups.push(vec![EmbedGroup {
+                root: g.root,
+                path: g.path.iter().take(j + 1).copied().collect(),
+                wild: false,
+            }]);
+            clos.push(None);
+            v
+        };
+        let succ = if last { next } else { out.len() + 1 };
+        out.push(node(
+            EmbedInstr::Child {
+                dst: target,
+                src: cur,
+                label,
+            },
+            vec![succ],
+            target,
+            cur,
+        ));
+        cur = target;
+    }
+    start
 }
 
 /// Puts a new node with instruction `instr` (a borrow of the result of the
@@ -9921,7 +10093,7 @@ fn frame_copy_binds<'g>(
     out: &mut Vec<EmbedNode>,
     ends: &mut Vec<(usize, usize)>,
     (is_frame_copy, holds): (&dyn Fn(usize) -> bool, &FrameHolds<'_>),
-    (copy_nodes, versions): (&[usize], bool),
+    (copy_nodes, versions, params, idle_frames): (&[usize], bool, &[usize], bool),
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
 ) -> bool {
     let read: Vec<(usize, usize)> = ends
@@ -9949,6 +10121,30 @@ fn frame_copy_binds<'g>(
         let Some(d) = out.get(n) else { continue };
         let [next] = d.succs[..] else { continue };
         if d.gen.contains(&w) {
+            continue;
+        }
+        // A node that runs no code (a `Nop`, such as the start of the
+        // `handle`) where the facts kill `w`: the facts give `w` the places
+        // of its one group there. A borrow of that group right after the
+        // node states the same: `w` is valid at the `Copy` node only if the
+        // group does not change after the node.
+        if idle_frames && matches!(d.instr, EmbedInstr::Nop) {
+            if let Some([g]) = group_of(w) {
+                if !g.wild {
+                    let instr = borrow_of(w, g.root, g.path.clone());
+                    if let Some(d) = out.get_mut(n) {
+                        d.kill.retain(|&x| x != w);
+                    }
+                    let k = out.len();
+                    insert_from(out, &mut Some(vec![n]), next, instr);
+                    if let Some(x) = out.get_mut(k) {
+                        x.kill = vec![w];
+                        x.uses = Vec::new();
+                    }
+                    ends.retain(|&e| e != (n, w));
+                    any = true;
+                }
+            }
             continue;
         }
         // Only a binding of `h` binds `w`.
@@ -10021,6 +10217,9 @@ fn frame_copy_binds<'g>(
     // node, and the new nodes stay only if together they bind `h` for each
     // read.
     let mut plan: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+    // The references that the mirror can have unbound at a `Copy` node from
+    // the entry (no end of them is read).
+    let mut entry_bound: BTreeSet<usize> = BTreeSet::new();
     for &c in copy_nodes {
         let Some(d) = out.get(c) else { continue };
         let ws: Vec<usize> = d
@@ -10030,12 +10229,34 @@ fn frame_copy_binds<'g>(
             .filter(|&w| is_frame_copy(w))
             .collect();
         for w in ws {
-            let read: BTreeSet<usize> = ends
+            let mut read: BTreeSet<usize> = ends
                 .iter()
                 .copied()
                 .filter(|&(n, h)| holds(w, h) && !ends_unread(out, &[(n, h)]))
                 .map(|(_, h)| h)
                 .collect();
+            // A reference `h` that a node after the `Copy` node reads, and
+            // that the mirror can have unbound at the `Copy` node from the
+            // entry: a local of the handled body that a path to the end of
+            // the body does not bind (a loop with no turn). The copy of the
+            // frame holds its value of the time of the operation.
+            if read.is_empty() && idle_frames {
+                let used: BTreeSet<usize> =
+                    out.iter().flat_map(|x| x.uses.iter().copied()).collect();
+                read = used
+                    .into_iter()
+                    .filter(|&h| {
+                        h != w
+                            && holds(w, h)
+                            && !params.contains(&h)
+                            && !ends_unread(out, &[(c, h)])
+                            && unbound_at(out, ends, params, h).get(c) == Some(&true)
+                    })
+                    .collect();
+                if !read.is_empty() {
+                    entry_bound.extend(read.iter().copied());
+                }
+            }
             let fits: Vec<usize> = read
                 .iter()
                 .copied()
@@ -10067,7 +10288,7 @@ fn frame_copy_binds<'g>(
             .copied()
             .filter(|&(n, x)| x == h && !ends_unread(out, &[(n, x)]))
             .collect();
-        if read.is_empty() {
+        if read.is_empty() && !entry_bound.contains(&h) {
             continue;
         }
         let k = out.len();
@@ -11106,7 +11327,7 @@ fn foreign_ref_binds(
     (keys, nodes): (&BTreeMap<usize, NodeKey>, &[usize]),
     is_clo: &dyn Fn(usize) -> bool,
     groups_of: &dyn Fn(usize) -> Option<Vec<EmbedGroup>>,
-    mut rets: Option<(&mut Vec<usize>, &mut Vec<usize>)>,
+    mut rets: Option<(&mut Vec<usize>, &mut Vec<usize>, &mut Vec<usize>)>,
     is_frame_var: &dyn Fn(usize) -> bool,
 ) -> bool {
     let read: Vec<(usize, usize)> = ends
@@ -11147,7 +11368,7 @@ fn foreign_ref_binds(
         let gs = groups_of(v).filter(|gs| !gs.is_empty() && gs.iter().all(|g| !g.wild));
         let Some(gs) = gs else {
             // A new parameter is the new value (`rets`).
-            if let Some((fresh, untracked)) = rets.as_mut() {
+            if let Some((fresh, untracked, frames)) = rets.as_mut() {
                 if let Some(d) = out.get_mut(n) {
                     d.kill.retain(|&x| x != v);
                 }
@@ -11167,7 +11388,9 @@ fn foreign_ref_binds(
                 // made from its arguments, as a result of a call does: with
                 // a root that a node starts, the new value is a choice of
                 // borrows at each depth (`descend`), not a new parameter.
-                if !is_frame_var(v) {
+                if is_frame_var(v) {
+                    frames.push(k);
+                } else {
                     untracked.push(k);
                 }
                 any = true;
@@ -11910,6 +12133,13 @@ fn joined_copy_gens(m: &mut EmbedBody) -> bool {
         }
     }
     changed
+}
+
+/// True if the check of the embedding fails on `m` only with
+/// [`EmbedError::Gen`] errors.
+fn only_gen_errors(m: &EmbedBody) -> bool {
+    let errs = embed_errors(m);
+    !errs.is_empty() && errs.iter().all(|e| matches!(e, EmbedError::Gen { .. }))
 }
 
 /// The `gen` facts of a change that B1 states with more invalidations than

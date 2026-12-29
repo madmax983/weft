@@ -347,7 +347,9 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// The bindings of the copy of the frame that holds a reference, and the
 /// new starts of the copied locals before a choice at a `Copy` node
 /// (`embed::frame_copy_binds`, program 377), close 33 more: 303.
-const GAP_BODIES: usize = 303;
+/// The copies of the frames and the versions of a part in more shapes
+/// (program 444) close 44 more: 259.
+const GAP_BODIES: usize = 259;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

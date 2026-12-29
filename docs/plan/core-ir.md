@@ -19355,6 +19355,57 @@ In a sample of the rest of the reason: most bodies have a version of a part ("va
 `Copy` node, a `Ret` node or the `Post` node; others have the shadow variable "`rc` object behind
 `h`" unbound at a later node, or a mirror that fails `accepts`.
 
+### More bindings of the copied frames and of part versions as built (track P)
+
+In the proof gap of `copied_refs` (900 bodies on main `dcb022a8`), correct bodies were out for
+these reasons. The fixes are in the glue (`factgen/embed.rs`). No model change, no new theorem,
+no Verus change. The checker verdicts do not change. Each new mirror must still pass
+`embed_errors`, `accepts`, `rc_ok` and `refines`.
+
+- A clause that no perform runs reads a captured reference and then gives it a new value
+  (`print(o)`, then `o = x`). With `Retry::unrun` the variable had no mirror variable, but the
+  binding names it, so `drop_vars` failed ("a captured reference with no use at a run"). Now
+  such a variable is a parameter of the clause body, as for a use at a run.
+- A write of a part with no later read (`h.r = ask(&v[0])`, then no read of `h.r`). The facts
+  do not give the version the places of the new value, because no node uses it, so no version
+  fits the binding. With `Retry::unread`, a write of a part whose versions at the node have no
+  use in the facts binds nothing, and each kill of the node is the end of a version
+  (`ends_unread` must hold).
+- The copy of the frame that a callee runs, with a group below a parameter (`w.push(3)`, then
+  `ask(&w[0])`). With `Retry::foreign_rets` its new value was a new parameter, valid from the
+  entry, and the change of `w` before the call made it invalid. Now the new value is a choice
+  of borrows at each depth below the group, from the parameter whose one group is the root
+  (`descend` with `base_chain`). The check needs the parameter bound and valid at the node.
+- Two borrows of one wildcard group of an `Rc` object (`b.v.push(4)`, `b.v.push(3)`, then a
+  generic callee gets `&b.v[0]`). B1 invalidates the second temporary at the first call, but
+  rule 3 of the checker needs a strict child place, so the check of the embedding had a `Gen`
+  error. A mirror with only `Gen` errors now gets each invalidation of its instructions
+  (`coarse_gens`, `only_gen_errors`): it is only stricter.
+- A local of a loop of the handled body (`for i in 0..2 { let h = &z[0]; pick(); print(h) }`).
+  The facts kill "the copy of the frame that holds `h`" at a node that runs no code (a start
+  of the `handle`), and the mirror can have `h` unbound at the `Copy` node from the entry (a
+  loop with no turn). With the new retry `Retry::idle_frames` (the last step of the stage of
+  "a kill that is not a binding or the end of a version"), the copy gets a borrow of its one
+  group right after that node, and the `Copy` node copies it into `h` (`frame_copy_binds`).
+
+Program 444 has the clean shapes and two bad cases (W0301: the first run clears `w` after the
+call of `ask`, or changes `z` after the read of `h` in the loop; the oracle finds a read of a
+freed cell). Test: `the_copied_frame_bindings_are_proved` (`proof_coverage`). Mutations: with
+no `coarse_gens` for `Gen` errors, no borrow from the parameter, no part write that binds
+nothing, no borrow after the node that runs no code, or no copy into the `h` of the entry, one
+clean function of program 444 has no proof; with the old rule for the clause, so does
+`clause_with_no_run`. The proof gap
+of `copied_refs` is 667 bodies now (900 before): "a captured reference with no use at a run"
+138 to 0, "no version fits the binding" 92 to 28, "a kill that is not a binding or the end of a
+version" 507 to 476. No new body.
+
+What is left of "a kill that is not a binding or the end of a version", in a sample: a join of
+two versions of a part at a read (`if pick() { h.r = ask(h.r) }`, then `print(h.r)`), where
+`part_joins` finds no region; the copy of the frame that holds a reference through an `Rc`
+handle at a node that runs no code (two groups, so no borrow of one group); and a re-entry
+into a call with no variable "the copy of the frame that `f` runs" (the argument is unbound at
+the `CallRet` node, the facts fix of "the copy of the frame of a callee through an `Rc` handle").
+
 ## 7. Estimates and risks
 
 **Size.** About 23 500 new lines of code (THIR recorder and `typeck` 4 500, IR crate

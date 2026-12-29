@@ -337,7 +337,15 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// gives its argument a borrow through the handle (`reentry_value`), and
 /// a maker that captures more versions of a part captures their join
 /// (`part_joins`, program 388): 900, 507 of them with the same reason.
-const GAP_BODIES: usize = 900;
+/// A clause that no perform runs gets a captured reference that it gives a
+/// new value as a parameter, a write of a part with no later read binds
+/// nothing (`Retry::unread`), the copy of the frame of a callee below a
+/// parameter borrows from the parameter (`embed::base_chain`), a mirror with
+/// only `Gen` errors gets each invalidation (`embed::only_gen_errors`), and
+/// the copy of the frame of a local of a loop gets a borrow after a node that
+/// runs no code (`Retry::idle_frames`, program 444): 667, 476 of them with
+/// the same reason.
+const GAP_BODIES: usize = 667;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

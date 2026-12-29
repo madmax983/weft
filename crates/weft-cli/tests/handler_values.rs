@@ -427,7 +427,9 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// checker, and its body `case` has no effects proof (the effects mirror does
 /// not hold the state of the facts of the checker): 77. The merge with main
 /// (the count of 74 above) gives 75.
-const GAP_BODIES: usize = 75;
+/// The copies of the frames and the versions of a part in more shapes
+/// (program 444) close 3 more: 72.
+const GAP_BODIES: usize = 72;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
