@@ -7087,6 +7087,9 @@ fn emit_apps(
                 let again = em.facts.multi_at.iter().skip(multi).any(|&x| x == n);
                 if again {
                     em.facts.multi_at.extend(nodes.aborts.iter().copied());
+                    if app.code && app.run.is_some() {
+                        em.run_multi.extend(nodes.aborts.iter().copied());
+                    }
                 }
             }
             for (k, _) in &app.rebinds {
