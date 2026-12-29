@@ -309,7 +309,9 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
-    (hsz : S.sims.size ≤ S'.sims.size) :
+    (hsz : S.sims.size ≤ S'.sims.size)
+    (hbs : NoErefE env tys B ∨
+      ∀ (a y : Addr), IsCell S a → y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?) :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo, htk⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -333,6 +335,11 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])
       (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
       (fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.2) hct hsco
+      (fun he a y ha hy => by
+        rcases hbs with hn | hn
+        · obtain ⟨r, -, hr, hre⟩ := he
+          rw [hn _ _ hB hb r hr] at hre; cases hre
+        · exact hn a y ha hy)
   · rcases (hpm f ws bd hfr hb).1 with h | h
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
@@ -347,7 +354,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
     (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
-    (hks : s'.kept.size ≤ s'.heap.size) :
+    (hks : s'.kept.size ≤ s'.heap.size) (hnoE : NoErefE env tys B) :
     StackInv0 env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
@@ -356,7 +363,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
-    (by simpa [swState] using hbg.2.2.2.2.2.1)
+    (by simpa [swState] using hbg.2.2.2.2.2.1) (.inl hnoE)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 

@@ -82,7 +82,7 @@ theorem parked_mono {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hhd : fs'.head? = fs.head?)
     (hown : OwnInv s) (hsub : ∀ w ∈ SFrame.code g :: fs', w ∈ s.frames ∨ w ∈ contFrames s) :
     Parked env tys B ann s g fs' vk := by
-  obtain ⟨hvw, hB, hwo, htk, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hvw, hB, hwo, htk, her, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv⟩ := h
   have hk2 : (∃ j rest, fs = .clause j :: rest ∧ FreshK s j) →
       ∃ j rest, fs' = .clause j :: rest ∧ FreshK s j := by
@@ -94,7 +94,7 @@ theorem parked_mono {env : Env} {tys : Tys} {B : BodyId → Prop}
       simp only [List.head?_cons, Option.some.injEq] at hhd
       exact ⟨j, r', by rw [hhd], hf⟩
   refine ⟨fun bd' hb' => viewsOk_mono (hvw bd' hb') hm, hB, hwo,
-    htk.imp (fun h => topKont_head h hhd) hk2,
+    htk.imp (fun h => topKont_head h hhd) hk2, her,
     bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, ?_⟩
   refine inv_keepT (s' := { s with frames := .code g :: fs' }) hinv ⟨fs', rfl⟩
     (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) hinv.ksz
@@ -696,7 +696,8 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((i0.run (stmtsInit blk blk.stmts.size)).run (#[arg].toList.flatMap Operand.initOps)) := by
     have e : (#[arg].toList.flatMap Operand.initOps) = arg.initOps := by simp
     rw [e, ← hws]
-    have h1 := inv_keepT (s' := { s3 with frames := .code f :: ws }) hinv1 ⟨ws, rfl⟩
+    have h1 := inv_keepT (s' := { s3 with frames := .code f :: ws })
+      (hbs := fun _ _ _ _ _ => by show s3.heap[_]? = _; rw [h3heap]) hinv1 ⟨ws, rfl⟩
       (fun _ _ _ => ⟨keeps_of_eq (by show s3.heap[_]? = _; rw [h3heap]),
         by show s3.kept.getD _ _ = _; rw [h3kept]⟩) hks3
       (.of_eq (by rw [hs1f])) (fun _ _ _ _ _ => keeps_of_eq (by show s3.heap[_]? = _; rw [h3heap]))
@@ -739,7 +740,9 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       edge_of (bd := bd) (blk := blk) (hf1b ▸ hb) (by rw [← hf1]; exact hblk) (by
         rw [hterm]; exact .inr (.inr (.inr (.inl
         ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
-          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))), bd, blk, c0, i0, #[arg], l, n, cb',
+          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))),
+      by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hterm]; rfl),
+      bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
       .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,
@@ -958,7 +961,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hx ⊢
       grind
   -- The parked frame at the `perform`.
-  obtain ⟨hvw0, hB0, hwo0, htk0, bd0, blk0, c00, i00, cap, op, args, l0, n0, u0, hb0, hblk0, hc00, hi00,
+  obtain ⟨hvw0, hB0, hwo0, htk0, her0, bd0, blk0, c00, i00, cap, op, args, l0, n0, u0, hb0, hblk0, hc00, hi00,
     hcl00, hst0, hterm0, hpend0, hch0, hkl0, hinv0⟩ := hpk3
   have htys := hat.tyEq
   have hfrag0 := (frag_unique hP f0.body bd0 hB0 hb0).1
@@ -1012,7 +1015,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨t', ht', -, hsub'⟩ := hisucc n0 hn1
   have hnl : n0 < bd0.blocks.size := hfrag0.cells.1 ▸ lt_of_getElem? ht
   have hncl : bd0.blocks[n0].cleanup = false := by
-    obtain ⟨b', hb', hc'⟩ := (hfrag0.blocks f0.block blk0 c00 i00 hblk0 hc00 hi00 hcl00).2.2 n0
+    obtain ⟨b', hb', hc'⟩ := (hfrag0.blocks f0.block blk0 c00 i00 hblk0 hc00 hi00 hcl00).2.2.1 n0
       hn2
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub

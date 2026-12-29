@@ -80,13 +80,13 @@ theorem parkedF_copy {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown : OwnInv { s2 with frames := .code (cpF m g) :: ws })
     (hks : s2.kept.size ≤ s2.heap.size) :
     Parked env tys B ann s2 (cpF m g) ws vk := by
-  obtain ⟨hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hB, hwo, her, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv⟩ := h
   obtain ⟨bd', hbd', hfl, -, hloc, -, hkn, -⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
   refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], .inl (topKont_of_ne hhd (fun bd' hb' => by
       change env.prog.bodies[g.body]? = _ at hb'
-      rw [h1] at hb'; cases hb'; exact hkn)), bd, blk, c0, i0, cap, op,
+      rw [h1] at hb'; cases hb'; exact hkn)), her, bd, blk, c0, i0, cap, op,
     args, l, n, u, h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, ?_⟩
   · change env.prog.bodies[g.body]? = _ at hb'
     rw [h1] at hb'; cases hb'
@@ -115,13 +115,13 @@ theorem waitsF_copy {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown : OwnInv { s2 with frames := .code (cpF m g) :: ws })
     (hks : s2.kept.size ≤ s2.heap.size) :
     Waits env tys B ann s2 (cpF m g) ws b := by
-  obtain ⟨hB, hwo, hed, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨hB, hwo, hed, her, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
   obtain ⟨bd', hbd', hfl, -, hloc, -, hkn, -⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
   refine ⟨fun bd' hb' => ?_, hB, by simp [cpF, hwo], topKont_of_ne hhd (fun bd' hb' => by
       change env.prog.bodies[g.body]? = _ at hb'
-      rw [h1] at hb'; cases hb'; exact hkn), hed, bd, blk, c0, i0, args, l,
+      rw [h1] at hb'; cases hb'; exact hkn), hed, her, bd, blk, c0, i0, args, l,
     n, cb, h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, h12, ?_⟩
   · change env.prog.bodies[g.body]? = _ at hb'
     rw [h1] at hb'; cases hb'
@@ -320,11 +320,11 @@ theorem Parked.toF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {ws : List SFrame} {vk : VTy}
     {S : List BodyId} (h : Parked env tys B ann s g ws vk) (hS : FlatClosed env tys ann S)
     (hgS : g.body ∈ S) : ParkedF env tys B ann s g vk := by
-  obtain ⟨-, hB, hwo, -, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨-, hB, hwo, -, her, bd, blk, c0, i0, cap, op, args, l, n, u, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, hinv⟩ := h
   obtain ⟨bd', hbd', hfl, -, -, -, -, hwa⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
-  exact ⟨hB, hwo, bd, blk, c0, i0, cap, op, args, l, n, u,
+  exact ⟨hB, hwo, her, bd, blk, c0, i0, cap, op, args, l, n, u,
     h1, h2, h3, h4, h0, h5, h6, h7, h8, h11,
     hinv.toFS hfl ((hwa _ blk i0 h2 h4 h0).1 cap op args _ n u h6)⟩
 
@@ -333,7 +333,7 @@ theorem Waits.toF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {ws : List SFrame} {b : BodyId}
     {S : List BodyId} (h : Waits env tys B ann s g ws b) (hS : FlatClosed env tys ann S)
     (hgS : g.body ∈ S) : WaitsF env tys B ann s g b := by
-  obtain ⟨-, hB, hwo, -, hed, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨-, hB, hwo, -, hed, her, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
   obtain ⟨bd', hbd', hfl, -, -, hterm, -, hwa⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
@@ -344,7 +344,7 @@ theorem Waits.toF {env : Env} {tys : Tys} {B : BodyId → Prop}
         ⟨_, _, _, he, -⟩
     · exact (hwa _ blk i0 h2 h4 h0).2 callee args _ caps _ u he
     all_goals (rw [he] at hft; exact absurd hft (by simp [FlatTerm]))
-  exact ⟨hB, hwo, hed, bd, blk, c0, i0, args, l, n, cb,
+  exact ⟨hB, hwo, hed, her, bd, blk, c0, i0, args, l, n, cb,
     h1, h2, h3, h4, h0, h5, h6, h7, h8, h11, h12, hinv.toFS hfl hwi⟩
 
 /-- The chain of the frames `Q` of a template down to its `handle` mark, from the chain of
@@ -406,7 +406,7 @@ theorem Parked.lentCell {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hgS : g.body ∈ S) {bd : Body} (hbd : env.prog.bodies[g.body]? = some bd) {l : LocalId}
     {a : Addr} (hf : bd.foreign l = true) (ha : g.cells[l]? = some (some a)) :
     LentCell tys bd s l a ∧ ∃ w ∈ ws, ∃ l', w.cellOf l' = some a := by
-  obtain ⟨-, -, -, -, bd', blk, c0, i0, cap, op, args, l0, n, u, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨-, -, -, -, -, bd', blk, c0, i0, cap, op, args, l0, n, u, h1, h2, h3, h4, h0, h5, h6,
     -, -, -, hinv⟩ := h
   rw [hbd] at h1; cases h1
   obtain ⟨bd', hbd', -, -, hloc, -, -, hwa⟩ := hS g.body hgS
@@ -422,7 +422,7 @@ theorem Waits.lentCell {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hgS : g.body ∈ S) {bd : Body} (hbd : env.prog.bodies[g.body]? = some bd) {l : LocalId}
     {a : Addr} (hf : bd.foreign l = true) (ha : g.cells[l]? = some (some a)) :
     LentCell tys bd s l a ∧ ∃ w ∈ ws, ∃ l', w.cellOf l' = some a := by
-  obtain ⟨-, -, -, -, -, bd', blk, c0, i0, args, l0, n, cb, h1, h2, h3, h4, h0, h5, h6,
+  obtain ⟨-, -, -, -, -, -, bd', blk, c0, i0, args, l0, n, cb, h1, h2, h3, h4, h0, h5, h6,
     -, -, -, -, hinv⟩ := h
   rw [hbd] at h1; cases h1
   obtain ⟨bd', hbd', -, -, hloc, hterm, -, hwa⟩ := hS g.body hgS
@@ -443,7 +443,7 @@ theorem waits_notHB {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {ws : List SFrame} {b : BodyId}
     {S : List BodyId} (h : Waits env tys B ann s g ws b) (hS : FlatClosed env tys ann S)
     (hgS : g.body ∈ S) : NotHB env b := by
-  obtain ⟨-, -, -, -, -, bd, blk, c0, i0, args, l0, n, cb, h1, h2, -, -, -, -, h6,
+  obtain ⟨-, -, -, -, -, -, bd, blk, c0, i0, args, l0, n, cb, h1, h2, -, -, -, -, h6,
     -, -, -, -, -⟩ := h
   obtain ⟨bd', hbd', -, -, -, hterm, -⟩ := hS g.body hgS
   rw [h1] at hbd'; cases hbd'
@@ -580,7 +580,7 @@ theorem ParkedF.refOrFree {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hS : FlatClosed env tys ann S) (hgS : g.body ∈ S) (hb : env.prog.bodies[g.body]? = some bd)
     (l : LocalId) (a : Addr) (v : Val) (hf : bd.foreign l = false)
     (ha : g.cells[l]? = some (some a)) (hv : s.heap[a]? = some (some v)) : RefOrFree v := by
-  obtain ⟨hB, -, bd', blk, c0, i0, _, _, _, _, _, _, h1, h2, -, h4, -, -, -, -, -, -, hinv⟩ := h
+  obtain ⟨hB, -, -, bd', blk, c0, i0, _, _, _, _, _, _, h1, h2, -, h4, -, -, -, -, -, -, hinv⟩ := h
   rw [h1] at hb; cases hb
   have hfr := (frag_unique hP g.body bd hB h1).1
   have hlt : g.block < bd.blocks.size := lt_of_getElem? h2
@@ -597,7 +597,7 @@ theorem WaitsF.refOrFree {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hS : FlatClosed env tys ann S) (hgS : g.body ∈ S) (hb : env.prog.bodies[g.body]? = some bd)
     (l : LocalId) (a : Addr) (v : Val) (hf : bd.foreign l = false)
     (ha : g.cells[l]? = some (some a)) (hv : s.heap[a]? = some (some v)) : RefOrFree v := by
-  obtain ⟨hB, -, -, bd', blk, c0, i0, _, _, _, _, h1, h2, -, h4, -, -, -, -, -, -, -, hinv⟩ := h
+  obtain ⟨hB, -, -, -, bd', blk, c0, i0, _, _, _, _, h1, h2, -, h4, -, -, -, -, -, -, -, hinv⟩ := h
   rw [h1] at hb; cases hb
   have hfr := (frag_unique hP g.body bd hB h1).1
   have hlt : g.block < bd.blocks.size := lt_of_getElem? h2
@@ -627,7 +627,7 @@ theorem ParkedF.noLin {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hS : FlatClosed env tys ann S) (hgS : g.body ∈ S) (hb : env.prog.bodies[g.body]? = some bd)
     (l : LocalId) (a : Addr) (v : Val) (hf : bd.foreign l = false)
     (ha : g.cells[l]? = some (some a)) (hv : s.heap[a]? = some (some v)) : NoLin v := by
-  obtain ⟨-, -, bd', blk, c0, i0, _, _, _, _, _, _, h1, -, -, -, -, -, -, -, -, -, hinv⟩ := h
+  obtain ⟨-, -, -, bd', blk, c0, i0, _, _, _, _, _, _, h1, -, -, -, -, -, -, -, -, -, hinv⟩ := h
   rw [h1] at hb; cases hb
   exact hinv.noLin hS hgS h1 l a v hf ha hv
 
@@ -638,7 +638,7 @@ theorem WaitsF.noLin {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hS : FlatClosed env tys ann S) (hgS : g.body ∈ S) (hb : env.prog.bodies[g.body]? = some bd)
     (l : LocalId) (a : Addr) (v : Val) (hf : bd.foreign l = false)
     (ha : g.cells[l]? = some (some a)) (hv : s.heap[a]? = some (some v)) : NoLin v := by
-  obtain ⟨-, -, -, bd', blk, c0, i0, _, _, _, _, h1, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h
+  obtain ⟨-, -, -, -, bd', blk, c0, i0, _, _, _, _, h1, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h
   rw [h1] at hb; cases hb
   exact hinv.noLin hS hgS h1 l a v hf ha hv
 
@@ -735,10 +735,10 @@ theorem TFr.lentF {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : TFr env tys B ann s g) (hb : env.prog.bodies[g.body]? = some bd) :
     ∀ l ∈ g.lent, bd.foreign l = true := by
   rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · obtain ⟨_, _, bd', _, _, _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, -, bd', _, _, _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     rw [h1] at hb; cases hb
     exact fun l hl => foreign_of_upvarL (hinv.lentU l hl).1
-  · obtain ⟨_, _, _, bd', _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, _, -, bd', _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     rw [h1] at hb; cases hb
     exact fun l hl => foreign_of_upvarL (hinv.lentU l hl).1
 
@@ -752,10 +752,10 @@ theorem TFr.foreignLent {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hb] at hbd'; cases hbd'
   have hu := ((hloc l).2.1 hf).1
   rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · obtain ⟨_, _, bd', _, _, _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, -, bd', _, _, _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     rw [h1] at hb; cases hb
     exact hinv.noEnv.2.2 l a hu ha
-  · obtain ⟨_, _, _, bd', _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, _, -, bd', _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     rw [h1] at hb; cases hb
     exact hinv.noEnv.2.2 l a hu ha
 
@@ -764,9 +764,9 @@ theorem TFr.distinct {env : Env} {tys : Tys} {B : BodyId → Prop}
     ∀ (l₁ l₂ : LocalId) (a : Addr), g.cells[l₁]? = some (some a) →
       g.cells[l₂]? = some (some a) → l₁ = l₂ := by
   rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, -, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     exact hinv.distinct
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, _, -, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     exact hinv.distinct
 
 theorem TFr.refOrFree {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -929,11 +929,11 @@ theorem TFr.live {env : Env} {tys : Tys} {B : BodyId → Prop}
     {l : LocalId} {x : Addr} (hf : bd.foreign l = false) (hx : g.cells[l]? = some (some x)) :
     ∃ v, s.heap[x]? = some (some v) := by
   rcases h with ⟨_, h⟩ | ⟨_, h⟩
-  · obtain ⟨_, _, bd', _, _, _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, -, bd', _, _, _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     rw [h1] at hb; cases hb
     obtain ⟨-, v, hv, -⟩ := hinv.live l x hf hx
     exact ⟨v, hv⟩
-  · obtain ⟨_, _, _, bd', _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
+  · obtain ⟨_, _, _, -, bd', _, _, _, _, _, _, _, h1, _, _, _, _, _, _, _, _, _, _, hinv⟩ := h
     rw [h1] at hb; cases hb
     obtain ⟨-, v, hv, -⟩ := hinv.live l x hf hx
     exact ⟨v, hv⟩
@@ -1548,7 +1548,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The kind of the value of the `resume` is the kind of the result of the `perform`.
   have hvk1 : vk1 = vk0 := by
     obtain ⟨bd0, blk0, cap, op, args, l0, n0, u0, h1, h2, h3, h4⟩ := hpkd
-    obtain ⟨-, -, bd0', blk0', -, -, cap', op', args', l0', n0', u0', h1', h2', -, -, -, -, h3', -,
+    obtain ⟨-, -, -, bd0', blk0', -, -, cap', op', args', l0', n0', u0', h1', h2', -, -, -, -, h3', -,
       -, h4', -⟩ := id hpkF
     rw [h1] at h1'; cases h1'
     rw [h2] at h2'; cases h2'
@@ -1734,7 +1734,9 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
       edge_of (bd := bd) (blk := blk) (hf1b ▸ hb) (by rw [← hf1]; exact hblk) (by
         rw [hkd]; exact .inr (.inr (.inr (.inl
         ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
-          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))), bd, blk, c0, i0, #[arg], dl,
+          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))),
+      by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl),
+      bd, blk, c0, i0, #[arg], dl,
       n, cb', hf1b ▸ hb, by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0,
       by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
       .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hkd, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
@@ -2421,7 +2423,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((i0.run (stmtsInit blk blk.stmts.size)).run (#[arg].toList.flatMap Operand.initOps)) := by
     have e : (#[arg].toList.flatMap Operand.initOps) = arg.initOps := by simp
     rw [e]
-    have h1 := inv_keepT (s' := { sR with frames := .code f :: ws }) hinv1 ⟨ws, rfl⟩
+    have h1 := inv_keepT (s' := { sR with frames := .code f :: ws })
+      (hbs := fun _ _ _ _ _ => by show sR.heap[_]? = _; rw [hRheap]) hinv1 ⟨ws, rfl⟩
       (fun _ _ _ => ⟨keeps_of_eq (by show sR.heap[_]? = _; rw [hRheap]),
         by show sR.kept.getD _ _ = _; rw [hRkept]⟩) hksR
       (.of_eq (by rw [hs1f])) (fun _ _ _ _ _ => keeps_of_eq (by show sR.heap[_]? = _; rw [hRheap]))
@@ -2472,7 +2475,9 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       edge_of (bd := bd) (blk := blk) (hf1b ▸ hb) (by rw [← hf1]; exact hblk) (by
         rw [hterm]; exact .inr (.inr (.inr (.inl
         ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
-          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))), bd, blk, c0, i0, #[arg], l, n, cb',
+          ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))),
+      by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hterm]; rfl),
+      bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
       .inr (.inr (.inl ⟨kl, arg, u, hid1, hd1, hterm, rfl, hh1,
@@ -2500,7 +2505,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hcc] at hcl1
     exact ⟨hid1, hd1, hh1, cl.op, by rw [hf1b, ← hclb]; exact (mem_siteClauses hcl1).1⟩
   have hcdk : ClauseDone sR k' (TemplFor env tys ann f1.henv f1.body) := by
-    obtain ⟨-, -, -, -, bd0, blk0, -, -, cap, op, args, l0, n0, u0, hb0, hblk0, -, -, -, -, hterm0, -,
+    obtain ⟨-, -, -, -, -, bd0, blk0, -, -, cap, op, args, l0, n0, u0, hb0, hblk0, -, -, -, -, hterm0, -,
       -, hkl0, -⟩ := hpk
     obtain ⟨cl, hcl1, hclb⟩ := hcl0.1
     refine ⟨{ r'' with st := .resumed }, hRk0, (fun e => by cases e), .inr ⟨f0, Q, i, c, ?_,

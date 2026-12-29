@@ -34,7 +34,8 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [hfr]; exact List.mem_cons_of_mem _ hw
   exact ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr'.trans hfr, hB, hb, hr, htys,
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
-    inv_keep hinv ⟨ws, hfr'.trans hfr⟩
+    inv_keep (hbs := fun he => absurd he (erefFree_none (erefFree_args hfo.2.2.2 args.toList)))
+      hinv ⟨ws, hfr'.trans hfr⟩
       (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])
       (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
@@ -731,11 +732,12 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       s'.tasks[j]? = (s.tasks[j]?).map fun x => { x with handle := .aborted }))
     (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hmf : MarkFrom s s') (hms : MarkSep s)
     (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size)
-    (hone : NoSpawnE env → s.tasks[j]? = none)
+    (hone : NoSpawnE env → s.tasks[j]? = none) (hsp : NoSpawnE env ∨ NoErefE env tys B)
     (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
       s'.scopes[x]? = some sc) :
     TaskInv env tys B ann s' j := by
   obtain ⟨t, ht, hok, hst⟩ := h
+  have hnoE : NoErefE env tys B := hsp.resolve_left fun hn => by rw [hone hn] at ht; cases ht
   have hj' : j ≠ s'.cur := hcur ▸ hj
   have hv : TaskView s j = swState s j := by simp [TaskView, hj]
   have hv' : TaskView s' j = swState s' j := by simp [TaskView, hj']
@@ -767,7 +769,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   rotate_right
   · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2,
       unwS_sw h3 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h4⟩)))))
-  · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks, h5.frames hfr,
+  · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks hnoE, h5.frames hfr,
       by rw [hfr]; exact h6⟩
   · have hnS : ∀ {X : State}, SleepAny0 env tys B ann X → SleepInv0 env tys B ann X :=
       fun h => h.elim id fun h => by rw [hone h.noSpawn] at ht; cases ht
@@ -783,7 +785,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact .inr (.inr (.inl ⟨h1, h2, h3, h4, .inl (sleepInv0_sw h5' hj hj' hc' htm hOK hbg hown hks)⟩))
   · exact .inr (.inr (.inr (.inl ⟨h1, h2, hfr.trans h3⟩)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4,
-      stackInv0_sw h5 h6 hj hj' hc' htm hOK hbg hown hks, h6.frames hfr,
+      stackInv0_sw h5 h6 hj hj' hc' htm hOK hbg hown hks hnoE, h6.frames hfr,
       by rw [hfr]; exact h7⟩))))
 
 /-- The frames of a stack in an unwinding, with the frames of the unwinding. -/

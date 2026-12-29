@@ -679,6 +679,10 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · rw [hS]
       refine inv_keep (s := s) hinv hinv.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_capAlloc hinv.own hlt) (fun a hca => ⟨?_, ?_⟩)
+        (hbs := fun _ a y ha hy => by
+          first
+            | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (hinv.own.out a y ha hy).2.1])
+            | (rw [Array.getElem?_push]; simp [Nat.ne_of_lt (hinv.own.out a y ha hy).2.1]))
       · refine keeps_of_eq ?_
         show (s.heap.push (some v))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt hinv ha)]
@@ -807,6 +811,10 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · rw [hS]
       refine inv_keep (s := storeCell s ar .moved) h1 h1.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_capAlloc h1.own hlt1) (fun a hca => ⟨?_, ?_⟩)
+        (hbs := fun _ a y ha hy => by
+          first
+            | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1])
+            | (rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1]))
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some v))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt h1 ha)]
@@ -925,6 +933,10 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · rw [hS]
       refine inv_keep (s := storeCell s ar .moved) h1 h1.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_alloc_lt h1.own hlt1) (fun a hca => ⟨?_, ?_⟩)
+        (hbs := fun _ a y ha hy => by
+          first
+            | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1])
+            | (rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1]))
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r))))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt h1 ha)]
@@ -1190,7 +1202,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     obtain ⟨b, v, hb, hv, hra⟩ := h.refs r' hr' hrk
     have hab : a ≠ b := fun hh => hne (h.distinct l r' a ha (hh ▸ hb))
     refine ⟨b, v, hb, by rw [heap_storeCell s a b r hasz]; simp [hab, hv],
-      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' r hasz]; simp [this]
@@ -1202,6 +1214,10 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
         subst this
         rw [kindOf_of_fn hfn] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x l y h1 h2) fun _ hh => by
+          rw [vecOf_of_fn hfn, ownOf_of_fn hfn] at hh; simp at hh)
   · intro l' hl' hf'
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'

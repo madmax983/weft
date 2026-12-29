@@ -47,12 +47,12 @@ theorem foot_shape (f : Frame) {s : State} {b : Addr} {k : VTy} {w v : Val}
     calm_same rfl rfl, linFoot_of_eq rfl⟩
 
 /-- The check of a write through a reference: `(*r).ps = rv`, where `r` has a cell
-and a value after `rv`, its target shape `k0` is a unique shape, `ps` names a part of
+and a value after `rv`, is not an element reference (stage EL), its target shape `k0` is a unique shape, `ps` names a part of
 shape `kf`, and `rv` gives a value of shape `kf`. -/
 def derefAssignOk (tys : Tys) (bd : Body) (c i : Cells) (p : Place) (rv : Rvalue) : Bool :=
   match p.proj.toList with
   | .Deref .Ref :: rest =>
-    c.has p.local && (i.run rv.initOps).has p.local &&
+    c.has p.local && (i.run rv.initOps).has p.local && !erefL bd p.local &&
       (match refKindOf tys bd p.local with
        | some k0 => k0.uniq &&
          (match projKind (.ty k0) rest with
@@ -85,15 +85,15 @@ theorem projKind_uniq : ∀ (k : VTy) (r : List Proj) (kf : VTy), k.uniq = true 
 theorem derefAssignOk_spec {tys : Tys} {bd : Body} {c i : Cells} {p : Place} {rv : Rvalue}
     (h : derefAssignOk tys bd c i p rv = true) :
     ∃ rest, p.proj.toList = .Deref .Ref :: rest ∧ c.has p.local = true ∧
-      (i.run rv.initOps).has p.local = true ∧
+      (i.run rv.initOps).has p.local = true ∧ erefL bd p.local = false ∧
       ∃ k0 kf, refKindOf tys bd p.local = some k0 ∧ k0.uniq = true ∧
         projKind (.ty k0) rest = some kf ∧ rvKindM tys bd i rv = some kf := by
   unfold derefAssignOk at h
   split at h
   · rename_i rest hp
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨hc, hi⟩, hk⟩ := h
-    refine ⟨rest, hp, hc, hi, ?_⟩
+    obtain ⟨⟨⟨hc, hi⟩, he⟩, hk⟩ := h
+    refine ⟨rest, hp, hc, hi, by simpa using he, ?_⟩
     cases hr : refKindOf tys bd p.local with
     | none => rw [hr] at hk; cases hk
     | some k0 =>
@@ -114,9 +114,9 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     (rv : Rvalue) (h : derefAssignOk tys bd c i p rv = true) :
     Safe (execStmt env bd (.Assign p rv)) s fun _ s' =>
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign p rv))) ∧ Foot f O s s' := by
-  obtain ⟨rest, hp, hcl, hi1, k0, kf, hk, hu, hkf, hrv⟩ := derefAssignOk_spec h
+  obtain ⟨rest, hp, hcl, hi1, hel, k0, kf, hk, hu, hkf, hrv⟩ := derefAssignOk_spec h
   obtain ⟨r, ps⟩ := p
-  simp only at hp hcl hi1 hk
+  simp only at hp hcl hi1 hel hk
   have hne : ps.isEmpty = false := by
     cases ps; simp_all
   have e : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨r, ps⟩ rv))) s =
@@ -132,7 +132,7 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
   refine safe_bind _ _ s _ _ (rvKindM_step (O := O) env htys hinv rv kf hrv) ?_
   rintro v s1 ⟨hvk, hinv1, hfoot⟩
   obtain ⟨a, u, ha, hu1, hra⟩ := hinv1.refs r hi1 (by rw [hk]; rfl)
-  obtain ⟨k', b, ps0, w, kr, hk', rfl, hw, hwk, hpk, hu0, hwhere⟩ := hra
+  obtain ⟨k', b, ps0, w, kr, hk', rfl, hw, hwk, hpk, hu0, hwhere⟩ := hra.cell hel
   rw [hk] at hk'; cases hk'
   have hcb : IsCell s1 b := by
     rcases hwhere with ⟨x, -, hx, -⟩ | ⟨-, w0, hw0, l0, hl0⟩
@@ -163,6 +163,9 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     (fun _ _ _ y _ => keeps_storeCell hr hw hwk hw'k y)
     (own_store_flat hinv1.own hcb (lt_of_getElem? hw) (flat_of_valOk hw'k hr.2)
       (linOk_none (linIdOf_flat hr.2 hw'k)) (kontV_of_valOk hw'k hr.2))
-    fun y hy => ⟨keeps_storeCell hr hw hwk hw'k y, hy⟩
+    (fun y hy => ⟨keeps_storeCell hr hw hwk hw'k y, hy⟩)
+    (hbs := fun _ a' y ha' hy => by
+      have : qa ≠ y := fun e => (hinv1.own.out a' y ha' hy).1 (e ▸ hcb)
+      rw [heap_storeCell s2 qa y w' (lt_of_getElem? hw)]; simp [this])
 
 end Weft.Safety

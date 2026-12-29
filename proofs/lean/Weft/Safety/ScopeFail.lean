@@ -18,7 +18,8 @@ theorem fail_live {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hfr : s.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
-    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i) (hty : env.tys = tys)
+    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
+    (hre : erefFree tys bd i = true) (hty : env.tys = tys)
     (hac : ∀ w ∈ ws, isUnwind w = false) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (m : String) :
     Safe (failWith env m f.henv) s fun _ s' =>
@@ -37,7 +38,7 @@ theorem fail_live {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨⟨idx, cl, outer⟩, hfs⟩ := Option.ne_none_iff_exists'.mp hfh
   rw [hfr] at hfs hd
   obtain ⟨R, _, _, _, _, _, _, _, _, _, _, hrun, hF, hS, hOS, -⟩ :=
-    failWith_clause hP m (gT := f) (fs := ws) ⟨hB, hfo, bd, c, i, hb, hse.symm ▸ hinv⟩ hc hnf
+    failWith_clause hP m (gT := f) (fs := ws) ⟨hB, hfo, bd, c, i, hb, hre, hse.symm ▸ hinv⟩ hc hnf
       (hse.symm ▸ hinv.own) hd hinv.ksz hO (fun w hw => hfr ▸ hw) htm.tmH hty hfe hfs
   rw [hse] at hrun
   unfold Safe; rw [hrun]
@@ -51,7 +52,8 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hfr : s.frames = .code f :: ws) (hB : B f.body)
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
-    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i) (hty : env.tys = tys)
+    (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
+    (hre : erefFree tys bd i = true) (hty : env.tys = tys)
     (hac : ∀ w ∈ ws, isUnwind w = false) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (m : String) (sc' : Array ScopeRec) (hup : ScopesUp s.cur s.scopes sc') :
     Safe (failWith env m f.henv) { s with scopes := sc' } fun _ s' =>
@@ -70,7 +72,7 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => .inl (by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _) (Nat.le_refl _)
       (fun _ _ h => h.keep (contsSame_of_eq rfl)) hk
-  refine safe_mono _ _ _ _ (fail_live hP htm (s := Y) hfr hB hb hr hfo hcY hd hnf hO hinvY hty hac
+  refine safe_mono _ _ _ _ (fail_live hP htm (s := Y) hfr hB hb hr hfo hcY hd hnf hO hinvY hre hty hac
     t ht m) ?_
   rintro _ s' ⟨⟨h1, h2⟩, h3, h4, h5, h6⟩
   refine ⟨⟨h1, .of_sc h2 hup⟩, h3, h4, ⟨h5.1, h5.2.1, h5.2.2.1, h5.2.2.2.1, hk.trans h5.2.2.2.2.1,
@@ -93,7 +95,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hb : env.prog.bodies[f.body]? = some bd) (hr : NoRegion env f.body) (hfo : f.owned = [])
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
     (hvw : ViewsOk tys bd s f ws) (hnf : NoFresh s) (hO : Others s)
-    (hinv : FrameInv tys bd s f c i) (hty : env.tys = tys)
+    (hinv : FrameInv tys bd s f c i) (hre : erefFree tys bd i = true) (hty : env.tys = tys)
     (hac : ∀ w ∈ ws, isUnwind w = false) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
     (x : LocalId) (hx : i.has x = true) (a : Addr) (ha : f.cells[x]? = some (some a))
     (hfx : freeOf (targets tys bd) i x = true)
@@ -131,7 +133,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hsv := hcm.1
   simp only [schedView, Prod.mk.injEq] at hsv
   refine safe_mono _ _ _ _ (fail_live_sc hP htm (s := S1) hfr1 hB hb hr hfo hc1 hd1 (hnf.keep hcm.conts)
-    hO1 hinv1 hty hac t (by rw [hsv.1, hsv.2.1]; exact ht) m sc' (by rw [hsv.2.2.2.2.2.1, hsv.2.1]; exact hup)) ?_
+    hO1 hinv1 (erefFree_mono hre fun _ h => has_kill_of h) hty hac t (by rw [hsv.1, hsv.2.1]; exact ht) m sc' (by rw [hsv.2.2.2.2.2.1, hsv.2.1]; exact hup)) ?_
   rintro _ s' ⟨⟨h1, h2⟩, h3, h4, h5, h6⟩
   -- The cells of the other tasks are not cells of the frame.
   have hne : ∀ w ∈ taskFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →

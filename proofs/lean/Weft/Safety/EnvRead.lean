@@ -553,7 +553,7 @@ theorem env_ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
         simp only [evalRvalue, hb, evalPlace, deepFuel_succ, run_bind,
           run_evalPlace_viewDeref s f e caps j 99999 hinv.top hinv.noEnv.1 hcaps hj b qs hc rest
             js hjs, run_pure, hi]
-        refine ⟨⟨k, b, qs ++ js, w, k0, hk, rfl, hw, hwk0, ?_, ?_, Or.inr ⟨hnf, hbelow⟩⟩, hinv,
+        refine ⟨.inl ⟨k, b, qs ++ js, w, k0, hk, rfl, hw, hwk0, ?_, ?_, Or.inr ⟨hnf, hbelow⟩⟩, hinv,
           foot_refl f s⟩
         · rw [pathKind_append, hpq]; exact hpk
         · rcases hu0 with rfl | h0

@@ -1225,7 +1225,7 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     · rw [refKindOf_of_kind hk] at hr; cases hr
     · have hb : b < s.heap.size := lt_of_getElem? hw
       have hold : S.heap[b]? = s1.heap[b]? := (hP2.old b (hh1 ▸ hb)).1
-      refine ⟨a, _, ha, hva, k, b, ps, w, k0, hk, rfl, ?_, hwk, hpk, hu, Or.inr ⟨?_, ?_⟩⟩
+      refine ⟨a, _, ha, hva, .inl ⟨k, b, ps, w, k0, hk, rfl, ?_, hwk, hpk, hu, Or.inr ⟨?_, ?_⟩⟩⟩
       · rw [hold, hh1]; exact hw
       · intro y hy
         have := (hcell y b hy).1
@@ -1656,7 +1656,7 @@ def ArgsTyped (tys : Tys) (bd cb : Body) :
         (∀ y ∈ o.moved, y ∉ prot) ∧ ArgsTyped tys bd cb prot (i.run o.initOps) os ls) ∨
     (∃ (r : LocalId) (k : VTy),
         (o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false ∧ upvarL bd r = false)) ∧
-        i.has r = true ∧ r ∉ prot ∧ refKindOf tys bd r = some k ∧
+        i.has r = true ∧ r ∉ prot ∧ erefL bd r = false ∧ refKindOf tys bd r = some k ∧
         refKindOf tys cb l = some k ∧
         ArgsTyped tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls) ∨
     (∃ (x : LocalId) (e : VTy), o = .Move ⟨x, #[]⟩ ∧ i.has x = true ∧ x ∉ prot ∧
@@ -1780,7 +1780,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hinv : FrameInv tys bd s f c i) (prot : List LocalId) (o : Operand) (r : LocalId)
     (k : VTy) (ho : o = .Copy ⟨r, #[]⟩ ∨ (o = .Move ⟨r, #[]⟩ ∧ keptL bd r = false ∧ upvarL bd r = false))
     (hr : i.has r = true)
-    (hrp : r ∉ prot) (hk : refKindOf tys bd r = some k) :
+    (hrp : r ∉ prot) (hre : erefL bd r = false) (hk : refKindOf tys bd r = some k) :
     Safe (readOperand o) s fun v s' =>
       (FrameInv tys bd s' f c (i.run o.initOps) ∧ Foot f O s s' ∧ Pres f prot s s' ∧
         MoveOut s v s') ∧
@@ -1799,7 +1799,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         (∀ y : LocalId, f.cells[y]? = some (some b) → y ∈ (targets tys bd).getD r []) ∧
         b ≠ a := by
     intro a v ha hv hra
-    obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk0, hpk, hu, hx⟩ := hra
+    obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk0, hpk, hu, hx⟩ := hra.cell hre
     rw [hk] at hk'; cases hk'
     have hwk : PartOk k ps w := ⟨k0, hwk0, hpk, hu⟩
     rcases hx with ⟨x, hxt, hxb, hxk⟩ | ⟨hnot, g, hg, x, hgx⟩
@@ -1986,7 +1986,7 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       have hyk : refKindOf tys bd y = some k := hyf
       obtain ⟨a', v', ha', hv', hra⟩ := hinv.refs y hyi (by simp [hyk])
       rw [hya] at ha'; cases ha'
-      obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk, hpk, hu, hx⟩ := hra
+      obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk, hpk, hu, hx⟩ := hra.cell (erefL_kept hky)
       rw [hyk] at hk'; cases hk'
       subst hvb
       refine ⟨⟨b, ps, w, hv', hw, k0, hwk, hpk, hu⟩, fun b2 ps2 _ hb2 => ?_⟩
@@ -2106,7 +2106,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
   | _ :: _, [], _, _, _, _, _, _, hty, _ => hty.elim
   | o :: os, l :: ls, prot, i, s, pre, hinv, hE, hty, hL => by
     rw [List.mapM_cons]
-    rcases hty with ⟨⟨k, hk, hl⟩, hm, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, hty⟩ |
+    rcases hty with ⟨⟨k, hk, hl⟩, hm, hty⟩ | ⟨r, k, ho, hr, hrp, hre, hk, hl, hty⟩ |
         ⟨x, e, rfl, hx, hxp, he, hel, hfree, hux, hty⟩ |
         ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv, hty⟩ |
         ⟨x, k, rfl, hx, hxp, hk, hkl, hfree, hux, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, ht, hty⟩ |
@@ -2123,7 +2123,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
       rcases List.mem_cons.mp hx with rfl | hx
       · exact Or.inl ⟨k, hl, hv⟩
       · exact hall x hx
-    · refine safe_bind _ _ s _ _ (refArg_safe (O := O) hinv prot o r k ho hr hrp hk) ?_
+    · refine safe_bind _ _ s _ _ (refArg_safe (O := O) hinv prot o r k ho hr hrp hre hk) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, ps, w, hvb, hw, hwk, hg, hown⟩
       refine safe_bind _ _ s1 _ _ (mapM_read os ls _ _ s1 (pre ++ [v]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_

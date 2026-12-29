@@ -564,13 +564,17 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     simp only [Ne.symm ne, ↓reduceIte] at hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs r hr hrk
     refine ⟨a, v, ha, by rw [hcell r a ha ne]; exact hv,
-      refAt_frame hra (.of_eq (by rw [hSf])) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_⟩
+      refAt_frame hra (.of_eq (by rw [hSf])) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_ ?_⟩
     · intro b' _ _ hnf ⟨w, hw, x, hx⟩
       refine keeps_of_eq (hSo b' (fun e' => hnf l (e' ▸ hb)) (hnB b' ?_))
       exact .inl ⟨w, List.mem_of_mem_tail hw, x, hx⟩
     · intro x _ a k' hx hk'
       have nx : x ≠ l := fun e' => by subst e'; rw [ownOf_of_kind hk'] at hk; cases hk
       exact keeps_of_eq (hcell x a hx nx)
+    · intro hre b' hl _
+      exact bufKeep_drop h.own hcb (hl.isCell h.top)
+        (Ne.symm (hl.ne hb (fun x y h1 h2 => h.distinct x l y h1 h2) fun hm _ =>
+          itrFree_eref hit r hr hre hm)) hSo
   · rw [hSk, hSz]; exact h.ksz
   · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none hwl) hfx (kontV_of_own hk hw)
   · intro x hx hvx

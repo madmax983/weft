@@ -160,7 +160,8 @@ invariant. -/
 theorem inv_bufSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {b a : Addr} {w : Val} {t : Option VTy} {vs ys : List Val} (h : FrameInv tys bd s f c i)
     (hb : IsCell s b) (hw : s.heap[b]? = some (some w)) (hd : OwnD flatDepth w)
-    (hab : a ∈ bufsAt s.heap b) (ha : s.heap[a]? = some (some (.list t vs))) (hfl : ∀ z ∈ ys, ElemOk t z) :
+    (hab : a ∈ bufsAt s.heap b) (ha : s.heap[a]? = some (some (.list t vs))) (hfl : ∀ z ∈ ys, ElemOk t z)
+    (hef : erefFree tys bd i = true) :
     FrameInv tys bd (storeCell s a (.list t (ys))) f c i := by
   obtain ⟨hna, -, -⟩ := h.own.out b a hb hab
   have hS : ∀ y, IsCell s y → (storeCell s a (.list t (ys))).heap[y]? = s.heap[y]? := by
@@ -171,9 +172,10 @@ theorem inv_bufSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (fun l c' hc' => ⟨keeps_of_eq (hS c' (isCell_top h.top hc')), rfl⟩)
     (by simpa [storeCell] using h.ksz) rfl
     (fun w hw l c' hc' => keeps_of_eq (hS c' (.inl ⟨w, List.mem_of_mem_tail hw, l, hc'⟩)))
-    (own_bufSet h.own hb hw hd hab ha hfl).1 fun y hy => by
+    (own_bufSet h.own hb hw hd hab ha hfl).1 (fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
-      exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩
+      exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩)
+    (hbs := fun he => absurd he (erefFree_none hef))
 
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :
@@ -187,12 +189,13 @@ theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :
 theorem inv_bufStore {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {b a : Addr} {w : Val} {t : Option VTy} {vs : List Val} {x : Val} (h : FrameInv tys bd s f c i)
     (hb : IsCell s b) (hw : s.heap[b]? = some (some w)) (hd : OwnD flatDepth w)
-    (hab : a ∈ bufsAt s.heap b) (ha : s.heap[a]? = some (some (.list t vs))) (hfx : ElemOk t x) :
+    (hab : a ∈ bufsAt s.heap b) (ha : s.heap[a]? = some (some (.list t vs))) (hfx : ElemOk t x)
+    (hef : erefFree tys bd i = true) :
     FrameInv tys bd (storeCell s a (.list t (vs ++ [x]))) f c i :=
-  inv_bufSet h hb hw hd hab ha fun z hz => by
+  inv_bufSet h hb hw hd hab ha (fun z hz => by
     rcases List.mem_append.mp hz with hz | hz
     · exact h.own.nolin b a hb hab vs ha z hz
-    · simp only [List.mem_singleton] at hz; subst hz; exact hfx
+    · simp only [List.mem_singleton] at hz; subst hz; exact hfx) hef
 
 /-- A call of a native function of the standard library with no body (not `Vec.new`):
 the native runs, then the frame waits for its result, which comes back at once. -/
@@ -360,7 +363,7 @@ theorem dest_tail (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : Sta
   obtain ⟨t', ht', -, hsub'⟩ := hisucc n hns
   have hnl : n < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   have hncl : bd.blocks[n].cleanup = false := by
-    obtain ⟨b', hb', hc'⟩ := (hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl).2.2 n hn
+    obtain ⟨b', hb', hc'⟩ := (hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl).2.2.1 n hn
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hed] at hsub'
@@ -504,7 +507,7 @@ def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : Local
   ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
     kindOf tys bd l = some .unit ∧ (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
-    keptL bd r = false ∧ upvarL bd r = false
+    keptL bd r = false ∧ upvarL bd r = false ∧ erefFree tys bd i = true
 
 /-- A step of a frame of the fragment at a call of `Vec.push` has no UB: the element
 goes to the end of the buffer of the `Vec`, and the frame goes on at the next block. -/
@@ -527,7 +530,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg, hkr, hur⟩ := hok i0 hi0
+  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
@@ -582,6 +585,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     · rw [bufsAt_some h2b hbs]; exact (get_vec_tree _ ps _ w bs a _ hbs hga).1
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   have hinv3 := inv_bufStore hinv2 hcb2 h2b hdw hab2 h2a ⟨noLin_of_valOk' hxv hdepth.1, fun k hk => by cases hk; exact hxv⟩
+    (erefFree_mono hef fun x hr => has_kill_of (has_of_initOps [o] _ x (by simpa using hr)))
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]
   have hi3 : ((i0.run (stmtsInit blk blk.stmts.size)).run [.kill r]).run o.initOps =
@@ -692,7 +696,7 @@ def ClearOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : Loca
   ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .unit ∧
     (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false ∧
-    upvarL bd r = false
+    upvarL bd r = false ∧ erefFree tys bd i = true
 
 /-- A step of a frame of the fragment at a call of `Vec.clear` has no UB: the buffer of
 the `Vec` gets an empty list (its elements are flat, so their drops do nothing), and the
@@ -716,7 +720,7 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr, hur⟩ := hok i0 hi0
+  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
@@ -764,7 +768,8 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     rcases hinv1.own.treeC b hcb1 w h1b with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some h1b hbs]; exact (get_vec_tree _ ps _ w bs a _ hbs hga).1
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
-  have hinv2 := inv_bufSet (ys := []) hinv1 hcb1 h1b hdw hab1 h1a fun z hz => by cases hz
+  have hinv2 := inv_bufSet (ys := []) hinv1 hcb1 h1b hdw hab1 h1a (fun z hz => by cases hz)
+    (erefFree_mono hef fun _ hr => has_kill_of hr)
   have hfr2 : (storeCell s1 a (.list (some e) [])).frames = .code f :: fs := by
     simp only [storeCell]; exact hfr1
   have ht := native_tail (O := O) env tys bd ca ia _ f fs hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl

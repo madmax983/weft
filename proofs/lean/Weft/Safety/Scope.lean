@@ -119,7 +119,7 @@ theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     obtain ⟨b, v, hb, hv, hra⟩ := h.refs r (hi r hr hne) hrk
     have hab : a ≠ b := fun hh => hne (h.distinct r l a (hh ▸ hb) ha)
     refine ⟨b, v, hb, by rw [heap_storeCell s a b _ hasz]; simp [hab, hv],
-      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' _ hasz]; simp [this]
@@ -131,6 +131,10 @@ theorem store_scp_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         subst this
         rw [kindOf_of_scp hk] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x l y h1 h2) fun _ hh => by
+          rw [vecOf_of_scp hk, ownOf_of_scp hk] at hh; simp at hh)
   · intro l' hl' hv'
     by_cases he : l' = l
     · subst he

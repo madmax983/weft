@@ -463,6 +463,8 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                     | _ => ""
                   s!"term perform: arg {operandName o}{base}"
                 | none => "term perform"
+          | .IterNext ⟨x, px⟩ ⟨d, pd⟩ n m =>
+            s!"term iter-next: itr {repr (Weft.Safety.itrOf tys bd x)} rk {repr (Weft.Safety.refKindOf tys bd d)} k {repr (Weft.Safety.kindOf tys bd d)} eref {Weft.Safety.erefL bd d} kept {Weft.Safety.keptL bd d} up {Weft.Safety.upvarL bd x}/{Weft.Safety.upvarL bd d} env {Weft.Safety.isEnvL bd d} tg {((Weft.Safety.targets tys bd).getD x []).all fun y => ((Weft.Safety.targets tys bd).getD d []).contains y} px {px.isEmpty} pd {pd.isEmpty} has {i1.has x} nm {n != m}"
           | _ => s!"term {termName t}"
       if !(t.normalSuccs.all fun k => match bd.blocks[k]? with
           | some b' => !b'.cleanup
@@ -784,6 +786,7 @@ def rwhyOne (path : String) : IO (List String) := do
         out := ((if tag then s!"{path} b{b}: " else "") ++ rootOf b) :: out
     return out
 
+||||||| base
 /-- A trial check of the cleanup blocks of a body (step D part 1, a measure only): the
 first reason a cleanup block is refused, or none. -/
 def cleanupWhy (tys : Tys) (bd : Body) : Option String := Id.run do

@@ -982,7 +982,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hga := goto_at (O := O) env tys bd (ann f.body).1 (ann f.body).2 (pushT Q (vRec sid (kindOf tys cb cb.ret))) f hfrag
     hb hnr htys blk c0 i0
     hblk hc0 hi0 n (List.mem_append_left _ hsn) (fun blk' h' => by
-      obtain ⟨b', hb', hc'⟩ := hbf.2.2 n hsn
+      obtain ⟨b', hb', hc'⟩ := hbf.2.2.1 n hsn
       rw [h'] at hb'; cases hb'; exact hc') hinvG
   unfold Safe at hga
   rw [run_goto env (pushT Q (vRec sid (kindOf tys cb cb.ret))) f n htopQ hnr, gotoSt_pushT] at hga

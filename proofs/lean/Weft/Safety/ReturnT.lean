@@ -216,7 +216,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   -- The caller.
-  obtain ⟨⟨hvg, hBg, hwog, htkg, -, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨⟨hvg, hBg, hwog, htkg, -, herg, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩, hcr⟩ := hc
   rw [he] at hb; cases hb
   obtain ⟨hug, hul, hn1, hn2, hedge⟩ := wterm_facts hwt
@@ -573,7 +573,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨t', ht', -, hsub'⟩ := hisucc n hn1
   have hnl : n < bdg.blocks.size := hfragg.cells.1 ▸ lt_of_getElem? ht
   have hncl : bdg.blocks[n].cleanup = false := by
-    obtain ⟨b', hb', hc'⟩ := (hfragg.blocks g.block blkg c0g i0g hblkg hc0g hi0g hclg).2.2 n
+    obtain ⟨b', hb', hc'⟩ := (hfragg.blocks g.block blkg c0g i0g hblkg hc0g hi0g hclg).2.2.1 n
       hn2
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub
@@ -585,6 +585,8 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [eTk', hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq (eTsz.trans hPs).symm))
       (by rw [eTf] <;> rfl) ?_ hownT ?_ (hlk := fun _ _ _ => linKeepAt_of_eq (eTl'.trans hPl))
       (hct := Nat.le_of_eq hcsT.1.symm)
+      (hbs := fun he => absurd he
+        (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
     rotate_left 2
     · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
       intro x hx
