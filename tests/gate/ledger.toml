@@ -11653,3 +11653,72 @@ files = [
 codes = ["W0204", "W0301"]
 reason = "The task of a scope stores a reference to its own local in an object, and the code after the scope reads it. The `FrameEnd` node of a `scope` now has the state after the scope body. The program keeps its error W0204"
 stage = "Soundness hunt, round 21"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9a/e03_param_g_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03_foreign_code_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03d_sim_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03f_loop_code_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03h_code_spawns_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03i_with_timeout_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_f03l_struct_move_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f5_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f6_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k02_code_twice_bad.wf",
+]
+codes = ["W0502"]
+reason = "A value that the caller gives to other code of the caller is now a run of the callee (`transfer::via_up`, hole hunt round 26), so the callee is no longer refused with W0708. The program keeps its error W0502 at each run, and the oracle finds the second move"
+stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9cc/h2_g02_run1_code_twice_once_bad.wf",
+    "tests/gate/probes/fixes/r0z9cc/h2_g06_sim_code_twice_once_bad.wf",
+]
+codes = ["W0502", "W0708"]
+reason = "As the entry before, but a closure of the program is still refused. The program keeps its error W0502"
+stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zc16/a07_own_write_bad.wf",
+]
+codes = ["W0301"]
+reason = "The callee has facts now and is not refused with W0708 (hole hunt round 26). The program keeps its error W0301, and the oracle finds the read of a freed place"
+stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9a/i01_code_ref_across_param_bad.wf",
+    "tests/gate/probes/fixes/r0zrcode/b6_t.wf",
+    "tests/gate/probes/fixes/r0zrcode/fo11.wf",
+    "tests/gate/probes/fixes/r0zrcode3/r01_code_capture_use_bad.wf",
+]
+codes = ["W0301", "W0312", "W0403", "W0405"]
+reason = "A value that the caller gives to other code of the caller is now a run of the callee and not a task (`transfer::via_up`, hole hunt round 26). The program keeps the correct error W0301, and the errors for a task that is not there (W0403, W0405) and the refusal go"
+stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0zrcode3/bat_f13_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/bat_f2_g2.wf",
+    "tests/gate/probes/fixes/r0zrcode3/k03_code_loop_bad.wf",
+]
+codes = ["W0301", "W0403", "W0405"]
+reason = "As the entry before: the program keeps the correct error W0301"
+stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z147/a04_cap_to_code_bad.wf",
+]
+codes = ["W0301", "W0314"]
+reason = "`ap` has facts now and is not refused with W0708 (hole hunt round 26). The call of `ap` is W0314 (the worst way of code of a caller), and the program stays rejected"
+stage = "Soundness hunt, round 26"
