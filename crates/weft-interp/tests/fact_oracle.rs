@@ -2860,3 +2860,25 @@ fn a_lost_use_of_an_invalid_reference_fails_the_fault_cover() {
     assert!(m.starts_with("fact oracle (C6)"), "{m}");
     assert!(m.contains("`invalidated_at("), "{m}");
 }
+
+/// The slice form of [`a_lost_use_of_an_invalid_reference_fails_the_fault_cover`]:
+/// a display of a slice reads the elements of the buffer, not a place, so
+/// the heap records the access of the freed buffer as `Freed`. With the
+/// facts as the generator gives them, C6 passes. With no `uses`, it fails.
+#[test]
+fn a_lost_use_of_an_invalid_slice_fails_the_fault_cover() {
+    let src =
+        "fn main() {\n let v = Vec.new()\n v.push(1)\n let s = &v[]\n v.push(2)\n print(s)\n}\n";
+    let mut c = check(src);
+    assert!(!c.ok(), "the checker rejects the program");
+    c.diags.clear();
+    let ok = run_main_with_facts(&c, &opts(), |_| {});
+    assert!(failure(&ok).is_none(), "{:?}", failure(&ok));
+    let report = ok.err().and_then(|e| e.outcome.fact_oracle).unwrap();
+    assert!(report.faults > 0, "{report:?}");
+    assert_eq!(report.fault_rejected, 0, "{report:?}");
+    let bad = run_main_with_facts(&c, &opts(), |f| f.uses.clear());
+    let m = failure(&bad).unwrap_or_default();
+    assert!(m.starts_with("fact oracle (C6)"), "{m}");
+    assert!(m.contains("`invalidated_at("), "{m}");
+}

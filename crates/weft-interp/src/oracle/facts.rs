@@ -302,6 +302,11 @@ pub enum HeapEvent {
     /// A cell ends: a buffer, a box or an `Rc` object is freed, or the cell
     /// of a local ends.
     Free(CellId),
+    /// The run gets the value of a freed cell, or writes it (a dangling
+    /// reference): a read or a write through a place, the elements of a
+    /// buffer (a `Vec`, a slice, its length), or the target of a box or an
+    /// `Rc` (a display, a comparison). Only C6 reads it.
+    Freed(CellId),
 }
 
 /// What a variable is at run time.
@@ -1587,7 +1592,10 @@ impl FactOracle {
         for e in events {
             let (place, kind) = match e {
                 HeapEvent::Read(p) => (p, "read"),
-                HeapEvent::Write(_, true) | HeapEvent::Deref(_) | HeapEvent::Free(_) => continue,
+                HeapEvent::Write(_, true)
+                | HeapEvent::Deref(_)
+                | HeapEvent::Free(_)
+                | HeapEvent::Freed(_) => continue,
                 HeapEvent::Write(p, false) | HeapEvent::Take(p) => (p, "write"),
             };
             if heap
@@ -4396,7 +4404,7 @@ impl FactOracle {
         for e in events {
             let (place, kind) = match e {
                 HeapEvent::Read(p) => (p, "read"),
-                HeapEvent::Write(_, true) | HeapEvent::Free(_) => continue,
+                HeapEvent::Write(_, true) | HeapEvent::Free(_) | HeapEvent::Freed(_) => continue,
                 HeapEvent::Write(p, false) => (p, "write"),
                 HeapEvent::Take(p) => (p, if moves { "move" } else { "write" }),
                 HeapEvent::Deref(p) => {
@@ -4585,7 +4593,10 @@ impl FactOracle {
         for e in events {
             let (place, kind) = match e {
                 HeapEvent::Read(p) => (p, "read"),
-                HeapEvent::Write(_, true) | HeapEvent::Deref(_) | HeapEvent::Free(_) => continue,
+                HeapEvent::Write(_, true)
+                | HeapEvent::Deref(_)
+                | HeapEvent::Free(_)
+                | HeapEvent::Freed(_) => continue,
                 HeapEvent::Write(p, false) | HeapEvent::Take(p) => (p, "write"),
             };
             // A cell that the op freed: the write of its owner is the

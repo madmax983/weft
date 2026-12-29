@@ -162,6 +162,15 @@ impl Heap {
         self.log_fact(|| HeapEvent::Free(c));
     }
 
+    /// With the fact oracle on, records an access to cell `c` if the cell
+    /// is freed (C6, the fault cover). Each accessor of a cell value calls
+    /// it before its other checks, so the failure path records it too.
+    pub fn look(&self, c: CellId) {
+        if self.facts_log.is_some() && self.slots.get(c).is_some_and(|s| s.kind == SlotKind::Free) {
+            self.log_fact(|| HeapEvent::Freed(c));
+        }
+    }
+
     /// With the oracle checks on, notes a violation if a reference to `p` is
     /// followed after the scope of its local ended.
     pub fn check_ref(&self, p: &Place) {
@@ -273,6 +282,7 @@ impl Heap {
 
     /// Returns the value at a place.
     pub fn get(&self, p: &Place) -> Result<&Value, String> {
+        self.look(p.cell);
         self.oracle_freed(p.cell, "a read")?;
         if !p.marks.is_empty() {
             self.check_marks(p, "a read")?;
@@ -311,6 +321,7 @@ impl Heap {
 
     /// Returns the value at a place for writing.
     pub fn get_mut(&mut self, p: &Place) -> Result<&mut Value, String> {
+        self.look(p.cell);
         if self.facts_log.is_some() {
             let fresh = matches!(self.get_quiet(p), Ok(Value::Moved));
             self.log_fact(|| HeapEvent::Write(Place::new(p.cell, p.path.clone()), fresh));
@@ -358,6 +369,7 @@ impl Heap {
 
     /// Returns the elements of a buffer cell.
     pub fn list(&self, buf: CellId) -> Result<&Vec<Value>, String> {
+        self.look(buf);
         self.oracle_freed(buf, "a read")?;
         match &self.slot(buf)?.val {
             Value::List(vs) => Ok(vs),
@@ -367,6 +379,7 @@ impl Heap {
 
     /// Returns the elements of a buffer cell for writing.
     pub fn list_mut(&mut self, buf: CellId) -> Result<&mut Vec<Value>, String> {
+        self.look(buf);
         self.oracle_freed(buf, "a write")?;
         self.oracle_access(buf, &[], true);
         self.log_fact(|| HeapEvent::Write(Place::root(buf), false));

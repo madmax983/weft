@@ -8,8 +8,13 @@
 //! - The oracle records the time of each free (`HeapEvent::Free`, also the
 //!   old buffer of a `Vec` that the memory oracle moves) and, for each
 //!   frame, the nodes of each location in the order of the run.
-//! - When a tracked frame reads a cell that an earlier op freed (a dangling
-//!   reference), the oracle finds the frames that can hold the error: the
+//! - Each accessor of the heap records an access of a freed cell
+//!   (`HeapEvent::Freed`), also when the access fails: a read or a write
+//!   through a place, the elements of a buffer (a `Vec` or a slice: a
+//!   display, the length, an iteration, an index, a comparison), and the
+//!   target of a box or an `Rc` (a display, a comparison, the JSON text).
+//! - When a tracked frame reads or writes a cell that an earlier op freed
+//!   (a dangling reference), the oracle finds the frames that can hold the error: the
 //!   frame of the read, the frames below it on the stack, and for a clause
 //!   frame the frames of the continuation of its run (they are not on the
 //!   stack while the clause runs). Of these, it keeps the frames that were
@@ -182,8 +187,8 @@ impl Faults {
 }
 
 impl FactOracle {
-    /// C6 for the accesses `events` of an op of frame `uid`: each read of a
-    /// cell that an earlier op freed. `below` has the tracked frames below
+    /// C6 for the accesses `events` of an op of frame `uid`: each read or
+    /// write of a cell that an earlier op freed. `below` has the tracked frames below
     /// the frame on its stack, the nearest first. A cell that the op itself
     /// freed (the old buffer of a `Vec` that the memory oracle moves) is not
     /// a fault.
@@ -201,19 +206,28 @@ impl FactOracle {
         if !self.frames.contains_key(&uid) {
             return Ok(());
         }
+        // The freed cells that the op reads or writes, each once: a read of
+        // a place (`Read`), and each access of the value of a freed cell
+        // (`Freed`: the elements of a buffer, the target of a box).
+        let mut cells: Vec<CellId> = Vec::new();
         for e in events {
-            let HeapEvent::Read(p) = e else {
-                continue;
+            let c = match e {
+                HeapEvent::Read(p) => p.cell,
+                HeapEvent::Freed(c) => *c,
+                _ => continue,
             };
             let freed = heap
-                .slot(p.cell)
+                .slot(c)
                 .is_ok_and(|x| x.kind == crate::heap::SlotKind::Free);
             let this_op = events
                 .iter()
-                .any(|x| matches!(x, HeapEvent::Free(c) if *c == p.cell));
-            if freed && !this_op {
-                self.check_fault(uid, below, p.cell)?;
+                .any(|x| matches!(x, HeapEvent::Free(f) if *f == c));
+            if freed && !this_op && !cells.contains(&c) {
+                cells.push(c);
             }
+        }
+        for c in cells {
+            self.check_fault(uid, below, c)?;
         }
         Ok(())
     }

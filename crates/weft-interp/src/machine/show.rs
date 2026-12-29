@@ -30,6 +30,7 @@ impl super::Machine<'_, '_> {
     }
 
     fn show_cell(&self, c: usize, out: &mut String, top: bool, depth: usize) {
+        self.heap.look(c);
         match self.heap.slot(c) {
             Ok(s) if s.kind != SlotKind::Free => self.show_into(&s.val, out, top, depth + 1),
             _ => self.show_fault(
@@ -241,11 +242,16 @@ impl super::Machine<'_, '_> {
                     && self.all_equal(&x.fields, &y.fields, depth)
             }
             (Value::Boxed(x), Value::Boxed(y)) | (Value::Rc(x), Value::Rc(y)) => {
-                x == y
-                    || match (self.heap.slot(*x), self.heap.slot(*y)) {
-                        (Ok(p), Ok(q)) => self.equal(&p.val, &q.val, depth + 1),
-                        _ => false,
-                    }
+                if x == y {
+                    return true;
+                }
+                // C6 of the fact oracle: a comparison reads both targets.
+                self.heap.look(*x);
+                self.heap.look(*y);
+                match (self.heap.slot(*x), self.heap.slot(*y)) {
+                    (Ok(p), Ok(q)) => self.equal(&p.val, &q.val, depth + 1),
+                    _ => false,
+                }
             }
             _ => match (self.elems(a), self.elems(b)) {
                 (Some(x), Some(y)) => self.all_equal(x, y, depth),
@@ -389,10 +395,14 @@ impl super::Machine<'_, '_> {
                     }
                 }
             }
-            Value::Boxed(c) | Value::Rc(c) => match self.heap.slot(*c) {
-                Ok(s) => self.json_into(&s.val, out, depth + 1),
-                Err(_) => out.push_str("null"),
-            },
+            Value::Boxed(c) | Value::Rc(c) => {
+                // C6 of the fact oracle: the JSON text reads the target.
+                self.heap.look(*c);
+                match self.heap.slot(*c) {
+                    Ok(s) => self.json_into(&s.val, out, depth + 1),
+                    Err(_) => out.push_str("null"),
+                }
+            }
             other => match self.elems(other) {
                 Some(vs) => self.json_list(vs, out, depth),
                 None => out.push_str("null"),
