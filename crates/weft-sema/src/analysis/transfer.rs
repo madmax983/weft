@@ -1845,6 +1845,10 @@ pub struct CallOut {
     /// The nested slots of the node (`nested_slots`, plan stage R0z Z9c-C,
     /// part 2): empty if the node has none.
     pub late: Vec<SlotKey>,
+    /// For each value with `TaskOf::apart`: the apps of its second run, with
+    /// no places for the arguments (`apart_apps`, ADR 0029 stage F4). Their
+    /// `Applied::task_run` is the index of the run.
+    pub caps_only: Vec<Applied>,
 }
 
 /// Adds to `Run::handled` of each plain run of a parameter of `f` the
@@ -2103,6 +2107,7 @@ pub fn call_out(
         put_fns,
         back_tasks,
         late,
+        caps_only: apps.caps_only,
     })
 }
 
@@ -3222,6 +3227,9 @@ pub struct TaskOf {
     pub thread: bool,
     /// `TaskHow::twice`.
     pub twice: bool,
+    /// `TaskHow::apart` holds at the run node: the arguments are separate
+    /// (ADR 0029, stage F4). `CallOut::caps_only` has the second run.
+    pub apart: bool,
     /// `Run::many`.
     pub many: bool,
     /// `Run::many` of a run that is not the worst way of a function with no
@@ -3939,6 +3947,8 @@ fn frame_held(
 struct Apps {
     /// The summaries.
     out: Vec<Applied>,
+    /// `CallOut::caps_only`.
+    caps_only: Vec<Applied>,
     /// The last summary of each value that the node applies.
     seen: std::collections::HashMap<FnVal, usize>,
     /// Each value that the node applies, with `None` for a value of the
@@ -7241,6 +7251,7 @@ fn maker_how(
     let how = TaskOf {
         thread: run.how.thread,
         twice: run.how.twice,
+        apart: false,
         many: run.many,
         own_many: false,
         seq: run.task_seq,
@@ -8164,6 +8175,7 @@ fn nested_how(
         TaskOf {
             thread: how.thread,
             twice: how.twice,
+            apart: false,
             many: how.many,
             own_many: how.many && !how.foreign,
             seq: how.seq,
@@ -8289,6 +8301,89 @@ fn note_turns(
             a.between.dedup();
         }
     }
+}
+
+/// The apps of the second run of the values `fns` of run `index` of a callee
+/// that runs them two times at the same time, with separate places
+/// (`TaskHow::apart`, ADR 0029 stage F4).
+///
+/// The places of the two runs are separate, so the second run gets no
+/// places: its apps have only the places that a value reaches through its
+/// captures. `None` if the node does not know that the places are separate:
+/// two arguments can share memory, the callee can give the value more than
+/// its summary names (a type parameter), or code that the node does not know
+/// runs.
+///
+/// # Errors
+///
+/// The errors of [`apply_value`].
+fn apart_apps(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    (run, index): (&super::summary::Run, usize),
+    (fns, src, src_body): (&BTreeSet<FnVal>, &Operand, BodyId),
+    sigma: &super::apply::Sigma,
+) -> Result<Option<Vec<Applied>>, AlphaError> {
+    use super::summary::IRoot;
+    let Some(cross) = &run.how.apart else {
+        return Ok(None);
+    };
+    let args = |i: u32| sigma.args.get(i as usize).map_or(&[][..], Vec::as_slice);
+    let apart = |a: &[PlaceId], b: &[PlaceId]| super::apart::separate(cx.facts, cx.roots, a, b);
+    // The places that the callee itself uses while the value runs
+    // (`TaskHow::writes`, `reads`) are separate from the places that the run
+    // gets: the callee compares them if they are of one parameter or of its
+    // own locals.
+    let own_apart = run.args.iter().all(|a| {
+        run.how
+            .writes
+            .iter()
+            .chain(&run.how.reads)
+            .all(|h| match (&a.root, &h.root) {
+                (IRoot::Frame, _) | (IRoot::Param(_), IRoot::Frame) => true,
+                (IRoot::Param(i), IRoot::Param(j)) => i == j || apart(args(*i), args(*j)),
+                (IRoot::Param(i), IRoot::Held(j)) => {
+                    let held = sigma.helds.get(*j as usize);
+                    apart(args(*i), held.map_or(&[][..], Vec::as_slice))
+                }
+                _ => false,
+            })
+    });
+    let separate = own_apart && cross.iter().all(|&(i, j)| apart(args(i), args(j)));
+    if !separate
+        || run.capture
+        || run.result
+        || run.how.foreign
+        || !run.from.is_empty()
+        || has_unknown(fns)
+        || !super::apply::generic_given(cx.tys, sigma, run.param).is_empty()
+    {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for g in fns {
+        let mut apps = Apps {
+            run_args: true,
+            ..Apps::default()
+        };
+        let given = Given::Opaque(&[], run.multi);
+        apply_value(cx, r, g, (src, src_body), given, None, 1, &mut apps)?;
+        out.append(&mut apps.out);
+    }
+    if out.iter().any(|a| a.code && a.run.is_none()) {
+        return Ok(None);
+    }
+    for a in &mut out {
+        a.kind = super::apply::RunKind::Run;
+        a.late = true;
+        a.sealed = true;
+        a.task_run = Some(index);
+        a.callee_param = Some(run.param);
+        if let Some(x) = a.run.as_mut() {
+            x.self_via = false;
+        }
+    }
+    Ok(Some(out))
 }
 
 /// Applies the runs `runs` of a summary with σ `sigma` at run node `r`
@@ -8630,12 +8725,26 @@ fn apply_runs(
         let own_many = !run.via_only
             && !run.how.no_body
             && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
+        // Two runs at the same time that get separate places (ADR 0029,
+        // stage F4): the places of a second run with no argument.
+        let caps_only = if task
+            && depth == 0
+            && up.is_none()
+            && !code_twice
+            && !plain_via
+            && results.is_empty()
+        {
+            apart_apps(cx, r, (run, index), (&fns, &src, src_body), sigma)?
+        } else {
+            None
+        };
         // A value that the node does not know stays a task of the node.
         let open_task = |g: &FnVal| up.is_none() || matches!(g, FnVal::Unknown);
         let task_how = if task && depth == 0 && fns.iter().any(open_task) {
             Some(TaskOf {
                 thread: run.how.thread,
                 twice: run.how.twice || code_twice,
+                apart: caps_only.is_some(),
                 many: run.many,
                 own_many,
                 seq: run.task_seq,
@@ -8649,6 +8758,9 @@ fn apply_runs(
         } else {
             None
         };
+        if let Some(more) = caps_only {
+            apps.caps_only.extend(more);
+        }
         let maker_how = if maker_tasks.is_empty() {
             None
         } else {
@@ -10244,6 +10356,7 @@ fn apply_value_at(
                         TaskOf {
                             thread: true,
                             twice: true,
+                            apart: false,
                             many: true,
                             own_many: false,
                             seq: true,

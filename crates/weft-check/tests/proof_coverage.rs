@@ -259,6 +259,10 @@ use weft_sema::Options;
 /// to a `multi` callee) adds 23.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 16.
+/// Program 411 (the handle of a task of a function value, and a call that
+/// changes an object and moves its handle) adds 16.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 7526.
 /// The program 451 (results with stated places) adds 43.
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
@@ -392,6 +396,11 @@ const BORROWING_BODIES: usize = 8393;
 /// to a `multi` callee) adds 32.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 17.
+/// A `Task<T>` handle whose `on abort` comes from a type argument, checked
+/// with no `on abort` (`proof::strict_abort`), brings in 5 bodies of program
+/// 160, and program 411 adds 17.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 7774.
 /// The program 451 (results with stated places) adds 52.
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
@@ -417,7 +426,8 @@ const EFFECTS_BODIES: usize = 8635;
 /// The exact count with the programs of main up to the carried values
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
-const EFFECTS_BY_MODEL: usize = 297;
+/// The exact count on main before program 411 is 298.
+const EFFECTS_BY_MODEL: usize = 298;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The bodies are
@@ -596,6 +606,10 @@ const EFFECTS_ON_FACTS: usize = 2;
 /// to a `multi` callee) adds 23.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 16.
+/// The 5 bodies of program 160 with an effects proof now
+/// (`proof::strict_abort`) and program 411 (16) bring in 21.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 7114.
 /// The program 451 (results with stated places) adds 43.
 /// The program 452 (tasks in clauses) adds 49.
 /// The program 453 (generic functions with tasks) adds 51.
@@ -744,6 +758,9 @@ const PROVED_BODIES: usize = 7897;
 /// to a `multi` callee) adds 8.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
 /// handle) adds 8.
+/// The 5 functions of program 160 and program 411 (15) bring in 20.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 3386.
 /// The program 451 (results with stated places) adds 11.
 /// The program 452 (tasks in clauses) adds 23.
 /// The program 453 (generic functions with tasks) adds 22.

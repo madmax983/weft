@@ -1206,6 +1206,7 @@ pub fn emit_parts(
     let mut task_hows: Vec<crate::analysis::tasks::RawHow>;
     let fn_plain_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_inner_hows: Vec<crate::analysis::tasks::RawHow>;
+    let mut fn_aparts: crate::analysis::apart::Aparts;
     let fn_task_with: Vec<(weft_facts::TaskId, u32, bool)>;
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let fn_unself: std::collections::BTreeSet<(u32, bool)>;
@@ -1248,8 +1249,11 @@ pub fn emit_parts(
             own_lends: Vec::new(),
             run_lends: Vec::new(),
             value_lends: Vec::new(),
+            copy_lends: Vec::new(),
+            run_writes: std::collections::BTreeSet::new(),
             task_runs: Vec::new(),
             task_with: Vec::new(),
+            second: std::collections::BTreeMap::new(),
             made_kept: Vec::new(),
             inner_hows: Vec::new(),
             ifaces: None,
@@ -1287,8 +1291,22 @@ pub fn emit_parts(
             templates::task_ends(&mut em);
         }
         fn_plain_at = plain_at(&em.run_at, &em.maker_at);
-        task_hows =
-            crate::analysis::tasks::task_hows(em.facts, &em.task_runs, &fn_plain_at, &em.task_with);
+        fn_aparts = crate::analysis::apart::Aparts::new(
+            (p, em.tys),
+            em.facts,
+            em.roots,
+            &em.runs,
+            &em.second,
+        );
+        fn_aparts.set_runs(hows_lends(&em), std::mem::take(&mut em.run_writes));
+        fn_aparts.add_own(&em.hx.own_writes);
+        task_hows = crate::analysis::tasks::task_hows(
+            em.facts,
+            &em.task_runs,
+            &fn_plain_at,
+            &em.task_with,
+            &fn_aparts,
+        );
         fn_unself = std::mem::take(&mut em.unself);
         fn_inner_hows = std::mem::take(&mut em.inner_hows);
         fn_task_with = std::mem::take(&mut em.task_with);
@@ -1520,8 +1538,14 @@ pub fn emit_parts(
     // same time sees their changes and reads (hole f04d of the R0z hole
     // report: `let k = || s.spawn(|| v.clear()); k(); s.spawn(|| f())`).
     if !fn_task_runs.is_empty() {
-        task_hows =
-            crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &fn_task_with);
+        fn_aparts.add_own(&hx.own_writes);
+        task_hows = crate::analysis::tasks::task_hows(
+            facts,
+            &fn_task_runs,
+            &fn_plain_at,
+            &fn_task_with,
+            &fn_aparts,
+        );
     }
     crate::analysis::tasks::add_inner(&mut task_hows, &fn_inner_hows);
     crate::analysis::tasks::mark_self(&mut task_hows, &fn_unself);
@@ -1722,8 +1746,10 @@ pub fn emit_parts(
         &fn_clause_turns,
     ));
     let fn_turns = crate::analysis::tasks::turns(facts, &fn_turn_at);
-    let more = crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &[]);
-    crate::analysis::tasks::add_inner(&mut task_hows, &more);
+    let fn_aparts = fn_aparts.with_clauses(&hx.runs.iter().map(|r| r.node).collect());
+    let more =
+        crate::analysis::tasks::task_hows(facts, &fn_task_runs, &fn_plain_at, &[], &fn_aparts);
+    crate::analysis::tasks::add_same(&mut task_hows, &more);
     let fn_during = crate::analysis::tasks::add_during(
         fn_during,
         crate::analysis::tasks::run_during(facts, &fn_after, &[], &clause_task_ids(&hx.wait_tasks)),
@@ -3132,6 +3158,13 @@ fn capture_roots(
         .collect()
 }
 
+/// The rows of `lends_mut` that only runs of values of the interface make,
+/// with the copies at the task nodes of the calls (`Em::copy_lends`).
+fn hows_lends(em: &templates::Em<'_>) -> std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)> {
+    let runs: Vec<_> = em.run_lends.iter().chain(&em.copy_lends).copied().collect();
+    only_run_lends(em.facts, &runs)
+}
+
 /// The rows of `lends_mut` that only a run of a value of the interface makes:
 /// `run_lends` has the rows of these runs (`templates::Em::run_lends`).
 fn only_run_lends(
@@ -3927,6 +3960,7 @@ fn closure_summary(
     let closure_maker_runs: Vec<crate::analysis::tasks::MakerRun>;
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inherited: Vec<crate::analysis::tasks::Inherited>;
+    let mut closure_aparts: crate::analysis::apart::Aparts;
     let closure_turn_at: Vec<crate::analysis::tasks::TurnAt>;
     let closure_opaque: Vec<weft_facts::TaskId>;
     let closure_made_kept: Vec<crate::analysis::apply::Pair>;
@@ -3962,8 +3996,11 @@ fn closure_summary(
             own_lends: Vec::new(),
             run_lends: Vec::new(),
             value_lends: Vec::new(),
+            copy_lends: Vec::new(),
+            run_writes: std::collections::BTreeSet::new(),
             task_runs: Vec::new(),
             task_with: Vec::new(),
+            second: std::collections::BTreeMap::new(),
             made_kept: Vec::new(),
             inner_hows: Vec::new(),
             ifaces: None,
@@ -4001,11 +4038,21 @@ fn closure_summary(
             templates::task_ends(&mut em);
         }
         closure_plain_at = plain_at(&em.run_at, &em.maker_at);
+        closure_aparts = crate::analysis::apart::Aparts::new(
+            (p, em.tys),
+            em.facts,
+            em.roots,
+            &em.runs,
+            &em.second,
+        );
+        closure_aparts.set_runs(hows_lends(&em), std::mem::take(&mut em.run_writes));
+        closure_aparts.add_own(&em.hx.own_writes);
         closure_hows = crate::analysis::tasks::task_hows(
             em.facts,
             &em.task_runs,
             &closure_plain_at,
             &em.task_with,
+            &closure_aparts,
         );
         closure_inner_hows = std::mem::take(&mut em.inner_hows);
         crate::analysis::tasks::mark_self(&mut closure_hows, &em.unself);
@@ -4275,9 +4322,15 @@ fn closure_summary(
         &perform_sites(&hx, &facts, &table),
     );
     // The code of the clauses, as in the function (hole hunt round 25).
-    let more =
-        crate::analysis::tasks::task_hows(&facts, &closure_task_runs, &closure_plain_at, &[]);
-    crate::analysis::tasks::add_inner(&mut closure_hows, &more);
+    let closure_aparts = closure_aparts.with_clauses(&hx.runs.iter().map(|r| r.node).collect());
+    let more = crate::analysis::tasks::task_hows(
+        &facts,
+        &closure_task_runs,
+        &closure_plain_at,
+        &[],
+        &closure_aparts,
+    );
+    crate::analysis::tasks::add_same(&mut closure_hows, &more);
     closure_hows.extend(crate::analysis::tasks::maker_hows(
         &facts,
         &closure_maker_runs,
@@ -4702,8 +4755,11 @@ fn emit_closure(
         own_lends: Vec::new(),
         run_lends: Vec::new(),
         value_lends: Vec::new(),
+        copy_lends: Vec::new(),
+        run_writes: std::collections::BTreeSet::new(),
         task_runs: Vec::new(),
         task_with: Vec::new(),
+        second: std::collections::BTreeMap::new(),
         made_kept: Vec::new(),
         inner_hows: Vec::new(),
         ifaces: None,
@@ -5210,8 +5266,11 @@ fn emit_clause(
         own_lends: Vec::new(),
         run_lends: Vec::new(),
         value_lends: Vec::new(),
+        copy_lends: Vec::new(),
+        run_writes: std::collections::BTreeSet::new(),
         task_runs: Vec::new(),
         task_with: Vec::new(),
+        second: std::collections::BTreeMap::new(),
         made_kept: Vec::new(),
         inner_hows: Vec::new(),
         ifaces: None,

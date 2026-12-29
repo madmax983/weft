@@ -191,6 +191,11 @@ Status: accepted. Date: 2026-10-18.
   arguments. These tasks only stand for the runs of the callee: the interpreter does
   not start them (`tests/programs/133_task_params.wf`,
   `tests/programs/137_task_values.wf`).
+- The runs of a parameter at one time can get separate places (`v.par_iter().for_each(f)`,
+  ADR 0029, stage F4). The body checks it, because it lends the places of each run. The part
+  says so, with each pair of parameters whose places these runs get. The caller then compares
+  the captures of the argument, not its own item, with the other run. It does this only if the
+  arguments of each such pair are separate (`tests/programs/420_parallel_steps.wf`).
 - A function value that the body does not know, a closure whose task runs its
   parameter, and foreign code run a function argument in the worst way: on another
   thread, two times at one time, and at the same time as the other function

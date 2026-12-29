@@ -51,6 +51,7 @@ e7a97e87b80d25eaf86ac59108e500b3299382151011f35c4a2d84242d710e2f	clean		crates/w
 91afb3da387e4fc7000c30b57c2feb574b739fbe0791e41fe4a98a6e13244187	benign	seed 1, workers 1: runtime error: `zip` of 3 and 2 items at crates/weft-interp/tests/programs/parallel_fault.wf:7:36	crates/weft-interp/tests/programs/parallel_fault.wf
 3634ee8d6f4f4c6a903d8c589ee4b131603e4c1a33dfd897553268a00ef0512c	fail	seed 1, workers 1: test `the function of reduce fails`: failed: three	crates/weft-interp/tests/programs/parallel_joins.wf
 f9d3b4fce9c2a69c35455a6ce7fddcefe468cd95fe923ec4e59ebc406021283d	clean		crates/weft-interp/tests/programs/parallel_runs.wf
+ff00740cb253e3f1d36be3932484cbd3a90d70e464385539bd2c8b585d955c83	clean		crates/weft-interp/tests/programs/parallel_steps.wf
 27614d8fb2c05d11bbe985ffeb063bcbe35638b06717fb42a39eb3c3ed09cba2	clean		crates/weft-interp/tests/programs/place_statements.wf
 091fccd6ef45f007ab09e0302d61b50789fd55f75a4211239d46a0f20b61e890	clean		crates/weft-interp/tests/programs/places.wf
 ccf2dad62588751ddddf25639be1c277064fb276506ab1b67d8dd7a979180493	clean		crates/weft-interp/tests/programs/preempt.wf
@@ -8061,6 +8062,8 @@ ba0e0c4b69139d13ed5ee706ce21fd276e9bc56339a7ddffa44b53573c0545b7	fault	seed 1, w
 761b7b74d0764193e0515c07ee2f2070c9a251fe2d87d753e49c6b0db6fc40e7	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/verify/s5/repro/V5_rr2_tuples.wf:20:5	tests/gate/probes/verify/s5/repro/V5_rr2_tuples.wf
 62fbe403f421e865a2a05064da38362d0e27edf63f81844e1f7043117d75ae01	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/verify/s5/repro/V6_fd3_closures.wf:25:5	tests/gate/probes/verify/s5/repro/V6_fd3_closures.wf
 c0933555f6040f1820876b3b3f033d5a006371c80c24739691839ab7fc12f032	clean		tests/gate/probes/verify/s5/repro/V7_or3_fp.wf
+3ed16257ffa276b87e4add406555cfef7fdf87212f64856b0c2b899c9311be6e	clean		tests/ir_targets/f3_2_callee_local_refs.wf
+3ad5c294c1ed8554288a27ce149542984a3533403aaa94bbe0484ea9b857018f	clean		tests/ir_targets/f3_6_task_results.wf
 323f1883204e64b13c06335fa143aab2dc15ca7ca59a013aee926d3eae09b403	clean		tests/packages/hidden
 d6f73d74b4589021f0b4448d038bc150bce78435738d0b75899413f91b9607e5	not-runnable	no `main` and no test block	tests/programs/01_places.wf
 d150c8c30c3f620cf0dec33ff535cbd4147f6dd84663e729a9cb4c503a30a361	not-runnable	no `main` and no test block	tests/programs/02_bad.wf
@@ -8089,7 +8092,7 @@ c415f04bd26cbd49e0a72586743f30d64bc33ae63d56a7b673ec8c6b0bbbb2e4	not-runnable	no
 23e87c7d09b2bbef7719e43c65a001db828c07b090978fe3f98ad7e2e72e223a	clean		tests/programs/113_returned_closures.wf
 05e289ed3b9a30a9f49648c7d97e6e5f388530fd162a1cce9cc69f7375058f06	clean		tests/programs/114_repeated_callbacks.wf
 3681ca8d5160ccceafc8d9ec0226072ae135fdc0f6c9a0a76e6bf88a3ad6d1d9	clean		tests/programs/115_joined_fn_values.wf
-cef7d032e65305afe00f2cd91fe18ebee6912e17ef882bc31283472eff6fda6b	clean		tests/programs/116_rc_stores.wf
+8797df1b9239fa3cee187035ab2850016521af7887ffd5b05d5bcfe6df8c6170	clean		tests/programs/116_rc_stores.wf
 23d1b53ab04eb9054867806693b2a6f565c2bf121be5715bbd7da2d3c8a96578	clean		tests/programs/117_late_nested.wf
 ffda3bffdeb5c9bb81789dd9c62a90a1707c9f25a063c9632d825e1dea97d538	not-runnable	no `main` and no test block	tests/programs/11_immovable.wf
 165a53895be4454fc3cda9d7fc84094695ae13a7689575513f029e23d4e9894f	clean		tests/programs/120_on_abort_effects.wf
@@ -8103,7 +8106,7 @@ c07fdcb2e13aaf6e5798e8c227d0ab790dff6d128f8973d15a660a81e57a3fb5	clean		tests/pr
 83ff11e10a84330ea735bf9e0e5ac5eb3b4e0318d035fc58492a8a8f63295720	not-runnable	the program has no IR: `steal` has no IR: W0303, a move through a reference	tests/programs/12_aliasing.wf
 8463fbdc67512da05239ee4c2339676197f8c335cbec53685b1fa7cb3a2c69d3	clean		tests/programs/130_task_locals.wf
 52251c7c9cbff3195794e325b08d4521c5c89d673d29cd4e8496978b33cfd404	clean		tests/programs/131_task_ends.wf
-bcf43f5cbc10e19aca9b362bce20e0a48997bacc0330ccc5e99cef8f159486f4	clean		tests/programs/132_scope_escape.wf
+58349ab5d81955fbed8ef6f7d3bcb5617c5f26b1bb259cc7910fd595411a161c	clean		tests/programs/132_scope_escape.wf
 46372d73b4aff0ff95828b092b120a6fd6c751adfee3f6af1607f4cc21dde21a	clean		tests/programs/133_task_params.wf
 725cc4bc1cec9db6043f97f92a2e6e0928f41a4795699e8b99c04750ee453552	clean		tests/programs/134_steal_pins.wf
 400d7006ecb4ea5970b52125e5697203b4945175c823727c2d07c96c3a8c3177	not-runnable	the program has no IR: `no_seed` has no IR: a type error	tests/programs/135_sim_args.wf
@@ -8123,7 +8126,7 @@ b47c8efb9d0d61dbe5bc9c222c6ab7f783e65bac3bda6fe8288ad94be011c318	clean		tests/pr
 b8f1e1432cac2805341157d862b85da3651d5ac96f06d3ff951355de2228b20f	clean		tests/programs/15_library.wf
 342a2779ca241e223519c501114332b431fc890b5a3dd7ace3eef0b353ad1bad	clean		tests/programs/160_on_abort_checks.wf
 869430c5b7b5976ef6da219bd8ce1dc5da0babe0aeb8551a8352c932c9d1e4a7	clean		tests/programs/161_task_captures.wf
-bb89d824ed1e00b9f3ede57dca2912846f3aacb027acc531d07acb8c49ca7611	clean		tests/programs/162_task_results.wf
+0100cd173aa9cd4e5bf6303c0d296f123ea021063a1a03eac709c8444dc2426c	clean		tests/programs/162_task_results.wf
 c7772f4fe06310e0df98930b73ae61f9941762928fb6ae816f4f1ac4306e25d8	clean		tests/programs/163_task_starts.wf
 793a983d41c284e82c346e8a460c05af110b3b2e8a6a21ea4afe8688670d3b9c	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/164_branch_temporaries.wf:9:26	tests/programs/164_branch_temporaries.wf
 44e41581cc682f1f08f32611866595dd7d26c0293b397a2680167d590cafa238	clean		tests/programs/165_store_through_held_ref.wf
@@ -8154,7 +8157,7 @@ c7607ee55a8e2d9a9dbdfa28992ce6c2a0170b00e9763242a563354ec3765437	fault	seed 1, w
 9b32878cbd65a74d048a903a7ccb0fa8c952df8b0aa3978445e5f8da6595ccba	clean		tests/programs/188_captured_pass_on.wf
 e18991dce7f5492b1c4adf79676de2a4476370f5aa5b60e0722ece2dd23e6e11	clean		tests/programs/189_indirect_pass_on.wf
 504771f95603a7f2555fb1324c22d212593335bd472a7b55d757dd4954018dfa	not-runnable	no `main` and no test block	tests/programs/18_polymorphism.wf
-e242ba2b2c20ef61b5d54dfcc3aeb11d04bb2ec887fabfe5bf245cdcba6c024a	clean		tests/programs/190_closure_tasks.wf
+8a9d6a83a9f48e49c07451103c8ca8711bec9dfb1b18a76ecd61b58d7a3a1ba3	clean		tests/programs/190_closure_tasks.wf
 f5bb66d26d63e9adcc26b4fd2230cdf479d1f064993cc540d96d84cca164742f	not-runnable	no `main` and no test block	tests/programs/191_value_runs_with_tasks.wf
 f9b8b8ed06dc923f726b919063715b268ebf52b816547859a4211141facd99bb	clean		tests/programs/192_clause_scope_tasks.wf
 2a821e0823acd9043abf3bbdff5a0640547b4281ac6635634bb6379f544be9d5	not-runnable	no `main` and no test block	tests/programs/193_value_runs_once_value.wf
@@ -8300,7 +8303,7 @@ f9b2e510dfcbe3a1406de3da3409c1c6b199c735ad91128a8821d0241d65e6b8	clean		tests/pr
 1be9d2950d31ddd2a511bf6bb4a16d702e82341a8def771a7aad3423208978d4	not-runnable	no `main` and no test block	tests/programs/36_captures.wf
 8cd92505eb61b2652483ae2762a1a701518bfd1297cabbcfe77c8d5cf27e9d7b	clean		tests/programs/370_rc_wildcard.wf
 ec6323c0305f37cd2ca30d3f38b7fb54d9385b8af61c4959bcd4bf9e67eec745	clean		tests/programs/371_enum_versions.wf
-9de588a0528da09eb3211f17d9c21082ab921b2f1abc2e1fa0cd961cc336dbeb	clean		tests/programs/372_stored_versions.wf
+44f14f2dadcc4981df110747a89b03689f707dad335c5a153988b671fa10282c	clean		tests/programs/372_stored_versions.wf
 e8d191b4573522ec2b529f52365a6d0199185bf69d8c03135fa3891915808b17	clean		tests/programs/373_references_of_a_copied_frame.wf
 844d4adaa0d73909c48bc637a02d88c70ec09278d76864f5f60243440479d242	clean		tests/programs/374_closures_of_a_copied_frame.wf
 f67f8240a0e01d8ef201462c56841d32977a618b10f238aa3cce4be18385d57d	clean		tests/programs/375_closure_stores_plain_fn.wf
@@ -8325,32 +8328,17 @@ ec37fa271c1cdca6fdc2840d805e7b0f134e451743c8f61f226858b0c9ee2b54	not-runnable	no
 3e43fcac4ec20d80533294c49faed2b76e300897854e84ec4a70232286b76229	fault	seed 1, workers 1: runtime error: oracle: a reference into a local whose scope ended is used (a dangling reference) at tests/programs/395_callback_after_resume.wf:19:21	tests/programs/395_callback_after_resume.wf
 4d8a3e3b0f845babee31f2d1dbc635139e0c0961a785c43f508389c91ea4a3bb	fault	seed 1, workers 1: runtime error: oracle: a reference into a local whose scope ended is used (a dangling reference) at tests/programs/396_kept_callbacks.wf:21:22	tests/programs/396_kept_callbacks.wf
 e07b5dda23564cf178c4a1d89314de7f395d8dd7000239d9bc043fc87d25adf4	clean		tests/programs/397_clause_keeps_ended_local.wf
-12c6ea615b466cd053d3f0b3d83e221d0e69fd5731b4c0a48c2f5fb61bd2d966	clean		tests/programs/398_aborts_after_runs.wf
-6b0e532b7ebac3e907a2680dd37ec111efbc3f55c03ed76cdfb0aec1793244cd	clean		tests/programs/399_tasks_in_callbacks.wf
 835a031ddda7c357bc8a58f9c4ce1e1a7c9a0fee86221312a33c40778311e331	not-runnable	no `main` and no test block	tests/programs/39_multi_params.wf
-ce73b23641acfb002cc3418fff74bc93e39d58d41049e57806ad514b71962aeb	fault	seed 1, workers 1: runtime error: oracle: a live linear value is left after the cleanup chain of `stop_first` at tests/programs/400_linear_callbacks.wf:134:5	tests/programs/400_linear_callbacks.wf
-8886bae120895878ff46503610bf8c2604412c11858f95a65b224d089b7c74e1	clean		tests/programs/401_task_results_that_end.wf
-dbb3fbc6618709bd14f9dfa98e818842eaf4b5f477ec9eff39c88292a1c19714	clean		tests/programs/402_clause_runs_with_callee_task.wf
-94c6295ced3e37598fb89d4e2a9c96ed2f4c7e785c7e8fc4aee53554c5c9c5e4	clean		tests/programs/403_second_resume_performs.wf
-a2c6d6b26f03b223b745bf5e851354dd354ba68ddb1f1e26b61fe92bf652ead0	clean		tests/programs/404_references_in_rc_objects.wf
-6c4e96ca47a7dc7eb73453a832cbf1c9a1a9adf4f99e7a9bfc6d5c056e6fcf80	clean		tests/programs/405_task_gives_new_value.wf
-03c0600607bd3732d7558830eb1c690f9fc84853a502ada644d355d17a4a8fb7	clean		tests/programs/406_references_into_callee_locals.wf
-db6125dc9d5d4b5b6c57046bc0502c4170ac8734efa86dab6895c4eb46168886	clean		tests/programs/407_callee_stores_own_reference.wf
 c4b6b9cafa08dcef0857ca6f827126e74e2a665fde6ca8ca46d43eea5db1fab7	clean		tests/programs/408_function_values_give_locals.wf
-ba3ed20781a46d353017d2727d827ba72fa5120247621995567bda2629b61ec9	clean		tests/programs/409_self_refs_in_parameters.wf
+a99b5d718717cf3977eac0571aeceb986e3d046c20a8021740cb1a5101f5a63a	clean		tests/programs/409_self_refs_in_parameters.wf
 71d47574306c24dbeba6aeeda2e40b168decbcebd61e750efa9616eb9a08908a	not-runnable	no `main` and no test block	tests/programs/40_library_values.wf
 e4a16be3b32524a7c14c0c283670f06822079121c1b065ba3d0e3ef49f2979b3	clean		tests/programs/410_field_frame_copies.wf
+751ddce89d21564412522f97c148a7c39fb26624759a6679c30d1178b6be5c89	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/411_opaque_tasks_and_moved_handles.wf:109:5	tests/programs/411_opaque_tasks_and_moved_handles.wf
 cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no `main` and no test block	tests/programs/41_perform_args.wf
+9f943615c0eb9e3ebd47e3707be2bec5eda2381001e2109613e0fd5bcc6578bb	not-runnable	no `main` and no test block	tests/programs/420_parallel_steps.wf
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	not-runnable	no `main` and no test block	tests/programs/42_lends.wf
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	not-runnable	no `main` and no test block	tests/programs/43_loops.wf
-5048cc2b272c2de15dd0d77521d01708a8769a5e62d2fa9fe51d255a72962423	clean		tests/programs/440_parts_across_resumes.wf
-453e01a63902fcf879729232dc18591147b3ec6e824ae65b657d9632465bdf04	clean		tests/programs/441_two_handlers_at_a_call.wf
-47f52323eb6ded7383be74325afb86f5957f0b02b54a4326782b2019d85f6dc9	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
-fdc497428c206f76638769b2c00472966226b75304839d56257fa6233415cce7	clean		tests/programs/450_failure_leaves_a_clause.wf
-d755023c8bd7bb3b046e73b403cd7f6de1a74c92b1579ec2bb344653826489b7	clean		tests/programs/451_results_with_stated_places.wf
-a73efa72ec84b1483636ce2b1cb304dc2530c49f38916d624f135f23ead0b909	clean		tests/programs/452_tasks_in_clauses.wf
-5da9e8ce9007eadd978b75b127ddc80240b5d72eca58e653c65588535158e6f3	clean		tests/programs/453_generic_tasks.wf
-45efbc787907426d57f6ea71f4c6f94fd26c3786785dc32301c77aa34be33e69	clean		tests/programs/454_moved_calls.wf
+d5edeef9bfac3181b414f9acda6808d502bc1ba1ab0903dcd0b737a425178ee7	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf

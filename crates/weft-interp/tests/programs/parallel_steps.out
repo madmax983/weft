@@ -1,0 +1,11 @@
+111 122 133
+test a step with a capture: ok
+6 8 10
+0 0 0
+test two buffers: ok
+9 2 9
+test chunks: ok
+1001 1002 3
+test a fork: ok
+2 3 4
+test a step that reads the other items: ok
