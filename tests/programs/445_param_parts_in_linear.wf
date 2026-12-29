@@ -29,6 +29,22 @@ fn bad_dropped_rec() {
     dropped_rec(S { a: || close(u), t: t }) //~ W0601
 }
 
+// Two type parameters: the callee drops only `A` and gives back `B`. The
+// closure in the part `B` does not go away at the call.
+fn keep<A, B>(p: (A, B, T)) -> B { let (a, b, t) = p; close(t); drop_it(a); b }
+fn kept_other() {
+    let t = T { id: 28 }
+    let u = T { id: 29 }
+    let f = keep((1, || close(u), t))
+    f()
+}
+fn bad_kept_dropped() {
+    let t = T { id: 30 }
+    let u = T { id: 31 }
+    let f = keep((|| close(u), noop, t)) //~ W0601
+    f()
+}
+
 fn clean() {
     let g = T { id: 26 }
     dropped((noop, g))
@@ -38,4 +54,5 @@ fn clean() {
 
 fn main() {
     clean()
+    kept_other()
 }
