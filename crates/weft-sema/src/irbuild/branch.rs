@@ -147,8 +147,15 @@ impl Builder<'_> {
             (Place::local(t), ty, true)
         };
         let join = self.new_block();
+        let mut plans = Vec::with_capacity(arms.len());
         for arm in arms {
-            let plan = self.plan(&arm.pat, s.clone(), ty)?;
+            plans.push(self.plan(&arm.pat, s.clone(), ty)?);
+        }
+        // The `match` takes the value if an arm moves a part of it, or if the
+        // value is a temporary: no code reads the value after it.
+        let takes_all = temp || plans.iter().any(|p| p.moves);
+        for (arm, mut plan) in arms.iter().zip(plans) {
+            plan.takes_all = takes_all;
             let next = self.tests(&plan);
             // The arm takes the value if it moves a part of it, or if the
             // value is a temporary.

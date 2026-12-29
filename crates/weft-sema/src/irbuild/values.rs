@@ -28,11 +28,22 @@
 //!   its local in the parent share their properties; the environment of a
 //!   closure body gets the captures of each closure value of the body.
 //!
+//! - a read of a part of a local (`p.1`) and the result of a call get the
+//!   properties of their type, and for a type that can hold a function value
+//!   also those of the closures of the value ([`super::parts`]): in
+//!   `p: (T, fn())` with a linear `T`, `p.1` is no linear value if no closure
+//!   in `p` is linear. A value from a source that the analysis does not see
+//!   (`Val::open`) keeps the properties of the whole value.
+//!
 //! The analysis joins the properties over the whole body, also values that
 //! come later (a closure that is assigned after a read of the local). A
 //! parameter of a function and of a closure gets no properties from its
 //! callers, as in the old value flow: the caller cannot give a `once` or a
 //! linear value there (W0502, W0601 at the call).
+//! But a part of a parameter whose type is linear can hold a linear closure
+//! of a caller. The callers of a function that the program calls only by its
+//! item give their function values in the parameter (`Val::hidden`); a
+//! parameter of another body is open.
 //!
 //! The builder reads the properties while it builds (the cleanup gives a
 //! local that can hold a linear closure an `UnwindValue`). So `build` runs
@@ -47,6 +58,7 @@ use weft_ir::{
     Operand, Place, Program, Rvalue, StmtKind, TermKind, Ty, TyTable,
 };
 
+use super::parts;
 use crate::thir::{BindingId, ValueProps};
 
 /// The properties of the values of the bindings of one entry body.
@@ -69,6 +81,15 @@ struct Val {
     /// The spawn sites of the tasks whose handle the value can be: a `join`
     /// gives the result of the task (`Flow::tasks`).
     tasks: BTreeSet<weft_ir::SpawnId>,
+    /// The value can come from a source that the analysis does not see (a
+    /// caller of a body that it does not know, a function with no body). A
+    /// read of a part of such a value gets the properties of the whole value.
+    open: bool,
+    /// The properties of the function values in the value that the analysis
+    /// does not see as closures: those that the callers of a body give in a
+    /// parameter (`Flow::closed`). A read of a part that can hold a function
+    /// value gets them.
+    hidden: ValueProps,
 }
 
 impl Val {
@@ -76,6 +97,8 @@ impl Val {
     fn join(&mut self, o: &Self) -> bool {
         let before = (
             self.props,
+            self.open,
+            self.hidden,
             self.closures.len(),
             self.items.len(),
             self.params.len(),
@@ -86,6 +109,8 @@ impl Val {
         self.props.no_on_abort |= o.props.no_on_abort;
         self.props.once |= o.props.once;
         self.props.nonportable |= o.props.nonportable;
+        self.open |= o.open;
+        parts::add(&mut self.hidden, o.hidden);
         self.closures.extend(o.closures.iter().copied());
         self.items.extend(o.items.iter().copied());
         self.params.extend(o.params.iter().copied());
@@ -94,6 +119,8 @@ impl Val {
         before
             != (
                 self.props,
+                self.open,
+                self.hidden,
                 self.closures.len(),
                 self.items.len(),
                 self.params.len(),
@@ -104,7 +131,7 @@ impl Val {
 }
 
 /// The state of the analysis: the value of each local of each body.
-struct Flow<'a> {
+pub(super) struct Flow<'a> {
     /// The program.
     p: &'a Program,
     /// The types.
@@ -126,6 +153,14 @@ struct Flow<'a> {
     /// that its clauses give to `resume`. A perform of the operation gets
     /// it.
     op_resumed: HashMap<(weft_ir::EffectId, u32), Val>,
+    /// The function bodies whose callers the analysis knows: each call of
+    /// the function is a `Call` of its item. The other bodies (a closure, a
+    /// clause, a function that the program uses as a value or that the
+    /// runtime calls) get open parameters.
+    closed: BTreeSet<BodyId>,
+    /// The properties of each closure (`Flow::closure`) at the end of the
+    /// last pass: a read of a part uses them.
+    cprops: HashMap<ClosureId, ValueProps>,
     /// The values grew in this pass.
     grew: bool,
 }
@@ -202,7 +237,10 @@ impl Flow<'_> {
                     if !fns {
                         continue;
                     }
-                    let mut v = Val::default();
+                    let mut v = Val {
+                        open: true,
+                        ..Val::default()
+                    };
                     for (j, o) in args.iter().enumerate() {
                         if j != i {
                             v.join(&self.operand(b, o));
@@ -219,13 +257,102 @@ impl Flow<'_> {
     /// The value that operand `op` of body `b` reads.
     fn operand(&self, b: BodyId, op: &Operand) -> Val {
         match op {
-            Operand::Copy(p) | Operand::Move(p) => self.get(b, p.local),
+            Operand::Copy(p) | Operand::Move(p) => self.read(b, p),
             Operand::Const(Const::Fn(g, _)) => Val {
                 items: BTreeSet::from([*g]),
                 ..Val::default()
             },
             Operand::Const(_) => Val::default(),
         }
+    }
+
+    /// The value that a read of place `q` of body `b` gives. A part of a
+    /// local gets the properties of its type, and for a part that can hold a
+    /// function value also those of the closures of the local and the hidden
+    /// properties ([`parts`]). A part of an open value, or a part whose type
+    /// the analysis does not know, gets the properties of the whole local.
+    fn read(&self, b: BodyId, q: &Place) -> Val {
+        let mut v = self.get(b, q.local);
+        if q.proj.is_empty() || v.open {
+            return v;
+        }
+        let Some(t) = self
+            .p
+            .body(b)
+            .and_then(|x| x.locals.get(q.local.index()))
+            .and_then(|d| parts::part_ty(self.tys, d.ty, &q.proj))
+        else {
+            return v;
+        };
+        self.fit(&mut v, t);
+        v
+    }
+
+    /// Gives value `v` of type `t` the properties that its type and its
+    /// function values give it: those of the type, and for a type that can
+    /// hold a function value those of its closures and its hidden
+    /// properties. An open value keeps its properties.
+    fn fit(&self, v: &mut Val, t: weft_ir::TyId) {
+        if v.open {
+            return;
+        }
+        let mut props = parts::type_props(self.tys, t);
+        if parts::can_hold_fns(self.tys, t) {
+            parts::add(&mut props, self.fn_props(v));
+        }
+        v.props = props;
+    }
+
+    /// The properties of the function values in value `v`: those of its
+    /// closures and its hidden properties.
+    fn fn_props(&self, v: &Val) -> ValueProps {
+        let mut props = v.hidden;
+        for c in &v.closures {
+            if let Some(&x) = self.cprops.get(c) {
+                parts::add(&mut props, x);
+            }
+        }
+        props
+    }
+
+    /// Gives the parameters of the closed body `callee` the values of the
+    /// arguments `args` of body `b` that a read of a part needs: the open
+    /// flag, and the properties of the function values that the type of the
+    /// parameter allows (a caller cannot give the others: W0502, W0601 at
+    /// the call).
+    fn pass_args(&mut self, b: BodyId, callee: BodyId, args: &[Operand]) {
+        if !self.closed.contains(&callee) {
+            return;
+        }
+        let Some(cbody) = self.p.body(callee) else {
+            return;
+        };
+        for (j, a) in args.iter().enumerate() {
+            let Some(&pl) = cbody.params.get(j) else {
+                continue;
+            };
+            let Some(pd) = cbody.locals.get(pl.index()) else {
+                continue;
+            };
+            let av = self.operand(b, a);
+            // A type parameter can be linear at the call.
+            let mut mask = decl_props(pd);
+            mask.linear |= crate::props::ir_maybe_linear(self.tys, pd.ty);
+            let v = Val {
+                open: av.open,
+                hidden: parts::meet(self.fn_props(&av), mask),
+                ..Val::default()
+            };
+            self.put(callee, pl, &v);
+        }
+    }
+
+    /// True if the analysis can know each body that a call of a function
+    /// value with value `v` can run: `v` is not open, it is no parameter
+    /// (the value flow does not give a parameter the function values of its
+    /// callers), and it holds a closure or a function item.
+    fn known_callee(v: &Val) -> bool {
+        !v.open && v.params.is_empty() && !(v.closures.is_empty() && v.items.is_empty())
     }
 
     /// The value of a new closure `c` (`Builder::closure_props`): its
@@ -240,7 +367,7 @@ impl Flow<'_> {
         };
         v.props.once |= d.once || self.calls_once(d.body);
         for cap in &d.captures {
-            let mut src = self.get(d.maker, cap.source.local);
+            let mut src = self.read(d.maker, &cap.source);
             // A capture of a type with no function part has the props of
             // its declaration (`Builder::closure_props`): a part of a
             // linear struct is not linear by itself (`let G(x) = g` with
@@ -250,7 +377,7 @@ impl Flow<'_> {
                 .body(d.maker)
                 .and_then(|x| x.locals.get(cap.source.local.index()))
             {
-                if !crate::props::ir_has_fns(self.tys, sd.ty) {
+                if cap.source.proj.is_empty() && !crate::props::ir_has_fns(self.tys, sd.ty) {
                     src.props = decl_props(sd);
                 }
             }
@@ -406,15 +533,13 @@ const fn base(p: &Place) -> LocalId {
     p.local
 }
 
-/// Runs the analysis on the program `p` with the types `tys` and gives the
-/// properties of the bindings of each entry. `bound` holds the local of each
-/// binding of each body of each entry.
+/// The properties of the bindings of each entry, from the analysis `f`
+/// ([`run`]). `bound` holds the local of each binding of each body of each
+/// entry.
 pub(super) fn infer(
-    p: &Program,
-    tys: &TyTable,
+    f: &Flow<'_>,
     bound: &[Vec<(BodyId, BindingId, LocalId)>],
 ) -> Vec<BindingValues> {
-    let f = run(p, tys);
     bound
         .iter()
         .map(|entry| {
@@ -432,9 +557,40 @@ pub(super) fn infer(
         .collect()
 }
 
+/// The parameters of the function bodies whose callers the analysis `f`
+/// knows (`Flow::closed`), whose type can hold a linear value and a
+/// function value, and whose callers give no linear function value in a
+/// part of the parameter (`Val::hidden`). The fact generator gives a part of
+/// such a parameter that can hold a function value no linear value at the
+/// entry, if its type is not linear (`Built::plain_params`).
+pub(super) fn plain_params(f: &Flow<'_>) -> Vec<(BodyId, u32)> {
+    let (p, tys) = (f.p, f.tys);
+    let mut out = Vec::new();
+    for &b in &f.closed {
+        let Some(body) = p.body(b) else {
+            continue;
+        };
+        for (i, &l) in body.params.iter().enumerate() {
+            let Some(d) = body.locals.get(l.index()) else {
+                continue;
+            };
+            let candidate = crate::props::ir_maybe_linear(tys, d.ty)
+                && parts::can_hold_fns(tys, d.ty)
+                && !matches!(tys.try_get(d.ty), Some(Ty::Ref(_)));
+            let v = f.get(b, l);
+            if candidate && !v.open && !v.hidden.linear {
+                out.push((b, super::id_of(i)));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Runs the analysis on the program `p` with the types `tys` to its
-/// fixpoint.
-fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
+/// fixpoint. `lib` are the function items of a library: a caller in another
+/// package can call them, so their parameters are open.
+pub(super) fn run<'a>(p: &'a Program, tys: &'a TyTable, lib: &BTreeSet<FnId>) -> Flow<'a> {
     let mut f = Flow {
         p,
         tys,
@@ -443,10 +599,13 @@ fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
         tasks: HashMap::new(),
         op_args: HashMap::new(),
         op_resumed: HashMap::new(),
+        closed: closed_bodies(p, tys, lib),
+        cprops: HashMap::new(),
         grew: true,
     };
     for (i, body) in p.bodies.iter().enumerate() {
         let b = BodyId(super::id_of(i));
+        let closed = f.closed.contains(&b);
         for (j, d) in body.locals.iter().enumerate() {
             let mut v = Val {
                 props: decl_props(d),
@@ -454,6 +613,7 @@ fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
             };
             if let LocalKind::Param(k) = d.kind {
                 v.params.insert((b, k as usize));
+                v.open = !closed;
             }
             f.put(b, LocalId(super::id_of(j)), &v);
         }
@@ -465,12 +625,37 @@ fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
             clauses.entry((h.effect, op.0)).or_default().push(cb);
         }
     }
-    // Each pass looks at each statement and each terminator; the values
-    // only grow, and each one is finite.
+    // The properties that the builder gives the local of each closure
+    // literal (`Builder::closure_props`): a `Kept` capture of a linear value
+    // makes a linear closure there. A read of a part joins them.
+    let mut made: HashMap<ClosureId, ValueProps> = HashMap::new();
+    for body in &p.bodies {
+        for blk in &body.blocks {
+            for st in &blk.stmts {
+                if let StmtKind::Assign(dst, Rvalue::Aggregate(AggKind::Closure(c), _)) = &st.kind {
+                    if let Some(d) = body.locals.get(dst.local.index()) {
+                        parts::add(made.entry(*c).or_default(), decl_props(d));
+                    }
+                }
+            }
+        }
+    }
+    // Each pass looks at each closure, each statement and each terminator;
+    // the values only grow, and each one is finite.
     let mut passes = 0usize;
     while f.grew && passes <= p.bodies.len().saturating_mul(8).saturating_add(64) {
         f.grew = false;
         passes += 1;
+        for i in 0..p.closures.len() {
+            let c = ClosureId(super::id_of(i));
+            let mut props = f.closure(c).props;
+            if let Some(&x) = made.get(&c) {
+                parts::add(&mut props, x);
+            }
+            if f.cprops.insert(c, props) != Some(props) {
+                f.grew = true;
+            }
+        }
         for i in 0..p.bodies.len() {
             let b = BodyId(super::id_of(i));
             pass_body(&mut f, b, &clauses);
@@ -478,6 +663,24 @@ fn run<'a>(p: &'a Program, tys: &'a TyTable) -> Flow<'a> {
         pass_ops(&mut f, &clauses);
     }
     f
+}
+
+/// The function bodies whose callers the analysis knows (`Flow::closed`):
+/// the body of a function that the program does not use as a value, that
+/// the runtime does not call (an `on abort` function), and that is not in
+/// `lib` (a library: a caller in another package can call it).
+fn closed_bodies(p: &Program, tys: &TyTable, lib: &BTreeSet<FnId>) -> BTreeSet<BodyId> {
+    let values = parts::fn_values(p);
+    let runtime = parts::runtime_fns(p, tys);
+    p.fns
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let g = FnId(super::id_of(*i));
+            !values.contains(&g) && !runtime.contains(&g) && !lib.contains(&g)
+        })
+        .filter_map(|(_, d)| d.body)
+        .collect()
 }
 
 /// One pass of the analysis over the operations with a clause: each clause
@@ -604,11 +807,10 @@ fn declared_fn_place(tys: &TyTable, t: weft_ir::TyId, q: &Place) -> bool {
 /// Each one gives the location of the operand (the expression of its
 /// temporary, else of the statement) and the type of the value.
 pub(super) fn once_into_plain(
-    p: &Program,
-    tys: &TyTable,
+    f: &Flow<'_>,
     stated: &[(BodyId, LocalId)],
 ) -> Vec<(weft_ir::Span, weft_ir::TyId)> {
-    let f = run(p, tys);
+    let (p, tys) = (f.p, f.tys);
     let stated: BTreeSet<(BodyId, LocalId)> = stated.iter().copied().collect();
     // A linear closure goes there with no W0502: the facts give W0601 if
     // it can go away there (`Lower::keep_modes`).
@@ -783,7 +985,7 @@ fn pass_body(
     if let (Some((_, d)), Some(&env)) = (p.closure_of(b), body.params.first()) {
         let mut v = Val::default();
         for cap in &d.captures {
-            v.join(&f.get(d.maker, cap.source.local));
+            v.join(&f.read(d.maker, &cap.source));
         }
         f.put(b, env, &v);
     }
@@ -793,7 +995,7 @@ fn pass_body(
                 let v = match rv {
                     Rvalue::Use(op) => f.operand(b, op),
                     Rvalue::Ref(q) => {
-                        let mut v = f.get(b, base(q));
+                        let mut v = f.read(b, q);
                         // A reference to a place behind a reference points
                         // where that reference points (`&(*ks)`): its value
                         // keeps those referents. Else it points to the local.
@@ -836,9 +1038,12 @@ fn pass_body(
                 if let Callee::Fn(g, _) = callee {
                     if let Some(d) = p.fns.get(g.index()) {
                         f.call_writes(b, d.body, args);
+                        if let Some(gb) = d.body {
+                            f.pass_args(b, gb, args);
+                        }
                     }
                 }
-                let v = match callee {
+                let mut v = match callee {
                     Callee::Fn(g, _) => {
                         if let Some(gb) = p.fns.get(g.index()).and_then(|d| d.body) {
                             f.call_result(b, gb, args)
@@ -857,14 +1062,40 @@ fn pass_body(
                                 }
                                 v.params.clear();
                             }
+                            // The callee can call a function value of an
+                            // argument: the analysis does not see the
+                            // result of that run.
+                            v.open = true;
                             v
                         }
                     }
                     Callee::Value(op) => {
                         let c = f.operand(b, op);
-                        f.run_result(b, &c, args)
+                        // The callee can write through a reference of an
+                        // argument: the analysis does not see what.
+                        let opened = Val {
+                            open: true,
+                            ..Val::default()
+                        };
+                        for a in args {
+                            let r = f.operand(b, a);
+                            f.write_through(&r, &opened);
+                        }
+                        let mut v = f.run_result(b, &c, args);
+                        v.open |= !Flow::known_callee(&c);
+                        v
                     }
                 };
+                // The result has the properties of its type and its function
+                // values: a part of an argument (`fn held<A, B>(p: (A, B)) ->
+                // A`) does not get the properties of the other parts.
+                if let Some(t) = body
+                    .locals
+                    .get(dest.local.index())
+                    .and_then(|d| parts::part_ty(f.tys, d.ty, &dest.proj))
+                {
+                    f.fit(&mut v, t);
+                }
                 f.put(b, base(dest), &v);
             }
             TermKind::Perform {
@@ -874,13 +1105,21 @@ fn pass_body(
                 dest,
                 ..
             } => {
+                // An operation with no clause that the analysis knows gives
+                // a value that it does not see.
+                let opened = Val {
+                    open: true,
+                    ..Val::default()
+                };
                 let Some(e) = perform_effect(p, f.tys, b, cap) else {
+                    f.put(b, base(dest), &opened);
                     continue;
                 };
                 // The clauses of the operation get the arguments, and the
                 // destination gets the values of `resume` ([`pass_ops`]).
                 let key = (e, op.0);
                 if clauses.get(&key).is_none_or(Vec::is_empty) {
+                    f.put(b, base(dest), &opened);
                     continue;
                 }
                 let vals: Vec<Val> = args.iter().map(|a| f.operand(b, a)).collect();
@@ -925,7 +1164,8 @@ fn pass_body(
                 site, task, dest, ..
             } => {
                 let t = f.operand(b, task);
-                let r = f.run_result(b, &t, &[]);
+                let mut r = f.run_result(b, &t, &[]);
+                r.open |= !Flow::known_callee(&t);
                 f.put_task(*site, &r);
                 if let Some(dest) = dest {
                     let h = Val {
@@ -937,7 +1177,10 @@ fn pass_body(
             }
             TermKind::Join { task, dest, .. } => {
                 let t = f.operand(b, task);
-                let mut v = Val::default();
+                let mut v = Val {
+                    open: t.open || t.tasks.is_empty() || !t.params.is_empty(),
+                    ..Val::default()
+                };
                 for site in &t.tasks {
                     if let Some(r) = f.tasks.get(site) {
                         v.join(r);
@@ -954,7 +1197,8 @@ fn pass_body(
                 let mut v = Val::default();
                 for (k, br) in branches.iter().enumerate() {
                     let t = f.operand(b, br);
-                    let r = f.run_result(b, &t, &[]);
+                    let mut r = f.run_result(b, &t, &[]);
+                    r.open |= !Flow::known_callee(&t);
                     if let Some(&site) = sites.get(k) {
                         f.put_task(site, &r);
                     }
@@ -995,14 +1239,13 @@ fn resumed(f: &Flow<'_>, cb: BodyId) -> Val {
 /// stage R0i-b). Each one gives the location, its unit and the
 /// type.
 pub(super) fn once_reads(
-    p: &Program,
-    tys: &TyTable,
+    f: &Flow<'_>,
     reads: &[super::FnRead],
 ) -> Vec<(weft_syntax::ast::Span, u32, weft_ir::TyId)> {
     if reads.is_empty() {
         return Vec::new();
     }
-    let f = run(p, tys);
+    let (p, tys) = (f.p, f.tys);
     let mut out: Vec<(weft_syntax::ast::Span, u32, weft_ir::TyId)> = reads
         .iter()
         .filter(|(b, q, ..)| {

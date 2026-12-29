@@ -1,0 +1,163 @@
+// The properties of a part of a value come from the type of the part and
+// from the closures in the value. A function part of a value with a linear
+// part is no linear value if no closure in the value moves a linear value.
+// A caller that gives a linear closure in a part makes the part linear.
+linear struct T { id: u64 }
+    on abort = close
+
+fn close(t: T) { let T(id) = t }
+
+// A `multi` operation in the file: a linear value cannot be live across it.
+effect Choice { multi fn choose() -> bool }
+
+fn may(n: u64) / fail { if n > 5 { fail("big") } }
+
+fn run1(f: fn()) { f() }
+
+fn noop() {}
+
+struct Hook { t: T, f: fn() }
+
+enum Job { Both(fn(), T), Nothing(u64) }
+
+enum E { One(u64, T), Two(u64) }
+
+enum G<X> { GOne(u64, X), GTwo(u64) }
+
+fn held<A, B>(p: (A, B)) -> (A, B) { p }
+
+// Clean: the callers give function items in the function parts.
+
+fn tup(p: (T, fn())) / fail {
+    may(1)
+    let (t, f) = p
+    close(t)
+    run1(f)
+}
+
+fn hook(h: Hook) / fail {
+    may(2)
+    let Hook(t, f) = h
+    close(t)
+    run1(f)
+}
+
+fn nested(p: (u64, (T, fn()))) / fail {
+    may(3)
+    let (n, (t, f)) = p
+    close(t)
+    run1(f)
+}
+
+fn job(j: Job) {
+    match j {
+        Both(f, t) => { close(t); f() },
+        Nothing(n) => {}
+    }
+}
+
+// Clean: the arm of a variant whose payload holds nothing linear does not
+// drop the value. Another arm takes it, so no code reads it after the match.
+fn one(p: E) {
+    match p {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+}
+
+fn gen(p: G<T>) {
+    match p {
+        GOne(a, t) => { close(t) },
+        GTwo(n) => {}
+    }
+}
+
+fn direct(p: (T, fn())) / fail {
+    let (t, f) = p
+    may(4)
+    close(t)
+    f()
+}
+
+fn first(p: (fn(), T)) -> fn() {
+    let (f, t) = p
+    close(t)
+    f
+}
+
+fn clean() / fail {
+    tup((T { id: 1 }, noop))
+    hook(Hook { t: T { id: 2 }, f: noop })
+    nested((1, (T { id: 3 }, noop)))
+    job(Both(noop, T { id: 4 }))
+    job(Nothing(5))
+    let g = first((noop, T { id: 6 }))
+    g()
+    let (f, b) = held((noop, T { id: 7 }))
+    close(b)
+    f()
+    one(One(1, T { id: 14 }))
+    one(Two(2))
+    gen(GOne(3, T { id: 15 }))
+    direct((T { id: 16 }, noop))
+    let p = One(4, T { id: 17 })
+    match p {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+}
+
+// Bad: a caller gives a closure that moves a linear value in a function
+// part. The part is linear, and the callee drops it.
+
+fn tup_drops(p: (T, fn())) {
+    let (t, f) = p
+    close(t)
+}   //~ W0601
+
+fn hook_drops(h: Hook) {
+    let Hook(t, f) = h
+    close(t)
+}   //~ W0601
+
+fn job_drops(j: Job) {
+    match j {
+        Both(f, t) => { close(t) },   //~ W0601
+        Nothing(n) => {}
+    }
+}
+
+// Bad: no arm takes the value, so the value stays live after the match.
+fn keeps(p: E) {   //~ W0601
+    match p {
+        One(a, _) => {},
+        Two(n) => {}
+    }
+}
+
+// Bad: the arm of `One` drops the linear part.
+fn part_drops(p: E) {
+    match p {
+        One(a, t) => {},   //~ W0601
+        Two(n) => {}
+    }
+}
+
+fn bad() {
+    let x = T { id: 8 }
+    let k = || close(x)
+    tup_drops((T { id: 9 }, k))
+    let y = T { id: 10 }
+    let m = || close(y)
+    hook_drops(Hook { t: T { id: 11 }, f: m })
+    let z = T { id: 12 }
+    let q = || close(z)
+    job_drops(Both(q, T { id: 13 }))
+    keeps(Two(1))
+    part_drops(One(2, T { id: 18 }))
+}
+
+fn main() / fail {
+    clean()
+    bad()
+}

@@ -259,7 +259,8 @@ use weft_sema::Options;
 /// changes an object and moves its handle) adds 16.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 7526.
-const BORROWING_BODIES: usize = 7526;
+/// Program 446 (the properties of the parts of a value) adds 24.
+const BORROWING_BODIES: usize = 7550;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -389,7 +390,8 @@ const BORROWING_BODIES: usize = 7526;
 /// 160, and program 411 adds 17.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 7774.
-const EFFECTS_BODIES: usize = 7774;
+/// Program 446 (the properties of the parts of a value) adds 19.
+const EFFECTS_BODIES: usize = 7793;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -411,7 +413,9 @@ const EFFECTS_BODIES: usize = 7774;
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
 /// The exact count on main before program 411 is 298.
-const EFFECTS_BY_MODEL: usize = 298;
+/// The bad cases of program 446 (the properties of the parts of a value)
+/// add five: 303.
+const EFFECTS_BY_MODEL: usize = 303;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The body is
@@ -590,7 +594,8 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// (`proof::strict_abort`) and program 411 (16) bring in 21.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 7114.
-const PROVED_BODIES: usize = 7114;
+/// Program 446 (the properties of the parts of a value) adds 19.
+const PROVED_BODIES: usize = 7133;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -733,7 +738,8 @@ const PROVED_BODIES: usize = 7114;
 /// The 5 functions of program 160 and program 411 (15) bring in 20.
 /// Program 420 (parallel iterators with steps that are parameters) and the
 /// programs of main at 7ba384f1 bring the count to 3386.
-const PROVED_FUNCTIONS: usize = 3386;
+/// Program 446 (the properties of the parts of a value) adds 16.
+const PROVED_FUNCTIONS: usize = 3402;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

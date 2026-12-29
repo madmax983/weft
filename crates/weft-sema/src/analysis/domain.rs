@@ -423,18 +423,32 @@ impl Tree {
     /// part too.
     #[must_use]
     pub fn get(&self, path: &[PathStep]) -> Self {
+        let (node, above) = self.get_parts(path);
+        match node {
+            Some(n) => {
+                let mut out = n.clone();
+                out.top.join(&above);
+                out
+            }
+            None => Self::leaf(above),
+        }
+    }
+
+    /// The parts of the value at `path` ([`Self::get`]): the node at the
+    /// path, if the tree has it, and the join of the tops of the nodes above
+    /// it. The tops above hold the part only if a value came in as a whole:
+    /// so they can hold more than the part (a linear value of another part).
+    pub fn get_parts(&self, path: &[PathStep]) -> (Option<&Self>, AbsVal) {
         let mut node = self;
         let mut above = AbsVal::none();
         for s in path {
             above.join(&node.top);
             match node.kids.get(s) {
                 Some(k) => node = k,
-                None => return Self::leaf(above),
+                None => return (None, above),
             }
         }
-        let mut out = node.clone();
-        out.top.join(&above);
-        out
+        (Some(node), above)
     }
 
     /// Gives the part at `path` the value `v`. The parts below `path` go
@@ -907,6 +921,19 @@ impl State {
     /// value gives [`Tree::none`].
     pub fn value(&self, key: Key, path: &[PathStep]) -> Tree {
         self.vals.get(key).map_or_else(Tree::none, |t| t.get(path))
+    }
+
+    /// The parts of the value of the move path `path` of local `key`
+    /// ([`Tree::get_parts`]): the node at the path, if the tree has it, and
+    /// the join of the tops above it.
+    pub fn value_parts(&self, key: Key, path: &[PathStep]) -> (Option<Tree>, AbsVal) {
+        match self.vals.get(key) {
+            Some(t) => {
+                let (node, above) = t.get_parts(path);
+                (node.cloned(), above)
+            }
+            None => (Some(Tree::none()), AbsVal::none()),
+        }
     }
 
     /// The tree of local `key`, if it has one.

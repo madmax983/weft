@@ -1092,8 +1092,16 @@ pub fn emit_parts(
         .map(|def| &def.sig);
     let (params, ret_places) = match sig {
         Some(sig) => {
-            let ps = decls::params(p, &mut tys, facts, &mut roots, entry, sig)
-                .map_err(|e| unsupported(&e))?;
+            let ps = decls::params(
+                p,
+                &mut tys,
+                facts,
+                &mut roots,
+                entry,
+                sig,
+                &built.plain_params,
+            )
+            .map_err(|e| unsupported(&e))?;
             decls::signature(p, &tys, facts, &mut roots, sig, &ps.bases);
             let rp = decls::ret_places(p, &tys, facts, &mut roots, entry, sig, &ps.bases);
             (ps.entry, rp)

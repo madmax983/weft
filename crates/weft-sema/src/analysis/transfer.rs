@@ -454,7 +454,24 @@ pub fn place_value(
     place: &Place,
 ) -> Result<Tree, AlphaError> {
     if let Some((k, path)) = move_path(cx.p, body, place)? {
-        let mut v = st.value(k, &path);
+        let mut v = if path.is_empty() {
+            st.value(k, &path)
+        } else {
+            // The tops above the part hold the values that came in as a
+            // whole: the part has only what its type and its function
+            // values let it have ([`part_of_whole`]).
+            let (node, mut above) = st.value_parts(k, &path);
+            if let Ok(t) = place_ty(cx, body, place) {
+                part_of_whole(cx, t, &mut above);
+            }
+            match node {
+                Some(mut n) => {
+                    n.top.join(&above);
+                    n
+                }
+                None => Tree::leaf(above),
+            }
+        };
         // The whole value above the part can hold more than one function
         // value (`let w = two(); w.0`), and the part only one.
         if v.top.many && !path.is_empty() {
@@ -861,6 +878,64 @@ pub fn operand(
             Ok(Tree::leaf(v))
         }
         Operand::Const(_) => Ok(Tree::leaf(AbsVal::plain())),
+    }
+}
+
+/// Takes the linear flag out of `above`, the value of a whole that holds a
+/// part of type `t` ([`place_value`]), if the part cannot hold a linear
+/// value: its type is not linear, and it holds no function value that can
+/// be linear. In `p: (T, fn())` with a linear `T`, the part `p.1` is no
+/// linear value if the function values of `p` are function items or
+/// closures with no linear capture.
+fn part_of_whole(cx: &mut Cx<'_>, t: TyId, above: &mut AbsVal) {
+    if !above.linear || crate::props::ir_maybe_linear(cx.tys, t) {
+        return;
+    }
+    if crate::props::ir_has_fns(cx.tys, t) || cx.tys.mentions_param(t) {
+        // A value of a function type with no function value that the
+        // analysis knows: it can be linear.
+        if above.fns.is_empty() && above.inner.is_empty() {
+            return;
+        }
+        let fns: Vec<FnVal> = above.fns.iter().chain(&above.inner).cloned().collect();
+        if fns.iter().any(|f| maybe_linear_fn(cx, f)) {
+            return;
+        }
+    }
+    above.linear = false;
+    above.empty = true;
+}
+
+/// True if function value `f` can be a linear value: a closure with a
+/// linear capture ([`linear_closure`]), or with a capture that is no
+/// reference and that can hold a linear value or a function value (`|| g()`
+/// owns `g`; a `Kept` capture shares a linear variable), or a value that the
+/// analysis does not know (of a caller, of a capture). A function item is
+/// not linear.
+fn maybe_linear_fn(cx: &mut Cx<'_>, f: &FnVal) -> bool {
+    match f {
+        FnVal::Item(..) => false,
+        FnVal::Closure(c) | FnVal::Made(c, _) => {
+            if linear_closure(cx, f) {
+                return true;
+            }
+            let p = cx.p;
+            let Some(decl) = p.closures.get(c.index()) else {
+                return true;
+            };
+            decl.captures.iter().enumerate().any(|(k, cap)| {
+                !matches!(
+                    cap.mode,
+                    weft_ir::CaptureMode::ByRef | weft_ir::CaptureMode::Cap
+                ) && alpha::capture_ty(p, cx.tys, *c, u32::try_from(k).unwrap_or(u32::MAX))
+                    .is_none_or(|t| {
+                        crate::props::ir_maybe_linear(cx.tys, t)
+                            || crate::props::ir_has_fns(cx.tys, t)
+                            || cx.tys.mentions_param(t)
+                    })
+            })
+        }
+        _ => true,
     }
 }
 

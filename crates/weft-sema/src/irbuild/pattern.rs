@@ -58,6 +58,10 @@ enum Act {
     /// is true for a variant with no payload: no part of the value is
     /// there on this path.
     Finish(Span, Place, TyId, bool),
+    /// The value at the place is a variant whose payload holds nothing
+    /// linear (`Two(n)` with `n: u64`): a match that takes the value
+    /// finishes it on this path ([`Plan::takes_all`]).
+    Empty(Span, Place, TyId),
 }
 
 /// The plan of one pattern.
@@ -69,6 +73,11 @@ pub(super) struct Plan {
     acts: Vec<Act>,
     /// A binding moves a part of the value.
     pub(super) moves: bool,
+    /// The `match` of the pattern takes the value: an arm moves a part of
+    /// it, or the value is a temporary. So no code reads the value after the
+    /// `match`, and an arm whose variant holds nothing linear finishes it
+    /// ([`Act::Empty`]). A `let` and a `for` take the value.
+    pub(super) takes_all: bool,
 }
 
 impl Plan {
@@ -134,7 +143,10 @@ impl Builder<'_> {
 
     /// Makes the plan of pattern `pat` over place `q` of type `t`.
     pub(super) fn plan(&mut self, pat: &Pattern, q: Place, t: TyId) -> R<Plan> {
-        let mut plan = Plan::default();
+        let mut plan = Plan {
+            takes_all: true,
+            ..Plan::default()
+        };
         self.plan_into(pat, q, t, &mut plan)?;
         Ok(plan)
     }
@@ -190,8 +202,10 @@ impl Builder<'_> {
                 if let Some(v) = variant {
                     plan.tests.push((span, Test::Variant(q.clone(), v)));
                 }
+                let mut holds = false;
                 for (k, (p, &ft)) in fields.iter().zip(&fts).enumerate() {
                     let ft = super::unset::subst(self.tys, ft, &args);
+                    holds |= self.maybe_linear(ft) || crate::props::ir_has_fns(self.tys, ft);
                     let mut qk = q.clone();
                     if let Some(v) = variant {
                         qk.proj.push(Proj::Variant(VariantIdx(v)));
@@ -202,6 +216,8 @@ impl Builder<'_> {
                 if variant.is_none() || fields.is_empty() {
                     let empty = variant.is_some();
                     plan.acts.push(Act::Finish(span, q, t, empty));
+                } else if !holds {
+                    plan.acts.push(Act::Empty(span, q, t));
                 }
             }
             PatternKind::Lit(lit, _) => {
@@ -378,6 +394,12 @@ impl Builder<'_> {
                             origin,
                         );
                         self.push(StmtKind::Dead(tw), origin);
+                    }
+                }
+                Act::Empty(span, q, t) => {
+                    if plan.takes_all && !through_ref(q) && self.maybe_linear(*t) {
+                        let origin = self.origin(*span, None);
+                        self.push(StmtKind::Consume(q.clone()), origin);
                     }
                 }
                 Act::Finish(span, q, t, empty) => {
