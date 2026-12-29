@@ -117,6 +117,11 @@ pub struct Sigma {
     /// callee can keep them across the run, so the value must not change
     /// them through its environment (W0312).
     pub others: Vec<PlaceId>,
+    /// For a run of a result ([`RunKind::Run`]): the places that the callee
+    /// gave to the runs that gave the result (`let q = m(s); q()`). The
+    /// environment of the result can hold them, and the callee knows that:
+    /// they count as places that the callee gives (hole hunt round 30).
+    pub known: Vec<PlaceId>,
     /// For a run that a callee does ([`RunKind::Run`]): the places in `args`
     /// that only the result of another run gives (`Run::from`, `f(h())`). The
     /// callee does not have such a reference before that run, so a change by
@@ -213,7 +218,7 @@ pub struct Give {
 
 /// True if fact place `p` is place `e` or a place below it. A wildcard
 /// place `e` stands for its base place.
-fn at_or_below(facts: &weft_facts::FnFacts, p: PlaceId, e: PlaceId) -> bool {
+pub(super) fn at_or_below(facts: &weft_facts::FnFacts, p: PlaceId, e: PlaceId) -> bool {
     let e = facts.wild_base(e).unwrap_or(e);
     let mut at = Some(p);
     while let Some(q) = at {
@@ -1327,7 +1332,7 @@ pub fn closure_sigma(
             c,
             (callee, callee_body),
             given,
-            (inst, VarState::Clause),
+            (inst, VarState::Clause, Holds::default()),
         );
     }
     let cb = p
@@ -1363,6 +1368,9 @@ pub fn closure_sigma(
             }
             out.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
         }
+        // Each step behind them (hole hunt round 30: `s[0][0].clear()` with
+        // `s: &Vec<&Vec<&Vec<u64>>>`).
+        out.extend(held_closure(cx, st, ps));
         out.sort();
         out.dedup();
         Ok(out)
@@ -1469,7 +1477,7 @@ pub fn made_sigma(
     c: weft_ir::ClosureId,
     (callee, callee_body): (&Operand, BodyId),
     given: transfer::Given<'_>,
-    (inst, state): (u32, VarState),
+    (inst, state, given_back): (u32, VarState, Holds<'_>),
 ) -> Result<Sigma, AlphaError> {
     let p = cx.p;
     let decl = p
@@ -1520,6 +1528,9 @@ pub fn made_sigma(
             let mut refs: Vec<PlaceId> = transfer::reach_refs(cx, callee_body, st, callee)?
                 .into_iter()
                 .collect();
+            // What an earlier run of the callee gave back (hole hunt round
+            // 30: `fn g(m, s) { let q = m(s); q() }`).
+            refs.extend(given_back.refs);
             refs.sort();
             refs.dedup();
             (a.places, refs)
@@ -1544,6 +1555,8 @@ pub fn made_sigma(
     for &q in &helds {
         deep.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
     }
+    deep.extend(held_closure(cx, st, &helds));
+    deep.extend(given_back.deep);
     deep.sort();
     deep.dedup();
     for (k, cap) in decl.captures.iter().enumerate() {
@@ -1585,6 +1598,7 @@ pub fn made_sigma(
                 }
                 deeps.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
             }
+            deeps.extend(held_closure(cx, st, &refs));
             deeps.sort();
             deeps.dedup();
             s.cap_deeps.push(deeps);
@@ -1623,6 +1637,7 @@ pub fn made_sigma(
                 if !now.contains(&x) {
                     now.push(x);
                     behind.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, x, None)?);
+                    behind.extend(held_closure(cx, st, &[x]));
                 }
             }
         }
@@ -1637,6 +1652,23 @@ pub fn made_sigma(
         s.cap_deeps.push(behind);
     }
     Ok(s)
+}
+
+/// What a closure holds from the run that gave it to a callee (`let q = m(s);
+/// q()`, hole hunt round 30).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Holds<'s> {
+    /// The places that its references point into.
+    pub refs: &'s [PlaceId],
+    /// The places behind them.
+    pub deep: &'s [PlaceId],
+}
+
+impl Holds<'_> {
+    /// The two parts, for a key.
+    pub(super) fn key(self) -> transfer::HoldsKey {
+        (self.refs.to_vec(), self.deep.to_vec())
+    }
 }
 
 /// Where the variables of a made closure are, for [`made_sigma`].
@@ -2758,13 +2790,26 @@ pub fn main(
     let in_env = |facts: &weft_facts::FnFacts, p: PlaceId| {
         run && s.env.iter().any(|&e| at_or_below(facts, p, e))
     };
-    if run {
-        for ps in &s.cap_helds {
-            cx.facts
-                .call_arg
-                .extend(ps.iter().map(|&p| (n, p, crate::roots::STORED)));
+    let g = given.unwrap_or_else(|| crate::roots::param(0));
+    // The root of a place of the environment of the value itself.
+    let own_env = |facts: &weft_facts::FnFacts, p: PlaceId, root: u32| {
+        let known =
+            root == crate::roots::STORED && s.known.iter().any(|&e| at_or_below(facts, p, e));
+        if known {
+            g
+        } else {
+            root
         }
-        let g = given.unwrap_or_else(|| crate::roots::param(0));
+    };
+    if run {
+        for &p in s.cap_helds.iter().flatten() {
+            let root = if in_env(cx.facts, p) {
+                crate::roots::STORED
+            } else {
+                own_env(cx.facts, p, crate::roots::STORED)
+            };
+            cx.facts.call_arg.push((n, p, root));
+        }
         let mut places: Vec<PlaceId> = s.args.iter().flatten().copied().collect();
         places.extend(s.others.iter().copied());
         places.sort();
@@ -2814,7 +2859,7 @@ pub fn main(
             let root = if in_env(cx.facts, p) {
                 crate::roots::STORED
             } else {
-                as_given(idx)
+                own_env(cx.facts, p, as_given(idx))
             };
             cx.facts.call_mut.push((n, p, root));
         }
@@ -2862,7 +2907,7 @@ pub fn main(
                 let root = if in_env(cx.facts, p) {
                     crate::roots::STORED
                 } else {
-                    as_given(root)
+                    own_env(cx.facts, p, as_given(root))
                 };
                 cx.facts.call_mut.push((n, p, root));
             }

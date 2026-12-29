@@ -84,25 +84,17 @@ type GretRoot = ((u32, bool), bool, Vec<weft_ir::TyId>);
 /// (`Handlers::gret_puts`). `up` are the held results of the callees in the
 /// terms of the body (`Handlers::gret_up`): the part gets them too.
 ///
-/// It removes the changes of the places below each `Gret` root from the
-/// facts.
-pub fn finish(
-    facts: &mut FnFacts,
+/// It does not change the facts: [`finish`] also removes the changes of the
+/// places below each `Gret` root.
+pub fn held_results(
+    facts: &FnFacts,
     roots: &Roots,
     (run_at, returns): (&[RunAt], &[crate::analysis::State]),
     more: &More<'_>,
     (puts, up): (&[(NodeId, PlaceId)], &[HeldResult]),
 ) -> BTreeSet<HeldResult> {
     let mut out: BTreeSet<HeldResult> = up.iter().cloned().collect();
-    let grets: BTreeMap<RootId, GretRoot> = roots
-        .grets()
-        .filter_map(|(k, p, g, ts)| {
-            facts
-                .places
-                .get(p.index())
-                .map(|i| (i.root, (k, g, ts.iter().copied().collect())))
-        })
-        .collect();
+    let grets = gret_roots(facts, roots);
     if grets.is_empty() {
         return out;
     }
@@ -212,7 +204,34 @@ pub fn finish(
             }
         }
     }
-    // No node of the body changes a `Gret` root.
+    out
+}
+
+/// The `Gret` roots of the facts.
+fn gret_roots(facts: &FnFacts, roots: &Roots) -> BTreeMap<RootId, GretRoot> {
+    roots
+        .grets()
+        .filter_map(|(k, p, g, ts)| {
+            facts
+                .places
+                .get(p.index())
+                .map(|i| (i.root, (k, g, ts.iter().copied().collect())))
+        })
+        .collect()
+}
+
+/// The part `held_results` ([`held_results`]) of a function. No node of the
+/// body changes a `Gret` root: it removes each change of a place below one
+/// from the facts, so the body has no error for it.
+pub fn finish(
+    facts: &mut FnFacts,
+    roots: &Roots,
+    runs: (&[RunAt], &[crate::analysis::State]),
+    more: &More<'_>,
+    ups: (&[(NodeId, PlaceId)], &[HeldResult]),
+) -> BTreeSet<HeldResult> {
+    let out = held_results(facts, roots, runs, more, ups);
+    let grets = gret_roots(facts, roots);
     let gplaces: HashSet<PlaceId> = facts
         .places
         .iter()

@@ -45,8 +45,16 @@ pub fn dups_of(ir: &Program, tys: &TyTable, fv: &FnParts<'_>, body: BodyId) -> B
         for (p, one) in &parts {
             let v = st.value((body, ret), p).flat();
             let n = if *one || !v.many { 1 } else { 2 };
+            // A closure can hold the value in two of its captures (hole hunt
+            // round 30: `both(h, h)`, where `both` gives back `|| { f(); g()
+            // }`): one result can be two uses.
+            let holds = v
+                .fns
+                .iter()
+                .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_, _)));
             for i in params_in(ir, st, fv.made, body, &v.fns) {
-                here.entry(i).or_default().0 += n;
+                let two = holds && copied_twice(ir, tys, body, i);
+                here.entry(i).or_default().0 += if two { 2 } else { n };
             }
         }
         for (q, fns) in st.behind_fns() {
@@ -221,6 +229,16 @@ fn reads_twice(ir: &Program, tys: &TyTable, body: BodyId, i: u32) -> bool {
         .is_none_or(|l| Reads::new(ir, tys, body, BTreeSet::from([l])).twice(&mut BTreeSet::new()))
 }
 
+/// As [`reads_twice`], but a closure that runs one capture two times (`|| { h(); h()
+/// }`) reads the value one time: the node that runs the closure gives the error.
+fn copied_twice(ir: &Program, tys: &TyTable, body: BodyId, i: u32) -> bool {
+    param_local(ir, body, i).is_none_or(|l| {
+        let mut r = Reads::new(ir, tys, body, BTreeSet::from([l]));
+        r.outside = true;
+        r.twice(&mut BTreeSet::new())
+    })
+}
+
 /// The reads of one value in a body ([`reads_twice`]).
 struct Reads<'a> {
     ir: &'a Program,
@@ -230,6 +248,8 @@ struct Reads<'a> {
     held: BTreeSet<LocalId>,
     /// The places that a reference of the body points to.
     refs: BTreeMap<LocalId, Vec<Place>>,
+    /// Two reads in one closure body count as one ([`copied_twice`]).
+    outside: bool,
 }
 
 /// One statement or terminator, by its place in the body. The terminator comes after
@@ -244,6 +264,7 @@ impl<'a> Reads<'a> {
             body,
             held,
             refs: BTreeMap::new(),
+            outside: false,
         };
         let Some(b) = ir.body(body) else { return r };
         for x in &b.blocks {
@@ -379,9 +400,12 @@ impl<'a> Reads<'a> {
             }
             _ => None,
         };
-        body.map(|n| Reads::new(self.ir, self.tys, n, self.upvars_of(n)))
-            .into_iter()
-            .collect()
+        let new = |n| {
+            let mut r = Reads::new(self.ir, self.tys, n, self.upvars_of(n));
+            r.outside = self.outside;
+            r
+        };
+        body.map(new).into_iter().collect()
     }
 
     /// The upvar locals of the nested body `n` whose cell is a local of `held`.
@@ -576,7 +600,7 @@ impl<'a> Reads<'a> {
             .find(|(_, d)| matches!(d.kind, LocalKind::Env))
             .map(|(l, _)| LocalId(l))?;
         let inner = Reads::new(self.ir, self.tys, body, BTreeSet::from([env]));
-        if inner.twice(seen) {
+        if !self.outside && inner.twice(seen) {
             return None;
         }
         let reads = inner.reads(seen)?;

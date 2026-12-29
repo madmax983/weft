@@ -4176,34 +4176,41 @@ fn held_results_at(
         if !(generic || ir_props(em.tys, rt).holds_refs) {
             continue;
         }
-        let in_across = |j: u32| h.across.contains(&(j, false));
         // The values of `across` (all values with `other`); a value that
         // performs makes the check fail closed.
-        let mut other = h.other;
-        for app in &out.apps {
-            if app.callee_param.is_some_and(|j| j != from && in_across(j))
-                && !app.summary.performs.is_empty()
-            {
-                other = true;
-            }
+        let by_others = transfer::reached_by(&out.ran, &|k| k != h.from && h.across.contains(&k));
+        let other = h.other
+            || by_others
+                .iter()
+                .filter_map(|&k| out.apps.get(k))
+                .any(|a| !a.summary.performs.is_empty());
+        let mut crossing = transfer::reached_by(&out.ran, &|k| {
+            h.across.contains(&k) || (other && k != h.from)
+        });
+        if other {
+            let no_key =
+                |(k, a): (usize, &transfer::Applied)| a.callee_param.is_none().then_some(k);
+            crossing.extend(out.apps.iter().enumerate().filter_map(no_key));
         }
-        let crosses = |app: &transfer::Applied| match app.callee_param {
-            Some(j) if j == from => in_across(j),
-            Some(j) => other || in_across(j),
-            None => other,
-        };
+        let crossing: Vec<&transfer::Applied> =
+            crossing.iter().filter_map(|&k| out.apps.get(k)).collect();
+        let direct: Vec<&transfer::Applied> = out
+            .ran
+            .get(&h.from)
+            .into_iter()
+            .flat_map(|r| &r.direct)
+            .filter_map(|&k| out.apps.get(k))
+            .collect();
         // The body holds the result too, if the value of `from` is a value of
         // its interface, or if the type names a type parameter of the body.
-        let ups: Vec<(u32, bool)> = out
-            .apps
+        let ups: Vec<(u32, bool)> = direct
             .iter()
-            .filter(|a| a.callee_param == Some(from))
             .filter_map(|a| a.run.as_ref().map(|r| (r.param, r.capture)))
             .collect();
         if !ups.is_empty() {
             let mut across = BTreeSet::new();
             let mut up_other = other;
-            for app in out.apps.iter().filter(|a| crosses(a)) {
+            for app in &crossing {
                 match &app.run {
                     Some(r) => {
                         across.insert((r.param, r.capture));
@@ -4225,12 +4232,9 @@ fn held_results_at(
         }
         // What a value of `from` that the body knows gives back.
         let mut given = Vec::new();
-        for app in &out.apps {
-            // A run as a task counts too: a `join` can give its result to the
-            // callee (hole hunt round 26).
-            if app.callee_param != Some(from) || app.run.is_some() {
-                continue;
-            }
+        // A run as a task counts too: a `join` can give its result to the
+        // callee (hole hunt round 26).
+        for app in direct.iter().filter(|a| a.run.is_none()) {
             let v = crate::analysis::apply::ret_value(&mut em.cx(), &app.summary, &app.sigma, rt)?;
             given.extend(v.flat().refs);
         }
@@ -4241,7 +4245,7 @@ fn held_results_at(
         }
         // What the values that run while the callee holds the result change.
         let mut changed: Vec<(PlaceId, u32)> = Vec::new();
-        for app in out.apps.iter().filter(|a| crosses(a)) {
+        for app in &crossing {
             let root = match app.callee_param {
                 Some(j) if j == from => crate::roots::STORED,
                 Some(j) => crate::roots::fn_arg(j as usize),
@@ -5070,7 +5074,29 @@ fn during_check(
     };
     let (writes, reads) = places_since(facts, marks, keep);
     let root = crate::roots::fn_arg(app.callee_param.map_or(0, |j| j as usize));
-    if !app.during_writes.is_empty() {
+    if app.callee_capture.is_some() {
+        // A run of a capture: the places of the tasks are in no argument of
+        // the call. The value and the tasks conflict in these pairs (hole
+        // hunt round 30).
+        let base = |q: PlaceId| {
+            let i = facts.places.get(q.index());
+            i.and_then(|i| i.wild_base).unwrap_or(q)
+        };
+        let overlap = |a: PlaceId, b: PlaceId| overlap(facts, base(a), base(b));
+        let mut pairs: BTreeSet<(PlaceId, PlaceId)> = BTreeSet::new();
+        for &q in writes.iter().chain(&reads) {
+            let hit = app.during_writes.iter().filter(|&&w| overlap(w, q));
+            pairs.extend(hit.map(|&w| (w, q)));
+        }
+        for &w in &writes {
+            let hit = app.during_reads.iter().filter(|&&q| overlap(w, q));
+            pairs.extend(hit.map(|&q| (w, q)));
+        }
+        for (w, q) in pairs {
+            em.facts.call_arg.push((main, q, crate::roots::KEPT_TASK));
+            em.facts.call_mut.push((main, w, crate::roots::KEPT_CHANGE));
+        }
+    } else if !app.during_writes.is_empty() {
         let mut all: Vec<PlaceId> = writes.iter().chain(&reads).copied().collect();
         all.sort();
         all.dedup();
@@ -5078,7 +5104,7 @@ fn during_check(
             .call_arg
             .extend(all.into_iter().map(|q| (main, q, root)));
     }
-    if !app.during_reads.is_empty() {
+    if !app.during_reads.is_empty() && app.callee_capture.is_none() {
         // The arguments of the call have the places that a task reads, but
         // not a place of an `rc` group: the callee reaches it through a
         // handle. The place is an argument with the root of the group.
@@ -5435,6 +5461,45 @@ fn held_over(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) -
         .call_mut
         .extend(app.over.iter().map(|&q| (x, q, crate::roots::STORED)));
     Ok(())
+}
+
+/// The results that the closure of `app` holds across the values that it runs
+/// (`Applied::held`, hole hunt round 30): the check of [`held_results_at`] for
+/// a closure whose maker does not know the values.
+///
+/// A value of the interface of the body: the body holds the result too, with
+/// each type that the value gives (`Roots::grets`).
+fn held_runs(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) {
+    for h in &app.held {
+        for (from, _, _, tys) in em.roots.grets().filter(|g| h.ups.contains(&g.0)) {
+            for &ty in tys {
+                em.hx.gret_up.push(crate::analysis::summary::HeldResult {
+                    from,
+                    ty,
+                    across: h.across.clone(),
+                    other: h.other || !h.changed.is_empty(),
+                });
+            }
+        }
+        if h.given.is_empty() || (h.changed.is_empty() && !h.other) {
+            continue;
+        }
+        let callee = em
+            .facts
+            .nodes
+            .get(main.index())
+            .map_or_else(String::new, |n| n.label.clone());
+        let x = em.facts.add_ir_node(at, callee, "held result", "");
+        if h.other {
+            em.hx.gret_like.push((x, main));
+        }
+        em.facts
+            .call_arg
+            .extend(h.given.iter().map(|&p| (x, p, crate::roots::KEPT_COPY)));
+        em.facts
+            .call_mut
+            .extend(h.changed.iter().map(|&q| (x, q, crate::roots::STORED)));
+    }
 }
 
 /// Gives each call of `rests` the accesses of its callee that a task of a
@@ -6462,6 +6527,9 @@ fn call_value(
             .unwrap_or_default(),
         Operand::Const(_) => Vec::new(),
     };
+    // One `once` closure in two arguments, as for a function item (hole hunt
+    // round 30: `let t = both; t(c, c)`).
+    dup_moves(em, st, &args.iter().collect::<Vec<_>>(), span(origin))?;
     let ret = out.ret.clone();
     value_run(
         em,
@@ -7327,6 +7395,7 @@ fn emit_apps(
                 rest_tasks(em, main, app);
                 rest_copies(em, main, app, apps)?;
                 held_over(em, main, app, at)?;
+                held_runs(em, main, app, at);
             }
             // The caller of the body does not apply this value again (no
             // entry of `runs`): its lends go into the summary of the body

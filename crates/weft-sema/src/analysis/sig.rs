@@ -1361,26 +1361,31 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         )
 }
 
-/// Joins two lists of places by position (`Run::held_by_arg`): `None` if
-/// one is `None` or their lengths differ.
+/// Joins two lists of places by position (`Run::held_by_arg`).
+///
+/// A list with fewer positions is of another value at the same run node, or
+/// of a run that the body does not know: the places of the other list stay
+/// (hole hunt round 30). A caller only adds these places to the run.
 fn join_positions(
     x: Option<Vec<Vec<IPlace>>>,
     r: Option<&Vec<Vec<IPlace>>>,
 ) -> Option<Vec<Vec<IPlace>>> {
-    match (x, r) {
-        (Some(mut a), Some(b)) if a.len() == b.len() => {
-            for (have, more) in a.iter_mut().zip(b) {
-                for q in more {
-                    if !have.contains(q) {
-                        have.push(q.clone());
-                    }
-                }
-                have.sort();
-            }
-            Some(a)
-        }
-        _ => None,
+    let Some(b) = r else {
+        return x;
+    };
+    let mut a = x.unwrap_or_default();
+    if a.len() < b.len() {
+        a.resize(b.len(), Vec::new());
     }
+    for (have, more) in a.iter_mut().zip(b) {
+        for q in more {
+            if !have.contains(q) {
+                have.push(q.clone());
+            }
+        }
+        have.sort();
+    }
+    Some(a)
 }
 
 /// Joins the parts `via_only` and `via` of run `r` into run `x` (stage R0e

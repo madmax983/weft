@@ -19653,6 +19653,57 @@ The function form had it before. A clause that holds a result across its `resume
 handled body runs `k` only before the operation: the facts say that `k` can perform it. The form with `k:
 fn() -> &u64` had this error before (W0301).
 
+### Bodies that a function gives back in a closure as built (hole hunt round 30)
+
+`made_bodies.rs` changes `fn f(..) { B }` into `fn f(..) -> fn() { || { B } }`, or adds a second function
+that makes a closure with the call. Each call runs the closure at once, so a fault stays a fault. The
+same change of 4,900 programs of the repository found the last four groups. The maker is another
+function, so the check of the body does not know the values of the captures. The node that runs the
+closure has only its summary. Program 465.
+
+- **A second run of a value lost the references that the closure keeps.** `|| { f(); let r = &b[0]; g();
+  print(r) }` with one value for `f` and `g`: the node applies the value one time, and the app did not get
+  the part `kept` of the second run (W0312, `Apps::add_kept`).
+- **A task of the closure next to a run of a capture.** `|| { scope { s => s.spawn(|| print(r)); g(); () } }`:
+  `templates::during_check` compared the places of the task only with the values of parameters. It now
+  gives W0312 for each pair of a write and an access of a capture. A pair that does not overlap gives no
+  error, which was a false W0312 before.
+- **A result that the closure holds.** The summary of a closure had no part `held_results`. Now
+  `gret::held_results` makes it, and `transfer::held_of` compares what the value of `from` gives back with
+  what the values of `across` change (`Applied::held`, `templates::held_runs`). A value of the interface
+  goes to the part of the body that runs the closure.
+- **A place three references behind a capture.** `s[0][0].clear()` with `s: &Vec<&Vec<&Vec<u64>>>`:
+  σ of `CaptureDeep` had one step only. It now has each step (`apply::held_closure`), as `Held` of a
+  parameter.
+- **A `once` closure that a closure holds two times.** `fn f(h: fn()) -> fn() { both(h, h) }`: a result
+  that is a closure can hold the value in two captures (`Summary::dups`). `zc(both(|| h(), || h()))`: two
+  runs reach `h` through values that the node applied before (`apply_runs`). `let t = both; t(c, c)`: a call
+  of a function value did not compare its arguments (`templates::dup_moves`).
+- **The places behind an argument, from two values at one run.** If the lists `Run::held_by_arg` had
+  different lengths, the join dropped both. It now keeps the places of both.
+- **A value that two parameters reach.** `again(h, || h())` with `let r = f(); g(); u(r)`: the node applies
+  `h` one time, and its app named only the first parameter. The check of `held_results` now uses the runs of
+  each parameter (`transfer::ran_by`).
+- **What a callback gives back.** `fn g(m, s) { let q = m(s); q() }`: the node that calls `g` applied the
+  closure `q` with an empty environment, so a change behind the argument (`s[0].clear()`) had no error. The
+  runs of a result now get what the earlier runs of the value gave back (`RunOrder::keeps`,
+  `apply::Holds`). The body of `g` knows these places, so they are no conflict with the argument `s`
+  (`Sigma::known`). `let q = m(); q[0].clear()` changes each place behind the result too.
+- **A list that code of a caller makes.** `fn inner(u, f) { let v = slot; call(|| v(u, f)) }`: the run of `f`
+  comes from code that the body does not know, and that code can put `u` into a list. The part
+  `Run::held_by_arg` of such a run was not known, and it is now the places of the run. A second function
+  on the way (`fn outer(u, f) { inner(u, f) }`) hid the change before.
+- **Runs with no end.** A closure that runs what it gives back got `a`, `a[]`, `a[][]` and so on
+  (`transfer::add_above` stops it). `transfer::result_refs` walked a chain of captures with two values
+  each in all orders; a value counts one time now.
+
+Limits: the value of a made closure does not say which capture has which function value. With two
+captures of one function type, each one can be each value. So `mk(&b, || b.push(1), || c.push(2))` is a
+false W0312 if the closure keeps a reference into `b` across the second run, and `both(|| h(), || print(1))` in
+a function with the parameter `h` can be a false W0502. The second one was there before for a closure
+that the function runs itself. The places of a result are all one place in the body, so `q.clear()` with
+`q: &Vec<&Vec<u64>>` from a callback also counts as a change of the inner lists (a false W0301).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

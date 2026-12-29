@@ -1817,14 +1817,7 @@ pub fn emit_parts(
         in_tasks.extend(at.filter(|x| x.0 == t).map(|x| (param, capture, x.1)));
     }
     // A `resume` runs each value that the rest of the handled body runs.
-    for (r, nodes) in &rests {
-        let at = fn_run_at.iter().chain(&more).chain(&in_tasks);
-        let in_rest: Vec<gret::RunAt> = at
-            .filter(|x| nodes.contains(&x.2))
-            .map(|x| (x.0, x.1, *r))
-            .collect();
-        more.extend(in_rest);
-    }
+    rest_runs(&rests, &fn_run_at, &in_tasks, &mut more);
     let calls = table.instructions();
     let held_results = gret::finish(
         facts,
@@ -4166,6 +4159,7 @@ fn closure_summary(
     let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
     let mut clause_turns = Vec::new();
     let mut clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
+    let mut rests = handlers::Rests::new();
     let mut clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     // The clauses inside the closure body (stage R0d): their facts, then the
     // code of each clause at the nodes that run it, as in [`emit_parts`].
@@ -4250,7 +4244,7 @@ fn closure_summary(
         );
         hx.op_places.clause_changes = late.clause_changes();
         owned_locals(&mut facts, &roots, &vars);
-        handlers::continuations(
+        rests = handlers::continuations(
             &handlers::Tables {
                 p,
                 tys: &tys,
@@ -4410,6 +4404,7 @@ fn closure_summary(
     ));
     crate::analysis::tasks::add_inner(&mut closure_hows, &closure_inner_hows);
     closure_hows.append(&mut clause_hows);
+    let own_run_at = closure_run_at.len();
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)> = closure_run_at
         .into_iter()
         .chain(closure_clause_run_at)
@@ -4432,6 +4427,33 @@ fn closure_summary(
         // No node of the entry block: hold each value that the body runs
         // (fail closed).
         None => closure_run_at.iter().map(|&(j, c, _)| (j, c)).collect(),
+    };
+    // The results that the closure holds across the values that it runs (hole
+    // hunt round 30), as in the function.
+    let held_results = {
+        let mut more: Vec<gret::RunAt> = closure_run_at.iter().skip(own_run_at).copied().collect();
+        more.extend(&hx.inner_run_at);
+        more.extend(handlers::clause_run_at(p, &table, &hx, &hx.inner_clause_at));
+        more.extend(clause_at.iter().chain(&hx.inner_clause_at).map(|x| x.1));
+        let mut in_tasks: Vec<gret::RunAt> = Vec::new();
+        for &(t, param, capture, _) in closure_task_runs.iter().chain(&hx.inner_task_runs) {
+            let at = facts.spawned_at.iter().chain(&facts.joined_at);
+            in_tasks.extend(at.filter(|x| x.0 == t).map(|x| (param, capture, x.1)));
+        }
+        let own: Vec<gret::RunAt> = closure_run_at.iter().take(own_run_at).copied().collect();
+        rest_runs(&rests, &own, &in_tasks, &mut more);
+        let calls = table.instructions();
+        gret::held_results(
+            &facts,
+            &roots,
+            (&own, &returns),
+            &gret::More {
+                runs: &more,
+                tasks: &in_tasks,
+                nodes: &calls,
+            },
+            (&hx.gret_puts, &hx.gret_up),
+        )
     };
     // The nodes of the clauses too: a task that the clause starts runs while
     // the clause runs the value, and the rest of the clause is code after it.
@@ -4523,6 +4545,7 @@ fn closure_summary(
         },
     );
     sum.ret.linear = ret_linear;
+    sum.held_results = held_results;
     let mut closure_turn_at = closure_turn_at;
     closure_turn_at.extend(handlers::clause_turns(
         p,
@@ -4609,6 +4632,25 @@ fn closure_summary(
         .collect();
     sum.tasks = started;
     Ok(sum)
+}
+
+/// Adds to `more` the runs of `own`, `more` and `in_tasks` that the rest of a
+/// handled body does (`rests`), at its `Resume` node: a `resume` runs each
+/// value that the rest runs.
+fn rest_runs(
+    rests: &handlers::Rests,
+    own: &[gret::RunAt],
+    in_tasks: &[gret::RunAt],
+    more: &mut Vec<gret::RunAt>,
+) {
+    for (r, nodes) in rests {
+        let at = own.iter().chain(more.iter()).chain(in_tasks);
+        let in_rest: Vec<gret::RunAt> = at
+            .filter(|x| nodes.contains(&x.2))
+            .map(|x| (x.0, x.1, *r))
+            .collect();
+        more.extend(in_rest);
+    }
 }
 
 /// The spawn sites of `started` (part `tasks` of a closure body) whose
