@@ -2255,21 +2255,6 @@ pub fn copy_node(
                 places.extend(refs);
             }
         }
-        // A closure that captures a local by reference points into the cell
-        // of the local: the copy of its frame holds references into the
-        // value of the local too.
-        let cells: Vec<PlaceId> = places
-            .iter()
-            .filter_map(|&q| match em.roots.role(em.facts.place(q).root) {
-                Some(Role::Cell(k)) => em
-                    .roots
-                    .local_roots()
-                    .find(|(x, _)| *x == k)
-                    .map(|(_, r)| r),
-                _ => None,
-            })
-            .collect();
-        places.extend(cells);
         // A variable that points only into the copied frames gets a new
         // value at the copy, but a local that it points to can hold a
         // reference into another place (`let g = of_field(&h); g()` with
@@ -2311,6 +2296,21 @@ pub fn copy_node(
                 places.extend(v.refs.iter().chain(&v.caps).copied());
             }
         }
+        // A closure that captures a local by reference points into the cell
+        // of the local: the copy of its frame holds references into the
+        // value of the local too.
+        let cells: Vec<PlaceId> = places
+            .iter()
+            .filter_map(|&q| match em.roots.role(em.facts.place(q).root) {
+                Some(Role::Cell(k)) => em
+                    .roots
+                    .local_roots()
+                    .find(|(x, _)| *x == k)
+                    .map(|(_, r)| r),
+                _ => None,
+            })
+            .collect();
+        places.extend(cells);
         // The `rc` groups that the copy of the frame holds a reference into
         // across the operation (plan stage R0z Z2, fix 1): the part
         // `row_refs` of the summary of a known callee, or each group that
@@ -8981,12 +8981,17 @@ impl Region<'_> {
     /// The nodes of handled body `hb` and of the bodies that splice into it,
     /// on the normal path or on a cleanup path whose abort lands in a
     /// handler inside `hb` (D-CONT-UNWIND of the review of group D).
+    ///
+    /// A handled body in a clause or a closure inside `hb` splices into that
+    /// clause or closure: its nodes are not in the flow of `hb` (hole hunt
+    /// round 26).
     fn body_nodes(&self, hb: BodyId) -> HashSet<NodeId> {
+        let root = splice_root(self.p, hb);
         let bodies: Vec<BodyId> = self
             .ix
             .subtree(hb)
             .into_iter()
-            .filter(|&b| splice_root(self.p, b) != b)
+            .filter(|&b| splice_root(self.p, b) == root && b != root)
             .collect();
         let dests: HashSet<u32> = self
             .p
