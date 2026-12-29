@@ -109,7 +109,7 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {vk : VTy} {bd : Body} {s s' : State} {f g' : Frame}
     {ws : List SFrame} (hfr : s.frames = .code f :: ws) (hT : FreshTail env tys B ann vk bd s f ws)
     (hown : OwnInv s)
-    (hft : FootP f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s')
+    (hft : FootP f (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) s s')
     (hxs : s'.frames = .code g' :: ws) (hnew : NewCells f g' s) (hhe : g'.henv = f.henv)
     (hgb : g'.body = f.body) (hks : s'.kept.size ≤ s'.heap.size) (hown' : OwnInv s') :
     FreshTail env tys B ann vk bd s' g' ws := by
@@ -128,9 +128,9 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
   have _hcm : CalmP s s' := hft.2.2.2.1
   have hcs : ContsSame s s' := _hcm.conts
   have hcfe : contFrames s' = contFrames s := hcs.frames
-  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCell s a' ∧ a ∈ bufsAt s.heap a' := by
+  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCellS s a' ∧ a ∈ bufsAt s.heap a' := by
     rintro a hca ⟨a', ha', hm⟩
-    exact (hown.out a' a ha' hm).1 hca
+    exact (hown.out a' a ha'.isCell hm).1 hca
   have hbelow : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false := by
     intro w hw l a ha
@@ -138,7 +138,7 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hnotO a (hcell w hw l a ha)))
     intro l' hnl hl'
     exact hdis w hw l' l a (ownCell_code hnl hl') ha
-  have hcap := foot_captureP hown hfr (fun b ⟨a, ha, hm⟩ => hown.capB a b ha hm) hft
+  have hcap := foot_captureP hown hfr (fun b ⟨a, ha, hm⟩ => hown.capB a b ha.isCell hm) hft
   have hlk : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       LinKeepAt s s' a := fun w hw l a ha =>
     linKeep_below hfr hft.2.2.2.2 rfl hw ha (hWlt w hw l a ha)
@@ -326,7 +326,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
   show Safe (args.toList.mapM readOperand >>= fun vs =>
     callFn env fn vs ⟨l, #[]⟩ (some nn)) s _
   have hops := opsKindM_step
-    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) args.toList _ s _ hinv hks
+    (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) args.toList _ s _ hinv hks
   have hq : Safe (args.toList.mapM readOperand) s fun _ s1 =>
       (∀ o ∈ args.toList, ∃ c, o = .Const c) → s1 = s := by
     by_cases hc : ∀ o ∈ args.toList, ∃ c, o = .Const c
@@ -358,7 +358,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
   generalize hg1 : ({ f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } : Frame) = g1
   generalize hW : withTop s1 g1 = W
   have hWf : W.frames = .code g1 :: ws := by rw [← hW]; unfold withTop; rw [hs1f]
-  have hftW : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s W := by
+  have hftW : Foot f (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) s W := by
     rw [← hW]; exact foot_withTop f g1 s s1 hft
   have hcmW : Calm s W := hftW.2.2.2.1
   have hsvW := hcmW.1
@@ -388,11 +388,11 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hW, ← hg1]; unfold withTop; rw [hs1f]
   intro hres
   have hOS : OthersStep s W := ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
-    (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl),
     cellsFrom_top (g := g1) hfr hWf (fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h,
       fun h => by rw [← hg1]; exact h⟩)
       hcmW.conts.frames,
-    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW.p,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hftW.p,
     markFrom_top hfr hWf hcmW.conts.frames hcmW.expired⟩
   have hinvW : FrameInv tys bd W g1
       (c0.run (stmtsOps bd blk blk.stmts.size))
@@ -415,7 +415,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun w hw y a hy => (hftW.2.1 a (freshTail_lt hT w (List.mem_append_left _ hw) y a hy)
         (fun l' hnl hl' => hdis0 w hw l' y a (ownCell_code hnl hl') hy)
         (notBuf_of_own hinv.own a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, y, hy⟩))).1)
-      (foot_capture hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hftW)
+      (foot_capture hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hftW)
   have hpadW : (blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ PadS bd W g1 blk := by
     refine hus.imp id fun hpad => ?_
     obtain ⟨hbe, he0, hlive, hconst, p, pblk, st, kl, t, hp, hpb, hst0, hkd', hbk⟩ := hpad
@@ -468,7 +468,7 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, hB, hb, hr, htys, hblk,
     hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hfn, hPn, hPre, -, hmrS, -, hT⟩ := h
   have hfrag := (frag_unique hP f.body bd hB hb).1
-  refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
+  refine safe_mono _ _ _ _ (call_wait_tail (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a)
     env tys bd _ _ s f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty args l caps n u hkd hfr
     hch hp hinv .unit hkl .unit trivial) ?_
   rintro _ s' ⟨⟨g, hat', hgc, hgb, hgch, hgv, hgn, hg0⟩, hft, hfl, hhx⟩
@@ -496,13 +496,13 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun w hw y a hy => (hft.2.1 a (freshTail_lt hT w (List.mem_append_left _ hw) y a hy)
         (fun l' hnl hl' => hdis0 w hw l' y a (ownCell_code hnl hl') hy)
         (notBuf_of_own hinv.own a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, y, hy⟩))).1)
-      (foot_captureP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft)
+      (foot_captureP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft)
   have hT' : FreshTail env tys B ann vk bd s' g xs :=
     freshTail_keepP hfr hT hinv.own hft hxs hnew hgv.2.2.1 hgb hinvg.ksz hinvg.own
   refine ⟨⟨⟨?_, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
-    (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl),
     cellsFrom_top hfr hxs hnew _hcm.conts.frames,
-    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft,
     markFrom_top hfr hxs _hcm.conts.frames _hcm.expired⟩,
     preMoveS_top hxs (hgb ▸ hb) hpmS (noGuard_zero hg0), hfl hfn⟩
   exact fresh_of_tail hxs (hgb ▸ hB) (hgb ▸ hb) (hgb ▸ hat') (hgch ▸ hch) hvw'

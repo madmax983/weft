@@ -760,3 +760,9 @@ Weft.Sem.no_race_of_splits
 Weft.Sem.split_sides
 Weft.Sem.treeNext_lt
 Weft.Sem.no_race_tree
+Weft.Safety.IsCellS.isCell
+Weft.Safety.isCellS_top
+Weft.Safety.notTaskBuf_of_own
+Weft.Safety.keep_endState_otB
+Weft.Safety.othersKept_of_foot
+Weft.Safety.othersKept_of_footP

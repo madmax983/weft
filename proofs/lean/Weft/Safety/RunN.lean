@@ -3463,7 +3463,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
   refine ⟨⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_,
     hR.templ.keep hbg (fun _ _ _ _ _ _ =>
-      ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli⟩),
+      ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli, fun _ _ => keeps_of_eq (by rw [eh])⟩),
     ?_, ?_, ?_, ?_, ?_, fun hn => absurd hn hns,
     pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
     .inl ⟨hS0, hnfS⟩, ?_⟩
@@ -3920,7 +3920,7 @@ theorem runInv_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hU' := hU.tail (p' := p') hfr hab hp
   obtain ⟨_, _, hUR⟩ := hU'.unw
   refine run_after_step hR hfl hU'.stk (Steady.mk' (sc := s.scopes) (ids := []) (xs := []) (by simp [tmDels, tmKeep_nil, filter_all_true, schedView]) (.refl _) (.inl rfl))
-    (fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩) (unwInvR_others hUR)
+    (fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩) (unwInvR_others hUR)
     ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _,
       Nat.le_refl _, templEq_of_conts rfl⟩ (markFrom_flat (fun w hw => .inr ?_) fun x hx => .inl hx) (.inl rfl)
   rw [hfr]

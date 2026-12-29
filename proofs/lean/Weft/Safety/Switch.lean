@@ -291,7 +291,8 @@ theorem OthersKept.sw {s s' : State} {i : Nat} (hOK : OthersKept s s') (hi : i �
   intro w hw l a ha
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
-  exact hOK w (sw_flat_task hi hw) (sw_flat_task hi' (by rw [hfr]; exact hw)) l a ha
+  obtain ⟨h1, h2, h3, -⟩ := hOK w (sw_flat_task hi hw) (sw_flat_task hi' (by rw [hfr]; exact hw)) l a ha
+  exact ⟨h1, h2, h3⟩
 
 /-- The frame rule for a stack (M10 part 2): a stack with `StackInv0` and the strong
 `PreMove` keeps `StackInv0` in a state with the same frames where its cells keep their
