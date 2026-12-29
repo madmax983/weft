@@ -227,6 +227,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
             let how = super::summary::TaskHow {
                 thread: false,
                 twice: true,
+                apart: None,
                 with: fns
                     .iter()
                     .filter(|&&j| j != u(i))
@@ -270,6 +271,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         multi: fn_multi(tys, t),
                         maybe: false,
                         then: true,
+                        before: true,
                         after: std::collections::BTreeSet::new(),
                         during: super::summary::Wait::default(),
                         rest: super::summary::Wait::default(),
@@ -497,6 +499,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 maybe: false,
                 // `with_timeout` can fail after the block started (5.31).
                 then: i == weft_ir::Intrinsic::WithTimeout,
+                before: false,
                 after: std::collections::BTreeSet::new(),
                 during: super::summary::Wait::default(),
                 rest: super::summary::Wait::default(),
@@ -726,6 +729,10 @@ pub struct Inferred {
     /// What the references in the frame of the body point into
     /// (`Summary::frame_held`, issue #171).
     pub frame_held: BTreeSet<IPlace>,
+    /// The pairs of a place of a parameter and a place in an `rc` group
+    /// (`Summary::self_kept`): a caller can give a reference into the object
+    /// of a handle that it gives too.
+    pub self_kept: BTreeSet<(IPlace, IPlace, super::summary::Clash)>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller
     /// (`Summary::row_refs`, plan stage R0z Z2, fix 1).
@@ -982,6 +989,9 @@ impl Inferred {
         for h in &o.frame_held {
             grew |= self.frame_held.insert(h.clone());
         }
+        for x in &o.self_kept {
+            grew |= self.self_kept.insert(x.clone());
+        }
         grew |= self.row_refs.join(&o.row_refs);
         if o.caller_muts && !self.caller_muts {
             self.caller_muts = true;
@@ -1138,7 +1148,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         x.task,
         x.multi,
         x.maybe,
-        x.then,
+        (x.then, x.before),
         x.args.len(),
         x.how.clone(),
         x.after.len(),
@@ -1174,11 +1184,13 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     join_via(x, r);
     x.task |= r.task;
     x.then |= r.then;
+    x.before |= r.before;
     x.rest_caught |= r.rest_caught;
     x.how.thread |= r.how.thread;
     x.how.foreign |= r.how.foreign;
     x.how.no_body |= r.how.no_body;
-    x.how.twice |= r.how.twice;
+    let more = (r.how.twice, r.how.apart.as_ref());
+    super::apart::join(&mut x.how.twice, &mut x.how.apart, more);
     x.how.with.extend(r.how.with.iter().copied());
     for &t in &r.how.tasks {
         if !x.how.tasks.contains(&t) {
@@ -1259,7 +1271,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             x.task,
             x.multi,
             x.maybe,
-            x.then,
+            (x.then, x.before),
             x.args.len(),
             x.how.clone(),
             x.after.len(),
@@ -1534,6 +1546,7 @@ pub fn build(
     put_parts(&mut s, inf);
     s.gives_frame = inf.gives_frame;
     s.frame_held = inf.frame_held.iter().cloned().collect();
+    s.self_kept = inf.self_kept.iter().cloned().collect();
     s.row_refs.clone_from(&inf.row_refs);
     s.caller_muts = inf.caller_muts;
     s.unknown_runs = inf.unknown_runs;

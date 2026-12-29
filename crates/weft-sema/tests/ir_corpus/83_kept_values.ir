@@ -260,6 +260,7 @@ body b5: fn reg_it; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -1089,6 +1090,7 @@ body b43: clause h7 reg; parent b40; cap_env e13; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -1222,6 +1224,7 @@ body b50: clause h9 reg; parent b47; cap_env e16; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -1351,6 +1354,7 @@ body b56: clause h11 reg; parent b53; cap_env e19; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -1593,6 +1597,7 @@ body b70: clause h15 reg; parent b67; cap_env e25; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -1733,6 +1738,7 @@ body b77: clause h17 reg_job; parent b74; cap_env e28; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -2913,6 +2919,7 @@ body b126: clause h28 reg; parent b123; cap_env e47; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb7)
   bb7 (cleanup):
@@ -3049,6 +3056,7 @@ body b133: clause h30 reg; parent b130; cap_env e50; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):

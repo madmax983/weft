@@ -1,0 +1,181 @@
+// One value holds two references into one place (hole hunt round 14).
+//
+// A function gets the two references in one parameter. It sees them as
+// separate places, so a change through one of them while it uses the other
+// one is W0312 at the call. A change through a reference in an `Rc` object
+// is a change of the place that the reference points into.
+
+struct Node { n: u64, items: Vec<u64> }
+enum Both { Two(&Vec<u64>, &u64), Neither }
+
+fn empty_and_read(a: (&Vec<u64>, &u64)) {
+    a.0.clear()
+    print(a.1)
+}
+
+fn parts(a: (&Vec<u64>, &u64)) {
+    let (x, y) = a
+    x.clear()
+    print(y)
+}
+
+fn behind(a: &(&Vec<u64>, &u64)) {
+    a.0.clear()
+    print(a.1)
+}
+
+fn write(a: &Rc<(&Vec<u64>, &u64)>) {
+    a.0.clear()
+    a.1 += 1
+}
+
+fn payload(b: Both) {
+    match b {
+        Two(x, y) => {
+            x.clear()
+            print(y)
+        },
+        Neither => (),
+    }
+}
+
+fn elements(l: Vec<&Node>) {
+    let r = l[1]
+    l[0].items = []
+    print(r.items.len())
+}
+
+fn first_item(l: Vec<&Node>, x: &u64) {
+    l[0].items = []
+    print(x)
+}
+
+fn read_and_empty(a: (&Vec<u64>, &u64)) {
+    print(a.1)
+    a.0.clear()
+}
+
+fn deeper(a: (&Vec<u64>, &u64)) { empty_and_read(a) }
+
+fn give<T>(f: fn(T), a: T) { f(a) }
+
+fn split<A, B>(f: fn(A), g: fn(B), a: (A, B)) {
+    let (x, y) = a
+    f(x)
+    g(y)
+}
+
+fn in_a_tuple() {
+    let v = [1]
+    empty_and_read((&v, &v[0])) //~ W0312
+}
+
+fn in_a_tuple_with_a_pattern() {
+    let v = [1]
+    parts((&v, &v[0])) //~ W0312
+}
+
+fn behind_a_reference() {
+    let v = [1]
+    behind(&(&v, &v[0])) //~ W0312
+}
+
+fn in_an_object_with_a_write() {
+    let v = [1]
+    write(&Rc.new((&v, &v[0]))) //~ W0312
+}
+
+fn in_a_payload() {
+    let v = [1]
+    payload(Both.Two(&v, &v[0])) //~ W0312
+}
+
+fn in_a_deeper_call() {
+    let v = [1]
+    deeper((&v, &v[0])) //~ W0312
+}
+
+fn in_a_closure() {
+    let v = [1]
+    let f = |a: (&Vec<u64>, &u64)| {
+        a.0.clear()
+        print(a.1)
+    }
+    f((&v, &v[0])) //~ W0312
+}
+
+fn given_to_a_generic_function() {
+    let v = [1]
+    give(|a: (&Vec<u64>, &u64)| { //~ W0312
+        a.0.clear()
+        print(a.1)
+    }, (&v, &v[0]))
+}
+
+fn split_by_a_generic_function() {
+    let v = [1]
+    split(|x: &Vec<u64>| { x.clear() }, |y: &u64| { print(y) }, (&v, &v[0])) //~ W0312
+}
+
+fn two_values() {
+    let v = [1]
+    let w = [2]
+    empty_and_read((&v, &w[0]))
+    parts((&v, &w[0]))
+    behind(&(&v, &w[0]))
+    write(&Rc.new((&v, &w[0])))
+    payload(Both.Two(&v, &w[0]))
+    split(|x: &Vec<u64>| { x.clear() }, |y: &u64| { print(y) }, (&v, &w[0]))
+}
+
+fn read_before_the_change() {
+    let v = [1]
+    read_and_empty((&v, &v[0]))
+}
+
+fn two_nodes() {
+    let a = Node { n: 1, items: [1] }
+    let b = Node { n: 2, items: [2] }
+    elements([&a, &b])
+    first_item([&a], &b.items[0])
+}
+
+fn node_and_its_item() {
+    let a = Node { n: 1, items: [1] }
+    first_item([&a], &a.items[0]) //~ W0312
+}
+
+// A change through a reference in an `Rc` object.
+fn change_through_an_object() {
+    let a = Node { n: 1, items: [1] }
+    let r = &a.items[0]
+    let p = Rc.new((&a, 1))
+    p.0.items = [2]
+    print(r) //~ W0301
+}
+
+fn change_through_another_handle() {
+    let a = Node { n: 1, items: [1] }
+    let p = Rc.new((&a, 1))
+    let q = Rc.clone(&p)
+    let r = &a.items[0]
+    q.0.items = [2]
+    print(r) //~ W0301
+}
+
+fn race_through_an_object() {
+    let v = 1
+    let p = Rc.new((&v, 1))
+    scope { s =>
+        s.spawn(|| { print(v) })
+        p.0 += 1 //~ W0405
+    }
+}
+
+fn change_of_another_field() {
+    let a = Node { n: 1, items: [1] }
+    let r = &a.items[0]
+    let p = Rc.new((&a, 1))
+    p.0.n = 2
+    print(r)
+}

@@ -1,0 +1,160 @@
+// A clause moves a part of a value: the payload of an enum, or a field. The
+// parameter of the clause, or a function that waits at the operation, can have
+// a reference into that part, or to the whole value.
+
+enum Slot { Full(Vec<u64>), Empty }
+struct Shelf { slot: Slot, log: Vec<u64> }
+
+effect Poke { fn poke() }
+effect Look { fn look(x: &u64) }
+effect View { fn view(s: &Slot) }
+effect Check { fn check(s: &Shelf) }
+
+fn first(s: &Slot) -> Option<&u64> {
+    match s { Full(v) => Some(&v[0]), Empty => None }
+}
+
+fn see(s: &Slot) {
+    match first(s) { Some(x) => print(x), None => () }
+}
+
+fn holds_payload(s: &Slot) / Poke {
+    match first(s) {
+        Some(x) => {
+            poke()
+            print(x)
+        }
+        None => (),
+    }
+}
+
+fn holds_slot(s: &Slot) / Poke {
+    poke()
+    see(s)
+}
+
+// The function gives the field a new value before it reads the field.
+fn fills(s: &Shelf) / Poke, mut(s.log) {
+    poke()
+    s.log = [3]
+    print(s.log[0])
+}
+
+// The function does not read the value after the operation.
+fn reads_first(s: &Slot) / Poke {
+    see(s)
+    poke()
+}
+
+fn shelf() -> Shelf { Shelf { slot: Full([1]), log: [2] } }
+
+fn bad_payload_of_the_argument() {
+    let s = Full([1])
+    handle Look { fn look(x) {
+        match s { Full(v) => print(v[0]), Empty => () }
+        print(x)
+        resume(())
+    } } in {
+        match first(&s) { Some(x) => look(x), None => () }   //~ W0312
+    }
+}
+
+fn bad_whole_argument() {
+    let s = Full([1])
+    handle View { fn view(p) {
+        match s { Full(v) => print(v[0]), Empty => () }
+        see(p)
+        resume(())
+    } } in { view(&s) }   //~ W0312
+}
+
+fn bad_argument_after_the_resume() {
+    let s = Full([1])
+    handle View { fn view(p) {
+        match s { Full(v) => print(v[0]), Empty => () }
+        resume(())
+        see(p)
+    } } in { view(&s) }   //~ W0312
+}
+
+fn bad_field() {
+    let s = shelf()
+    handle Check { fn check(p) {
+        let log = s.log
+        print(p.log[0] + log[0])
+        resume(())
+    } } in { check(&s) }   //~ W0312
+}
+
+fn bad_kept_payload() {
+    let s = Full([1])
+    handle Poke { fn poke() {
+        match s { Full(v) => print(v[0]), Empty => () }
+        resume(())
+    } } in { holds_payload(&s) }   //~ W0312
+}
+
+fn bad_kept_slot() {
+    let s = Full([1])
+    handle Poke { fn poke() {
+        match s { Full(v) => print(v[0]), Empty => () }
+        resume(())
+    } } in { holds_slot(&s) }   //~ W0312
+}
+
+// Clean: the clause reads its parameter before it moves the payload.
+fn reads_before_the_move() {
+    let s = Full([1])
+    handle View { fn view(p) {
+        see(p)
+        match s { Full(v) => print(v[0]), Empty => () }
+        resume(())
+    } } in { view(&s) }
+}
+
+// Clean: the clause moves another field.
+fn other_field() {
+    let s = shelf()
+    handle Check { fn check(p) {
+        let log = s.log
+        see(&p.slot)
+        print(log[0])
+        resume(())
+    } } in { check(&s) }
+}
+
+// Clean: the function that waits writes the field again, or does not read it.
+fn filled_again() {
+    let s = shelf()
+    handle Poke { fn poke() {
+        let log = s.log
+        print(log[0])
+        resume(())
+    } } in { fills(&s) }
+    let t = Full([4])
+    handle Poke { fn poke() {
+        match t { Full(v) => print(v[0]), Empty => () }
+        resume(())
+    } } in { reads_first(&t) }
+}
+
+// Clean: the callback gets a reference to a number only, so it cannot reach
+// the other fields of the object.
+struct Item { size: Option<u64>, list: Vec<u64> }
+
+fn give(g: fn(&u64), x: &u64) { g(x) }
+
+fn passes_on(i: Rc<Item>, g: fn(&u64)) { give(g, &i.list[0]) }
+
+fn main() {
+    bad_payload_of_the_argument()
+    bad_whole_argument()
+    bad_argument_after_the_resume()
+    bad_field()
+    bad_kept_payload()
+    bad_kept_slot()
+    reads_before_the_move()
+    other_field()
+    filled_again()
+    passes_on(Rc.new(Item { size: Some(1), list: [2] }), |x: &u64| print(x))
+}

@@ -22,6 +22,7 @@
 //! the bodies to their fixpoint, callees first (the effect inference of the
 //! `ir` pipeline, `docs/ir.md` 6.8).
 
+pub mod apart;
 pub mod apply;
 pub mod callgraph;
 pub mod clause;

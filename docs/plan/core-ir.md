@@ -19061,6 +19061,143 @@ No rule of the spec changed. The test `kept_rc_refs.rs` (8000 programs) makes ra
 handles, callbacks and clauses. The programs 380 and 381 have the cases. No program of the
 repository that was correct got an error.
 
+A clause moves a part of a value, and a reference to the part or to the value is in use (soundness
+hunt, round 9). A `match` of a place with an enum moves the payload, so this is a short program:
+
+- The clause moves the payload of an enum, and its parameter points into the payload through a
+  wildcard place (`match first(&s) { Some(x) => look(x), .. }`). The facts compared the part only
+  with places in it, and a wildcard place is above it.
+- The function that performs keeps a reference into the payload (`OpPlaces::kept`), and the clause
+  moves the payload. A move was no change of the place there.
+- The parameter of the clause, or the function that performs, has a reference to the whole enum or
+  struct, and reads the part after the move. The facts said nothing of this, because such a
+  reference stays valid when the part gets a new value. Now a read of the part counts if a path
+  from the move reaches it with no new value of the part (`handlers::open_moves`,
+  `OpPlaces::read`).
+
+One false error went away too: a function that gives a callback `fn(&u64)` and a reference into an
+`Rc` object to another function got W0708, if the object also has an `Option` field.
+
+No rule of the spec changed. The test `enum_payload_refs.rs` (8000 programs) makes random programs
+with enums, callbacks and clauses. The program 382 has the cases. No program of the repository got
+another result. A limit: a callee that gets the whole value counts as a reader of each part.
+
+References into the locals of an ended frame are the next area of the generated tests (hole hunt,
+round 10). A clause that reads its parameter after its `resume` got no error if the reference was
+into a local of a closure and the operation was not directly in that closure:
+
+- in a closure of the closure: `run(|| { let v = [1]; let f = || look(&v[0]); f() })`;
+- in a function that the closure calls and that has the local itself;
+- in a function that code runs as a value (round 11): `run(h)`, `let f = h; f(&v[0])`;
+- in a function that a clause of an inner handler calls: `fn op(y) { h() }`.
+
+`Summary::gives_frame` of the closure looked only at the arguments of its nodes. Now it also looks
+at what the closures and functions that a node runs give (`Handlers::cap_given`). A value that
+performs through its row counts as a value that performs through a captured capability
+(`clause::cap_given`).
+
+No rule of the spec changed. The test `frame_refs.rs` (8000 programs) makes random programs with
+closures in closures, functions, functions as values and loops. The programs 397 and 408 have the
+cases. No program of the repository got another result.
+
+Round 12 looked at structs with a reference into themselves (`r: &u64 in self.b[]`), which no
+generator used before. The checker accepted these programs:
+
+- a function with a parameter `p` of such a struct: `p.b.clear(); print(p.r)`. The caller put
+  the value into `p.r`, so the facts of the body had no variable for it. The same is true for
+  a method, for a parameter of a closure or a clause, and for a struct in a parameter;
+- a read of `l[0].r` or of `q.r` in an `Rc` object when no code gave the field a value.
+
+Now the place field of a parameter is a heap slot with a value from the entry on, and a variable
+of its own follows a field with no value in lists and in objects (`docs/ir.md` 6.6). The test
+`self_refs.rs` (8000 programs) and the program 409 have the cases. In the repository, only two
+probes got another result: a W0304 at a read of a field with no value.
+
+Known limits of round 12:
+
+- A callee reads the places of its arguments (`docs/ir.md` 6.7). So `f(&l[0])` is W0304 for
+  an element with no value in a place field, also if `f` does not read it, or gives it the value.
+- With two structs of one definition in lists or in `Rc` objects, no store counts as the value
+  of the field: a later read is W0304.
+- A store to a field of an `Rc` parameter does not replace the value that the caller gave: after a
+  change of the buffer, each read of the field is W0301.
+
+Round 13 looked at two places that a function or a closure sees as separate and that are one place
+at a caller. The checker accepted these programs, with a dangling reference or a data race:
+
+- `let f = |q| two(q, &v[0]); f(&v)`, where `two` empties its first parameter and then reads the
+  second one: the closure gives its parameter and a capture to one call. The same with a closure
+  that the closure runs or gets from a function (`let g = |z| { let r = &v[0]; z.clear();
+  print(r) }; g(q)`);
+- `let f = |q| scope { s => s.spawn(|| print(v)); q += 1 }; f(&v)`: a task has the capture while
+  the closure changes its parameter, and the reverse;
+- `give(two, &v, &v[0])` with `fn give(f, x, y) { f(x, y) }`: a helper gives two of its
+  parameters to a function value;
+- `in_turn(f, g, &v, &v[0])` with `fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B)`: a generic
+  helper keeps the second value across the run of `f`;
+- `f(&w.v, w)` with an `Rc` handle `w`: the function empties the list through the reference while it
+  reads the list through the handle, or a task does so. The same for a closure that captures the
+  handle.
+
+Now the summaries carry these pairs to the caller, which gives W0312 (`docs/ir.md`, the parts
+`self_kept` and `twins`). The tests `shared_places.rs` and `shared_objects.rs` (8000 programs
+each) and the program 393 have the cases. In the repository, only the probe `f4_alias.wf` got another result: a W0312 that its
+comment asks for.
+
+Known limits of round 13:
+
+- The rule is the rule of the arguments of a call: the two places must not overlap if the callee
+  changes one of them, also if the callee does not use the other one after the change.
+- For a type parameter, and for a run with an unknown number of positions, a callee that gives the
+  two values to two separate runs gets the error too.
+- Two objects of one type count as one object. So `f(&v.items, w)` gets the error too if `w` is a
+  handle of another object of that type.
+
+Round 14 looked at one value that holds two references into one place. The checker accepted these
+programs, with a dangling reference or a data race:
+
+- `f((&v, &v[0]))`, where `f` empties the list through the first reference and then uses the
+  second one. The same with a payload of an enum, a list of references, a `Box`, an `Rc`, a
+  reference to the value, a closure, and a generic function that splits the value;
+- `let p = Rc.new((&a, 1)); p.0.items = [2]`: the change did not count as a change of `a`, so a
+  reference into `a.items` stayed valid, and a task could read `a` at the same time.
+
+The first form is W0312 at the call now, and the second one is W0301 or W0405. The program 394 has
+the cases, and the test `shared_objects.rs` makes such values too.
+
+Known limits of round 14:
+
+- The caller does not know which of the references the callee uses. So `f((&v, &v[0]))` is W0312
+  if `f` changes the value through one reference and then uses any reference of the parameter.
+
+Round 15 looked at tasks that a clause starts (no hole in 24 forms) and at functions that an
+operation gives to a clause. The checker accepted a clause that runs such a function after its
+`resume`, when a local that the function captures is gone:
+
+```
+handle Later { fn go(f) { resume(()); f() } } in { let u = [1]; go(|| print(u[0])) }
+```
+
+This is W0301 now, also if the function is in an option, a list or a struct, if a callee does the
+operation, and if the clause gives the function to another function. The program 395 has the cases.
+The test `frame_refs.rs` makes such programs too: the checker before this change accepts 13 bad
+programs of 3,000.
+
+Round 16 looked at closures that code keeps in a place that lives longer than the locals that the
+closures read. The checker accepted three forms with a read of a local that is gone:
+
+```
+let k = || { let u = [1]; g = || print(u[0]) }; k(); g()
+fn hold(f: fn(fn())) { let u = [1]; f(|| print(u[0])) }    // hold(|h| { g = h }); g()
+handle Keep { fn keep(k) { g = || k(); resume(()) } } in { keep(h) }    // in such a callback
+```
+
+These are W0301 now, also if the place is a list, an option, a struct or an `Rc` object. The
+program 396 has the cases. The test `kept_closures.rs` makes such programs: the checker before
+this change accepts 52 bad programs of 2,500. A closure that a callback keeps and then replaces
+in the same run (`|h| { g = h; g = || print(0) }`) is a false W0301: the summary of the callback
+does not know the order of its stores. References have the same limit.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a
@@ -19354,6 +19491,51 @@ In a sample of the rest of the reason: most bodies have a version of a part ("va
 "the copy of the frame that holds the value in `h.r`") that a node reads after its end, at a
 `Copy` node, a `Ret` node or the `Post` node; others have the shadow variable "`rc` object behind
 `h`" unbound at a later node, or a mirror that fails `accepts`.
+### Tasks of function values and moved handles as built (track P)
+
+The hole hunt found two shapes of correct bodies with no proof.
+
+A generic body that spawns a function value of a caller (`fn a<T>(f: fn() -> T)` with
+`s.spawn(f)`). The handle `t` is a `Task<T>`: it can hold references of the result of the task,
+so the facts give it the places of a result of the `spawn` ("a result of `s`.."). The `spawn`
+node runs no closure value and no reference of the mirror (`f` holds no reference), so it was a
+`Nop` that ended `t`, and the `detach` or `join` read `t` unbound ("a kill that is not a binding
+or the end of a version"). The effects proof was out too: the `on abort` of the handle comes from
+the type argument ("a linear value whose flags depend on a type parameter").
+
+- `opaque_task_binds` (`embed.rs`): if the `spawn` node is a `Nop` with no use, a new node right
+  after it binds the handle as the `Ret` node of a call (`fresh_results`: a borrow, a descent or
+  a new parameter, as for a call result). A handle that is a closure value (`s.spawn(|| f())`)
+  is a closure value with no captures: the task captures nothing of the mirror.
+- `proof::strict_abort` (`weft-check`): for a linear value whose `on abort` comes only from a
+  type argument, the effects proof runs on the facts with no `on abort` for it. The rules of the
+  spec read `has_on_abort` only in a negation, so these facts have each error of the facts that
+  the checker saw: the proof holds for each type argument. A failure there is outside the proof
+  (or rejected, if the checker rejects the body). The glue (`eff_embed.rs`) refuses a value with
+  a generic `on abort` only if it still has the flag. The mirror has no rule for portability.
+
+A body that moves an `Rc` handle into a call that changes the object (`let c = new(); f(c)` with
+`f(c: Rc<Cache>) / mut(Cache)`, where `new` puts `&c.data[0]` into `c.refs`). The call changes
+`Cache`, whose root is no local, so it needs a new reference through a handle. The retry
+`Retry::handles` gives no such reference through a handle that the call moves (B1rc has no move
+of a handle, `spec_rc_moves_ok`), so the body was out ("a change of a place with no reference to
+it"). `f(c.clone())` was in.
+
+- `moved_cells` (`embed.rs`): for each handle of the object that the call moves, the new
+  reference is a mutable `Borrow` of the handle itself (its root group). `spec_cell_call` of
+  `ir_rc` accepts the move there: B1rc takes the object away from the handle at the call
+  (`fp_handle`).
+- `Retry::moved_handles` (the last try of the stage of `NO_REF`): with a second handle of the
+  object (`let d = c.clone()`), only `d` had a handle place in the facts, so `c` had no group
+  `h.*` and the call of `new` had no handle in scope. A handle local with no handle place that a
+  node moves now gets a group of its own too. As the first try, it moved `184_rc_handle_copy`
+  `main` out, so it runs only after the other tries.
+
+Each mirror is still decided by `embed_errors`, `accepts`, `rc_ok` (with `rc_moves_ok`) and
+`refines`. Program 411 has the clean shapes and a bad case (W0301: a call changes the object
+through the moved handle, and a reference into the object through another handle is read after
+it; the oracle faults with a read of a freed cell). The effects proof now covers 5 more bodies of
+program 160 (`undo_d`, `undo_f`, `undo_gen_ret`, `undo_o`, `undo_w`). No body moves out.
 
 ## 7. Estimates and risks
 

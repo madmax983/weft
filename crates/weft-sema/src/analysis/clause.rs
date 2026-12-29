@@ -146,6 +146,9 @@ pub struct OpNodes {
     /// with the effect of the operation: of the callees (`OpPlaces::kept`),
     /// and then of the body (`crate::factgen` `kept_ops`).
     pub kept: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
+    /// The places that the code reads after an operation of the node, as
+    /// `kept` (`OpPlaces::read`).
+    pub read: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`
@@ -184,6 +187,10 @@ pub struct Handlers {
     info: BTreeMap<HandlerId, Info>,
     /// The nodes where the code of a clause runs (`crate::factgen::handlers`).
     pub runs: Vec<ClauseRun>,
+    /// The rows of `task_writes` that the templates add outside the node where
+    /// the task starts: they are changes of the body, also if a run of a
+    /// value of the interface makes them too (`super::apart::Aparts::add_own`).
+    pub own_writes: BTreeSet<(weft_facts::TaskId, weft_facts::PlaceId)>,
     /// The `Main` node of each `Resume` of a clause in the facts, with the
     /// handler and the clause body.
     pub resumes: Vec<(weft_facts::NodeId, HandlerId, BodyId)>,
@@ -338,6 +345,11 @@ pub struct Handlers {
     /// a caller through the handlers on the way (stage R0d): a `multi_at`
     /// row there stays a row of the summary of the closure.
     pub cap_callers: Vec<weft_facts::NodeId>,
+    /// The places that a value that runs at a node gives to an operation
+    /// (`Summary::gives`, or the arguments of a function item). `None` is a
+    /// place of the frame of the callee or the value (`Summary::gives_frame`),
+    /// which ends before the node does.
+    pub cap_given: BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Summary::row_only`): a local handler of the effect runs no clause
     /// there, and the summary of the body does not perform it.
@@ -538,6 +550,9 @@ pub struct Handlers {
     /// The parameters whose function value the body gives to a callee that
     /// can use it more than one time (`Summary::dups`).
     pub dup_args: BTreeSet<u32>,
+    /// The pairs of `Summary::self_kept` of the closures that the body runs,
+    /// in the places of the body.
+    pub inner_kept: BTreeSet<super::apply::Pair>,
     /// The places that the body gives to operations of handlers of a caller.
     pub op_places: OpNodes,
     /// What the values that the clauses of the local handlers of a call give
@@ -4919,7 +4934,7 @@ fn given_value(
             plain.insert(q);
         }
     }
-    for i in (0..n).filter(|_| app.frame) {
+    for i in (0..n).filter(|_| app.frame || app.row) {
         let root = crate::roots::param(i);
         for inner in s
             .tys
@@ -4989,6 +5004,9 @@ struct CapGiven {
     /// A value can give a place of its frame, or of the frame of the callee
     /// that runs it.
     frame: bool,
+    /// A value performs through its row (a function item): it can give each
+    /// argument.
+    row: bool,
     /// The places that the values read or change (a perform gives a place
     /// that it reads).
     places: Vec<weft_facts::PlaceId>,
@@ -5000,6 +5018,14 @@ struct CapGiven {
     /// then `places` are all the places of the environments that they can
     /// give to an operation.
     closed: bool,
+}
+
+/// True if place `q` is a place of the frame of a callee.
+fn in_frame(cx: &Cx<'_>, q: weft_facts::PlaceId) -> bool {
+    matches!(
+        cx.roots.role(cx.facts.place(q).root),
+        Some(crate::factgen::alpha::Role::Frame(_))
+    )
 }
 
 /// What the function values that the run node of block `block` applies
@@ -5033,6 +5059,7 @@ fn cap_given(
         _ => return Ok(CapGiven::default()),
     };
     let mut gives = false;
+    let mut by_row = false;
     let mut out = Vec::new();
     let mut given = Vec::new();
     let closed = apps.iter().all(|a| !a.code && sealed_run(&a.summary));
@@ -5044,10 +5071,18 @@ fn cap_given(
             .performs
             .iter()
             .any(|pf| matches!(pf.cap, super::summary::CapIface::Cap(_)));
-        if !cap {
+        // A value that performs through its row is a function item (`run(h)`),
+        // or a closure of a function whose row has the effect.
+        if a.summary.performs.is_empty() {
             continue;
         }
         gives |= a.summary.gives_frame;
+        if !cap {
+            by_row |= a.kind == super::apply::RunKind::Item;
+            // The callee can run the value with a place of its own frame.
+            let args = a.sigma.args.iter().chain(&a.sigma.helds).flatten();
+            gives |= args.copied().any(|q| in_frame(cx, q));
+        }
         for r in &a.summary.gives {
             let (super::summary::IRoot::Param(i) | super::summary::IRoot::Held(i)) = r.root else {
                 continue;
@@ -5056,13 +5091,11 @@ fn cap_given(
             let ps = super::apply::iplaces(cx, &a.sigma, r)?;
             // The callee can run the value with a place of its own frame:
             // the value can give its parameter to the operation.
-            gives |= ps.iter().any(|&q| {
-                matches!(
-                    cx.roots.role(cx.facts.place(q).root),
-                    Some(crate::factgen::alpha::Role::Frame(_))
-                )
-            });
+            gives |= ps.iter().any(|&q| in_frame(cx, q));
             given.extend(ps.into_iter().map(|q| (q, root)));
+        }
+        if !cap {
+            continue;
         }
         // A place of a parameter is a place of an argument: the call gives
         // it with the root of its parameter.
@@ -5091,6 +5124,7 @@ fn cap_given(
     out.dedup();
     Ok(CapGiven {
         frame: gives,
+        row: by_row,
         places: out,
         args: given,
         closed,
@@ -5587,7 +5621,7 @@ pub fn op_gives_fns(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_
 
 /// True if operation `op` of the effect of handler `h` is `multi`: its
 /// clause can resume more than once.
-fn op_multi(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_ir::OpIdx) -> bool {
+pub fn op_multi(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_ir::OpIdx) -> bool {
     p.handlers
         .get(h.index())
         .and_then(|hd| tys.effects().get(hd.effect.index()))

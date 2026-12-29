@@ -1,0 +1,110 @@
+// Track P: two shapes of correct bodies that had no proof.
+//
+// A generic body that spawns a function value of a caller (`f: fn() -> T`).
+// The handle of the task can hold references of the result of the task,
+// so the facts give it the places of a result of the `spawn`. The glue now
+// binds the handle at the `spawn` as the result of a call
+// (`embed::opaque_task_binds`). The effects proof takes the handle with no
+// `on abort`, as for a type argument with none, so the proof holds for each
+// type argument (`proof::strict_abort`).
+fn one() -> u64 { 1 }
+fn detached<T>(f: fn() -> T) {
+    scope { s =>
+        let t = s.spawn(f)
+        t.detach()
+    }
+}
+fn joined<T>(f: fn() -> T) {
+    scope { s =>
+        let t = s.spawn(f)
+        print(1)
+        let x = t.join()
+    }
+}
+fn joined_value<T>(f: fn() -> T) -> T {
+    scope { s =>
+        let t = s.spawn(f)
+        t.join()
+    }
+}
+fn chained<T>(f: fn() -> T) {
+    scope { s =>
+        s.spawn(f).detach()
+    }
+}
+fn two_tasks<T>(f: fn() -> T, g: fn() -> T) {
+    scope { s =>
+        let t = s.spawn(f)
+        let u = s.spawn(g)
+        t.detach()
+        u.detach()
+    }
+}
+fn in_a_closure<T>(f: fn() -> T) {
+    scope { s =>
+        let t = s.spawn(|| f())
+        t.detach()
+    }
+}
+fn on_a_branch<T>(f: fn() -> T, c: bool) {
+    scope { s =>
+        let t = s.spawn(f)
+        if c { t.detach() } else { let x = t.join() }
+    }
+}
+
+// A body that moves an `Rc` handle into a call that changes the object
+// (`mut(Cache)`), where the object holds a reference into its own group.
+// The call gets a mutable reference to the handle itself, so the model can
+// take the object away from the handle there (`embed::moved_cells`).
+struct Cache { refs: Vec<&u64>, data: Vec<u64> }
+fn new() -> Rc<Cache> {
+    let c = Rc.new(Cache { refs: Vec.new(), data: Vec.new() })
+    c.data.push(7)
+    c.refs.push(&c.data[0])
+    c
+}
+fn read_and_push(c: Rc<Cache>) / mut(Cache) {
+    print(c.refs[0])
+    c.data.push(1)
+}
+fn push_and_read_data(c: Rc<Cache>) / mut(Cache) {
+    c.data.push(1)
+    print(c.data[0])
+}
+fn clear_data(c: Rc<Cache>) / mut(Cache) {
+    c.data.clear()
+    c.data.push(2)
+}
+test "moved_after_read" {
+    let c = new()
+    read_and_push(c)
+}
+test "moved_after_data" {
+    let c = new()
+    push_and_read_data(c)
+}
+test "moved_after_a_copy" {
+    let c = new()
+    let d = c.clone()
+    push_and_read_data(c)
+    print(d.data[1])
+}
+
+fn main() / mut(Cache), async {
+    detached(one)
+    joined(one)
+    print(joined_value(one))
+    chained(one)
+    two_tasks(one, one)
+    in_a_closure(one)
+    on_a_branch(one, true)
+    on_a_branch(one, false)
+    // The call changes the object through the moved handle: a reference
+    // into the object through another handle is not valid after it.
+    let c = new()
+    let d = c.clone()
+    let r = &d.data[0]
+    clear_data(c)
+    print(r)   //~ W0301
+}

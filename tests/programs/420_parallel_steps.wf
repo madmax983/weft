@@ -1,0 +1,83 @@
+// A step of a parallel chain that is a parameter of the function (stage F4 of
+// ADR 0029). The body checks that each task gets an item of its own. The
+// caller checks what the step captures.
+struct P { x: u64, y: u64 }
+struct World { es: Vec<P>, old: Vec<P> }
+
+fn each(v: &Vec<P>, f: fn(&P)) / par { v.par_iter().for_each(f) }
+
+// A helper that gives the step to another helper.
+fn each_enemy(w: &World, f: fn(&P)) / par { each(&w.es, |p| f(p)) }
+
+fn both(a: &Vec<P>, b: &Vec<P>, f: fn(&P, &P)) / par {
+    a.par_iter().zip(b.par_iter()).for_each(f)
+}
+
+fn all(v: &Vec<P>, f: fn(&P) -> u64) -> Vec<u64> / par { v.par_iter().map(f).collect() }
+
+fn chunks(v: &Vec<P>, f: fn(&[P])) / par { v.par_chunks(8).for_each(f) }
+
+// A `fork` with a part of the buffer in each branch.
+fn halves(v: &Vec<P>, f: fn(&P)) / par {
+    let (low, high) = v.split_mut(1)
+    fork(|| f(low.get(0)), || f(high.get(0)))
+    ()
+}
+
+fn callers(w: &World) -> u64 / par, mut(w.es[].x), mut(w.old[].x) {
+    let k = 3
+    let old = &w.old
+    each(&w.es, |p| { p.x += k })
+    each_enemy(w, |p| { p.x += p.y })
+    each(&w.es, |p| { p.x += old[0].x })
+    both(&w.es, &w.old, |p, q| {
+        p.x += q.x
+        q.x = 0
+    })
+    chunks(&w.es, |c| { c[0].x = 1 })
+    halves(&w.es, |p| { p.x += 1 })
+    // A step that only reads can read the other items too.
+    let v = all(&w.es, |p| p.x + w.es[0].x)
+    v[0]
+}
+
+// The step changes a variable that it captures: each task has the same one.
+fn counter(v: &Vec<P>) -> u64 / par {
+    let n = 0
+    each(v, |p| { n += p.x })                         //~ W0403 W0405
+    n
+}
+
+// The step changes its item, and another task reads that item.
+fn neighbour(v: &Vec<P>) / par, mut(v[].x) {
+    each(v, |p| { p.x += v[0].x })                    //~ W0312 W0403 W0405
+}
+
+fn neighbour_by_helper(w: &World) / par, mut(w.es[].x) {
+    each_enemy(w, |p| { p.x += w.es[0].x })           //~ W0312 W0403 W0405
+}
+
+// The step changes one place of another buffer in each task.
+fn one_place(v: &Vec<P>, out: &Vec<P>) / par, mut(out[].x) {
+    each(v, |p| { out[0].x += p.x })                  //~ W0403 W0405
+}
+
+// `both` knows `a` and `b` as separate places. Here they are one buffer.
+fn one_buffer(v: &Vec<P>) / par, mut(v[].x) {
+    both(v, v, |p, q| { p.x += q.y })                 //~ W0312 W0405
+}
+
+// Two tasks of the body give one item to the step.
+fn same_item(v: &Vec<P>, f: fn(&P)) / par {
+    v.par_iter().for_each(|p| f(v.get(0)))            //~ W0403 W0405
+}
+
+// Two references in the buffer can point to one value.
+fn references(v: &Vec<&P>, f: fn(&&P)) / par {
+    v.par_iter().for_each(f)                          //~ W0405
+}
+
+// The type `T` can be a reference.
+fn generic<T>(v: &Vec<T>, f: fn(&T)) / par {
+    v.par_iter().for_each(f)                          //~ W0405
+}

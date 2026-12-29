@@ -45,7 +45,9 @@ body b0: fn lend_wild; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Dead(_1)
     Goto(bb7)
@@ -101,7 +103,9 @@ body b1: fn lend_wild_base; cap_env e0; unwind_exit bb7
     Goto(bb6)
   bb6 (cleanup):
     Dead(_0)
+    UnwindValue(_4, Drop)
     Dead(_4)
+    UnwindValue(_3, Drop)
     Dead(_3)
     Dead(_2)
     Dead(_1)
@@ -143,6 +147,7 @@ body b2: fn lend_param_wild; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_3, Drop)
     Dead(_3)
     Dead(_2)
     Dead(_1)

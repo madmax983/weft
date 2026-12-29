@@ -165,6 +165,7 @@ body b3: fn holds_for; cap_env e0; unwind_exit bb5
     Dead(_0)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -184,6 +185,7 @@ body b4: fn passes_on; cap_env e0; unwind_exit bb3
     Dead(_0)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):

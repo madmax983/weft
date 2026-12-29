@@ -8,6 +8,6 @@ fn main() {
         let t = Tx { id: 7 }
         let m = || { if pick() { print(1) } }
         let g = || commit(t)
-        run_both(m, g)   //~ W0502 W0503
+        run_both(m, g)   //~ W0502 W0503 W0602
     }
 }

@@ -375,7 +375,7 @@ fn store_heap(
 /// The places of the stated place `sp` of a place field (in terms of
 /// `self`), for the struct at fact place `base`. `None` for a stated place
 /// that is not in terms of `self` alone.
-fn field_places(
+pub fn field_places(
     facts: &mut FnFacts,
     base: PlaceId,
     sp: &crate::program::SigPlace,
@@ -1811,6 +1811,12 @@ pub const fn run_inst(body: BodyId, block: weft_ir::BlockId) -> u32 {
     body.0.saturating_mul(1 << 16).saturating_add(block.0)
 }
 
+/// The body of the run node with the instance number `inst` ([`run_inst`]).
+#[must_use]
+pub const fn inst_body(inst: u32) -> BodyId {
+    BodyId(inst >> 16)
+}
+
 /// What a `Call` of the function item `f` with the type arguments `targs`
 /// gives: σ, the value of the result, the places that it changes, and the
 /// values that go behind its reference arguments.
@@ -1839,6 +1845,10 @@ pub struct CallOut {
     /// The nested slots of the node (`nested_slots`, plan stage R0z Z9c-C,
     /// part 2): empty if the node has none.
     pub late: Vec<SlotKey>,
+    /// For each value with `TaskOf::apart`: the apps of its second run, with
+    /// no places for the arguments (`apart_apps`, ADR 0029 stage F4). Their
+    /// `Applied::task_run` is the index of the run.
+    pub caps_only: Vec<Applied>,
 }
 
 /// Adds to `Run::handled` of each plain run of a parameter of `f` the
@@ -2095,6 +2105,7 @@ pub fn call_out(
         put_fns,
         back_tasks,
         late,
+        caps_only: apps.caps_only,
     })
 }
 
@@ -2255,14 +2266,15 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
 /// no linear value into the part `path` of the local with key `k`, and the
 /// part can hold nothing else.
 ///
-/// The part has a function type, and the type of the local cannot be linear,
-/// so only a linear closure can make the part linear. The part `put_fns` of
-/// the closure gives each function value that goes there, and
-/// [`apply_put_fns`] gives the part these values. Thus the part gets no
-/// linear value of the type (`j.f = || v.clear()` in a closure that
-/// captures `j` by reference, with `struct J { f: fn() }`).
+/// The type of the part holds function values, and the type of the local
+/// cannot be linear, so only a linear closure can make the part linear. The
+/// part `put_fns` of the closure gives each function value that goes to the
+/// part or below it, and [`apply_put_fns`] gives the part these values. Thus
+/// the part gets no linear value of the type (`j.f = || v.clear()` in a
+/// closure that captures `j` by reference, with `struct J { f: fn() }`, and
+/// `l[0] = || print(2)` with `l: Vec<fn()>`).
 fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> bool {
-    if app.kind != super::apply::RunKind::Closure || app.summary.unknown_runs {
+    if app.closure.is_none() || app.summary.unknown_runs {
         return false;
     }
     let Some(local_ty) =
@@ -2286,9 +2298,9 @@ fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> b
             })
             .collect(),
     };
-    let fn_ty = crate::factgen::alpha::place_ty(cx.p, cx.tys, k.0, &place)
-        .is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(..))));
-    if !fn_ty {
+    let has_fns = crate::factgen::alpha::place_ty(cx.p, cx.tys, k.0, &place)
+        .is_some_and(|t| crate::props::ir_has_fns(cx.tys, t));
+    if !has_fns {
         return false;
     }
     let mut found = false;
@@ -2296,7 +2308,7 @@ fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> b
         let at = cx.roots.path_of(cx.facts, *q);
         if at
             .as_ref()
-            .is_none_or(|(kq, pq)| *kq != k || pq.as_slice() != path)
+            .is_none_or(|(kq, pq)| *kq != k || !pq.starts_with(path))
         {
             continue;
         }
@@ -3201,6 +3213,9 @@ pub struct TaskOf {
     pub thread: bool,
     /// `TaskHow::twice`.
     pub twice: bool,
+    /// `TaskHow::apart` holds at the run node: the arguments are separate
+    /// (ADR 0029, stage F4). `CallOut::caps_only` has the second run.
+    pub apart: bool,
     /// `Run::many`.
     pub many: bool,
     /// `Run::many` of a run that is not the worst way of a function with no
@@ -3284,6 +3299,8 @@ pub struct Applied {
     /// (`Run::then`, follow-up F19.4): code of a handler of the caller can
     /// run at the node while a task that the value starts runs.
     pub then: bool,
+    /// The callee can abort before its run of the value (`Run::before`).
+    pub before: bool,
     /// A run of a function value of the interface: code of a caller here,
     /// and an entry of the part `runs` of the summary of the body.
     pub run: Option<RunOf>,
@@ -3900,6 +3917,8 @@ fn frame_held(
 struct Apps {
     /// The summaries.
     out: Vec<Applied>,
+    /// `CallOut::caps_only`.
+    caps_only: Vec<Applied>,
     /// The last summary of each value that the node applies.
     seen: std::collections::HashMap<FnVal, usize>,
     /// Each value that the node applies, with `None` for a value of the
@@ -4268,6 +4287,13 @@ fn add_served(cx: &Cx<'_>, (body, block): (BodyId, weft_ir::BlockId), apps: &mut
     for a in apps.iter_mut() {
         if !lexical_app(a) {
             continue;
+        }
+        // The node runs the clauses of a function item itself, as a call of the
+        // item does: the item lends only the places of `code_lends`.
+        if a.kind == super::apply::RunKind::Item && !a.summary.performs.is_empty() {
+            a.sigma.local_ops = a.summary.performs.iter().all(|pf| {
+                matches!(pf.cap, super::summary::CapIface::Row) && served.contains(&pf.effect)
+            });
         }
         if let Some(x) = a.run.as_mut() {
             x.handled.extend(served.iter().cloned());
@@ -5394,6 +5420,16 @@ fn fn_type(
     }
 }
 
+/// True if type `t` is a reference to a value that holds no reference, no
+/// `Rc` handle and no function value.
+fn ref_to_plain(tys: &TyTable, t: TyId) -> bool {
+    let Some(Ty::Ref(x)) = tys.try_get(t) else {
+        return false;
+    };
+    let props = ir_props(tys, *x);
+    !props.holds_refs && !props.nonportable && !props.generic && !crate::props::ir_has_fns(tys, *x)
+}
+
 /// σ of a run with `given`: the arguments of the call, or the places that a
 /// callee gives to each parameter of the types `params`.
 ///
@@ -5565,7 +5601,10 @@ fn put_values(
         if fns.is_empty() {
             continue;
         }
-        let rs: Vec<PlaceId> = refs.into_iter().collect();
+        let mut rs: Vec<PlaceId> = refs.into_iter().collect();
+        rs.extend(opaque_env(cx, sigma, rets, given));
+        rs.sort();
+        rs.dedup();
         for q in super::apply::iplaces(cx, sigma, into)? {
             if !rs.is_empty() {
                 stores.push((q, rs.clone()));
@@ -5574,6 +5613,41 @@ fn put_values(
         }
     }
     Ok((stores, fns_out))
+}
+
+/// The places that the environments of the parameters in `rets` can point into
+/// at a run with the places of a callee ([`Given::Opaque`]): each place that
+/// the callee gives to the run, also a place of its frame. The function values
+/// behind a reference parameter point into what the places there hold.
+fn opaque_env(
+    cx: &Cx<'_>,
+    sigma: &super::apply::Sigma,
+    rets: &[super::summary::RetFn],
+    given: Given<'_>,
+) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    if matches!(given, Given::Args(_)) {
+        return out;
+    }
+    for f in rets {
+        let super::summary::RetFn::Param(i) = f else {
+            continue;
+        };
+        let i = *i as usize;
+        let behind = sigma
+            .tys
+            .get(i)
+            .is_some_and(|&t| super::sig::is_ref(cx.tys, t));
+        let from = if behind { &sigma.helds } else { &sigma.args };
+        out.extend(from.get(i).into_iter().flatten().copied());
+    }
+    // The value is unknown ([`FnVal::Unknown`]): this says already that its
+    // environment can be a place of a caller of the body.
+    let root_of = |q: PlaceId| cx.facts.places.get(q.index()).map(|x| x.root);
+    if let Some(c) = cx.roots.caller_root().and_then(root_of) {
+        out.retain(|&q| root_of(q) != Some(c));
+    }
+    out
 }
 
 /// The values of [`put_values`]: the references, and the function values,
@@ -6928,6 +7002,7 @@ fn maker_how(
     let how = TaskOf {
         thread: run.how.thread,
         twice: run.how.twice,
+        apart: false,
         many: run.many,
         own_many: false,
         seq: run.task_seq,
@@ -7850,6 +7925,7 @@ fn nested_how(
         TaskOf {
             thread: how.thread,
             twice: how.twice,
+            apart: false,
             many: how.many,
             own_many: how.many && !how.foreign,
             seq: how.seq,
@@ -7860,6 +7936,89 @@ fn nested_how(
             reads: how.reads.into_iter().map(PlaceId).collect(),
         },
     )))
+}
+
+/// The apps of the second run of the values `fns` of run `index` of a callee
+/// that runs them two times at the same time, with separate places
+/// (`TaskHow::apart`, ADR 0029 stage F4).
+///
+/// The places of the two runs are separate, so the second run gets no
+/// places: its apps have only the places that a value reaches through its
+/// captures. `None` if the node does not know that the places are separate:
+/// two arguments can share memory, the callee can give the value more than
+/// its summary names (a type parameter), or code that the node does not know
+/// runs.
+///
+/// # Errors
+///
+/// The errors of [`apply_value`].
+fn apart_apps(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    (run, index): (&super::summary::Run, usize),
+    (fns, src, src_body): (&BTreeSet<FnVal>, &Operand, BodyId),
+    sigma: &super::apply::Sigma,
+) -> Result<Option<Vec<Applied>>, AlphaError> {
+    use super::summary::IRoot;
+    let Some(cross) = &run.how.apart else {
+        return Ok(None);
+    };
+    let args = |i: u32| sigma.args.get(i as usize).map_or(&[][..], Vec::as_slice);
+    let apart = |a: &[PlaceId], b: &[PlaceId]| super::apart::separate(cx.facts, cx.roots, a, b);
+    // The places that the callee itself uses while the value runs
+    // (`TaskHow::writes`, `reads`) are separate from the places that the run
+    // gets: the callee compares them if they are of one parameter or of its
+    // own locals.
+    let own_apart = run.args.iter().all(|a| {
+        run.how
+            .writes
+            .iter()
+            .chain(&run.how.reads)
+            .all(|h| match (&a.root, &h.root) {
+                (IRoot::Frame, _) | (IRoot::Param(_), IRoot::Frame) => true,
+                (IRoot::Param(i), IRoot::Param(j)) => i == j || apart(args(*i), args(*j)),
+                (IRoot::Param(i), IRoot::Held(j)) => {
+                    let held = sigma.helds.get(*j as usize);
+                    apart(args(*i), held.map_or(&[][..], Vec::as_slice))
+                }
+                _ => false,
+            })
+    });
+    let separate = own_apart && cross.iter().all(|&(i, j)| apart(args(i), args(j)));
+    if !separate
+        || run.capture
+        || run.result
+        || run.how.foreign
+        || !run.from.is_empty()
+        || has_unknown(fns)
+        || !super::apply::generic_given(cx.tys, sigma, run.param).is_empty()
+    {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for g in fns {
+        let mut apps = Apps {
+            run_args: true,
+            ..Apps::default()
+        };
+        let given = Given::Opaque(&[], run.multi);
+        apply_value(cx, r, g, (src, src_body), given, None, 1, &mut apps)?;
+        out.append(&mut apps.out);
+    }
+    if out.iter().any(|a| a.code && a.run.is_none()) {
+        return Ok(None);
+    }
+    for a in &mut out {
+        a.kind = super::apply::RunKind::Run;
+        a.late = true;
+        a.sealed = true;
+        a.task_run = Some(index);
+        a.callee_param = Some(run.param);
+        if let Some(x) = a.run.as_mut() {
+            x.self_via = false;
+        }
+    }
+    Ok(Some(out))
 }
 
 /// Applies the runs `runs` of a summary with σ `sigma` at run node `r`
@@ -8137,6 +8296,7 @@ fn apply_runs(
             ),
             None => None,
         };
+        let twins = super::apply::twins(cx, sigma, run)?;
         // The places behind each position of the run, at the caller (issue
         // #157): `Held(i)` of the value.
         let held_by: Option<Vec<Vec<PlaceId>>> = match &run.held_by_arg {
@@ -8183,10 +8343,24 @@ fn apply_runs(
         } else {
             None
         };
+        // Two runs at the same time that get separate places (ADR 0029,
+        // stage F4): the places of a second run with no argument.
+        let caps_only = if task
+            && depth == 0
+            && up.is_none()
+            && !code_twice
+            && !plain_via
+            && results.is_empty()
+        {
+            apart_apps(cx, r, (run, index), (&fns, &src, src_body), sigma)?
+        } else {
+            None
+        };
         let task_how = if task && depth == 0 && up.is_none() {
             Some(TaskOf {
                 thread: run.how.thread,
                 twice: run.how.twice || code_twice,
+                apart: caps_only.is_some(),
                 many: run.many,
                 own_many,
                 seq: run.task_seq,
@@ -8199,6 +8373,9 @@ fn apply_runs(
         } else {
             None
         };
+        if let Some(more) = caps_only {
+            apps.caps_only.extend(more);
+        }
         let maker_how = if maker_tasks.is_empty() {
             None
         } else {
@@ -8310,6 +8487,7 @@ fn apply_runs(
                 } else {
                     a.sigma.results.retain(|q| results.contains(q));
                 }
+                a.sigma.twins.extend(twins.iter().copied());
                 let slot = match a.run.as_mut() {
                     Some(x) => &mut x.by_arg,
                     None => &mut a.sigma.by_arg,
@@ -8465,6 +8643,7 @@ fn apply_runs(
                     }
                 }
                 a.then |= run.then;
+                a.before |= run.before;
                 a.rest_caught |= run.rest_caught;
                 a.via_twice |= twice_via;
                 a.add_maker(&maker_tasks, maker_how.as_ref());
@@ -9297,7 +9476,12 @@ fn apply_value_at(
                     // places of the environment of a closure, whose
                     // pointees the code cannot reach as data.
                     let any = cx.tys.unit();
-                    let t = if run_args {
+                    // A value whose parameters are all references to plain
+                    // data gets no such places: nothing behind them points
+                    // anywhere.
+                    let plain =
+                        !params.is_empty() && params.iter().all(|&t| ref_to_plain(cx.tys, t));
+                    let t = if run_args && !plain {
                         let inner = cx.tys.intern(Ty::Ref(any));
                         cx.tys.intern(Ty::Ref(inner))
                     } else {
@@ -9532,6 +9716,7 @@ fn apply_value_at(
                 order: false,
                 late: false,
                 then: false,
+                before: false,
                 run,
                 code: true,
                 lends: env,
@@ -9701,6 +9886,7 @@ fn apply_value_at(
                         TaskOf {
                             thread: true,
                             twice: true,
+                            apart: false,
                             many: true,
                             own_many: false,
                             seq: true,
@@ -9837,6 +10023,7 @@ fn apply_value_at(
                 order: false,
                 late: false,
                 then: false,
+                before: false,
                 run: None,
                 code: false,
                 lends: Vec::new(),
@@ -10081,6 +10268,7 @@ fn apply_value_at(
                             // The environments of the closures there
                             // (`|| { g = f }` with a closure `f`).
                             v.add_refs(refs);
+                            v.add_refs(opaque_env(cx, &sigma, &rets, given));
                             if v.fns.is_empty() {
                                 v.fns.insert(FnVal::Unknown);
                             }
@@ -10159,7 +10347,7 @@ fn apply_value_at(
                 let mut callee_refs = callee_v.refs.clone();
                 callee_refs.extend(reach_refs(cx, cb, st, callee)?);
                 for (into, rets) in &summary.put_fns {
-                    let (fns, _) = rets_fns(cx, r, rets, given, &mut |cx, k| {
+                    let (fns, refs) = rets_fns(cx, r, rets, given, &mut |cx, k| {
                         let fns = capture_fns(cx, r, *c, k, made, &callee_v.fns)?;
                         let refs = capture_refs(cx, r, *c, k, made, &callee_refs)?;
                         Ok((fns, refs))
@@ -10167,7 +10355,17 @@ fn apply_value_at(
                     if fns.is_empty() {
                         continue;
                     }
+                    // The places that the environments of the values point
+                    // into (`hold(|h| l.push(h))`, where `hold` gives a
+                    // closure over its own local).
+                    let mut rs: Vec<PlaceId> = refs.into_iter().collect();
+                    rs.extend(opaque_env(cx, &sigma, rets, given));
+                    rs.sort();
+                    rs.dedup();
                     for q in super::apply::iplaces(cx, &sigma, into)? {
+                        if !rs.is_empty() {
+                            stores.push((q, rs.clone()));
+                        }
                         put_fns.push((q, fns.clone()));
                     }
                 }
@@ -10219,6 +10417,7 @@ fn apply_value_at(
                 order: false,
                 late: false,
                 then: false,
+                before: false,
                 run: None,
                 code: false,
                 lends: Vec::new(),
@@ -10450,6 +10649,29 @@ pub(crate) fn made_held(
     out
 }
 
+/// The function values that a callee runs through argument `a` of run node
+/// `r` ([`reach_fns`]). The references of a value of a function type are its
+/// environment: the callee runs the value, and not a function value in a
+/// place of the environment (`hold(|h| l.push(h))` does not run what the list
+/// `l` holds). The runs of the value itself are the part `runs` of its
+/// summary.
+///
+/// # Errors
+///
+/// The errors of α.
+fn run_fns(cx: &mut Cx<'_>, r: Run0<'_>, a: &Operand) -> Result<BTreeSet<FnVal>, AlphaError> {
+    if let Operand::Copy(q) | Operand::Move(q) = a {
+        let t = place_ty(cx, r.body, q)?;
+        if matches!(cx.tys.try_get(t), Some(Ty::Fn(_))) {
+            let v = operand(cx, r.body, r.st, a)?.flat();
+            if !v.fns.is_empty() {
+                return Ok(v.fns);
+            }
+        }
+    }
+    reach_fns(cx, r.body, r.st, a)
+}
+
 /// The function values of parameter `run.param` of a run with `given`, and
 /// the operand that holds them: the values that the argument reaches.
 ///
@@ -10473,11 +10695,11 @@ fn param_fns(
             // body (`sig::foreign_fn_parts`) and code of a caller
             // (`apply_value_at`). Issue #144: `pick2(mk)` does not run
             // what `mk` gives back.
-            let reach = reach_fns(cx, r.body, r.st, a)?;
             let fns = if run.result {
+                let reach = reach_fns(cx, r.body, r.st, a)?;
                 results_of(cx, r, &reach)?
             } else {
-                reach
+                run_fns(cx, r, a)?
             };
             Ok(Some((fns, a.clone(), r.body)))
         }

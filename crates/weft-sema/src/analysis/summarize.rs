@@ -94,6 +94,32 @@ pub fn interface_place(
     Some((IPlace::cut(root, steps_of(facts, p)), idx))
 }
 
+/// The pairs of `Summary::self_kept` of a function: two places that one
+/// parameter gives (`f((&v, &v[0]))`, `apply::many_refs`), or a place that a
+/// parameter gives and a place in an `Rc` object. The body sees them as
+/// separate places, but a caller can give a reference into the object and a
+/// handle of it (`f(&w.v, w)`). The call checks two places of parameters
+/// with the rule of its arguments.
+fn group_pairs(
+    pairs: &[super::apply::Pair],
+    place: &dyn Fn(PlaceId) -> Option<IPlace>,
+) -> std::collections::BTreeSet<(IPlace, IPlace, super::summary::Clash)> {
+    let group = |p: &IPlace| matches!(p.root, IRoot::Group(_));
+    let param = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    pairs
+        .iter()
+        .filter_map(|&(m, k, how)| Some((place(m)?, place(k)?, how)))
+        .filter(|(m, k, _)| match (param(m), param(k)) {
+            (Some(i), Some(j)) => i == j,
+            (None, None) => false,
+            _ => group(m) || group(k),
+        })
+        .collect()
+}
+
 /// The steps of fact place `p` from its root, each with its text: a
 /// wildcard step (also of a one-place instance) is the wildcard step, and a
 /// side of a split is an element step (a caller makes its own splits).
@@ -203,8 +229,10 @@ pub fn summarize(
             .frame_held
             .extend(r.deep.iter().filter_map(|&q| place(q)));
     }
+    changed.self_kept = group_pairs(fv.self_kept, &place);
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
+        r.before = fv.before_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface as a task (plan stage F19):
     // the places of a parameter and of an `rc` group (a caller gives the
@@ -374,7 +402,7 @@ pub fn summarize(
     out.unordered.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
-    out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots), comp, nodes);
+    out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots, fv.cap_given), comp, nodes);
     // The bodies inside a closure body run when the closure runs: the
     // summary of the closure has their aborts (stage R0d).
     for &b in comp
@@ -499,9 +527,11 @@ fn apply_hows(
         // (issue #165).
         r.self_via &= h.self_via || h.maker;
         r.how.thread |= h.thread;
-        r.how.twice |= h.twice;
+        let more = (h.twice, h.apart.as_ref());
+        super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
         r.how.with.extend(h.with.iter().copied());
-        let ws: Vec<IPlace> = h.writes.iter().filter_map(iface).collect();
+        let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
+        let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
         let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
         // A value can have a how of the body and one of a maker.
         for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {
@@ -571,6 +601,9 @@ pub fn task_pins(facts: &FnFacts, skip: &[weft_facts::TaskId]) -> bool {
         })
 }
 
+/// What a node gives to an operation, by node (`clause::Handlers::cap_given`).
+type GivenAt = std::collections::BTreeSet<(weft_facts::NodeId, Option<PlaceId>)>;
+
 /// True if a body can give a place of its own frame to an operation of a
 /// caller (`Summary::gives_frame`, plan stage F15).
 ///
@@ -584,7 +617,7 @@ fn gives_frame(
     ir: &weft_ir::Program,
     tys: &TyTable,
     sums: &Summaries,
-    (facts, roots): (&FnFacts, &Roots),
+    (facts, roots, given): (&FnFacts, &Roots, &GivenAt),
     comp: &[BodyId],
     nodes: usize,
 ) -> bool {
@@ -609,6 +642,14 @@ fn gives_frame(
         .call_arg
         .iter()
         .any(|&(n, q, _)| escapes.contains(&n) && local(q))
+    {
+        return true;
+    }
+    // A node can run a value that gives a place of its own frame, or of its
+    // environment (`run(h)`, `run(|| h())`).
+    if given
+        .iter()
+        .any(|&(n, q)| escapes.contains(&n) && q.is_none_or(local))
     {
         return true;
     }
@@ -639,18 +680,18 @@ fn gives_frame(
         })
 }
 
-/// The places below the parameters of a closure that the nodes `performs`
-/// (each one performs through a captured capability) can give to the
-/// operation (`Summary::gives`): the places that a variable of the node points
+/// The places below the parameters and the captures of a closure that `nodes`
+/// (each one performs an operation of a caller) can give to the operation (`Summary::gives`): the places that a variable of the node points
 /// into. A value that the node gives, or a closure that it gives, holds its
-/// references in such a variable.
+/// references in such a variable. `given` has what the values and callees that
+/// the nodes run give to the operation: a closure that `f` runs
+/// (`run(|| view(&y))`) gives a place of the captures of `f` too.
 fn given_params(
     facts: &FnFacts,
-    performs: &[(weft_facts::NodeId, u32, String)],
+    given: &GivenAt,
+    nodes: &std::collections::HashSet<weft_facts::NodeId>,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> Vec<IPlace> {
-    let nodes: std::collections::HashSet<weft_facts::NodeId> =
-        performs.iter().map(|&(n, _, _)| n).collect();
     if nodes.is_empty() {
         return Vec::new();
     }
@@ -670,13 +711,23 @@ fn given_params(
         .iter()
         .filter(|(n, _, _)| nodes.contains(n))
         .map(|&(_, q, _)| q);
+    let run = given
+        .iter()
+        .filter(|(n, _)| nodes.contains(n))
+        .filter_map(|&(_, q)| q);
     let mut out: Vec<IPlace> = used
         .chain(lent)
+        .chain(run)
         .filter_map(place)
         .filter(|x| {
             matches!(
                 x.root,
-                super::summary::IRoot::Param(_) | super::summary::IRoot::Held(_)
+                super::summary::IRoot::Param(_)
+                    | super::summary::IRoot::Held(_)
+                    | super::summary::IRoot::Capture(_)
+                    | super::summary::IRoot::CaptureHeld(_)
+                    | super::summary::IRoot::CaptureDeep(_)
+                    | super::summary::IRoot::CaptureCell(_)
             )
         })
         .collect();
@@ -692,10 +743,10 @@ fn given_params(
 pub struct FnParts<'a> {
     /// In a closure body: each change and each place that a live reference
     /// points into across it (`Summary::self_kept`, stage ALIASRUN).
-    pub self_kept: &'a [(PlaceId, PlaceId)],
+    pub self_kept: &'a [super::apply::Pair],
     /// The pairs of the closures that the body makes (`Summary::cap_kept`),
     /// in the places of the body.
-    pub made_kept: &'a [(PlaceId, PlaceId)],
+    pub made_kept: &'a [super::apply::Pair],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
@@ -745,6 +796,8 @@ pub struct FnParts<'a> {
     /// The nodes of `cap_performs` where an operation can pass on to a
     /// caller (stage R0d, `clause::Handlers::cap_callers`).
     pub cap_callers: &'a [weft_facts::NodeId],
+    /// What the values and callees that a node runs give to an operation (`clause::Handlers::cap_given`).
+    pub cap_given: &'a GivenAt,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -760,6 +813,9 @@ pub struct FnParts<'a> {
     /// The values of the interface (index, capture) after whose run the
     /// body can perform or abort (`Run::then`, follow-up F19.4).
     pub then_runs: &'a [(u32, bool)],
+    /// The values of the interface (index, capture) that the body can hold
+    /// across an abort before it runs them (`Run::before`).
+    pub before_runs: &'a [(u32, bool)],
     /// How the body runs values of its interface as tasks (plan stage F19).
     pub task_hows: &'a [crate::analysis::tasks::RawHow],
     /// The places of the tasks that run while the body runs values of its
@@ -812,6 +868,12 @@ fn op_places(
     ops: &super::clause::OpNodes,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> super::summary::OpPlaces {
+    let named = |rows: &[(weft_facts::NodeId, String, PlaceId)]| {
+        rows.iter()
+            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
+            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
+            .collect()
+    };
     super::summary::OpPlaces {
         given: ops
             .at
@@ -828,12 +890,8 @@ fn op_places(
             .filter_map(|&q| place(q))
             .filter(|x| !matches!(x.root, IRoot::Caller | IRoot::Cap(_)))
             .collect(),
-        kept: ops
-            .kept
-            .iter()
-            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
-            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
-            .collect(),
+        kept: named(&ops.kept),
+        read: named(&ops.read),
         run_first: ops.run_first,
         op_first: ops.op_first.clone(),
     }
@@ -942,6 +1000,7 @@ fn runs_of(
             multi: r.multi,
             maybe: body.is_none_or(|b| returns_without(b, &blocks)),
             then: false,
+            before: false,
             after: r.after.clone(),
             // The tasks of a callee that run while code of a caller runs the
             // value that the body gives to it (issue #180): the places of a
@@ -2213,8 +2272,9 @@ fn closure_place(
             )
         }
         // A local of a handled body or a clause inside the closure body is
-        // a local of its frame too (stage R0d).
-        Role::Local((b, _))
+        // a local of its frame too (stage R0d). So is the cell of a local
+        // that a closure of the body captures.
+        Role::Local((b, _)) | Role::Cell((b, _))
             if frame && (b == body || crate::factgen::alpha::unit_root(ir, b) == body) =>
         {
             return Some((IPlace::wild(IRoot::Frame), 0))
@@ -2631,14 +2691,23 @@ pub fn closure(
     // A perform through a captured capability gives a place of the frame
     // if a place that it gives is not a place of the interface (a local of
     // the closure).
-    let cap_gives = fv.cap_performs.iter().any(|&(n, _, _)| {
-        facts
-            .call_arg
-            .iter()
-            .any(|&(m, q, _)| m == n && place(q).is_none())
-    });
-    out.gives_frame = !facts.escapes_at.is_empty() || cap_gives;
-    out.gives = given_params(facts, fv.cap_performs, &|q| place(q).map(|x| x.0));
+    // The node can run another closure, whose environment is no argument
+    // (`let f = || op(&y[0]); f()`): the run gives the places of the
+    // environment that `Summary::gives` names (`cap_given`). A closure that
+    // gives a place of its own frame gives it at the node that runs it too.
+    let escapes = facts.escapes_at.iter().map(|x| x.0);
+    // A node can also run a value of the interface, whose code is not known.
+    let runs_code = escapes.clone().any(|n| fv.run_nodes.contains(&n));
+    let performs = fv.cap_performs.iter().map(|x| x.0).chain(escapes);
+    let performs: std::collections::HashSet<weft_facts::NodeId> = performs.collect();
+    let gives = facts
+        .call_arg
+        .iter()
+        .map(|&(n, q, _)| (n, Some(q)))
+        .chain(fv.cap_given.iter().copied())
+        .any(|(n, q)| performs.contains(&n) && q.and_then(place).is_none());
+    out.gives_frame = runs_code || gives;
+    out.gives = given_params(facts, fv.cap_given, &performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
@@ -2763,7 +2832,8 @@ pub fn closure(
         Some(b),
     );
     // A change through a parameter and a live reference into a capture, or
-    // the reverse (stage ALIASRUN): the body sees them as separate places.
+    // the reverse (stage ALIASRUN): the body sees them as separate places. The
+    // same for one of them and a place in an `Rc` object.
     let capture = |r: &IRoot| {
         matches!(
             r,
@@ -2775,23 +2845,40 @@ pub fn closure(
         IRoot::Capture(k) | IRoot::CaptureHeld(k) | IRoot::CaptureDeep(k) => Some(k),
         _ => None,
     };
+    let param_of = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    // Two places that one parameter or one capture gives.
+    let one_value = |a: &IPlace, b: &IPlace| {
+        (param_of(a).is_some() && param_of(a) == param_of(b))
+            || (capture_of(a).is_some() && capture_of(a) == capture_of(b))
+    };
     let pairs = fv.self_kept.iter().map(|&x| (x, false));
-    for ((m, k), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
+    for ((m, k, how), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
         let (Some((im, _)), Some((ik, _))) = (
             closure_place(ir, facts, roots, body, m, true),
             closure_place(ir, facts, roots, body, k, true),
         ) else {
             continue;
         };
-        if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
-            out.self_kept.push((im, ik));
+        // A place in an `Rc` object: a caller can give a reference into it.
+        let group = |r: &IRoot| matches!(r, IRoot::Group(_));
+        let outer = |r: &IRoot| capture(r) || param(r);
+        if (capture(&im.root) && param(&ik.root))
+            || (param(&im.root) && capture(&ik.root))
+            || (group(&im.root) && outer(&ik.root))
+            || (outer(&im.root) && group(&ik.root))
+            || one_value(&im, &ik)
+        {
+            out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
             // The closure that the body makes changes one parameter and
             // reads the other one: the body itself changes nothing, so its
             // call has no check of the arguments for it.
-            out.self_kept.push((im, ik));
+            out.self_kept.push((im, ik, how));
         } else if capture(&im.root) && capture(&ik.root) && capture_of(&im) != capture_of(&ik) {
-            out.cap_kept.push((im, ik));
+            out.cap_kept.push((im, ik, how));
         }
     }
     for x in [&mut out.self_kept, &mut out.cap_kept] {
@@ -2800,6 +2887,7 @@ pub fn closure(
     }
     for r in &mut out.runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
+        r.before = fv.before_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface in a task of a scope
     // inside it, or in a branch of a `fork` (stage R0e, as in

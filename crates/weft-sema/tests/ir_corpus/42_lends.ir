@@ -38,6 +38,7 @@ body b0: fn apply; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -83,6 +84,7 @@ body b1: fn in_closure; cap_env e0; unwind_exit bb6
   bb5 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb6)
   bb6 (cleanup):
@@ -141,6 +143,7 @@ body b3: fn in_closure_param; cap_env e0; unwind_exit bb6
   bb5 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb6)
   bb6 (cleanup):
@@ -455,6 +458,7 @@ body b15: fn in_clause; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -573,6 +577,7 @@ body b18: fn lends_other; cap_env e0; unwind_exit bb6
     Dead(_0)
     Dead(_3)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb6)
   bb6 (cleanup):

@@ -1171,6 +1171,12 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         // The callee keeps `a`, or gives it to the clause, across an operation
         // whose clause changes `m` (`weft_sema::roots::KEPT_OP`).
         let kept_op = !kept && has(weft_sema::roots::KEPT_OP);
+        // A task of the callee and other code of it have the two places at
+        // the same time (`weft_sema::roots::KEPT_TASK`).
+        let task = !kept && !kept_op && has(weft_sema::roots::KEPT_TASK);
+        // A call in the callee gets the two places as separate arguments
+        // (`weft_sema::roots::KEPT_CALL`).
+        let call = !kept && !kept_op && !task && has(weft_sema::roots::KEPT_CALL);
         // The error reports each pair of the call.
         let keys = v
             .alias_conflict
@@ -1194,6 +1200,21 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 at.label,
                 f.shown(a),
                 f.shown(m)
+            ));
+        }
+        if task {
+            d = d.note(format!(
+                "a task that `{}` starts can run at the same time as the change of `{}`: this is a data race",
+                at.label,
+                f.shown(m)
+            ));
+        }
+        if call {
+            d = d.note(format!(
+                "`{}` gives `{}` and `{}` to one call in its body, as separate places",
+                at.label,
+                f.shown(m),
+                f.shown(a)
             ));
         }
         if kept_op {
