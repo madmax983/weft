@@ -13,7 +13,8 @@
 //!   value in the slot, and a weak handle keeps the slot of an `Rc` object
 //!   after its last strong handle goes. A reference into such a cell
 //!   dangles too: the heap records each access through a reference into
-//!   it (`Heap::check_ref`). A closure that reads a captured copy value
+//!   it (`Heap::check_ref`), also in a display, the JSON text, a structural
+//!   comparison and the receiver of a native function. A closure that reads a captured copy value
 //!   after the scope of its local is not a fault.
 //! - Each accessor of the heap records an access of a freed cell
 //!   (`HeapEvent::Freed`), also when the access fails: a read or a write

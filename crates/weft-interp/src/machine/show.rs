@@ -191,9 +191,16 @@ impl super::Machine<'_, '_> {
         }
     }
 
+    /// Follows references and places to a value, for an observer of the
+    /// structure of a value (equality, the JSON text). Each reference that
+    /// it follows gets the check of an ended cell (`Heap::check_ref`), as a
+    /// display does.
     fn deref_shallow<'v>(&'v self, v: &'v Value) -> &'v Value {
         let mut v = v;
         for _ in 0..MAX_DEPTH {
+            if let Value::Ref(p) = v {
+                self.heap.check_ref(p);
+            }
             match v {
                 Value::Ref(p) | Value::Loc(p, _) => match self.heap.get(p) {
                     Ok(x) => v = x,

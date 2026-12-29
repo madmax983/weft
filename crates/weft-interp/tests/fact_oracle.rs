@@ -2927,3 +2927,25 @@ fn a_lost_use_of_a_reference_into_a_dropped_rc_with_a_weak_handle_fails_the_faul
         "struct G { x: u64 }\nfn main() {\n let a = Rc.new(G { x: 5 })\n let w = a.downgrade()\n let r = &a.x\n a = Rc.new(G { x: 6 })\n print(r)\n match w.upgrade() { Some(b) => print(b.x), None => print(0) }\n}\n",
     );
 }
+
+/// The JSON form of
+/// [`a_lost_use_of_a_reference_to_an_ended_local_fails_the_fault_cover`]:
+/// `Response.json` follows the reference in its argument for the JSON text.
+/// C6 must check that access too.
+#[test]
+fn a_lost_use_of_a_reference_to_an_ended_local_in_json_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "fn main() {\n let r = &0\n {\n let x = 5\n r = &x\n }\n let s = Response.json(r)\n}\n",
+    );
+}
+
+/// The equality form of
+/// [`a_lost_use_of_a_reference_to_an_ended_local_fails_the_fault_cover`]:
+/// structural equality follows the references in the parts of a tuple.
+/// C6 must check that access too.
+#[test]
+fn a_lost_use_of_a_reference_to_an_ended_local_in_an_equality_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "fn main() {\n let r = &0\n {\n let x = 5\n r = &x\n }\n print((r, 1) == (r, 1))\n}\n",
+    );
+}
