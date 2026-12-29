@@ -1291,13 +1291,15 @@ fn each_corpus_body_in_the_fragment_passes_the_effects_check() {
         // bodies that only `eff_moves` rejected to "rejected by both": the
         // model sees their W0302, W0502 or W0503 error. The rule of the
         // linear uses and the copy rule with `spec_held` moved the other 5.
-        // Two bodies are left (`landing_moves` of program 302 and `bad_move`
-        // of program 450, W0302): a clause moves a value of the site at a
-        // node of the handled body, and the root frame uses the value later. A value with a fact at a node of
-        // a handled body has no token (`tokens` in `eff_embed.rs`). The
+        // Three bodies are left (`landing_moves` of program 302 and `bad_move`
+        // of program 450, W0302, and `once_before_abort` of program 455,
+        // W0502): a clause or a callee that fails moves a value of the site
+        // at a node of the handled body, and the root frame uses the value
+        // later. A value with a fact at a node of a handled body has no
+        // token (`tokens` in `eff_embed.rs`). The
         // checker rejects the body, so no proof is lost. This is a ceiling.
         assert!(
-            on_facts <= 2,
+            on_facts <= 3,
             "bodies rejected by the check on the facts only: {on_facts}"
         );
         // Program 297 (`body_before`) gives the first local copy.
