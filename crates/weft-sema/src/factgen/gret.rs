@@ -43,6 +43,27 @@ use weft_facts::{FnFacts, NodeId, PlaceId, RootId, TaskId, VarId};
 use super::alpha::Roots;
 use crate::analysis::summary::HeldResult;
 
+/// A value of the interface that runs at a node: the parameter, or the
+/// capture with `true`, and the node.
+pub type RunAt = (u32, bool, NodeId);
+
+/// More runs of values of the interface (hole hunt round 29).
+///
+/// These runs are not at a node of the body itself, or they are only a part
+/// of the work of the node. They add values to the part `across`. They do not say that no other
+/// code runs at the node.
+pub struct More<'a> {
+    /// The runs in closures and clauses of the body, and in the rest of a
+    /// handled body at its `Resume`.
+    pub runs: &'a [RunAt],
+    /// The runs in tasks of the body, at the nodes where the tasks start and
+    /// end.
+    pub tasks: &'a [RunAt],
+    /// The nodes of one instruction: a run can be at `Ret`, and the changes
+    /// of its code at `Main`.
+    pub nodes: &'a super::nodes::Instructions,
+}
+
 /// A `Gret` root: the key of its value, if it is `generic`, and the types of
 /// the results.
 type GretRoot = ((u32, bool), bool, Vec<weft_ir::TyId>);
@@ -68,7 +89,8 @@ type GretRoot = ((u32, bool), bool, Vec<weft_ir::TyId>);
 pub fn finish(
     facts: &mut FnFacts,
     roots: &Roots,
-    (run_at, returns): (&[(u32, bool, NodeId)], &[crate::analysis::State]),
+    (run_at, returns): (&[RunAt], &[crate::analysis::State]),
+    more: &More<'_>,
     (puts, up): (&[(NodeId, PlaceId)], &[HeldResult]),
 ) -> BTreeSet<HeldResult> {
     let mut out: BTreeSet<HeldResult> = up.iter().cloned().collect();
@@ -89,7 +111,7 @@ pub fn finish(
     let caller = roots
         .caller_root()
         .and_then(|c| facts.places.get(c.index()).map(|i| i.root));
-    let acting: BTreeSet<NodeId> = caller.map_or_else(BTreeSet::new, |c| {
+    let mut acting: BTreeSet<NodeId> = caller.map_or_else(BTreeSet::new, |c| {
         facts
             .lends_mut
             .iter()
@@ -98,7 +120,11 @@ pub fn finish(
             .map(|&(n, _)| n)
             .collect()
     });
+    let lends = acting.clone();
+    // A task that runs a value can change its places from its start to its end.
+    acting.extend(more.tasks.iter().map(|x| x.2));
     if !acting.is_empty() {
+        let performs: HashSet<NodeId> = facts.escapes_at.iter().map(|x| x.0).collect();
         let n = facts.nodes.len();
         let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
         for &(a, b) in &facts.cfg_edge {
@@ -106,10 +132,14 @@ pub fn finish(
                 s.push(b.index());
             }
         }
+        let own: HashSet<NodeId> = run_at.iter().map(|x| x.2).collect();
+        let of_task: HashSet<NodeId> = more.tasks.iter().map(|x| x.2).collect();
         let keys_at = |a: NodeId| -> Vec<(u32, bool)> {
             run_at
                 .iter()
-                .filter(|x| x.2 == a)
+                .chain(more.runs)
+                .chain(more.tasks)
+                .filter(|x| x.2 == a || more.nodes.same(x.2, a))
                 .map(|x| (x.0, x.1))
                 .collect()
         };
@@ -142,6 +172,8 @@ pub fn finish(
             if stored {
                 let starts: Vec<usize> = run_at
                     .iter()
+                    .chain(more.runs)
+                    .chain(more.tasks)
                     .filter(|x| (x.0, x.1) == key)
                     .map(|x| x.2.index())
                     .collect();
@@ -164,9 +196,9 @@ pub fn finish(
                     continue;
                 }
                 held = true;
-                let keys = keys_at(a);
-                other |= keys.is_empty();
-                across.extend(keys);
+                let no_task = lends.contains(&a) || !of_task.contains(&a);
+                other |= performs.contains(&a) || (!own.contains(&a) && no_task);
+                across.extend(keys_at(a));
             }
             if held {
                 for &ty in tys {

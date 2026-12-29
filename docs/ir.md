@@ -7527,6 +7527,12 @@ result points into `b.entities[]` too: a caller that clears `b` before the run i
 (the run of the result read the late value, and the summary oracle failed on the clean
 twins).
 
+As built (hole hunt round 29): the check also reads the `Return` of each closure body. There a
+closure leaves the body in a captured variable of the maker too. A `Kept` capture can share a
+variable of a handled body, a scope body or a clause of the body. A variable of a clause has the
+value of the `Return` of the clause (`Handlers::clause_returns`; program 464, test
+`moved_bodies.rs`).
+
 As built (plan stage F8a): `_0` has the variable kind `Result` (`weft-facts`), and its
 name tells the frame: `the result` (a function or a test), `the closure result`,
 `handled body value`, `scope body value`, `clause value`. An `error` of `_0` at the

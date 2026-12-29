@@ -19618,6 +19618,41 @@ references from them. It found two holes.
 
 A run of 12,000 programs has 2,077 with a fault, and the checker accepts none of them.
 
+### Bodies that move into other code as built (hole hunt round 29)
+
+`moved_bodies.rs` puts the body of a function, or a part of `main`, into closures, handlers, clauses,
+scopes and branches that give the value of the block back. The program does the same as before, so a
+fault stays a fault. The same change of each program of the repository (`fn f() { let z = || { .. }; z()
+}`) found the first holes. Program 464.
+
+- **A reference that a callee keeps across an operation.** In `handle Log { .. b.items.push(2) .. } in {
+  holds(b.clone()) }`, the callee `holds` keeps a reference into the `rc` object across `log()`. In a
+  closure, the check of the clause (W0312) did not see `OpNodes::kept`, `OpNodes::read` and
+  `OpNodes::at` of the closure body. `Handlers::inner_ops` has them now.
+- **A closure that leaves with a dead reference.** `let r = &a[0]; let f = || print(r); let w = [1]; r =
+  &w[0]; f`: `f` shares the cell of `r`, and `w` is gone after the return (W0204,
+  `factgen::kept_escapes`). The check read only the return of a function, and only the variables of the
+  function body itself. Now it also reads the return of each closure, and the variables of handled
+  bodies, scope bodies and clauses. A variable of a clause has its value at the return of the clause
+  (`Handlers::clause_returns`). A closure in a captured variable of the maker leaves the closure body too.
+- **A result of a type parameter that a closure holds.** `|| { let r = k(); let q = k(); u(r) }` with `k: fn()
+  -> T`: `factgen::gret` did not know which values the nodes of the closure run. So the part
+  `held_results` did not say that `k` runs again (`Handlers::inner_run_at`, `Handlers::inner_clause_at`).
+- **A result of a type parameter in a clause, across a `resume`, or across a task.** The same part did not
+  know the values that a clause runs at its own nodes, that the rest of the handled body runs while the
+  clause waits at its `resume` (`handlers::Rests`), and that a task of the body runs
+  (`Handlers::inner_task_runs`). `gret::finish` adds them to `across`. They do not say that no other code
+  runs at the node, so `other` stays true there.
+- **The places behind an argument of code of a caller.** `h(|| f(r))`, where `r` points into a local of a
+  closure and the local has a reference `u`: `h` can use `u` through its argument. For a local of a function,
+  the part `frame_held` says it. For a local of a closure, only `Run::held_by_arg` says it, and an app
+  that is code of a caller did not take it. Two tasks of `h` could change `u` with no error (W0405).
+
+Limits: with code `f` that only reads, and `h` a parameter of the caller too, the call gets a false W0405.
+The function form had it before. A clause that holds a result across its `resume` gets W0312 also if the
+handled body runs `k` only before the operation: the facts say that `k` can perform it. The form with `k:
+fn() -> &u64` had this error before (W0301).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

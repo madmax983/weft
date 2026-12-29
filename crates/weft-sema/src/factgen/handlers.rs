@@ -4321,7 +4321,8 @@ fn exact_places<'a>(
     n: NodeId,
     ps: impl IntoIterator<Item = &'a PlaceId>,
 ) -> BTreeSet<PlaceId> {
-    let at_node = hx.op_places.at.iter().filter(|x| calls.same(x.0, n));
+    let at_node = hx.op_places.at.iter().chain(&hx.inner_ops.at);
+    let at_node = at_node.filter(|x| calls.same(x.0, n));
     let given: Vec<PlaceId> = at_node.flat_map(|x| x.1.iter().copied()).collect();
     let mut out = BTreeSet::new();
     for &q in ps {
@@ -5231,7 +5232,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let mut copy_at: HashSet<NodeId> = HashSet::new();
     let mut loud_posts: Vec<(NodeId, HandlerId)> = Vec::new();
     let mut spare_post: Vec<(NodeId, BodyId)> = Vec::new();
-    let calls = if hx.op_places.at.is_empty() {
+    let calls = if hx.op_places.at.is_empty() && hx.inner_ops.at.is_empty() {
         Instructions::default()
     } else {
         t.table.instructions()
@@ -5639,6 +5640,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .op_places
             .kept
             .iter()
+            .chain(&hx.inner_ops.kept)
             .filter(|(n, e, _)| {
                 !r.post && calls.same(*n, r.node) && effect.is_some_and(|d| d.identity == *e)
             })
@@ -5673,7 +5675,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 .map(|o| o.place)
                 .filter(|&m| m != x && at_or_below(facts, m, x))
                 .filter(|&m| {
-                    let read = hx.op_places.read.iter().filter(|(n, e, _)| {
+                    let read = hx.op_places.read.iter().chain(&hx.inner_ops.read);
+                    let read = read.filter(|(n, e, _)| {
                         calls.same(*n, r.node) && effect.is_some_and(|d| d.identity == *e)
                     });
                     read.map(|x| x.2)
@@ -8703,6 +8706,9 @@ impl CopyCx {
     }
 }
 
+/// The nodes of the rest of the handled body at each `Resume` node.
+pub type Rests = Vec<(NodeId, HashSet<NodeId>)>;
+
 /// The rest of the handled body at each `Resume` of a clause (see the
 /// module text).
 ///
@@ -8712,11 +8718,18 @@ impl CopyCx {
 /// A change or a free of a place that a parameter of the clause points into
 /// (σ of a perform) is a change or a free of the place of the parameter.
 ///
+/// Returns the nodes of the rest at each `Resume`.
+///
 /// # Errors
 ///
 /// Returns [`AlphaError::Later`] for a clause whose run nodes the region
 /// does not find in the handled body.
-pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &LateUses) -> R {
+pub fn continuations(
+    t: &Tables<'_>,
+    facts: &mut FnFacts,
+    hx: &Handlers,
+    late: &LateUses,
+) -> Result<Rests, AlphaError> {
     let p = t.p;
     let joined = &joined_sigma(hx);
     // The frames of the clauses end at `Post`: a reference into a local of a
@@ -8789,8 +8802,9 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     }
     // The `resume` nodes of the clauses whose run a later run copies.
     facts.multi_at.extend(copied);
+    let mut rests: Rests = Vec::new();
     if hx.resumes.is_empty() {
-        return Ok(());
+        return Ok(rests);
     }
     let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     for &(a, b) in &facts.cfg_edge {
@@ -8995,8 +9009,19 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
         frees_of.entry(r).or_default().extend(frees.iter().copied());
         facts.lends_mut.extend(lends.into_iter().map(|q| (r, q)));
         facts.releases_at.extend(frees.into_iter().map(|q| (r, q)));
+        // The code of this run of the clause after its `resume` runs at `Post`
+        // too, but not while the run waits. With no other run of a clause of
+        // the handler in the rest, `Post` runs no other code of a clause.
+        let mut nodes = seen;
+        let mut others = hx.runs.iter().filter(|x| !x.post && x.handler == h);
+        if !others.any(|x| x.clause != c && nodes.contains(&x.node)) && !rg.reruns(h, c) {
+            for x in hx.runs.iter().filter(|x| x.post && x.handler == h) {
+                nodes.remove(&x.node);
+            }
+        }
+        rests.push((r, nodes));
     }
-    Ok(())
+    Ok(rests)
 }
 
 /// The handler of each node that runs a clause that can resume more than

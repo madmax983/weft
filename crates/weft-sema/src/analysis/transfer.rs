@@ -8934,24 +8934,26 @@ fn apply_runs(
                             _ => None,
                         };
                         x.held_seen = true;
-                    } else {
-                        let mut grew = false;
-                        for (i, more) in hb.iter().enumerate() {
-                            if let Some(h) = a.sigma.helds.get_mut(i) {
-                                for &q in more {
-                                    if !h.contains(&q) {
-                                        h.push(q);
-                                        grew = true;
-                                    }
+                    }
+                    // The value itself gets them too, also code of a caller:
+                    // a callee frame does not name what a closure of the
+                    // callee put into it (hole hunt round 29).
+                    let mut grew = false;
+                    for (i, more) in hb.iter().enumerate() {
+                        if let Some(h) = a.sigma.helds.get_mut(i) {
+                            for &q in more {
+                                if !h.contains(&q) {
+                                    h.push(q);
+                                    grew = true;
                                 }
                             }
                         }
-                        if grew {
-                            let (sum, sg) = (a.summary.clone(), a.sigma.clone());
-                            let muts = super::apply::muts(cx, &sum, &sg)?;
-                            if let Some(a) = apps.out.get_mut(k) {
-                                a.muts = muts;
-                            }
+                    }
+                    if grew {
+                        let (sum, sg) = (a.summary.clone(), a.sigma.clone());
+                        let muts = super::apply::muts(cx, &sum, &sg)?;
+                        if let Some(a) = apps.out.get_mut(k) {
+                            a.muts = muts;
                         }
                     }
                 }

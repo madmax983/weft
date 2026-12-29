@@ -1,0 +1,254 @@
+// Hole hunt round 29: the body of a function is in a closure, a handler or a
+// scope. It has the same errors there as in the function itself.
+
+struct Buf { items: Vec<u64> }
+
+effect Log { fn log() }
+effect Get { fn get() -> fn() }
+effect Step { fn step() }
+
+mod kept_reference {
+    fn holds(b: Rc<Buf>) / Log { let r = &b.items[0]; log(); print(r) }
+
+    // The callee keeps `r` while the clause changes the list.
+    fn bad() {
+        let go = || {
+            let b = Rc.new(Buf { items: [1] })
+            handle Log { fn log() { b.items.push(2); resume(()) } } in { holds(b.clone()) } //~ W0312
+        }
+        go()
+    }
+
+    fn ok() {
+        let go = || {
+            let b = Rc.new(Buf { items: [1] })
+            handle Log { fn log() { print(b.items.len()); resume(()) } } in { holds(b.clone()) }
+        }
+        go()
+    }
+}
+
+// The returned closure reads `r`, which got a reference into a local after the
+// closure was made.
+mod from_a_closure {
+    fn bad(a: &Vec<u64>) -> fn() {
+        let go = || { //~ W0204
+            let r = &a[0]
+            let f = || print(r)
+            let w = [1]
+            r = &w[0]
+            f
+        }
+        go()
+    }
+
+    fn ok(a: &Vec<u64>, w: &Vec<u64>) -> fn() {
+        let go = || {
+            let r = &a[0]
+            let f = || print(r)
+            r = &w[0]
+            f
+        }
+        go()
+    }
+}
+
+// The same with a place of a caller.
+mod into_a_list {
+    fn bad(a: &Vec<u64>, k: &Vec<fn()>) {
+        let go = || {
+            let r = &a[0]
+            let f = || print(r) //~ W0204
+            let w = [1]
+            r = &w[0]
+            k.push(f)
+        }
+        go()
+    }
+}
+
+// The same in a handled body, a clause and a scope of a function.
+mod from_a_handler {
+    fn bad(a: &Vec<u64>) -> fn() {
+        handle Log { fn log() { resume(()) } } in { //~ W0204
+            log()
+            let r = &a[0]
+            let f = || print(r)
+            let w = [1]
+            r = &w[0]
+            f
+        }
+    }
+
+    fn clause(a: &Vec<u64>) -> Option<fn()> {
+        handle Log { //~ W0204
+            fn log() {
+                let r = &a[0]
+                let f = || print(r)
+                let w = [1]
+                r = &w[0]
+                Some(f)
+            }
+        } in {
+            log()
+            None
+        }
+    }
+
+    fn resumed(a: &Vec<u64>) -> fn() {
+        handle Get { //~ W0204
+            fn get() {
+                let r = &a[0]
+                let f = || print(r)
+                let w = [1]
+                r = &w[0]
+                resume(f)
+            }
+        } in { get() }
+    }
+
+    fn scoped(a: &Vec<u64>) -> fn() / async {
+        scope { s => //~ W0204
+            s.spawn(|| print(1))
+            let r = &a[0]
+            let f = || print(r)
+            let w = [1]
+            r = &w[0]
+            f
+        }
+    }
+
+    // The last value of `r` points into a place of the caller.
+    fn ok(a: &Vec<u64>, w: &Vec<u64>) -> Option<fn()> {
+        handle Log {
+            fn log() {
+                let r = &a[0]
+                let f = || print(r)
+                r = &w[0]
+                Some(f)
+            }
+        } in {
+            log()
+            None
+        }
+    }
+}
+
+// The body holds a result of `k` while it runs `k` again.
+mod held_result {
+    fn twice<T>(k: fn() -> T, u: fn(T)) {
+        let go = || {
+            let r = k()
+            let q = k()
+            u(r)
+        }
+        go()
+    }
+
+    fn bad() {
+        let w: Vec<u64> = [1]
+        twice(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) //~ W0312
+    }
+
+    fn ok() {
+        let w: Vec<u64> = [1]
+        let n = 0
+        twice(|| { n += 1; w.get(0) }, |r| print(r))
+    }
+}
+
+// `h` can run its closure on two tasks. The closure changes `u` through a
+// local of the closure `go`.
+mod two_closures {
+    fn nest(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>), h: fn(fn())) {
+        let go = || {
+            let slot = [u]
+            let r = &slot
+            h(|| f(r))
+        }
+        go()
+    }
+
+    fn bad(u: &Vec<u64>, h: fn(fn())) {
+        let go = || nest(u, |q| q[0].push(1), h) //~ W0405
+        go()
+    }
+
+    // Each closure runs on this task.
+    fn ok(u: &Vec<u64>) {
+        let go = || nest(u, |q| q[0].push(1), |k| k())
+        go()
+    }
+}
+
+// The body of a clause holds the result of `k`.
+mod held_in_clause {
+    fn again<T>(k: fn() -> T, u: fn(T)) {
+        handle Step {
+            fn step() {
+                let r = k()
+                let q = k()
+                u(r)
+            }
+        } in { step() }
+    }
+
+    // The clause waits at `resume`, and the rest of the block runs `k` again.
+    fn waits<T>(k: fn() -> T, u: fn(T)) {
+        handle Step {
+            fn step() {
+                let r = k()
+                resume(())
+                u(r)
+            }
+        } in {
+            step()
+            let q = k()
+        }
+    }
+
+    // Only the clause runs `k`, one time.
+    fn once<T>(k: fn() -> T, u: fn(T)) {
+        handle Step {
+            fn step() {
+                let r = k()
+                resume(())
+                u(r)
+            }
+        } in { step() }
+    }
+
+    fn bad_again() {
+        let w: Vec<u64> = [1]
+        again(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) //~ W0312
+    }
+
+    fn bad_waits() {
+        let w: Vec<u64> = [1]
+        waits(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) //~ W0312
+    }
+
+    fn ok() {
+        let w: Vec<u64> = [1]
+        once(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r))
+    }
+}
+
+// The body holds a result of `k` while a task runs `k` again.
+mod held_during_task {
+    fn during<T>(k: fn() -> T, u: fn(T)) {
+        let r = k()
+        scope { s => s.spawn(k); () }
+        u(r)
+    }
+
+    fn bad() {
+        let w: Vec<u64> = [1]
+        during(|| { w.clear(); w.push(5); w.get(0) }, |r| print(r)) //~ W0312
+    }
+
+    fn ok() {
+        let w: Vec<u64> = [1]
+        during(|| w.get(0), |r| print(r))
+    }
+}

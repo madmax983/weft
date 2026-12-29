@@ -324,10 +324,10 @@ pub struct Handlers {
     /// `crate::factgen::handlers::frame_vars` gives the nodes where each one
     /// gets a new value.
     pub frame_vars: Vec<crate::factgen::handlers::FrameVar>,
-    /// The parts `first` and `run_changes` of [`OpNodes`] of the closure
-    /// bodies of the component. A clause runs at these nodes too, but they
-    /// are no part of the summary of the function: the summary of the
-    /// closure has them.
+    /// The parts `at`, `kept`, `read`, `first` and `run_changes` of
+    /// [`OpNodes`] of the closure bodies of the component. A clause runs at
+    /// these nodes too, but they are no part of the summary of the function:
+    /// the summary of the closure has them.
     pub inner_ops: OpNodes,
     /// The variables of the versions of each part, by the variable that the
     /// templates use (`crate::factgen::holders::Holders::finish`).
@@ -580,6 +580,17 @@ pub struct Handlers {
     /// place that is no local of the body (part `stores`, plan stage R0z
     /// GENERIC): the body holds the result after the node.
     pub gret_puts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The states at the `Return` nodes of each clause of the facts.
+    pub clause_returns: BTreeMap<BodyId, Vec<State>>,
+    /// The nodes where the closure bodies of the component run a value of the
+    /// interface, with the value (`factgen::gret::finish`).
+    pub inner_run_at: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The same for the clauses inside the closure bodies, with the clause:
+    /// the value runs at each node that runs the clause.
+    pub inner_clause_at: Vec<(BodyId, (u32, bool, weft_facts::NodeId))>,
+    /// The tasks that run a value of the interface in the closure bodies and
+    /// the clauses of the component (`Em::task_runs`).
+    pub inner_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>,
     /// A clause of a handler of the body runs a function value that it
     /// does not know (`templates::Em::code_unknown` of the clause, plan stage
     /// R0i-b): the body runs it where the clause runs.
