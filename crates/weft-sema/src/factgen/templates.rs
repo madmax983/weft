@@ -7082,6 +7082,12 @@ fn emit_apps(
             // its places on these edges too (hole hunt, round 17).
             if n != main && then {
                 changes_before_abort(em, &nodes.aborts, &[n], (mutated, moves));
+                // A `multi` operation of the run runs these edges again (hole
+                // hunt round 26).
+                let again = em.facts.multi_at.iter().skip(multi).any(|&x| x == n);
+                if again {
+                    em.facts.multi_at.extend(nodes.aborts.iter().copied());
+                }
             }
             for (k, _) in &app.rebinds {
                 let linear =
