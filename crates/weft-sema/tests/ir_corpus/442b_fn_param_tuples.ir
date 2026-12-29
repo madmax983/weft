@@ -215,7 +215,6 @@ body b4: fn tup_rev; cap_env e0; unwind_exit bb9
     Dead(_5)
     Goto(bb6)
   bb6 (cleanup):
-    UnwindValue(_4, Drop)
     Dead(_4)
     Goto(bb8)
   bb7 (cleanup):

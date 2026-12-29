@@ -356,6 +356,12 @@ pub struct Tree {
     pub top: AbsVal,
     /// The values of the parts.
     pub kids: BTreeMap<PathStep, Self>,
+    /// The linear flag of `top` is only the flag of the type of the value (a
+    /// linear struct), and each part that a child names holds its own value
+    /// (must). So a read of a part does not get the linear flag of `top`
+    /// ([`Self::get_parts`]). A struct literal and the value of a parameter
+    /// with plain parts have it (`analysis::transfer::aggregate`).
+    pub own_linear: bool,
 }
 
 impl Tree {
@@ -380,6 +386,7 @@ impl Tree {
         Self {
             top: v,
             kids: BTreeMap::new(),
+            own_linear: false,
         }
     }
 
@@ -438,15 +445,24 @@ impl Tree {
     /// path, if the tree has it, and the join of the tops of the nodes above
     /// it. The tops above hold the part only if a value came in as a whole:
     /// so they can hold more than the part (a linear value of another part).
+    /// The linear flag of a top with [`Self::own_linear`] does not join.
     pub fn get_parts(&self, path: &[PathStep]) -> (Option<&Self>, AbsVal) {
         let mut node = self;
         let mut above = AbsVal::none();
         for s in path {
-            above.join(&node.top);
-            match node.kids.get(s) {
-                Some(k) => node = k,
-                None => return (None, above),
+            let Some(k) = node.kids.get(s) else {
+                above.join(&node.top);
+                return (None, above);
+            };
+            if node.own_linear && node.top.linear {
+                let mut top = node.top.clone();
+                top.linear = false;
+                top.empty = true;
+                above.join(&top);
+            } else {
+                above.join(&node.top);
             }
+            node = k;
         }
         (Some(node), above)
     }
@@ -546,6 +562,7 @@ impl Tree {
     /// returns false), part by part ([`AbsVal::includes`]).
     pub fn includes(&self, o: &Self) -> bool {
         self.top.includes(&o.top)
+            && (o.own_linear || !self.own_linear)
             && o.kids
                 .iter()
                 .all(|(s, k)| self.kids.get(s).is_some_and(|m| m.includes(k)))
@@ -553,7 +570,9 @@ impl Tree {
 
     /// Joins `o` into `self`, part by part. Returns true if `self` changed.
     pub fn join(&mut self, o: &Self) -> bool {
-        let mut changed = self.top.join(&o.top);
+        let lost = self.own_linear && !o.own_linear;
+        self.own_linear &= o.own_linear;
+        let mut changed = self.top.join(&o.top) | lost;
         for (s, k) in &o.kids {
             if let Some(mine) = self.kids.get_mut(s) {
                 changed |= mine.join(k);

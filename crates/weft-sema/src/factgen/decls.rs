@@ -153,7 +153,8 @@ pub fn params(
 /// each field, an enum a part for each variant, and each part has the
 /// linear flag of its type. `v` is the value of the whole parameter: the
 /// references and the `@ uniq` mode go to the top, and its function values
-/// to each part that can hold a function value.
+/// to each part that can hold a function value. The top of a value of a
+/// linear struct keeps the linear flag of the struct.
 fn plain_tree(tys: &TyTable, t: weft_ir::TyId, v: &AbsVal, depth: usize) -> Tree {
     use crate::analysis::PathStep;
     let leaf = |t: weft_ir::TyId| {
@@ -201,10 +202,17 @@ fn plain_tree(tys: &TyTable, t: weft_ir::TyId, v: &AbsVal, depth: usize) -> Tree
     let Some(parts) = parts else {
         return leaf(t);
     };
-    let mut top = AbsVal::of_type(false);
+    // A value of a linear struct is linear itself, also if no part of it is
+    // linear (`analysis::transfer::aggregate` gives it the same flag).
+    let declared = match tys.try_get(t) {
+        Some(Ty::Adt(a, _)) => tys.adts().get(a.index()).is_some_and(|d| d.linear),
+        _ => false,
+    };
+    let mut top = AbsVal::of_type(declared);
     top.refs.clone_from(&v.refs);
     top.uniq = v.uniq;
     let mut out = Tree::leaf(top);
+    out.own_linear = declared;
     let fields = |fs: &[weft_ir::TyId]| {
         let mut node = Tree::leaf(AbsVal {
             uniq: v.uniq,

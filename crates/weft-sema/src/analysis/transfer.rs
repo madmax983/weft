@@ -1072,6 +1072,7 @@ fn aggregate(
             let mut out = fields(parts);
             out.top.linear = declared_linear(cx.tys, *t);
             out.top.empty = !out.top.linear;
+            out.own_linear = out.top.linear;
             Ok(out)
         }
         AggKind::Variant(t, v) => {
@@ -6221,6 +6222,7 @@ fn seed_tree(cx: &Cx<'_>, t: &Tree) -> Tree {
     Tree {
         top,
         kids: t.kids.iter().map(|(s, k)| (*s, seed_tree(cx, k))).collect(),
+        own_linear: false,
     }
 }
 

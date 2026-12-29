@@ -1334,9 +1334,11 @@ test_n+1: Unreachable                    (W0120 says that the arms cover each va
   `n: u64`, no part that can be linear or hold a function value) also consumes a linear
   scrutinee, if the `match` takes the value: an arm moves a part of it, or the value is
   a temporary (`Act::Empty`, `Plan::takes_all`). Then no code reads the value after the
-  `match`, so the `Consume` cannot make a use after a move. Before, the arm `Two(n)` did
-  not end the value, and `match p { One(a, t) => close(t), Two(n) => {} }` was W0601 at
-  the end of the scope of `p`. A `match` that takes no part (`One(a, _)` in each arm)
+  `match`, so the `Consume` cannot make a use after a move. An arm whose body names the
+  scrutinee (`Two(n) => p`) has no `Consume`: the body can read the value or move it.
+  Before, the arm `Two(n)` did not end the value, and
+  `match p { One(a, t) => close(t), Two(n) => {} }` was W0601 at the end of the scope
+  of `p`. A `match` that takes no part (`One(a, _)` in each arm)
   does not consume the value: it stays live after the `match`.
 - W0120 (exhaustiveness) stays in `typeck`. A variant pattern in a `let` is W0113 in
   `typeck`: a `let` pattern never fails.

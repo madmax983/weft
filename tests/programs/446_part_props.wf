@@ -26,6 +26,18 @@ enum G<X> { GOne(u64, X), GTwo(u64) }
 
 fn held<A, B>(p: (A, B)) -> (A, B) { p }
 
+// A linear struct is linear also if no part of it is linear.
+linear struct Token { callback: fn() }
+
+linear struct LGen<X> { x: X }
+
+enum Opt { Has(Token), No(u64) }
+
+fn use_token(t: Token) {
+    let Token(cb) = t
+    cb()
+}
+
 // Clean: the callers give function items in the function parts.
 
 fn tup(p: (T, fn())) / fail {
@@ -85,6 +97,39 @@ fn first(p: (fn(), T)) -> fn() {
     f
 }
 
+// Clean: the arm `Two(n)` names the scrutinee and moves it. The arm does
+// not finish the value before its body.
+fn identity(p: E) -> E {
+    match p {
+        One(a, t) => One(a, t),
+        Two(n) => p
+    }
+}
+
+fn pair_token(p: (u64, Token)) {
+    let (n, t) = p
+    use_token(t)
+}
+
+fn gen_token(g: LGen<fn()>) {
+    let LGen(f) = g
+    f()
+}
+
+fn opt_token(o: Opt) {
+    match o {
+        Has(t) => use_token(t),
+        No(n) => {}
+    }
+}
+
+// Clean: the linear flag of a struct value is not the flag of its parts.
+// `cb` holds a function item.
+fn local_token() {
+    let t = Token { callback: noop }
+    let Token(cb) = t
+}
+
 fn clean() / fail {
     tup((T { id: 1 }, noop))
     hook(Hook { t: T { id: 2 }, f: noop })
@@ -105,6 +150,20 @@ fn clean() / fail {
         One(a, t) => { close(t) },
         Two(n) => {}
     }
+    match identity(One(5, T { id: 19 })) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match identity(Two(6)) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    use_token(Token { callback: noop })
+    pair_token((7, Token { callback: noop }))
+    gen_token(LGen { x: noop })
+    opt_token(Has(Token { callback: noop }))
+    opt_token(No(8))
+    local_token()
 }
 
 // Bad: a caller gives a closure that moves a linear value in a function
@@ -143,6 +202,30 @@ fn part_drops(p: E) {
     }
 }
 
+// Bad: the value of a linear struct is linear, also if each part of it is
+// plain. The callee drops it.
+fn token_drops(t: Token) {}   //~ W0601
+
+fn pair_drops(p: (u64, Token)) {
+    let (n, t) = p
+}   //~ W0601
+
+fn gen_drops(g: LGen<fn()>) {}   //~ W0601
+
+fn opt_drops(o: Opt) {
+    match o {
+        Has(t) => {},   //~ W0601
+        No(n) => {}
+    }
+}
+
+// Bad: the part holds a closure that moves a linear value.
+fn local_drops() {
+    let x = T { id: 20 }
+    let t = Token { callback: || close(x) }
+    let Token(cb) = t
+}   //~ W0601
+
 fn bad() {
     let x = T { id: 8 }
     let k = || close(x)
@@ -155,6 +238,11 @@ fn bad() {
     job_drops(Both(q, T { id: 13 }))
     keeps(Two(1))
     part_drops(One(2, T { id: 18 }))
+    token_drops(Token { callback: noop })
+    pair_drops((1, Token { callback: noop }))
+    gen_drops(LGen { x: noop })
+    opt_drops(Has(Token { callback: noop }))
+    local_drops()
 }
 
 fn main() / fail {

@@ -76,7 +76,9 @@ pub(super) struct Plan {
     /// The `match` of the pattern takes the value: an arm moves a part of
     /// it, or the value is a temporary. So no code reads the value after the
     /// `match`, and an arm whose variant holds nothing linear finishes it
-    /// ([`Act::Empty`]). A `let` and a `for` take the value.
+    /// ([`Act::Empty`]). The flag is false for an arm whose body names the
+    /// scrutinee: the body can read the value or move it. A `let` and a
+    /// `for` take the value.
     pub(super) takes_all: bool,
 }
 

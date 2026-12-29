@@ -154,8 +154,19 @@ impl Builder<'_> {
         // The `match` takes the value if an arm moves a part of it, or if the
         // value is a temporary: no code reads the value after it.
         let takes_all = temp || plans.iter().any(|p| p.moves);
+        // The bindings that the scrutinee names. An arm whose body names one
+        // of them does not finish the value at its start (`Act::Empty`): the
+        // body can read the value or move it.
+        let roots = if temp {
+            Vec::new()
+        } else {
+            super::closure::free_bindings(self.t, scrut)
+        };
         for (arm, mut plan) in arms.iter().zip(plans) {
-            plan.takes_all = takes_all;
+            plan.takes_all = takes_all
+                && !super::closure::free_bindings(self.t, &arm.body)
+                    .iter()
+                    .any(|b| roots.contains(b));
             let next = self.tests(&plan);
             // The arm takes the value if it moves a part of it, or if the
             // value is a temporary.
