@@ -107,6 +107,14 @@ fn a_generic_body_that_holds_a_part_of_a_linear_parameter_is_w0602_at_the_call()
     check("held_parts.wf");
 }
 
+/// A closure in a part of an argument next to a held type parameter (the
+/// `fn()` of `(A, fn(), T)`) keeps the check of a closure that the callee
+/// gives out (`given_out`): W0503 at the call.
+#[test]
+fn a_closure_next_to_a_held_part_is_given_out() {
+    check("given_parts.wf");
+}
+
 /// A result of a function value of a caller that a task of a generic body
 /// gives back.
 #[test]

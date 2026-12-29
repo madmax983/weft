@@ -4479,16 +4479,22 @@ fn given_out(
             continue;
         }
         // A value of a type parameter that the callee holds has its node
-        // already (`held_args`, part `holds`).
-        let by_holds = params.get(i as usize).is_some_and(|&t| {
+        // already (`held_args`, part `holds`). Only the closures in those
+        // parts have it: a closure in another part of the argument (a
+        // field `fn()` next to `A`) gets a node here.
+        let mut covered = BTreeSet::new();
+        if let Some(&t) = params.get(i as usize) {
             let ps = crate::props::ir_part_linear_params(em.tys, t);
-            sum.holds.iter().any(|j| ps.contains(j))
-        });
-        if by_holds {
-            continue;
+            for &j in sum.holds.iter().filter(|j| ps.contains(j)) {
+                let (v, _) = fn_parts(em, (body, st), op, (t, Some(j)))?;
+                covered.extend(v.fns);
+            }
         }
         let fns = transfer::reach_fns(&mut em.cx(), body, st, op)?;
-        if !fns.iter().any(|f| transfer::once_value(em.p, f)) {
+        if !fns
+            .iter()
+            .any(|f| !covered.contains(f) && transfer::once_value(em.p, f))
+        {
             continue;
         }
         let name = match op {
