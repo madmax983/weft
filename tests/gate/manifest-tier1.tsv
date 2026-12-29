@@ -265,6 +265,7 @@ cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	tests/programs/
 35b61a1c6be6f82b185f1853f109fc3ec6decc8123628eca28002d6a15916c58	tests/programs/42_lends.wf	corpus	file	0	0	
 354575f94bafe9be0a64eb478983101925cec89d068f43ebe99c13d275a0d97a	tests/programs/43_loops.wf	corpus	file	0	0	
 4b45544a3ca0aad853086a7f15f159671ce4a8151985132646d540639f258d47	tests/programs/442_fn_param_cleanup.wf	corpus	file	1	0	
+40f8442478a9ef309a1c60300427be1cd4be0584a7446ef1e806e6aa0d43afb1	tests/programs/442b_fn_param_tuples.wf	corpus	file	1	0	
 d5edeef9bfac3181b414f9acda6808d502bc1ba1ab0903dcd0b737a425178ee7	tests/programs/44_returned_fns.wf	corpus	file	0	0	
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	tests/programs/45_stored.wf	corpus	file	0	0	
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	tests/programs/46_value_args.wf	corpus	file	0	0	
