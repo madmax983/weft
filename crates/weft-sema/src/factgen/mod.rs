@@ -1700,6 +1700,7 @@ pub fn emit_parts(
         .copied()
         .chain(fn_clause_at.iter().map(|&(_, x)| x))
         .collect();
+    let fn_after = with_aborts(&table, fn_after);
     // The facts have the code of the clauses at the nodes that run them now
     // (hole hunt round 25): a change of a clause runs while a task of a value
     // runs, and a task that a clause starts runs while the body or the clause
@@ -1756,6 +1757,7 @@ pub fn emit_parts(
         decls::place_names(&a.program, d, p, &tys, &roots, facts);
     }
     let left = (&slot_holds, &return_nodes(&table, entry, body)[..]);
+    let own_nodes = add_aborts(&table, &mut runs);
     kept_runs(facts, (p, &tys, &roots), &table, &mut hx, &mut runs, left);
     lost_runs(facts, &mut hx.op_places, &mut runs);
     let stale = slot_holds.stale(
@@ -1794,6 +1796,7 @@ pub fn emit_parts(
     ));
     one_value_pairs(p, &mut tys, (facts, &roots), &mut fn_kept);
     changed_first(facts, &table, &hx.runs, p, &mut hx.op_places, &runs);
+    set_nodes(&mut runs, own_nodes);
     unsure_runs(
         facts,
         entry_node,
@@ -4088,6 +4091,7 @@ fn closure_summary(
     runs_after(&mut runs, &cycles);
     let slot_holds = holders.slot_holds(&facts);
     let left = (&slot_holds, &return_nodes(&table, cb, body)[..]);
+    let own_nodes = add_aborts(&table, &mut runs);
     kept_runs(
         &mut facts,
         (p, &tys, &roots),
@@ -4137,6 +4141,7 @@ fn closure_summary(
     ));
     one_value_pairs(p, &mut tys, (&facts, &roots), &mut self_kept);
     changed_first(&facts, &table, &hx.runs, p, &mut hx.op_places, &runs);
+    set_nodes(&mut runs, own_nodes);
     unsure_runs(
         &facts,
         en,
@@ -4218,6 +4223,7 @@ fn closure_summary(
         .copied()
         .chain(clause_at.iter().map(|&(_, x)| x))
         .collect();
+    let closure_after = with_aborts(&table, closure_after);
     // The tasks of a scope of the maker that run while the closure runs a
     // value (hole hunt round 26).
     let closure_inherited: Vec<crate::analysis::tasks::Inherited> =
@@ -6927,6 +6933,56 @@ fn landings(
         })
         .map(|(_, &n)| n)
         .collect()
+}
+
+/// Adds the abort nodes of the calls of the runs `at`
+/// ([`nodes::NodeTable::abort_twins`]).
+fn with_aborts(
+    table: &nodes::NodeTable,
+    mut at: Vec<(u32, bool, weft_facts::NodeId)>,
+) -> Vec<(u32, bool, weft_facts::NodeId)> {
+    let twins = table.abort_twins(&at.iter().map(|x| x.2).collect());
+    let more: Vec<_> = at
+        .iter()
+        .flat_map(|&(i, cap, n)| {
+            let twins = twins.iter().filter(move |t| t.0 == n);
+            twins.map(move |t| (i, cap, t.1))
+        })
+        .collect();
+    at.extend(more);
+    at
+}
+
+/// Adds the abort nodes of the calls of the runs `runs` to their nodes
+/// (`RunOf::nodes`, [`nodes::NodeTable::abort_twins`]). Returns the nodes from
+/// before: [`unsure_runs`] asks for the paths with no run, and an abort can
+/// come before the run.
+fn add_aborts(
+    table: &nodes::NodeTable,
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+) -> Vec<Vec<weft_facts::NodeId>> {
+    let at = runs.iter().flat_map(|(r, _)| r.nodes.iter().copied());
+    let twins = table.abort_twins(&at.collect());
+    let mut old = Vec::new();
+    for (r, _) in runs.iter_mut() {
+        old.push(r.nodes.clone());
+        let more = twins.iter().filter(|t| r.nodes.contains(&t.0));
+        let more: Vec<weft_facts::NodeId> = more.map(|t| t.1).collect();
+        r.nodes.extend(more);
+        r.nodes.sort();
+        r.nodes.dedup();
+    }
+    old
+}
+
+/// Sets the nodes of the runs `runs` to `nodes`.
+fn set_nodes(
+    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
+    nodes: Vec<Vec<weft_facts::NodeId>>,
+) {
+    for ((r, _), ns) in runs.iter_mut().zip(nodes) {
+        r.nodes = ns;
+    }
 }
 
 /// The nodes that copy the frames for a later `resume`.
