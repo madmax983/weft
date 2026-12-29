@@ -811,7 +811,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨c, cs, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, ⟨hra.1, .root hB hb hblk (hkd ▸ .inr (.inr
         ⟨_, _, _, _, _, _, rfl, hm, d, hd, hdb⟩))⟩, hra.2, hl, hcsS, rfl⟩
   subst hdb
-  let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
+  let O : Addr → Prop := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a
   have hpx := plain_of_inv hinv hax
   have hpy := plain_of_inv hinv hay
   have hnc := hnf.frames
@@ -970,9 +970,9 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   injection e1v.1 with e3v
   subst e3v; have e2v := e1v.2; subst e2v
   rw [hb] at hbv; cases hbv
-  have hOe : (fun b => ∃ a : Addr, IsCell (pushT s (vRec sid (kindOf tys cb cb.ret))) a ∧
+  have hOe : (fun b => ∃ a : Addr, IsCellS (pushT s (vRec sid (kindOf tys cb cb.ret))) a ∧
       b ∈ bufsAt (pushT s (vRec sid (kindOf tys cb cb.ret))).heap a) = O :=
-    funext fun b => propext (by simp only [isCell_pushT (r := vRec sid (kindOf tys cb cb.ret)) rfl]; rfl)
+    funext fun b => rfl
   have hftP : FootP f O (pushT s (vRec sid (kindOf tys cb cb.ret))) (pushT (gotoSt env Q f n) (vRec sid (kindOf tys cb cb.ret))) :=
     footP_trans (foot_pushT hftQ rfl) hfg
   rw [← hOe] at hftP

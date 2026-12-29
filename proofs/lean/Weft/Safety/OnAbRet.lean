@@ -181,6 +181,17 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPw : ∀ w ∈ ws ++ taskFrames s, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
       P.heap[x]? = s.heap[x]? := fun w hw l' x hx =>
     hPh x (hnfR w hw l' x hx).1 (hnfR w hw l' x hx).2 (hcb x (hcsR w hw l' x hx))
+  -- The buffers of the cells below the frame and of other tasks keep their values.
+  have hPB : ∀ w ∈ ws ++ taskFrames s, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
+      ∀ y ∈ bufsAt s.heap x, P.heap[y]? = s.heap[y]? := by
+    intro w hw l' x hx y hy
+    have hxc1 := hcsR w hw l' x hx
+    have hn := hnfR w hw l' x hx
+    have hy1 : y ∈ bufsAt (storeCell s a .moved).heap x := by
+      rw [bufsAt_store_other hinv.own hxc1 hca hn.2]; exact hy
+    have hyc := (hown1.out x y hxc1 hy1).1
+    exact hPh y (fun hm => hyc (hcl1 y hm)) (fun e => hyc (by rw [e]; exact isCell_top ht1 ha))
+      fun z hz hm => hown1.disj x z hxc1 (hcl1 z hz) (fun e => hn.1 (e ▸ hz)) y hy1 hm
   have hPk : P.kept = s.kept := by
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).kept = _
     rw [kept_endState]; rfl
@@ -279,7 +290,8 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The facts for the other tasks.
   have hOS : OthersStep s P := by
     refine ⟨fun w hw _ l' x hx => ⟨keeps_of_eq (hPw w (List.mem_append_right _ hw) l' x hx),
-      by rw [hPk], linKeepAt_of_eq hPl⟩, fun w hw l' x hx => ?_,
+      by rw [hPk], linKeepAt_of_eq hPl,
+      fun b hb => keeps_of_eq (hPB w (List.mem_append_right _ hw) l' x hx b hb)⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
         fun j _ hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templEq_of_conts hPct⟩, ?_⟩
     · rw [hncP, List.append_nil] at hw
@@ -479,7 +491,8 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun x hx => by simp at hx) (fun j hj => absurd hj (by simp))
   refine ⟨fun w hw _ l x hx => ?_, fun w hw l x hx => ?_, bgKeep_of_calm hcapk hcalm, ?_⟩
   · obtain ⟨hlt', -⟩ := hO w hw l x hx
-    exact ⟨keeps_of_eq (hold x hlt').1, (hold x hlt').2.1, linKeepAt_of_eq hlins⟩
+    exact ⟨keeps_of_eq (hold x hlt').1, (hold x hlt').2.1, linKeepAt_of_eq hlins, fun b hb =>
+      keeps_of_eq (hold b (hown.out x b (.inr ⟨w, List.mem_append_right _ hw, l, hx⟩) hb).2.1).1⟩
   · rw [hSf, hcalm.conts.frames] at hw
     rcases List.mem_append.mp hw with hw | hw
     · rcases List.mem_cons.mp hw with rfl | hw

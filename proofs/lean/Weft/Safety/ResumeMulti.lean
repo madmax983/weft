@@ -1579,7 +1579,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine (safe_congr _ _ s _ (run_resume_term env bd s f ws kl arg ⟨dl, #[]⟩ n u a k hfr
     (plain_of_inv hinv ha) hv)).mpr ?_
   refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step
-    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
+    (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
     (opKindM_keepCellIf hinv arg vk hvk kl a ha (KontRule env.tys bd) fun _ => hmv)) ?_
   rintro v s1 ⟨⟨hvv, hinv1, hft⟩, hka⟩
   refine safe_bind _ _ s1 _
@@ -1636,7 +1636,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hRtask : taskFrames sR = taskFrames s := hcsR.2.2
   have hRcf : contFrames sR = [] := by rw [hcsR.frames]; exact hnf.frames
   -- The cells of the template keep their values from `s` to `sR`.
-  have hnotO : ∀ x, IsCell s x → ¬ ∃ a' : Addr, IsCell s a' ∧ x ∈ bufsAt s.heap a' :=
+  have hnotO : ∀ x, IsCell s x → ¬ ∃ a' : Addr, IsCellS s a' ∧ x ∈ bufsAt s.heap a' :=
     notBuf_of_own hinv.own
   have hTm : ∀ w ∈ r.frames, stripF w ∈ taskFrames s := fun w hw => by
     unfold taskFrames; exact List.mem_append_right _ (mem_templFrames_of hk hst1 hw)
@@ -1809,7 +1809,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hkc : ∀ x : Addr, s.capture.getD x false = true →
       Keeps s s4 x ∧ s4.capture.getD x false = true := by
     intro x hx
-    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b' ⟨a', ha', hm'⟩ => hinv.own.capB a' b' ha' hm')
+    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b' ⟨a', ha', hm'⟩ => hinv.own.capB a' b' ha'.isCell hm')
       hftW x hx
     have hxl : x < sR.heap.size := lt_of_capture hinvR.own h2
     obtain ⟨e1, -, e3⟩ := hold x hxl
@@ -1838,7 +1838,8 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inl rfl))
     · exact .inr (.inr (.inr hw))
   have hsle : s.heap.size ≤ sR.heap.size := hftW.1
-  refine ⟨othersKept_of_foot hfr hO hnotO hftW (fun x hx _ => ⟨(hold x hx).1, (hold x hx).2.1⟩) hl4',
+  refine ⟨othersKept_of_foot hfr hO hnotO hftW (fun x hx _ => ⟨(hold x hx).1, (hold x hx).2.1⟩) hl4'
+    hinv.own (notTaskBuf_of_own hinv.own hO) (fun b hb _ => (hold b hb).1),
     fun w hw l x hx => ?_, bgKeep_of_calmP hkc hcp4, markFrom_sub (fun w hw => ?_) (fun x hx => .inl ?_)⟩
   · rw [hcf4, List.append_nil] at hw
     rcases hmem4 w hw with ⟨y, rfl, hy⟩ | ⟨_, _, _, rfl⟩ | rfl | hw
@@ -2063,16 +2064,16 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rcases List.mem_append.mp hw with hw | hw
       · exact hWlt w (List.mem_append_right _ hw) x a hx
       · exact (hO w hw x a hx).1
-  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCell s a' ∧ a ∈ bufsAt s.heap a' := by
+  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCellS s a' ∧ a ∈ bufsAt s.heap a' := by
     rintro a hca ⟨a', ha', hm⟩
-    exact (hinv.own.out a' a ha' hm).1 hca
+    exact (hinv.own.out a' a ha'.isCell hm).1 hca
   -- The step: the continuation local, the argument, the wait, and the `resume`.
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hterm]
   refine (safe_congr _ _ s _ (run_resume_term env bd s f ws kl arg ⟨l, #[]⟩ n u a k' hfr
     (plain_of_inv hinv ha) hv)).mpr ?_
   refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step
-    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
+    (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
     (opKindM_keepCellIf hinv arg vk hvk kl a ha (KontRule env.tys bd)
       fun hK => by obtain ⟨_, _, hm⟩ := kont_of_resume hK hblk hterm; exact hm)) ?_
   rintro v s1 ⟨⟨hvv, hinv1, hft⟩, hka⟩
@@ -2290,7 +2291,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hcapR : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s sR a ∧ sR.capture.getD a false = true := by
     intro a ha
-    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm)
+    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm)
       hft a ha
     exact ⟨hK a h1, by rw [hRcap]; exact h2⟩
   have hlkR : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (x : LocalId)
@@ -2621,6 +2622,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     othersKept_of_foot hfr hO hnotO hft (fun x hx _ => by
       obtain ⟨e1, e2, -⟩ := hold x (by rw [hRheap]; exact hx)
       exact ⟨e1.trans (by rw [hRheap]), e2.trans (by rw [hRkept])⟩) (hl4'.trans hRlins)
+      hinv.own (notTaskBuf_of_own hinv.own hO) (fun b hb _ =>
+        (hold b (by rw [hRheap]; exact hb)).1.trans (by rw [hRheap]))
   have hF4 : ∀ w ∈ SFrame.code f0 :: (Q ++ [.handle i c o]), w ∈ contFrames s := fun w hw => by
     rw [hcf, hrf]; exact hw
   have hO4 : Others s4 := by
@@ -2705,7 +2708,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
           l a (by rw [cellOf_stripF]; exact hl)
   have hokR4 : OthersKept sR s4 := fun w hw _ l a ha => by
     obtain ⟨e1, e2, -⟩ := hold a (hltR a (.inr ⟨w, List.mem_append_right _ hw, l, ha⟩))
-    exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq hl4'⟩
+    exact ⟨keeps_of_eq e1, e2, linKeepAt_of_eq hl4', fun b hb => keeps_of_eq
+      (hold b (hownR.out a b (.inr ⟨w, List.mem_append_right _ hw, l, ha⟩) hb).2.1).1⟩
   have hT4 : TemplsOk env tys B ann s4 := hTRk.keep (bgKeep_of_calmP hkcR4 hcpR4) hokR4
   have hTF4 : TemplFrom s s4 := by
     intro w hw

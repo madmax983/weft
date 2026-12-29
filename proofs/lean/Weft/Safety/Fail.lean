@@ -409,7 +409,7 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
     (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
     (hinv1 : FrameInv tys bd s1 f c1 i1)
-    (hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s1)
+    (hft : Foot f (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) s s1)
     (p : Option Ret) (r : TaskRes) (hac : ∀ w ∈ ws, isUnwind w = false)
     (her : EndR r := by end_r) :
     (UnwF env (abortedState { s1 with frames := .code { f with pending := p } :: ws } r) ∧
@@ -436,10 +436,11 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       show x ∈ s1.expired
       rw [e]; exact hx
   refine ⟨⟨⟨r, ⟨_, .inl ⟨_, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hinv1.ksz, her⟩, hcm1.still.trans ⟨rfl, rfl⟩⟩,
-    othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl,
+    othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl
+      hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl),
     fun w hw y a hy => ?_,
-    (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) =>
-      let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha hm) hft.p : BgKeep s s1), hmf⟩
+    (bgKeep_of_footP hinv.own hfr (fun b (hb : ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) =>
+      let ⟨a, ha, hm⟩ := hb; hinv.own.capB a b ha.isCell hm) hft.p : BgKeep s s1), hmf⟩
   rotate_left
   · have hc1 : contFrames s1 = [] := by rw [hcm1.conts.frames, hnc]
     rcases List.mem_append.mp hw with hw | hw
@@ -456,7 +457,7 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [List.append_nil]
   unfold abortedState
   exact framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft
-    (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1
+    (fun w hw l a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha'.isCell hm).1
       (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩))
     (fun w hw l a ha => chain_lt _ f.body hc w hw l a ha) rfl hgU hac rfl)
     rfl rfl rfl rfl rfl
