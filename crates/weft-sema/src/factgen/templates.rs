@@ -3929,10 +3929,19 @@ pub fn call(
         let (Some(&pt), Some(&declared)) = (out.sigma.tys.get(i), decl.params.get(i)) else {
             continue;
         };
-        if crate::props::ir_maybe_linear(em.tys, pt)
-            || !crate::props::ir_has_fns(em.tys, declared)
-            || em.tys.mentions_param(declared)
-        {
+        // The callee can also give it to code that the call gives
+        // (`fn mid<T>(g: fn(T), t: T) { g(t) }`): that code has the type of
+        // the argument, which is not linear, so it can drop the value with
+        // no error of its own (hole hunt round 26).
+        if crate::props::ir_maybe_linear(em.tys, pt) {
+            continue;
+        }
+        if em.tys.mentions_param(declared) {
+            let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+            if !(v.linear && !v.fns.is_empty() && code_drops(em, st, sum, args, i)?) {
+                continue;
+            }
+        } else if !crate::props::ir_has_fns(em.tys, declared) {
             continue;
         }
         // A value that the callee runs as a task can go away with no run:
@@ -4041,6 +4050,62 @@ pub fn call(
     Ok(())
 }
 
+/// True if code that the call gives to a callee with summary `sum` can drop
+/// the function value of argument `i` (hole hunt round 26).
+///
+/// The callee gives the value to that code (`Run::via_only`). Each value of
+/// the code (`Run::via`) must be a function that the node knows, and it must
+/// run the value on each path or give it back.
+///
+/// # Errors
+///
+/// The errors of α.
+fn code_drops(
+    em: &mut Em<'_>,
+    st: &State,
+    sum: &crate::analysis::Summary,
+    args: &[Operand],
+    i: usize,
+) -> Result<bool, AlphaError> {
+    use crate::analysis::summary::RetFn;
+    let body = em.body;
+    for run in &sum.runs {
+        if run.capture || run.result || !run.via_only || run.param as usize != i {
+            continue;
+        }
+        if run.via.is_empty() {
+            return Ok(true);
+        }
+        for v in &run.via {
+            let Some(code) = args.get(v.value as usize).filter(|_| !v.capture) else {
+                return Ok(true);
+            };
+            let fns = transfer::reach_fns(&mut em.cx(), body, st, code)?;
+            let keeps = |s: &crate::analysis::Summary| {
+                s.ret.fns.contains(&RetFn::Param(v.arg))
+                    || s.runs.iter().any(|r| {
+                        !r.capture
+                            && !r.result
+                            && r.param == v.arg
+                            && !r.maybe
+                            && !r.task
+                            && !r.via_only
+                    })
+            };
+            let sure = !fns.is_empty()
+                && fns.iter().all(|f| match f {
+                    FnVal::Closure(c) | FnVal::Made(c, _) => em.sums.closure(*c).is_ok_and(keeps),
+                    FnVal::Item(g, _) => em.sums.get(*g).is_ok_and(keeps),
+                    _ => false,
+                });
+            if !sure {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// The check of the part `held_results` of the callee at the call node
 /// `main` (plan stage R0z GENERIC, gret; `super::gret`), with the type
 /// arguments `targs` of the call.
@@ -4108,7 +4173,7 @@ fn held_results_at(
         let ups: Vec<(u32, bool)> = out
             .apps
             .iter()
-            .filter(|a| a.callee_param == Some(from) && a.task_run.is_none())
+            .filter(|a| a.callee_param == Some(from))
             .filter_map(|a| a.run.as_ref().map(|r| (r.param, r.capture)))
             .collect();
         if !ups.is_empty() {
@@ -4137,7 +4202,9 @@ fn held_results_at(
         // What a value of `from` that the body knows gives back.
         let mut given = Vec::new();
         for app in &out.apps {
-            if app.callee_param != Some(from) || app.task_run.is_some() || app.run.is_some() {
+            // A run as a task counts too: a `join` can give its result to the
+            // callee (hole hunt round 26).
+            if app.callee_param != Some(from) || app.run.is_some() {
                 continue;
             }
             let v = crate::analysis::apply::ret_value(&mut em.cx(), &app.summary, &app.sigma, rt)?;
@@ -9493,7 +9560,10 @@ fn task_start(
     let runs_again = out.apps.iter().any(|a| a.again && !a.order && a.seq);
     // Stage RCODE-P3: a frame where R-CODE and R-ORDER guard nothing for the
     // apps of code of a caller (`super::code_frame`).
-    let frame = runs_again && super::code_frame::clear(em.p, em.tys, body, task);
+    // The same for the frame of [`gives_to_code`] (hole hunt round 26).
+    let frame = runs_again
+        && (gives_to_code(em.p, &fns, &out.apps)
+            || super::code_frame::clear(em.p, em.tys, body, task));
     let second = if runs_again && two_runs(em.p, em.tys, &out.apps, frame) {
         again
     } else {
@@ -9690,6 +9760,44 @@ fn task_start(
         }
     }
     Ok((ret_ty, out.ret))
+}
+
+/// True if the task closures `fns` with the runs `apps` only give values of
+/// the interface of the body to code of a caller (`|| g(t)`, hole hunt round
+/// 26): each value that runs again runs only through that code
+/// (`RunOf::via_only`), and the closures start no task and have no body in
+/// them. The values have no accesses in the facts of the body, and the
+/// callers check them with the code that they give (part `runs`, `Run::via`).
+///
+/// A value that the task itself runs again (`f(); h(); f()`) keeps the
+/// refusal: a caller has no order of the runs in the task.
+fn gives_to_code(
+    p: &weft_ir::Program,
+    fns: &std::collections::BTreeSet<FnVal>,
+    apps: &[transfer::Applied],
+) -> bool {
+    let plain = fns.iter().all(|f| match f {
+        FnVal::Closure(c) => p
+            .closures
+            .get(c.index())
+            .is_some_and(|d| super::instantiate::inner_bodies(p, d.body).is_empty()),
+        // A value that only the closure owns (`AbsVal::inner`): its own runs
+        // are not `via_only`.
+        FnVal::Param(_)
+        | FnVal::ParamResult(_)
+        | FnVal::Capture(_)
+        | FnVal::CaptureResult(_) => true,
+        _ => false,
+    });
+    plain
+        && apps.iter().all(|a| {
+            a.summary.tasks.is_empty()
+                && a.maker_tasks.is_empty()
+                && (!a.again
+                    || a.run
+                        .as_ref()
+                        .is_some_and(|r| r.via_only || (a.order && a.code)))
+        })
 }
 
 /// True if the facts of a spawn with two nodes of the run cover the runs

@@ -4363,7 +4363,19 @@ pub fn value_out_ty(
     // them owns runs in it, not in place of it.
     let own = callee_val.own_fns().count() + usize::from(callee_val.fns.is_empty());
     let mut starts = Vec::new();
+    // A value of the interface that only a closure of the component owns:
+    // the part `runs` of the closure has each run of it (`FnVal::Capture`),
+    // so the call is no other run (hole hunt round 26).
+    let closures = callee_val
+        .own_fns()
+        .all(|f| matches!(f, FnVal::Closure(_)));
     for fv in &fns {
+        if closures
+            && callee_val.inner.contains(fv)
+            && is_iface(fv)
+        {
+            continue;
+        }
         let start = apps.out.len();
         let asked = apps.reached.len();
         apply_value(
@@ -6666,16 +6678,31 @@ fn via_sure(
     Ok(false)
 }
 
-/// The entries of `Run::via` of the body for a value `fns` of a parameter
-/// that the callee only gives to code of a caller (`run`, `Run::via_only`,
-/// the worst way: a task), if that code is a parameter (or a capture) of the
-/// body too (issue #180); else `None`.
+/// True if `f` is a value of the interface of the body: a parameter, a
+/// capture or a result of one.
+fn is_iface(f: &FnVal) -> bool {
+    matches!(
+        f,
+        FnVal::Param(_) | FnVal::ParamResult(_) | FnVal::Capture(_) | FnVal::CaptureResult(_)
+    )
+}
+
+/// The entries of `Run::via` of the body for the values `fns` that a callee
+/// only gives to code of a caller (`run`, `Run::via_only`, the worst way: a
+/// task), if that code is a value of the interface of the body too (issue
+/// #180); else `None`.
 ///
-/// Each value of `fns` must be a parameter or a capture of the body, each
-/// entry of `run.via` must name code whose one value at the node (from `of`)
-/// is a parameter or a capture of the body. Then the body gives the
-/// value to that code, as a run node of the body that gives `f` to `h` in
-/// `h(|| f(..))`, and the callers of the body check the run.
+/// Each value of `fns` must be a value of the interface of the body (a
+/// parameter, a capture or a result of one) or a value that the node does
+/// not know. No value of the code (`run.via`, from `of`) can be a function
+/// that the node knows. Then the body gives the values to that code, as a
+/// run node of the body that gives `f` to `h` in `h(|| f(..))`, and the
+/// callers of the body check the run.
+///
+/// The result has an entry for each parameter and each capture that the
+/// code can be. It has no entry (the worst way: code with no name for the
+/// callers) if `run.via` has none (what the value gives back can go to code
+/// of a caller, `with_results`), or if the code can be another value.
 ///
 /// # Errors
 ///
@@ -6687,19 +6714,16 @@ fn via_up(
     of: &mut RunValues<'_>,
     fns: &BTreeSet<FnVal>,
 ) -> Result<Option<Vec<super::summary::Via>>, AlphaError> {
-    let iface = |f: &FnVal| match f {
-        FnVal::Param(j) => Some((*j, false)),
-        FnVal::Capture(j) => Some((*j, true)),
-        _ => None,
-    };
-    if fns.is_empty()
-        || !fns.iter().all(|f| iface(f).is_some())
-        || run.via.is_empty()
+    let known =
+        |f: &FnVal| matches!(f, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _));
+    if fns.iter().all(|f| matches!(f, FnVal::Unknown))
+        || fns.iter().any(known)
         || !run.after.is_empty()
     {
         return Ok(None);
     }
     let mut out = Vec::new();
+    let mut named = !run.via.is_empty();
     for v in &run.via {
         let Some(code) = runs
             .iter()
@@ -6710,19 +6734,28 @@ fn via_up(
         let Some((code_fns, _, _)) = of(cx, code)? else {
             return Ok(None);
         };
-        let mut it = code_fns.iter();
-        let (Some(only), None) = (it.next(), it.next()) else {
+        if code_fns.is_empty() || code_fns.iter().any(known) {
             return Ok(None);
-        };
-        let Some((value, capture)) = iface(only) else {
-            return Ok(None);
-        };
-        out.push(super::summary::Via {
-            value,
-            capture,
-            arg: v.arg,
-            again: v.again,
-        });
+        }
+        for f in &code_fns {
+            let (value, capture) = match f {
+                FnVal::Param(j) => (*j, false),
+                FnVal::Capture(j) => (*j, true),
+                _ => {
+                    named = false;
+                    continue;
+                }
+            };
+            out.push(super::summary::Via {
+                value,
+                capture,
+                arg: v.arg,
+                again: v.again,
+            });
+        }
+    }
+    if !named {
+        return Ok(Some(Vec::new()));
     }
     out.sort();
     out.dedup();
@@ -8075,7 +8108,7 @@ fn apply_runs(
         };
         let first = apps.reached.len();
         let key = (run.param, run.capture, run.result);
-        let Some((fns, src, src_body)) = of(cx, run)? else {
+        let Some((mut fns, src, src_body)) = of(cx, run)? else {
             open.insert(key);
             continue;
         };
@@ -8085,6 +8118,13 @@ fn apply_runs(
             (fns.clone(), false)
         } else {
             let (own, many) = own_fns(cx, src_body, r.st, &src)?;
+            // A value of the interface that only a closure of the component
+            // owns has its runs in the summary of the closure, as in
+            // `value_out_ty` (hole hunt round 26).
+            if !run.capture && !own.is_empty() && own.iter().all(|f| matches!(f, FnVal::Closure(_)))
+            {
+                fns.retain(|f| own.contains(f) || !is_iface(f));
+            }
             (fns.intersection(&own).cloned().collect(), many)
         };
         if depth == 0 && !run.capture {
@@ -8192,12 +8232,30 @@ fn apply_runs(
                 nested_now = Some(how);
             }
         }
+        // Issue #180: a value of a parameter that the callee only gives to
+        // code of a caller, where that code is a parameter of the body too
+        // (`fn z(f, h) { y(f, h) }` with `fn y(f, h) { h(|| f(..)) }`): the
+        // body knows neither value. It gives `f` to `h` as a run of its own
+        // (`Run::via` names `h`), as for `h(|| f(..))` in the body, and its
+        // callers check the run with the values that they know. The node
+        // makes no task for it.
+        //
+        // The same for a closure that the body runs, also through a callee
+        // or as a task (`let c = || h(f); c()`, hole hunt round 26): the
+        // closure gives a capture to code of a caller, and both are values
+        // of the body.
+        let up = if task && run.how.foreign && run.via_only {
+            via_up(cx, run, runs, of, &fns)?
+        } else {
+            None
+        };
         // Plan stage R0j: the run stays a plain run of the node, and the
         // program is in scope only if the `ir` pipeline rejects it
         // (`Scope::pending`, the rule of stage R0g).
         if task
             && depth > 0
             && nested_now.is_none()
+            && (up.is_none() || (busy && fns.contains(&FnVal::Unknown)))
             && fns.iter().any(|f| !matches!(f, FnVal::Unknown) || busy)
         {
             // Each value of this run runs more than once only if the run
@@ -8327,21 +8385,9 @@ fn apply_runs(
         let own_many = !run.via_only
             && !run.how.no_body
             && (run.direct_seq || (!run.via.is_empty() && via_total(cx, run, runs, of)? > 0));
-        // Issue #180: a value of a parameter that the callee only gives to
-        // code of a caller, where that code is a parameter of the body too
-        // (`fn z(f, h) { y(f, h) }` with `fn y(f, h) { h(|| f(..)) }`): the
-        // body knows neither value. It gives `f` to `h` as a run of its own
-        // (`Run::via` names `h`), as for `h(|| f(..))` in the body, and its
-        // callers check the run with the values that they know. The node
-        // makes no task for it. Only a call of an item (`Apps::nest_ok`): a
-        // spawn of a closure that does `g(f)` keeps the rules of its task
-        // (R-CODE of `templates::two_runs`).
-        let up = if task && depth == 0 && apps.nest_ok && run.how.foreign && run.via_only {
-            via_up(cx, run, runs, of, &fns)?
-        } else {
-            None
-        };
-        let task_how = if task && depth == 0 && up.is_none() {
+        // A value that the node does not know stays a task of the node.
+        let open_task = |g: &FnVal| up.is_none() || matches!(g, FnVal::Unknown);
+        let task_how = if task && depth == 0 && fns.iter().any(open_task) {
             Some(TaskOf {
                 thread: run.how.thread,
                 twice: run.how.twice || code_twice,
@@ -8665,7 +8711,7 @@ fn apply_runs(
                         x.self_via &= own;
                     }
                 }
-                if task && depth == 0 && up.is_none() {
+                if task && depth == 0 && open_task(g) {
                     a.task_run = Some(index);
                     a.task_how.clone_from(&task_how);
                 } else if task {

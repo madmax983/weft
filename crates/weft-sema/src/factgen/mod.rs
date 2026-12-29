@@ -3674,9 +3674,11 @@ fn env_value(
         };
         let mut v = v;
         // In the terms of the interface, a function value of a capture is
-        // the value that the run node gives (stage F12, part `runs`).
+        // the value that the run node gives (stage F12, part `runs`). A
+        // value of a type parameter can be one too: the closure can give it
+        // to code of a caller (`|| g(t)`, hole hunt round 26).
         let fns = alpha::capture_ty(p, cx.tys, c, k32)
-            .is_some_and(|t| crate::props::ir_has_fns(cx.tys, t));
+            .is_some_and(|t| crate::props::ir_has_fns(cx.tys, t) || cx.tys.mentions_param(t));
         if seed.is_none() && fns && cap.mode != CaptureMode::ByRef {
             v.top.fns.insert(crate::analysis::FnVal::Capture(k32));
         }
