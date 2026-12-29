@@ -52,7 +52,7 @@
 //!   move of a part also `moved_part` of the part.
 //! - **D4 (suspension cover).** An abort that unwinds a frame with a live
 //!   linear value has `may_abort` at the aborting node.
-//! - **C6 (fault cover, [`fault`]).** A read of a cell that an earlier op
+//! - **C6 (fault cover, `oracle/facts/fault.rs`).** A read of a cell that an earlier op
 //!   freed (a dangling reference) has an error of memory safety in the
 //!   facts of a frame that was alive at the free, on the path of the run
 //!   of the frame from the free. Else the facts lose an event of the run,
@@ -283,7 +283,7 @@ pub struct FactInput {
     pub comps: Result<Vec<Component>, String>,
     /// True if the checker rejects the program (an error diagnostic), false
     /// if it accepts it, `None` if the run does not know (a run of an
-    /// analysis). C6 uses it ([`fault`]).
+    /// analysis). C6 uses it (`oracle/facts/fault.rs`).
     pub rejected: Option<bool>,
 }
 
@@ -682,7 +682,7 @@ pub struct FactOracle {
     parents: HashMap<usize, usize>,
     /// The tasks of the run that are done.
     done: HashSet<usize>,
-    /// The state of C6 (the fault cover, [`fault`]).
+    /// The state of C6 (the fault cover, `fault`).
     faults: fault::Faults,
     /// What the run saw.
     pub report: FactReport,
