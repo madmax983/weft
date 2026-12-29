@@ -297,6 +297,11 @@ theorem capture_alloc_new {s : State} {v : Val} (h : OwnInv s) :
   rw [getD_push_false]
   simp only [Array.getD, ← h.csz, Nat.lt_irrefl, dite_false]
 
+theorem isCellS_top {s : State} {f : Frame} {l : LocalId} {a : Addr} (ht : TopIs s f)
+    (ha : f.cells[l]? = some (some a)) : IsCellS s a := by
+  obtain ⟨fs, hfs⟩ := ht
+  exact .inl ⟨.code f, by rw [hfs]; exact List.mem_cons_self .., l, (cellOf_code f l a).mpr ha⟩
+
 theorem isCell_top {s : State} {f : Frame} {l : LocalId} {a : Addr} (ht : TopIs s f)
     (ha : f.cells[l]? = some (some a)) : IsCell s a := by
   obtain ⟨fs, hfs⟩ := ht

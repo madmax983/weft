@@ -1551,6 +1551,15 @@ def IsCell (s : State) (a : Addr) : Prop :=
   (∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a) ∨
     ∃ w ∈ parkFrames s, ∃ l : LocalId, w.cellOf l = some a
 
+/-- A cell of the running task (stage C1): a cell of a frame of its stack or of one of its
+continuations. The cells of the other tasks are not in it. -/
+def IsCellS (s : State) (a : Addr) : Prop :=
+  (∃ w ∈ s.frames, ∃ l : LocalId, w.cellOf l = some a) ∨
+    ∃ w ∈ contFrames s, ∃ l : LocalId, w.cellOf l = some a
+
+theorem IsCellS.isCell {s : State} {a : Addr} (h : IsCellS s a) : IsCell s a :=
+  h.imp id fun ⟨w, hw, l, hl⟩ => ⟨w, List.mem_append_left _ hw, l, hl⟩
+
 /-- The buffers of the value at address `a` (none if it has no value, or if its
 value is not a tree). -/
 def bufsAt (h : Array (Option Val)) (a : Addr) : List Addr :=

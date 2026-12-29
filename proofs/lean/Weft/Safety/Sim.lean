@@ -350,7 +350,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hOS : OthersStep s T := by
     refine ⟨othersKept_of_foot hfr hO (fun _ _ h => h) hft
       (fun a h _ => ⟨by rw [hTh]; exact (hold a h).1, by rw [hTk]; exact (hold a h).2.1⟩)
-      (by rw [hTl, hlS]), ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
+      (by rw [hTl, hlS]) hinv.own (fun _ _ h => h) (fun b h _ => by rw [hTh]; exact (hold b h).1),
+      ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
         Nat.le_trans hcm1.nextId (by rw [hTn]; exact hcS.2.2.2), fun _ _ h => h.keep hcT,
         hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz, hcT.templEq⟩,
       markFrom_push3 hfr hTfr (by simp [noTm]) (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩

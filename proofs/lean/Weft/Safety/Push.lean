@@ -441,7 +441,7 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (htg : ∀ x ∈ (targets tys bd).getD r [], i.has x = true) :
     ∃ (b : Addr) (ps : List Nat) (w : Val) (a : Addr), v = .ref ⟨b, ps⟩ ∧
       s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a (some e)) ∧ OwnD flatDepth w ∧
-      IsCell s b ∧ ar ≠ b ∧ ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
+      IsCellS s b ∧ ar ≠ b ∧ ∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none := by
   have hget : ∀ {b : Addr} {ps : List Nat}, VecIn s b ps (.vec e) → ∃ (w : Val) (a : Addr),
       s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a (some e)) ∧
         OwnD flatDepth w := by
@@ -459,7 +459,7 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     have hxi := htg x hxt
     obtain ⟨hxb, hin⟩ := vecIn_target hinv hxe (vrefOf_heavy hre) hxi hxc
     obtain ⟨w, a, hw, hg, hd⟩ := hget hin
-    have hcb := isCell_top hinv.top hxb
+    have hcb := isCellS_top hinv.top hxb
     refine ⟨b, ps, w, a, rfl, hw, hg, hd, hcb, fun e1 => ?_, fun l' hl' => ?_⟩
     · have := hinv.distinct r x b (e1 ▸ har) hxb
       subst this; exact vecPath_none (vecOf_of_vref hre) (ownOf_of_vref hre) hxe
@@ -470,7 +470,7 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       | some k' => exact (vecPath_none (vecOf_of_kind hk') (ownOf_of_kind hk') hxe).elim
   · rw [hre] at hre'; cases hre'
     obtain ⟨u, a, hu, hg, hd⟩ := hget hbv
-    have hcb : IsCell s b := .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩
+    have hcb : IsCellS s b := .inl ⟨w, List.mem_of_mem_tail hw, y, hy⟩
     exact ⟨b, ps, u, a, rfl, hu, hg, hd, hcb, fun e1 => hnf r (e1 ▸ har),
       fun l' hl' => absurd hl' (hnf l')⟩
 
@@ -494,7 +494,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     (hn : d.name = "Vec.push") (hch : f.chain = false)
     (hok : ∀ i0, ia[f.block]? = some (some i0) →
       PushOk tys bd (i0.run (stmtsInit blk blk.stmts.size)) args l)
-    (hO : ∀ a : Addr, IsCell s a → ∀ x ∈ bufsAt s.heap a, O x) :
+    (hO : ∀ a : Addr, IsCellS s a → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s' := by
@@ -507,11 +507,11 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
   have hab : a ∈ bufsAt s.heap b ∧ ∃ vs, s.heap[a]? = some (some (.list (some e) vs)) := by
-    rcases hinv.own.treeC b hcb w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rcases hinv.own.treeC b hcb.isCell w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some hbv hbs]; exact get_vec_tree _ ps _ w bs a _ hbs hga
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   obtain ⟨hab, vs, hav⟩ := hab
-  have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
+  have hna : ¬ IsCell s a := (hinv.own.out b a hcb.isCell hab).1
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
@@ -548,7 +548,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     rw [hfs2] at this ⊢; rw [hfr] at this; simp only [List.tail_cons] at this; rw [this]
   have hdepth := vrefOf_depth hre
   have hcb2 : IsCell s2 b := by
-    rcases hcb with ⟨w, hw, y, hy⟩ | hk
+    rcases hcb.isCell with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
       rw [hfr2]; rw [hfr] at hw; exact hw
     · exact .inr (by rw [(hf1.2.2.2.1.conts.trans hf2.2.2.2.1.conts).park]; exact hk)
@@ -612,11 +612,11 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
   have hab : a ∈ bufsAt s.heap b ∧ ∃ vs, s.heap[a]? = some (some (.list (some e) vs)) := by
-    rcases hinv.own.treeC b hcb w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rcases hinv.own.treeC b hcb.isCell w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some hbv hbs]; exact get_vec_tree _ ps _ w bs a _ hbs hga
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   obtain ⟨hab, vs, hav⟩ := hab
-  have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
+  have hna : ¬ IsCell s a := (hinv.own.out b a hcb.isCell hab).1
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
@@ -683,7 +683,7 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     (hn : d.name = "Vec.clear") (hch : f.chain = false)
     (hok : ∀ i0, ia[f.block]? = some (some i0) →
       ClearOk tys bd (i0.run (stmtsInit blk blk.stmts.size)) args l)
-    (hO : ∀ a : Addr, IsCell s a → ∀ x ∈ bufsAt s.heap a, O x) :
+    (hO : ∀ a : Addr, IsCellS s a → ∀ x ∈ bufsAt s.heap a, O x) :
     Safe (step env) s fun _ s' =>
       (∃ g, At env tys bd ca ia s' g ∧ NewCells f g s ∧ g.body = f.body ∧ g.chain = f.chain ∧ Moved bd f g) ∧
         FootP f O s s' := by
@@ -696,11 +696,11 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
   have hab : a ∈ bufsAt s.heap b ∧ ∃ vs, s.heap[a]? = some (some (.list (some e) vs)) := by
-    rcases hinv.own.treeC b hcb w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    rcases hinv.own.treeC b hcb.isCell w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some hbv hbs]; exact get_vec_tree _ ps _ w bs a _ hbs hga
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   obtain ⟨hab, vs, hav⟩ := hab
-  have hna : ¬ IsCell s a := (hinv.own.out b a hcb hab).1
+  have hna : ¬ IsCell s a := (hinv.own.out b a hcb.isCell hab).1
   have hra : ar ≠ a := fun e1 => hna (e1 ▸ isCell_top hinv.top har)
   -- The move of the receiver.
   let s1 := storeCell s ar .moved
@@ -733,8 +733,8 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hi1] at hinv1
   -- The elements are flat, and the new list is empty.
   have hfl : ∀ x ∈ vs, Flat x := fun x hx =>
-    flat_of_valOk ((hinv.own.nolin b a hcb hab vs hav x hx).2 e rfl) (vrefOf_depth hre).1
-  have hcb1 : IsCell s1 b := hcb
+    flat_of_valOk ((hinv.own.nolin b a hcb.isCell hab vs hav x hx).2 e rfl) (vrefOf_depth hre).1
+  have hcb1 : IsCell s1 b := hcb.isCell
   have hab1 : a ∈ bufsAt s1.heap b := by
     rcases hinv1.own.treeC b hcb1 w h1b with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some h1b hbs]; exact (get_vec_tree _ ps _ w bs a _ hbs hga).1

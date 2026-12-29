@@ -944,7 +944,7 @@ theorem advance_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       (operandsInit #[.Const (.Duration ms)])) = i0.run (stmtsInit blk blk.stmts.size) := by
     rfl
   rw [← hops] at hinv2
-  have ht := native_tail (O := fun b => ∃ a : Addr, IsCell s2 a ∧ b ∈ bufsAt s2.heap a) env tys bd
+  have ht := native_tail (O := fun b => ∃ a : Addr, IsCellS s2 a ∧ b ∈ bufsAt s2.heap a) env tys bd
     (ann f.body).1 (ann f.body).2 s2 f ws hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl fn ty _ l caps nn u
     hkd hfr2 hch hinv2 .unit hkl .unit trivial
   have hpmL : f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e) :=

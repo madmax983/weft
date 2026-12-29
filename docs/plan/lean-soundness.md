@@ -4553,6 +4553,31 @@ last branch, and only its slice captures and its index change (`setCapture`). Mu
 mfn1-mfn3. A link of `acc` to the steps of the machine, and of `SplitsOk` to the facts of
 the checker, needs a model of races in the machine, which it does not have yet.
 
+### 4.4w Stage C1: a task keeps the buffers of the other tasks (2026-12-29)
+
+The goal is to put the branch bodies of parallel chains in the fragment (stages C1 to C4).
+A branch body reads or writes an item of a buffer that the parent task owns. Before C1 the
+footprint of a step was each buffer of each cell (`IsCell`, which includes the frames of
+the other tasks), so after a step of any task the proof knew nothing about a buffer of the
+parent.
+
+As built:
+
+- `IsCellS` (`Bufs.lean`) is a cell of the stack or of a continuation of the running
+  task. The footprint `O` of a step is now the buffers of the cells of `IsCellS`.
+- `OthersKept` (`Stack.lean`) has a fourth conjunct: each buffer of a cell of another task
+  keeps its value. `TaskBuf` names these buffers. `notTaskBuf_of_own` shows from `Others`
+  and `OwnInv.disj` that such a buffer is not in the footprint, and
+  `othersKept_of_footP` takes the new facts `hOB` and `holdB`.
+- The steps that free cells without `Foot` (the `Return` of a frame, the `Return` through
+  a clause mark, `Dead` and the pop in an unwinding, the drop of a template) show the fact
+  directly: a buffer of another task is not a cell, and it is not a buffer of a freed cell
+  (`OwnInv.out`, `OwnInv.disj`). `RestKeep` and `dead_U` (`UnwindInv.lean`) carry it, and
+  `keep_endState_otB` is the fact for the pop of the own cells of a frame.
+
+No body comes into the fragment (1159 and 909 on 193 programs): C2 uses the fact. Mutations
+mc1a-mc1d.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.

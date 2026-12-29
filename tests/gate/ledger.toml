@@ -11729,3 +11729,11 @@ files = ["tests/gate/probes/verify/s5/R3a/p/rt1.wf"]
 codes = ["W0601"]
 reason = "hole H2 (the parts of a type parameter in a value that is linear by its own type): `generic_pair<T>(p: (Tx, T))` consumes only `p.0`, so it drops the part `T` (part `drops`, `Generic::parts`). The call `generic_pair((begin(1), Lock { id: 2 }))` (line 79) is now W0601: the `Lock` goes away with no consume (true positive). The program stays rejected with the same codes"
 stage = "Track P, type parameter parts"
+
+[[entry]]
+class = "lost-clean"
+files = ["tests/gate/probes/fixes/r0z9cc/h2_f03c_once_ok.wf"]
+codes = ["W0502"]
+reason = "A value that the caller gives to other code of the caller is now a run of the callee (`transfer::via_up`, hole hunt round 26), so the callee is no longer refused with W0708, and the facts count one run of `k`. The old W0502 was not correct"
+signed_by = "Track P thread (independent reviewer), 2026-12-29: oracle clean for seeds 1, 2, 3, 7, 42 (k runs one time through f = |x| x() and run1); the twin h2_f03_foreign_code_twice_once_bad.wf faults at 8:30 and keeps W0502"
+stage = "Soundness hunt, round 26"
