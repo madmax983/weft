@@ -833,7 +833,12 @@ How the builder applies the table (`irbuild/cleanup.rs`, plan stage B8):
   before it runs the value (an operation of a local handler with no `escapes_at` does
   not count: it aborts only its handled body), and a linear closure in the argument is
   then live across the call (W0602, `templates::held_closures`), as a value of a type
-  parameter in `holds` is. The variable gets the abort and the `multi` of the call
+  parameter in `holds` is. Only the function parts of the argument count
+  (`templates::fn_parts`): a linear part of a tuple, a struct or a payload, with its own
+  `on abort`, is no error there. A parameter of a linear type with a function part
+  (`(T, fn())`) gets the `UnwindValue` of its linear parts only (`unwind_parts`), so
+  the chain does not drop a closure in another part: such a closure gets no
+  `on abort`, and it is W0602 also if its captures have one (program 442b). The variable gets the abort and the `multi` of the call
   (`generic::copy_held`), but it is not `once`, so W0503 does not apply to it: a `multi`
   operation after the run gives no error (`once` closures have their checks in
   `templates::given_out` and `Run::after`).
