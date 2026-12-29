@@ -1252,6 +1252,17 @@ pub fn turns(
         let e = out.entry(x.key).or_default();
         e.earlier.extend(x.turns.earlier.iter().copied());
         e.between.extend(x.turns.between.iter().copied());
+        // The runs of one call can be at more than one node (its `Main` and
+        // the node of a task), in the other order. So the order that the
+        // callee states counts, with the runs of the calls before and after.
+        for &h in x.turns.earlier.iter().filter(|h| **h != x.key) {
+            if at.iter().any(|a| a.key == x.key && comes(a.node, x.node)) {
+                out.entry(x.key).or_default().between.insert(h);
+            }
+            if at.iter().any(|b| b.key == h && comes(x.node, b.node)) {
+                out.entry(h).or_default().between.insert(x.key);
+            }
+        }
     }
     for h in at {
         let firsts: Vec<&TurnAt> = at

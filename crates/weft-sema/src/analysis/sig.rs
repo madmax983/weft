@@ -1208,7 +1208,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (x.then, x.before),
         x.args.len(),
         x.how.clone(),
-        x.after.len() + x.follows.len(),
+        x.after.len() + x.follows.len() + x.turns.len(),
         (
             x.during.clone(),
             x.rest.clone(),
@@ -1289,6 +1289,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.caught |= r.caught;
     x.after.extend(r.after.iter().copied());
     x.follows.extend(r.follows.iter().copied());
+    x.turns.join(&r.turns);
     for a in &r.args {
         if !x.args.contains(a) {
             x.args.push(a.clone());
@@ -1336,7 +1337,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (x.then, x.before),
             x.args.len(),
             x.how.clone(),
-            x.after.len() + x.follows.len(),
+            x.after.len() + x.follows.len() + x.turns.len(),
             (
                 x.during.clone(),
                 x.rest.clone(),

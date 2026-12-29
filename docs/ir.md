@@ -6703,7 +6703,7 @@ in the default set):
     (`templates::changes_before_abort`; program 398, test `runs_and_handlers.rs`).
 - `Run::turns` of a function value has the other values of the interface that the body can run before
   it, and between two runs of it. A caller emits the task of each value alone, so it changes the
-  places of the values in between before the next run (`Applied::between`; program 458, test
+  places of the values in between before the next run (`Applied::between`; programs 458 and 461, test
   `callback_turns.rs`).
 - A closure can start a task in a scope of its maker. `Summary::task_uses` has the places of the
   task, and `Run::follows` has the values that can run after the start (program 455).

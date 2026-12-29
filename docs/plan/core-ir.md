@@ -19593,6 +19593,14 @@ places, and also `fn id(e: E) -> E`, a struct with such an enum, and `Option<E>`
 `let e = mk(&v); v.clear(); show(e)`. Now a definition with a reference in a part of its own counts as one
 more reference. No verdict of an older program of the repository changes. Program 460 has the forms.
 
+The order of the callbacks (`Run::turns`, round 26) had two more holes. First, `sig::join_run` did not
+join this part, so in a recursive group a run kept the order of the first round of the fixpoint (found in
+review). Second, the runs of one call can be at two nodes: the `Main` node and the node of a task. The order
+that the callee states then did not agree with the order of the nodes, and `tasks::turns` used it only for runs
+at one node. Now the stated order counts together with each run of a call before and after. Program 461 has the
+forms. The second test of `callback_turns.rs` makes up to three functions that call each other: the old build
+accepts 12 of 2,000 such programs that have a fault, and the new one accepts none of 15,000.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

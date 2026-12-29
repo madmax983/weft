@@ -7,12 +7,18 @@
 //! conflict in one way. If the checker accepts the program, no run of it has a
 //! fault.
 //!
+//! In the second test, up to three functions with random bodies call each other
+//! (hole hunt round 27). The order of the runs then comes from the summaries, and
+//! from the fixpoint of a recursive component.
+//!
 //! `CALLBACK_TURNS_FROM` and `CALLBACK_TURNS_COUNT` select other seeds
-//! (`differential/seeded.rs`).
+//! (`differential/seeded.rs`), and `CALLEE_TURNS_..` for the second test.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod differential;
+
+use std::fmt::Write as _;
 
 use differential::seeded::{assert_faults, outcomes, Rng};
 
@@ -52,6 +58,8 @@ struct Body<'a> {
     pushes: bool,
     /// The program has the operation `q` with a handler around `mid`.
     performs: bool,
+    /// The functions `m0`, `m1` and so on that the body can call.
+    callees: usize,
 }
 
 impl Body<'_> {
@@ -88,6 +96,17 @@ impl Body<'_> {
 
     /// One statement. It can add a function value to `have`.
     fn statement(&mut self, depth: u32, have: &mut Vec<String>) -> String {
+        if self.callees > 0 && self.rng.chance(30) {
+            let m = self.rng.below(self.callees);
+            let (a, b) = (self.rng.pick(have), self.rng.pick(have));
+            let task = self.rng.chance(20);
+            let call = format!("m{m}({a}, {b}, v, n - 1)");
+            return if task && !self.pushes {
+                format!("scope {{ t => t.spawn(|| {call}); () }}")
+            } else {
+                call
+            };
+        }
         if depth == 0 || self.rng.chance(50) {
             return match self.rng.below(7) {
                 0 if self.pushes => "v.push(4)".to_string(),
@@ -160,6 +179,7 @@ fn program(seed: u64) -> (String, String) {
         names: 0,
         pushes: kind == 2 || kind == 4,
         performs,
+        callees: 0,
     };
     let code = body.block(depth, &["f".to_string(), "h".to_string()]);
     let params = "(f: fn(), h: fn(), v: &Vec<u64>) / async, fail, mut(v)";
@@ -177,8 +197,54 @@ fn mid{params} {{ handle Q {{ fn q() {{ resume(()) }} }} in {{ run(f, h, v) }} }
     (text, format!("depth {depth}"))
 }
 
+/// The program of `seed` with functions that call each other, and its kind.
+fn program_of_callees(seed: u64) -> (String, String) {
+    let mut rng = Rng(seed);
+    let kind = rng.pick(&[0, 0, 0, 1, 2, 3, 4, 4, 5]);
+    let callees = 2 + rng.below(2);
+    let mut text = HEAD.to_string();
+    for m in 0..callees {
+        let depth = u32::try_from(rng.below(2)).unwrap();
+        let mut body = Body {
+            rng: &mut rng,
+            names: 0,
+            pushes: kind == 2 || kind == 4,
+            performs: false,
+            callees,
+        };
+        let have = ["f".to_string(), "h".to_string()];
+        // The part before the test of `n` runs in each call.
+        let first = if body.rng.chance(40) {
+            let callees = std::mem::take(&mut body.callees);
+            let first = body.block(depth, &have);
+            body.callees = callees;
+            first
+        } else {
+            "()".to_string()
+        };
+        let code = body.block(depth, &have);
+        let _ = writeln!(
+            text,
+            "fn m{m}(f: fn(), h: fn(), v: &Vec<u64>, n: u64) / async, fail, mut(v) {{ {first}; if n > 0 {{ {code} }} }}"
+        );
+    }
+    let main = MAINS[kind].replace("mid(", "m0(").replace("&z)", "&z, 3)");
+    let main = main.replace("&w)", "&w, 3)");
+    let _ = writeln!(text, "fn main() / async, fail {{ {main} }}");
+    (text, format!("callees {callees}"))
+}
+
 #[test]
-fn callbacks_that_run_by_turns_have_no_accepted_fault() {
+fn callbacks_of_functions_that_call_each_other_have_no_accepted_fault() {
+    let results = outcomes("CALLEE_TURNS", 1500, program_of_callees);
+    assert_faults("CALLEE_TURNS", &results);
+    // The checker accepts a good part of the programs.
+    let accepted = results.iter().filter(|(_, o)| !o.rejected).count();
+    assert!(accepted * 8 > results.len(), "accepted: {accepted}");
+}
+
+#[test]
+fn callbacks_that_that_run_by_turns_have_no_accepted_fault() {
     let results = outcomes("CALLBACK_TURNS", 2000, program);
     assert_faults("CALLBACK_TURNS", &results);
     // The checker accepts a good part of the programs.

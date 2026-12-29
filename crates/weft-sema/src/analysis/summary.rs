@@ -528,6 +528,27 @@ pub struct Turns {
     pub between: BTreeSet<(u32, bool)>,
 }
 
+impl Turns {
+    /// Adds the values of `other`: a value that can run in one of the two
+    /// orders can run in the join.
+    pub fn join(&mut self, other: &Self) {
+        self.earlier.extend(other.earlier.iter().copied());
+        self.between.extend(other.between.iter().copied());
+    }
+
+    /// The number of values in both parts. A join never makes it smaller.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.earlier.len() + self.between.len()
+    }
+
+    /// True if no value is in the two parts.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.earlier.is_empty() && self.between.is_empty()
+    }
+}
+
 /// The places of the tasks that can run while a body waits at an operation
 /// of one effect (part `waits`, follow-up F19.5), or while it runs a
 /// function value of its interface (`Run::during`).
