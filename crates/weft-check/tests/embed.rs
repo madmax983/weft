@@ -8255,3 +8255,149 @@ fn the_copy_of_a_callee_frame_through_a_handle_is_in() {
         embed_errors(&bad)
     );
 }
+
+/// The mirror of the function `name` of program 411, with the map and the
+/// rows of the facts.
+fn opaque_body(
+    name: &str,
+) -> (
+    weft_sema::factgen::embed::Mirrored,
+    EmbedBody,
+    weft_sema::factgen::Component,
+    Refinement,
+) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/411_opaque_tasks_and_moved_handles.wf");
+    let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let c = check_source("t.wf", &src, Options::from_markers(&src));
+    let built = weft_sema::irbuild::build(&c.analysis);
+    let (prog, comps) = weft_sema::factgen::components_built(&c.analysis, built);
+    let comp = comps
+        .expect("the components build")
+        .into_iter()
+        .find(|k| k.facts.name == name)
+        .expect("the component");
+    let gen = weft_check::invalidated_at(&comp.facts).expect("the facts are well formed");
+    let graph = weft_check::proof::fact_graph(&comp.facts, &gen).expect("the rows are in range");
+    let ms = weft_sema::factgen::embed::mirrors(&prog.program, &comp, &gen).expect("the mirrors");
+    let mut one = ms.into_iter().next().expect("a body");
+    let r = weft_sema::factgen::embed::refinement(&graph, &one).expect("the map");
+    let m = std::mem::replace(&mut one.mirror, Err("taken"))
+        .unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+    assert!(
+        refines(&graph, &m, &r),
+        "`{name}`: the mirror refines the facts"
+    );
+    (one, m, comp, r)
+}
+
+/// Track P (program 411): a generic body spawns a function value of a
+/// caller (`s.spawn(f)` with `f: fn() -> T`). The facts give the handle `t`
+/// the places of a result of the `spawn`, and the `spawn` node runs nothing
+/// of the mirror. A new node right after the `spawn` binds `t` as the
+/// result of a call (`opaque_task_binds`), and a handle that is a closure
+/// value as a closure value with no captures. Before, each body was out ("a
+/// kill that is not a binding or the end of a version"); the effects proof
+/// was out too ("a linear value whose flags depend on a type parameter").
+/// Each clean body of program 411 now has the two proofs. Mutation: with no
+/// binding of `t`, the read of `t` at `detach` is unbound.
+#[test]
+fn the_handle_of_a_task_of_a_function_value_is_a_result_of_the_spawn() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/programs/411_opaque_tasks_and_moved_handles.wf");
+    let all = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // The program with no bad case.
+    let (head, rest) = all
+        .split_once("    // The call changes the object through the moved handle")
+        .expect("the bad case");
+    let (_, tail) = rest.split_once("//~ W0301\n").expect("the marker");
+    let src = format!("{head}{tail}");
+    for f in [
+        "detached",
+        "joined",
+        "joined_value",
+        "chained",
+        "two_tasks",
+        "in_a_closure",
+        "on_a_branch",
+        "new",
+        "test \"moved_after_read\"",
+        "test \"moved_after_data\"",
+        "test \"moved_after_a_copy\"",
+        "main",
+    ] {
+        assert_proved(&src, f);
+    }
+    let (one, m, comp, _) = opaque_body("detached");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    let t = one
+        .vars
+        .iter()
+        .find(|(v, _)| comp.facts.var(**v).name == "t")
+        .map(|(_, &i)| i)
+        .expect("a mirror variable for `t`");
+    let binds: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| m.nodes[n].kill.contains(&t) && !matches!(m.nodes[n].instr, EmbedInstr::Nop))
+        .collect();
+    assert_eq!(binds.len(), 1, "one binding of `t`");
+    let mut bad = m;
+    bad.nodes[binds[0]].instr = EmbedInstr::Nop;
+    bad.nodes[binds[0]].kill.clear();
+    assert!(
+        embed_errors(&bad)
+            .iter()
+            .any(|e| matches!(e, EmbedError::Unbound { .. })),
+        "no binding of `t`: {:?}",
+        embed_errors(&bad)
+    );
+}
+
+/// Track P (program 411): a body moves an `Rc` handle into a call that
+/// changes the object (`push_and_read_data(c)` with `mut(Cache)`), and the
+/// object holds a reference into its own group (`c.refs.push(&c.data[0])`
+/// of `new`). The call gets a new mutable reference to the handle itself
+/// (`moved_cells`), so B1rc can take the object away there (`fp_handle`),
+/// and `ir_rc::rc_moves_ok` accepts the move. With a second handle of the
+/// object (`d = c.clone()`), the moved handle gets a group of its own too.
+/// Before, each body was out ("a change of a place with no reference to
+/// it"). Mutation: with the group of a handle place in place of the root
+/// group, `rc_moves_ok` rejects the move.
+#[test]
+fn a_call_that_changes_an_object_and_moves_its_handle_gets_the_handle() {
+    use weft_verified::ir_rc::rc_moves_ok;
+    for name in ["test \"moved_after_data\"", "test \"moved_after_a_copy\""] {
+        let (one, m, comp, r) = opaque_body(name);
+        let rows = comp.facts.rows();
+        let rc = &one.rc;
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        assert!(rc_ok(&m, rc), "{name}");
+        assert!(rc_moves_ok(&m, &rows, &r, rc), "{name}");
+        let (call, t, h) = (0..m.nodes.len())
+            .find_map(|n| match &m.nodes[n].instr {
+                EmbedInstr::Call { args } => args.iter().find_map(|&(t, is_mut)| {
+                    let g = m.groups.get(t)?;
+                    let cell = g.len() == 1
+                        && g[0].path.is_empty()
+                        && !g[0].wild
+                        && rc.handle.get(g[0].root).is_some_and(Option::is_some);
+                    (is_mut && cell).then_some((n, t, g[0].root))
+                }),
+                _ => None,
+            })
+            .expect("a call with a reference to a handle");
+        assert!(
+            (0..m.nodes.len()).any(|k| m.nodes[k].succs.contains(&call)
+                && matches!(m.nodes[k].instr, EmbedInstr::Borrow { dst, x } if dst == t && x == h)),
+            "{name}: a `Borrow` of the handle before the call"
+        );
+        let mut bad = m;
+        bad.groups[t][0].path = vec![0];
+        assert!(!rc_moves_ok(&bad, &rows, &r, rc), "{name}");
+    }
+}
