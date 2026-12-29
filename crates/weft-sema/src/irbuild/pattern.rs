@@ -77,12 +77,24 @@ pub(super) struct Plan {
     /// it, or the value is a temporary. So no code reads the value after the
     /// `match`, and an arm whose variant holds nothing linear finishes it
     /// ([`Act::Empty`]). The flag is false for an arm whose body names the
-    /// scrutinee: the body can read the value or move it. A `let` and a
-    /// `for` take the value.
+    /// scrutinee: the body can read the value or move it. If no arm that
+    /// moves a part comes to the end of the `match`, `match_into` takes the
+    /// `Consume` out again. A `let` and a `for` take the value.
     pub(super) takes_all: bool,
 }
 
 impl Plan {
+    /// The places of the actions [`Act::Empty`] of the pattern.
+    pub(super) fn empty_places(&self) -> Vec<Place> {
+        self.acts
+            .iter()
+            .filter_map(|a| match a {
+                Act::Empty(_, q, _) => Some(q.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Returns true if the pattern has a test: it can fail.
     pub(super) fn has_tests(&self) -> bool {
         !self.tests.is_empty()

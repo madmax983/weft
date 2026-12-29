@@ -106,6 +106,16 @@ fn identity(p: E) -> E {
     }
 }
 
+// Clean: the only arm that moves a part returns. The code after the
+// `match` reads the value, so the arm `Two(n)` does not finish it.
+fn early_identity(p: E) -> E {
+    match p {
+        One(a, t) => { return One(a, t) },
+        Two(n) => {}
+    }
+    p
+}
+
 fn pair_token(p: (u64, Token)) {
     let (n, t) = p
     use_token(t)
@@ -155,6 +165,14 @@ fn clean() / fail {
         Two(n) => {}
     }
     match identity(Two(6)) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match early_identity(One(9, T { id: 21 })) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match early_identity(Two(10)) {
         One(a, t) => { close(t) },
         Two(n) => {}
     }
@@ -226,6 +244,15 @@ fn local_drops() {
     let Token(cb) = t
 }   //~ W0601
 
+// Bad: the arm `One` moves a part and comes to the end of the `match`.
+fn reuse(p: E) -> E {
+    match p {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    p   //~ W0302
+}
+
 fn bad() {
     let x = T { id: 8 }
     let k = || close(x)
@@ -243,6 +270,10 @@ fn bad() {
     gen_drops(LGen { x: noop })
     opt_drops(Has(Token { callback: noop }))
     local_drops()
+    match reuse(Two(11)) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
 }
 
 fn main() / fail {

@@ -1336,6 +1336,9 @@ test_n+1: Unreachable                    (W0120 says that the arms cover each va
   a temporary (`Act::Empty`, `Plan::takes_all`). Then no code reads the value after the
   `match`, so the `Consume` cannot make a use after a move. An arm whose body names the
   scrutinee (`Two(n) => p`) has no `Consume`: the body can read the value or move it.
+  If no arm that moves a part comes to the end of the `match` (each one returns), the
+  builder takes the `Consume` statements out again: the code after the `match` can read
+  the value (`match p { One(a, t) => { return One(a, t) }, Two(n) => {} }; p`).
   Before, the arm `Two(n)` did not end the value, and
   `match p { One(a, t) => close(t), Two(n) => {} }` was W0601 at the end of the scope
   of `p`. A `match` that takes no part (`One(a, _)` in each arm)

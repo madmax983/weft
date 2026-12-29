@@ -8341,7 +8341,7 @@ cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no
 4b45544a3ca0aad853086a7f15f159671ce4a8151985132646d540639f258d47	clean		tests/programs/442_fn_param_cleanup.wf
 40f8442478a9ef309a1c60300427be1cd4be0584a7446ef1e806e6aa0d43afb1	clean		tests/programs/442b_fn_param_tuples.wf
 596017474331779bbe3664fd92f8a5514344fbc1164f5e29cc68b503f7221782	clean		tests/programs/445_param_parts_in_linear.wf
-f7e7576a46452f50df460688cca33ef83bc1919a406e8be69b7ca7418afc9840	fault	seed 1, workers 1: runtime error: oracle: linear leak: a live linear value goes away with no consume and no `on abort` at tests/programs/446_part_props.wf:200:9	tests/programs/446_part_props.wf
+b99aeb602f3dd1bbb51ed480233b7e0b068bd795ccb43c41c4a2478f8c7b6972	fault	seed 1, workers 1: runtime error: oracle: linear leak: a live linear value goes away with no consume and no `on abort` at tests/programs/446_part_props.wf:218:9	tests/programs/446_part_props.wf
 d5edeef9bfac3181b414f9acda6808d502bc1ba1ab0903dcd0b737a425178ee7	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no `main` and no test block	tests/programs/45_stored.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
