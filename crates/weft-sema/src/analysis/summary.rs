@@ -387,6 +387,12 @@ pub struct OpPlaces {
     /// `Run::kept` for a run. A clause that changes such a place at the run
     /// node, so that the reference is invalid, gets W0312.
     pub kept: std::collections::BTreeSet<(String, IPlace)>,
+    /// The interface places that the body (or a callee) can read after an
+    /// operation, before it gives them a new value, each with the effect of
+    /// the operation. A clause that moves a part of such a place gets W0312
+    /// if a reference of `kept` points to the value: a reference to a value
+    /// stays valid if a part of the value moves, but it cannot read the part.
+    pub read: std::collections::BTreeSet<(String, IPlace)>,
 }
 
 impl OpPlaces {
@@ -394,7 +400,7 @@ impl OpPlaces {
     pub fn join(&mut self, o: &Self) -> bool {
         let size = |x: &Self| {
             (
-                x.given.len() + x.lost.len() + x.before.len() + x.kept.len(),
+                x.given.len() + x.lost.len() + x.before.len() + x.kept.len() + x.read.len(),
                 (x.acts.len(), x.run_first, x.op_first.len()),
             )
         };
@@ -403,6 +409,7 @@ impl OpPlaces {
         self.lost.extend(o.lost.iter().cloned());
         self.before.extend(o.before.iter().cloned());
         self.kept.extend(o.kept.iter().cloned());
+        self.read.extend(o.read.iter().cloned());
         self.acts.extend(o.acts.iter().cloned());
         self.run_first |= o.run_first;
         self.op_first.extend(o.op_first.iter().cloned());
@@ -724,6 +731,33 @@ impl OpOrder {
     }
 }
 
+/// How the two places of a pair of [`Summary::self_kept`] can conflict. The
+/// first place of the pair is always a place that code changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Clash {
+    /// A live reference points into the second place: the change can make
+    /// the reference invalid (W0301 in one body).
+    Ref,
+    /// A task and other code have the two places at the same time: a data
+    /// race if the places overlap (W0405 in one body).
+    Task,
+    /// A call in the body gets the two places as separate arguments: the
+    /// rule of the arguments of a call (W0312 in one body).
+    Call,
+}
+
+impl Clash {
+    /// The root of the second place in `call_arg`.
+    #[must_use]
+    pub const fn root(self) -> u32 {
+        match self {
+            Self::Ref => crate::roots::KEPT,
+            Self::Task => crate::roots::KEPT_TASK,
+            Self::Call => crate::roots::KEPT_CALL,
+        }
+    }
+}
+
 /// The parts of a summary (`docs/ir.md` 6.7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -883,7 +917,8 @@ pub struct Summary {
     /// (plan stage F15): a local clause that a call runs can get a
     /// reference into the callee frame (`clause::given`).
     pub gives_frame: bool,
-    /// In a closure body: the places below a parameter that the body can give
+    /// In a closure body: the places below a parameter or a capture that the
+    /// body can give
     /// to an operation through a captured capability. The clause that a run
     /// of the closure runs gets them (`clause::given`).
     pub gives: Vec<IPlace>,
@@ -929,21 +964,28 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
-    /// A closure body only (stage ALIASRUN): each pair of a place that the
+    /// For a closure body (stage ALIASRUN): each pair of a place that the
     /// body changes and a place that a reference of the body points into
     /// while it is live across that change, with roots that the body sees
     /// as separate (a capture and a parameter). A caller can give the
     /// closure a parameter that aliases its capture: then the change can
     /// make the reference invalid. A node that runs the closure checks each
     /// pair with its σ (W0312).
-    pub self_kept: Vec<(IPlace, IPlace)>,
+    ///
+    /// With [`Clash::Task`], a task of the body has one place of the pair
+    /// and code that can run at the same time has the other one.
+    ///
+    /// For a function: the pairs of a place of a parameter and a place in an
+    /// `rc` group (`f(&w.v, w)`). The call checks two parameters with the
+    /// rule of its arguments.
+    pub self_kept: Vec<(IPlace, IPlace, Clash)>,
     /// As [`Summary::self_kept`], for a change through one capture and a
     /// live reference in another capture. The node that makes the closure
     /// knows the values of the captures. If one of them comes from a
     /// parameter of the maker, only the caller of the maker knows that the
     /// two places are one (`|q| || { v.push(1); print(q) }`): the pair goes
     /// to the part `self_kept` of the maker.
-    pub cap_kept: Vec<(IPlace, IPlace)>,
+    pub cap_kept: Vec<(IPlace, IPlace, Clash)>,
     /// The parameters whose function value the body can use more than one
     /// time, where one use at least is a copy that it gives back or stores:
     /// a later run of the copy is a use too (`fn f(g: fn()) -> (fn(), fn())

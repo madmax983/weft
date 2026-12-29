@@ -1,0 +1,154 @@
+// A function is a value: a callee can run it. The function gives an operation
+// a reference into its own frame, or a callee gives it a reference into the
+// frame of the callee. The frames are gone when the clause reads its parameter
+// after the `resume`.
+
+effect Look { fn look(x: &u64) }
+
+fn run(f: fn()) { f() }
+fn back(f: fn()) -> fn() { f }
+
+fn gives(f: fn(&u64)) {
+    let v = [3]
+    f(&v[0])
+}
+
+fn looks_at_local() / Look {
+    let v = [1]
+    look(&v[0])
+}
+
+fn looks(x: &u64) / Look { look(x) }
+
+fn function_as_value() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        run(looks_at_local)
+    }
+}
+
+fn function_that_comes_back() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        let f = back(looks_at_local)
+        run(f)
+    }
+}
+
+fn local_of_the_callee() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        gives(looks)
+    }
+}
+
+fn value_in_a_closure() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        let f = || gives(looks)
+        f()
+        run(|| run(looks_at_local))
+    }
+}
+
+// A closure in a closure that has the local, and a callee runs the value: the
+// local is a capture of the closure that makes the value.
+fn value_in_two_closures() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        let f = || {
+            let v = [5]
+            let g = || run(|| look(&v[0]))
+            g()
+        }
+        f()
+    }
+}
+
+// The row of the function has the effect. The function that runs the value has
+// no local of its own.
+fn runs_a_value() / Look { run(|| looks_at_local()) }
+
+fn value_behind_a_row() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        runs_a_value()
+    }
+}
+
+fn argument_of_a_value() {
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        let f = looks
+        let v = [1]
+        f(&v[0])
+    }
+}
+
+// The clause of the inner handler performs to the outer handler.
+fn call_in_a_clause() {
+    let w = [4, 6]
+    handle Look { fn look(x) {
+        resume(())
+        print(x)   //~ W0301
+    } } in {
+        handle Look { fn look(y) { looks_at_local() } } in { look(&w[0]) }
+    }
+}
+
+// Clean: the clause reads the parameter before the `resume`.
+fn reads_first() {
+    handle Look { fn look(x) {
+        print(x)
+        resume(())
+    } } in {
+        run(looks_at_local)
+        gives(looks)
+        runs_a_value()
+    }
+}
+
+// Clean: the reference is into a local of the function with the handler.
+fn outer_local() {
+    let w = [4, 6]
+    handle Look { fn look(x) {
+        resume(())
+        print(x)
+    } } in {
+        let f = looks
+        f(&w[0])
+    }
+}
+fn outer_local_in_two_closures() {
+    let w = [4, 6]
+    handle Look { fn look(x) {
+        resume(())
+        print(x)
+    } } in {
+        let h = || {
+            let g = || run(|| look(&w[1]))
+            g()
+        }
+        h()
+    }
+}
+
+fn main() {
+    reads_first()
+    outer_local()
+    outer_local_in_two_closures()
+}

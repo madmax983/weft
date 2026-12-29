@@ -240,12 +240,7 @@ pub fn held_over(
         .chain(facts.lends_mut.iter().filter(|r| !runs.contains(&r.0)))
         .copied()
         .collect();
-    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); facts.nodes.len()];
-    for &(a, b) in &facts.cfg_edge {
-        if let Some(s) = succ.get_mut(a.index()) {
-            s.push(b.index());
-        }
-    }
+    let succ = successors(facts);
     let mut out: BTreeSet<(u32, bool, PlaceId)> = BTreeSet::new();
     let mut add = |ks: &Keys, q: PlaceId| {
         if is_outer(q) {
@@ -432,9 +427,20 @@ impl<'f> Results<'f> {
     }
 }
 
+/// The successors of each node (`cfg_edge`).
+pub fn successors(facts: &FnFacts) -> Vec<Vec<usize>> {
+    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); facts.nodes.len()];
+    for &(a, b) in &facts.cfg_edge {
+        if let Some(s) = succ.get_mut(a.index()) {
+            s.push(b.index());
+        }
+    }
+    succ
+}
+
 /// The nodes where task `t` can run (`active` of the spec): after a node that
 /// starts it, up to a node that joins it.
-fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize> {
+pub fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize> {
     let ends: HashSet<usize> = facts
         .joined_at
         .iter()

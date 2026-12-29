@@ -31,6 +31,7 @@ use weft_ir::{
 };
 
 use super::alpha::{Alpha, AlphaError, Roots};
+use super::holders::Reader;
 use super::kernel::{self, Access, Frag};
 use super::vars::{PartKind, VarKey, Vars};
 use crate::analysis::transfer::{self, Cx};
@@ -159,7 +160,7 @@ pub struct Em<'a> {
     pub second: BTreeMap<weft_facts::TaskId, weft_facts::TaskId>,
     /// The pairs of `Summary::cap_kept` of the closures that the body makes,
     /// in the places of the body (`made_kept`).
-    pub made_kept: Vec<(PlaceId, PlaceId)>,
+    pub made_kept: Vec<crate::analysis::apply::Pair>,
     /// How the code of a task of the body runs the values of the interface
     /// in tasks of its own (`analysis::tasks::add_inner`).
     pub inner_hows: Vec<crate::analysis::tasks::RawHow>,
@@ -637,17 +638,20 @@ impl Em<'_> {
     /// local owns gives the variables of the heap slots that overlap it
     /// (`super::holders`, stage F10.1).
     fn owner_vars(&self, q: PlaceId, base: Option<Key>) -> Vec<VarId> {
+        let mut out = self.holders.unset_vars(self.facts, q, Reader::Body);
         let Some((k, path)) = self.roots.path_of(self.facts, q) else {
-            return self.holders.slot_vars(self.facts, q);
+            out.extend(self.holders.slot_vars(self.facts, q, Reader::Body));
+            return out;
         };
         if Some(k) == base {
-            return Vec::new();
+            return out;
         }
-        let mut out: Vec<VarId> = if self.skip_s == Some(k) {
+        let s: Vec<VarId> = if self.skip_s == Some(k) {
             Vec::new()
         } else {
             self.s_var(k).into_iter().collect()
         };
+        out.extend(s);
         for (_, proj, v) in self.vars.parts_of(k.0, k.1) {
             if let Some(s) = steps(proj) {
                 if is_prefix(&s, &path) || is_prefix(&path, &s) {
@@ -982,6 +986,10 @@ pub(super) fn operand_moves(
         Operand::Copy(q) => {
             let (mut a, al) = em.access(st, q, true)?;
             copied_refs(em, q, &al, &mut a)?;
+            for &x in &al.places {
+                a.vars
+                    .extend(em.holders.unset_vars(em.facts, x, Reader::Body));
+            }
             em.apply(n, kernel::read(&a));
             // A read of a value that can be a `once` closure moves it: a
             // copy would let two calls run the closure (the decision of
@@ -1339,7 +1347,7 @@ fn made_kept(em: &mut Em<'_>, n: NodeId, st: &State, c: weft_ir::ClosureId) -> R
     let clause =
         em.p.body(body)
             .is_some_and(|b| matches!(b.kind, weft_ir::BodyKind::Clause(..)));
-    for (m, k) in &pairs {
+    for &(ref m, ref k, how) in &pairs {
         let ms = apply::iplaces(&mut em.cx(), &sigma, m)?;
         let ks = apply::iplaces(&mut em.cx(), &sigma, k)?;
         // A place with no parameter of the clause is a place of the site: the
@@ -1356,9 +1364,9 @@ fn made_kept(em: &mut Em<'_>, n: NodeId, st: &State, c: weft_ir::ClosureId) -> R
             });
         for &x in &ks {
             for &q in &ms {
-                em.made_kept.push((q, x));
-                if given && apply::may_invalidate(em.facts, q, x) {
-                    em.facts.call_arg.push((n, x, crate::roots::KEPT));
+                em.made_kept.push((q, x, how));
+                if given && apply::clashes(em.facts, (q, x, how)) {
+                    em.facts.call_arg.push((n, x, how.root()));
                     em.facts.call_mut.push((n, q, crate::roots::KEPT_CHANGE));
                 }
             }
@@ -2573,10 +2581,21 @@ pub(super) fn named_refs(em: &Em<'_>, refs: impl IntoIterator<Item = PlaceId>) -
 /// W0605: a reference into place field `place` of a `!Move` struct must be
 /// inside the stated place of the field (`ref_at`, `ref_in`, on a node with
 /// no edges that only `ref_outside` reads).
+///
+/// A store to a place field of a struct behind a parameter also replaces the
+/// value that the field has from the entry on (`Holders::entry_slot`), if the
+/// place is one place.
 fn place_field(em: &mut Em<'_>, st: &State, n: NodeId, place: &Place, v: &Tree) -> R {
     let Some((allowed, text)) = field_place(em, st, place)? else {
         return Ok(());
     };
+    if let [q] = em.alpha(st, place)?.places[..] {
+        // A place of an `Rc` group stands for each object of the type.
+        let one = em.roots.role(em.facts.place(q).root) != Some(super::alpha::Role::Group);
+        if let Some(var) = em.holders.entry_var(em.facts, q).filter(|_| one) {
+            em.facts.rebound_at.push((var, n));
+        }
+    }
     let refs = named_refs(em, v.flat().refs);
     if refs.is_empty() {
         return Ok(());
@@ -3620,7 +3639,14 @@ pub fn call(
         &site,
         crate::analysis::apply::RunKind::Item,
     )?;
-    slot_reads(em, main, read);
+    // Foreign code (`v.len()`) does not know the place fields of a struct.
+    let foreign = decl.body.is_none() && decl.intrinsic.is_none();
+    let by = if foreign {
+        Reader::Body
+    } else {
+        Reader::Callee
+    };
+    slot_reads(em, main, read, by);
     // The tasks of the callee that run while it waits at an operation of a
     // handler (part `waits`, follow-up F19.5).
     waits_at(em, main, &sum.waits, &out.sigma)?;
@@ -6555,7 +6581,7 @@ fn emit_apps(
                     em.facts.multi_at.truncate(multi);
                 }
             }
-            slot_reads(em, n, read);
+            slot_reads(em, n, read, Reader::Callee);
             // Code of a caller reads the places behind the parameters of the
             // body and the `rc` groups that they reach (no slot use: the
             // caller applies the value that it gives).
@@ -7093,7 +7119,7 @@ fn sigma_handles(s: &crate::analysis::apply::Sigma, q: PlaceId) -> Vec<PlaceId> 
 /// (`super::holders`). A callee that reads `c.refs[0]` of an `rc` object
 /// after a change of the referent is W0301, as the same read in the body
 /// (class AB-RC3 of the review of stage F13).
-fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize) {
+fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize, by: Reader) {
     let reads: Vec<PlaceId> = em
         .facts
         .reads_at
@@ -7105,8 +7131,9 @@ fn slot_reads(em: &mut Em<'_>, n: NodeId, from: usize) {
         .collect();
     let mut uses = Vec::new();
     for q in reads {
+        uses.extend(em.holders.unset_vars(em.facts, q, by));
         if em.roots.path_of(em.facts, q).is_none() {
-            uses.extend(em.holders.slot_vars(em.facts, q));
+            uses.extend(em.holders.slot_vars(em.facts, q, by));
         }
     }
     uses.sort();
@@ -7560,6 +7587,13 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
                 &ty.params,
                 (args, dest, origin),
             )?;
+            // The code of the clause that is not known is not code of this
+            // body: its frame is no frame of a value that the body gives.
+            let unknown = crate::analysis::apply::RunKind::Unknown;
+            let gives = |a: &transfer::Applied| a.kind != unknown && a.summary.gives_frame;
+            if !v.apps.iter().any(gives) {
+                em.hx.cap_given.retain(|&(x, q)| x != n || q.is_some());
+            }
         }
         None => {
             if let Some(r) = nodes.ret {

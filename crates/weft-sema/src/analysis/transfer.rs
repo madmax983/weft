@@ -375,7 +375,7 @@ fn store_heap(
 /// The places of the stated place `sp` of a place field (in terms of
 /// `self`), for the struct at fact place `base`. `None` for a stated place
 /// that is not in terms of `self` alone.
-fn field_places(
+pub fn field_places(
     facts: &mut FnFacts,
     base: PlaceId,
     sp: &crate::program::SigPlace,
@@ -1811,6 +1811,12 @@ pub const fn run_inst(body: BodyId, block: weft_ir::BlockId) -> u32 {
     body.0.saturating_mul(1 << 16).saturating_add(block.0)
 }
 
+/// The body of the run node with the instance number `inst` ([`run_inst`]).
+#[must_use]
+pub const fn inst_body(inst: u32) -> BodyId {
+    BodyId(inst >> 16)
+}
+
 /// What a `Call` of the function item `f` with the type arguments `targs`
 /// gives: σ, the value of the result, the places that it changes, and the
 /// values that go behind its reference arguments.
@@ -2260,14 +2266,15 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
 /// no linear value into the part `path` of the local with key `k`, and the
 /// part can hold nothing else.
 ///
-/// The part has a function type, and the type of the local cannot be linear,
-/// so only a linear closure can make the part linear. The part `put_fns` of
-/// the closure gives each function value that goes there, and
-/// [`apply_put_fns`] gives the part these values. Thus the part gets no
-/// linear value of the type (`j.f = || v.clear()` in a closure that
-/// captures `j` by reference, with `struct J { f: fn() }`).
+/// The type of the part holds function values, and the type of the local
+/// cannot be linear, so only a linear closure can make the part linear. The
+/// part `put_fns` of the closure gives each function value that goes to the
+/// part or below it, and [`apply_put_fns`] gives the part these values. Thus
+/// the part gets no linear value of the type (`j.f = || v.clear()` in a
+/// closure that captures `j` by reference, with `struct J { f: fn() }`, and
+/// `l[0] = || print(2)` with `l: Vec<fn()>`).
 fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> bool {
-    if app.kind != super::apply::RunKind::Closure || app.summary.unknown_runs {
+    if app.closure.is_none() || app.summary.unknown_runs {
         return false;
     }
     let Some(local_ty) =
@@ -2291,9 +2298,9 @@ fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> b
             })
             .collect(),
     };
-    let fn_ty = crate::factgen::alpha::place_ty(cx.p, cx.tys, k.0, &place)
-        .is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(..))));
-    if !fn_ty {
+    let has_fns = crate::factgen::alpha::place_ty(cx.p, cx.tys, k.0, &place)
+        .is_some_and(|t| crate::props::ir_has_fns(cx.tys, t));
+    if !has_fns {
         return false;
     }
     let mut found = false;
@@ -2301,7 +2308,7 @@ fn known_fn_slot(cx: &mut Cx<'_>, app: &Applied, k: Key, path: &[PathStep]) -> b
         let at = cx.roots.path_of(cx.facts, *q);
         if at
             .as_ref()
-            .is_none_or(|(kq, pq)| *kq != k || pq.as_slice() != path)
+            .is_none_or(|(kq, pq)| *kq != k || !pq.starts_with(path))
         {
             continue;
         }
@@ -4279,6 +4286,13 @@ fn add_served(cx: &Cx<'_>, (body, block): (BodyId, weft_ir::BlockId), apps: &mut
         if !lexical_app(a) {
             continue;
         }
+        // The node runs the clauses of a function item itself, as a call of the
+        // item does: the item lends only the places of `code_lends`.
+        if a.kind == super::apply::RunKind::Item && !a.summary.performs.is_empty() {
+            a.sigma.local_ops = a.summary.performs.iter().all(|pf| {
+                matches!(pf.cap, super::summary::CapIface::Row) && served.contains(&pf.effect)
+            });
+        }
         if let Some(x) = a.run.as_mut() {
             x.handled.extend(served.iter().cloned());
         }
@@ -5404,6 +5418,16 @@ fn fn_type(
     }
 }
 
+/// True if type `t` is a reference to a value that holds no reference, no
+/// `Rc` handle and no function value.
+fn ref_to_plain(tys: &TyTable, t: TyId) -> bool {
+    let Some(Ty::Ref(x)) = tys.try_get(t) else {
+        return false;
+    };
+    let props = ir_props(tys, *x);
+    !props.holds_refs && !props.nonportable && !props.generic && !crate::props::ir_has_fns(tys, *x)
+}
+
 /// σ of a run with `given`: the arguments of the call, or the places that a
 /// callee gives to each parameter of the types `params`.
 ///
@@ -5575,7 +5599,10 @@ fn put_values(
         if fns.is_empty() {
             continue;
         }
-        let rs: Vec<PlaceId> = refs.into_iter().collect();
+        let mut rs: Vec<PlaceId> = refs.into_iter().collect();
+        rs.extend(opaque_env(cx, sigma, rets, given));
+        rs.sort();
+        rs.dedup();
         for q in super::apply::iplaces(cx, sigma, into)? {
             if !rs.is_empty() {
                 stores.push((q, rs.clone()));
@@ -5584,6 +5611,41 @@ fn put_values(
         }
     }
     Ok((stores, fns_out))
+}
+
+/// The places that the environments of the parameters in `rets` can point into
+/// at a run with the places of a callee ([`Given::Opaque`]): each place that
+/// the callee gives to the run, also a place of its frame. The function values
+/// behind a reference parameter point into what the places there hold.
+fn opaque_env(
+    cx: &Cx<'_>,
+    sigma: &super::apply::Sigma,
+    rets: &[super::summary::RetFn],
+    given: Given<'_>,
+) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    if matches!(given, Given::Args(_)) {
+        return out;
+    }
+    for f in rets {
+        let super::summary::RetFn::Param(i) = f else {
+            continue;
+        };
+        let i = *i as usize;
+        let behind = sigma
+            .tys
+            .get(i)
+            .is_some_and(|&t| super::sig::is_ref(cx.tys, t));
+        let from = if behind { &sigma.helds } else { &sigma.args };
+        out.extend(from.get(i).into_iter().flatten().copied());
+    }
+    // The value is unknown ([`FnVal::Unknown`]): this says already that its
+    // environment can be a place of a caller of the body.
+    let root_of = |q: PlaceId| cx.facts.places.get(q.index()).map(|x| x.root);
+    if let Some(c) = cx.roots.caller_root().and_then(root_of) {
+        out.retain(|&q| root_of(q) != Some(c));
+    }
+    out
 }
 
 /// The values of [`put_values`]: the references, and the function values,
@@ -8232,6 +8294,7 @@ fn apply_runs(
             ),
             None => None,
         };
+        let twins = super::apply::twins(cx, sigma, run)?;
         // The places behind each position of the run, at the caller (issue
         // #157): `Held(i)` of the value.
         let held_by: Option<Vec<Vec<PlaceId>>> = match &run.held_by_arg {
@@ -8422,6 +8485,7 @@ fn apply_runs(
                 } else {
                     a.sigma.results.retain(|q| results.contains(q));
                 }
+                a.sigma.twins.extend(twins.iter().copied());
                 let slot = match a.run.as_mut() {
                     Some(x) => &mut x.by_arg,
                     None => &mut a.sigma.by_arg,
@@ -9409,7 +9473,12 @@ fn apply_value_at(
                     // places of the environment of a closure, whose
                     // pointees the code cannot reach as data.
                     let any = cx.tys.unit();
-                    let t = if run_args {
+                    // A value whose parameters are all references to plain
+                    // data gets no such places: nothing behind them points
+                    // anywhere.
+                    let plain =
+                        !params.is_empty() && params.iter().all(|&t| ref_to_plain(cx.tys, t));
+                    let t = if run_args && !plain {
                         let inner = cx.tys.intern(Ty::Ref(any));
                         cx.tys.intern(Ty::Ref(inner))
                     } else {
@@ -10194,6 +10263,7 @@ fn apply_value_at(
                             // The environments of the closures there
                             // (`|| { g = f }` with a closure `f`).
                             v.add_refs(refs);
+                            v.add_refs(opaque_env(cx, &sigma, &rets, given));
                             if v.fns.is_empty() {
                                 v.fns.insert(FnVal::Unknown);
                             }
@@ -10272,7 +10342,7 @@ fn apply_value_at(
                 let mut callee_refs = callee_v.refs.clone();
                 callee_refs.extend(reach_refs(cx, cb, st, callee)?);
                 for (into, rets) in &summary.put_fns {
-                    let (fns, _) = rets_fns(cx, r, rets, given, &mut |cx, k| {
+                    let (fns, refs) = rets_fns(cx, r, rets, given, &mut |cx, k| {
                         let fns = capture_fns(cx, r, *c, k, made, &callee_v.fns)?;
                         let refs = capture_refs(cx, r, *c, k, made, &callee_refs)?;
                         Ok((fns, refs))
@@ -10280,7 +10350,17 @@ fn apply_value_at(
                     if fns.is_empty() {
                         continue;
                     }
+                    // The places that the environments of the values point
+                    // into (`hold(|h| l.push(h))`, where `hold` gives a
+                    // closure over its own local).
+                    let mut rs: Vec<PlaceId> = refs.into_iter().collect();
+                    rs.extend(opaque_env(cx, &sigma, rets, given));
+                    rs.sort();
+                    rs.dedup();
                     for q in super::apply::iplaces(cx, &sigma, into)? {
+                        if !rs.is_empty() {
+                            stores.push((q, rs.clone()));
+                        }
                         put_fns.push((q, fns.clone()));
                     }
                 }
@@ -10563,6 +10643,29 @@ pub(crate) fn made_held(
     out
 }
 
+/// The function values that a callee runs through argument `a` of run node
+/// `r` ([`reach_fns`]). The references of a value of a function type are its
+/// environment: the callee runs the value, and not a function value in a
+/// place of the environment (`hold(|h| l.push(h))` does not run what the list
+/// `l` holds). The runs of the value itself are the part `runs` of its
+/// summary.
+///
+/// # Errors
+///
+/// The errors of α.
+fn run_fns(cx: &mut Cx<'_>, r: Run0<'_>, a: &Operand) -> Result<BTreeSet<FnVal>, AlphaError> {
+    if let Operand::Copy(q) | Operand::Move(q) = a {
+        let t = place_ty(cx, r.body, q)?;
+        if matches!(cx.tys.try_get(t), Some(Ty::Fn(_))) {
+            let v = operand(cx, r.body, r.st, a)?.flat();
+            if !v.fns.is_empty() {
+                return Ok(v.fns);
+            }
+        }
+    }
+    reach_fns(cx, r.body, r.st, a)
+}
+
 /// The function values of parameter `run.param` of a run with `given`, and
 /// the operand that holds them: the values that the argument reaches.
 ///
@@ -10586,11 +10689,11 @@ fn param_fns(
             // body (`sig::foreign_fn_parts`) and code of a caller
             // (`apply_value_at`). Issue #144: `pick2(mk)` does not run
             // what `mk` gives back.
-            let reach = reach_fns(cx, r.body, r.st, a)?;
             let fns = if run.result {
+                let reach = reach_fns(cx, r.body, r.st, a)?;
                 results_of(cx, r, &reach)?
             } else {
-                reach
+                run_fns(cx, r, a)?
             };
             Ok(Some((fns, a.clone(), r.body)))
         }

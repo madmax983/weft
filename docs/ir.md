@@ -3491,6 +3491,7 @@ the path of `q`: for each `Deref`, the place before it. An access of `q` reads t
 | `S(l)` of each local `l` | moves, linear values, ends, owners, unset locals, the references of the whole value | `rebound_at` at each whole assignment and at the entry of a parameter, and, for a captured local that no path assigned, at the `AbortValue` node of an abort to a local handler (after the prune on a chain of nodes that the aborts share, 6.2, stage C1.4b); `uses` at each operand at or below `l`; `moved_at`; `scope_end` at `Dead(l)`; `unwound_at` on cleanup paths; `overwrites`; `empty_at`; `unset_at`; `owner(root(l), S(l))`; `points_into` of the values of the parts of `l` that have no `H` variable |
 | `H(l.q)` of each move path `l.q` that the body assigns on its own and whose type can hold a reference, a function value, a capability or a task | the references of a part (the part holders of today) | `rebound_at` at a new value of `l.q` or of `l`; `points_into` of the value; `uses` at each use of an overlapping place |
 | `U(l.q)` of each place field path that can have no value | W0304 for place fields | `unset_at` where the value is built in place; `rebound_at` at a store into it; `uses` at each read at or below it |
+| one variable of each place field of a definition, if the component puts a struct with no value in the field into a list or an `rc` object | W0304 for a place field that no local owns | `unset_at` at the node that puts it there; `rebound_at` at a store, if there is one such struct; `uses` at each read, and where the list or the object goes to code of a caller (6.6) |
 | `C(x)` | the cell of a `ByRef` capture | see the roots |
 | `F(n)`, `K(h)`, `R(n)` | frames that the body cannot see | see the roots |
 | a heap slot variable | a function value or a capability stored behind a reference, in a `Box`, a `Vec` or an `rc` object | `points_into` of the places that its values hold; `uses` at each node that runs a value from the slot; a store is a weak update: no `rebound_at` |
@@ -4071,6 +4072,83 @@ during the run compares each place of the value with each change of the callee, 
 change before the task starts; a closure of the callee that spawns on a scope of the
 callee and joins the task before it runs the value (`or7_maker_scope_ok.wf`): the
 summary of the closure does not order the spawn, the join and the run.
+
+As built (hole hunt round 13, separate places of a body that are one place at a caller).
+The facts of a body see two places of its interface as separate: a parameter and a
+capture of a closure (`f(&v)`, where `f` captures `v`), or two parameters. A caller can
+give them one place. The check of the arguments of a call (`call_mut`, `call_arg`) finds
+that for the two arguments of one call only. Two parts carry the other cases to the
+caller, and both give W0312 at the node that has the two places:
+
+- `Summary::self_kept` of a closure has pairs of a change and another place
+  (`summary::Clash`): a change and a live reference (`Ref`, stage ALIASRUN), a place of a
+  task and a place of code that runs at the same time (`Task`, the premises of
+  `task_conflict`), and two arguments of one call in the body (`Call`, the premises of
+  `alias_conflict`). A node that runs a closure in another closure gives its pairs, in the
+  places of the body, to the summary of that body (`Handlers::inner_kept`).
+- `Sigma::twins` of a run that a callee does has the places that the callee gives to two
+  positions of the run (`Run::by_arg`) from two parts of its interface, if they overlap at
+  the caller. A value that changes one of them gets the pair. A value of a type parameter
+  (`fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B) { f(x); g(y) }`) has no place in the
+  summary, so each such argument counts as a place that the callee gives to the run or
+  keeps across it. The two places of `f(x, x)` are the check of the callee.
+- The places that a task of the callee reads while it does the run (`Run::during`) count for
+  `Sigma::twins` too.
+- The summary of a function has `self_kept` for one kind of pair (`summarize::group_pairs`): a
+  place of a parameter and a place in an `rc` group. A caller can give a reference into an
+  object and a handle of the same object (`f(&w.v, w)`), and the handle has no `call_arg` for
+  the parts of its object. The summary of a closure has such a pair with a parameter or a
+  capture. Two parameters of a function are the check of the arguments of its call.
+
+As built (hole hunt round 15, a function value that a clause runs after its `resume`).
+
+- A parameter of a clause that has a function value (`f: fn()`, `Option<fn()>`, a struct with
+  such a field) has no `Param` root. At the clause entry it points into the places of the
+  environments of the function values that the performs give (`points_into`). So a run of it
+  after the `resume` is W0301 if a captured local is gone: the `resume` frees the places of the
+  handled body.
+- If the clause can wait at a `multi` operation of a handler of a caller, the `Post` nodes have
+  edges from the nodes of the site. There, each node that runs the clause gives such a parameter
+  a new value (`rebound_at`, `fn_params_bind`): a change in the site before the node does not
+  count at the `Post` node.
+- A `resume` of a `multi` operation runs a copy of the frames of the handled body. So the
+  places in these frames, and in a callee frame, are not places of the parameter
+  (`in_copied_frames`).
+
+As built (hole hunt round 16, a closure that outlives the locals that it reads).
+
+- A place of the summary of a closure can be in the cell of a captured local (`Role::Cell`), as
+  it can be in a local. If the closure ends the local, the place is in its frame
+  (`IRoot::Frame`): `|| { let u = [1]; g = || print(u[0]) }` puts a place that is gone into `g`.
+- A callee can give a run of its function parameter a function value of its own
+  (`f(|| print(u[0]))`). If the run stores the value (`put_fns`), the value is unknown to the
+  caller (`FnVal::Unknown`), but its environment points into the places that the callee gives
+  to the run, also into places of the frame of the callee (`opaque_env`). A weak store of a
+  function value by a closure (`l.push(h)`) gives these places too.
+- A callee runs a function argument itself, not the function values that its environment holds
+  (`run_fns`): `hold(|h| l.push(h))` does not run what the list `l` holds.
+- A function value that a clause puts into a place of its maker can hold a parameter or a local
+  of the clause (`fn keep(k) { g = || k() }`). The part `made` has the states of the clauses.
+- A closure that puts only known closures with no linear value into a list or a struct
+  (`l[0] = || print(2)`) does not make it linear (`known_fn_slot`).
+
+As built (hole hunt round 14, one value with two references into one place).
+
+- A body has one root for all references of a parameter (`Param` of a by-value parameter,
+  `Held` behind a reference parameter). So it does not see that a change through one of them
+  can end the other one (`fn f(a: (&Vec<u64>, &u64)) { a.0.clear(); print(a.1) }`). If the type
+  can hold two references (`apply::many_refs`), the part `self_kept` has the pair of the change
+  and the root, and the caller checks it with the places of its argument: `f((&v, &v[0]))` is
+  W0312. The same for one capture of a closure (`one_value_pairs`).
+- The references behind a parameter or behind a captured reference are in no variable. Each
+  node that uses a place of their root is a use (`kept_by_reads`, `param_reads`): a read, a
+  change or a move.
+- `Sigma::twins` compares a value of two type parameters with itself
+  (`fn f<A, B>(g: fn(A, B), t: (A, B))`). The place itself counts only if two parts of the
+  argument can point into it (`Sigma::twice`).
+- α of a place through a reference in an `rc` object (`p.0.items` with `p: Rc<(&Node, u64)>`)
+  has the places that the value of the handle knows too, as the value of `p.0` has
+  (`transfer::handles_held`). Before, a change there changed only the group.
 
 As built (plan stage R0f: task runs, a value of a caller that a callee runs as a task):
 
@@ -6012,6 +6090,24 @@ place, a copy of a reference out of it, a read through a chain of references, an
 argument of a call that reaches the slot). As in the old pipeline, a use of `out` that
 reaches the slot after the change (`out.len()`, a call with `out`) is W0301 too.
 
+As built (hole hunt round 12, place fields that no local owns): the caller of a body gives
+each struct behind a parameter with a value in its place fields (`cur: &u8 in self.buf[]`).
+So the place field is a heap slot that holds its stated place at each node from the entry
+on (`alpha::param_fields`, `Holders::entry_slot`; also for the parameters of a closure and
+of a clause, and for the `rc` groups that a parameter reaches). A change of the buffer in the
+body then makes a later read of the field W0301. A store to the field is a strong update if
+the place is one place: not an element, and not a place of a group. A read of a struct
+above the field in the body, or by foreign code (`l.len()`), does not read the field.
+
+A place field with no value can also be in an element of a list or in an `rc` object, where
+no `U` variable follows it. One variable for each place field of each definition stands for
+the field in all lists and all objects of the component (`factgen::unset`). It is unset after
+a node that puts a struct with an empty field there (`[mk()]`, `Rc.new(mk())`). Each read uses
+it (W0304), and so does each node that gives the list or the object to code of a caller, which
+takes the field to have a value: a `Return`, a perform, a `resume`, a call of a function value.
+A store gives it a value only if the component has one such node, not in a loop, and no
+other source of a struct of the definition. Else the store can go to another struct.
+
 A vector of closures is a vector of references for this rule (group C, F12-fix H4): a
 closure that a loop pushes and that borrows a local of the iteration (a `ByRef` capture,
 or a `ByMove` capture that holds `&v[0]`) makes the vector invalid at the end of the
@@ -6583,6 +6679,34 @@ in the default set):
     The clause must not change that place in another way. `OpNodes::at` says which parts of the
     group the callee gives (`handlers::exact_places`).
   - The variables of D-COPY-REFS find the changes at a `multi` operation: W0301, and no W0312.
+- A clause can move a part of a value: the payload of an enum in a `match`, or a field. A
+  reference into the part is invalid after the move (W0312, also if the place of the reference is
+  a wildcard). A reference to the whole value stays valid, but nobody can read the part through it
+  until the part has a new value (program 382, test `enum_payload_refs.rs`):
+  - The clause reads the part through its parameter on a path from the move with no new value of
+    the part: W0312 at the node that runs the clause (`handlers::open_moves`,
+    `handlers::moved_under_param`).
+  - A function that waits at the operation reads the part after the operation, before it gives the
+    part a new value (`OpPlaces::read`, `factgen::read_after`), and a path from the move reaches a
+    `resume` with no new value of the part: W0312 at the call.
+- A closure can give an operation of a captured capability a reference into its own frame
+  (`Summary::gives_frame`). The frame is gone when the clause continues after its `resume`, so a
+  read of the parameter there is W0301. A node of the closure gives such a place in two more ways
+  (`Handlers::cap_given`; program 397, test `frame_refs.rs`):
+  - The node runs another closure, whose environment is no argument of the call. The places that
+    this closure gives are in `Summary::gives`, also those of its captures.
+  - The node runs a closure or a function that gives a place of its own frame.
+  A function item is a value too, and it performs through its row (program 408):
+  - A callee runs it (`run(h)`): the item can give a place of its frame, or a place of the frame
+    of the callee that it gets as an argument (`clause::cap_given`).
+  - The body runs it (`let f = h; f(&y[0])`): the item can give each argument, and it lends only
+    `code_lends`, as a call of the item does (`Sigma::local_ops`).
+  - A function whose node runs such a value gives a place of a frame too (`gives_frame`).
+  The end of a handler ends the frames of the callees of its clauses, as it ends the locals of
+  the clauses (`Roots::frame_roots`).
+- Code of a caller that a callee runs also gets the places behind its arguments (`Held`), but not
+  if each parameter of the function value is a reference to plain data
+  (`transfer::ref_to_plain`): such an argument leads to no other place.
 - A `Kept` or `ByRef` capture of a `Made` closure whose variable is a variable of the
   body of the run node, through the `Kept` and `ByRef` captures of its makers
   (`let mk = || || { o = Some(first) }` in the same body), maps to that variable only,

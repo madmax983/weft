@@ -64,6 +64,7 @@ pub mod rels;
 pub mod seeds;
 pub mod stores;
 pub mod templates;
+mod unset;
 pub mod vars;
 
 use std::fmt;
@@ -71,6 +72,7 @@ use std::fmt;
 use weft_facts::{FnFacts, PlaceId};
 use weft_syntax::diag::Diagnostic;
 
+use crate::analysis::summary::Clash;
 use crate::irbuild::scope::{self, Group, Groups};
 use crate::irbuild::{self, Built, Outcome};
 use crate::{Analysis, BodyFacts};
@@ -891,6 +893,11 @@ pub struct Emitted {
     /// The `lends_mut` of the values of the parameters that the entry body
     /// runs: a caller applies these values (`templates::Em::value_lends`).
     pub value_lends: Vec<(weft_facts::NodeId, PlaceId)>,
+    /// What the function values and the callees that a node runs give to an
+    /// operation (`clause::Handlers::cap_given`).
+    pub cap_given: std::collections::BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
+    /// The pairs of places of `Summary::self_kept` of the entry body.
+    pub self_kept: Vec<crate::analysis::apply::Pair>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`).
     pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -1158,6 +1165,25 @@ pub fn emit_parts(
     dispatch_checks(p, &spliced, &hx, &known, &table, facts);
     let mut uniq: BTreeMap<weft_facts::VarId, bool> = BTreeMap::new();
     let mut holders = holders::Holders::new(vars.holder_parts());
+    entry_fields(
+        p,
+        &mut tys,
+        facts,
+        &mut roots,
+        &mut holders,
+        (entry, entry_node),
+    );
+    let unset = unset::Unset::new(
+        &mut unset::Parts {
+            p,
+            tys: &mut tys,
+            facts,
+            roots: &mut roots,
+            vars: &vars,
+        },
+        &comp,
+        &mut holders,
+    );
     let has_tasks = !task_ids.is_empty();
     hx.task_ids = task_ids;
     hx.no_runtime = a.decls.iter().any(|b| b.no_runtime);
@@ -1330,6 +1356,7 @@ pub fn emit_parts(
     if let Some(u) = union {
         unions.insert(entry, u);
     }
+    let mut made_in_clauses = crate::analysis::State::new();
     let mut closure_entries = Vec::new();
     let mut closure_runs: Vec<crate::analysis::clause::ClauseRun> = Vec::new();
     let mut closure_escapes: Vec<(weft_ir::HandlerId, crate::analysis::clause::Escape)> =
@@ -1406,6 +1433,10 @@ pub fn emit_parts(
         fn_clause_inherited.extend((n.4).1 .1);
         // A closure that the clause makes starts from the states of the
         // clause (plan stage F16).
+        // A function value that the clause puts into a place of the function
+        // can hold a parameter or a local of the clause (`fn keep(k) { g = ||
+        // k() }`): the part `made` has their values too.
+        made_in_clauses.join(&n.2);
         unions.insert(cb, n.2);
     }
     let escapes = hx.escapes.clone();
@@ -1562,6 +1593,7 @@ pub fn emit_parts(
     // The values that callees hold get the abort and the `multi` of their
     // call nodes (follow-up F20.2).
     let held = holders.held().to_vec();
+    unset.finish(facts, &table);
     let (parts, slots) = holders.finish(facts);
     hx.versions = parts
         .iter()
@@ -1695,6 +1727,28 @@ pub fn emit_parts(
     }
     kept_runs(facts, (p, &tys, &roots), &table, &mut hx, &mut runs);
     lost_runs(facts, &mut hx.op_places, &mut runs);
+    let mut fn_kept = self_kept(facts, &fn_run_lends);
+    fn_kept.extend(task_pairs(facts));
+    fn_kept.extend(call_pairs(facts));
+    fn_kept.extend(hx.inner_kept.iter().copied());
+    let late_reads = param_reads(p, &mut tys, (facts, &roots, entry));
+    let waiting = Waiting {
+        p,
+        tys: &tys,
+        at: &hx.runs,
+    };
+    fn_kept.extend(kept_by_reads(
+        facts,
+        &late_reads,
+        &fn_run_lends,
+        &waiting,
+        (
+            &waiting.ops(&hx.op_places.acts, &table),
+            &mut hx.op_places.kept,
+        ),
+        &mut runs,
+    ));
+    one_value_pairs(p, &mut tys, (facts, &roots), &mut fn_kept);
     changed_first(facts, &table, &mut hx.op_places, &runs);
     // The entry node of each clause names the capability of its handler in
     // its detail (`c3`), as the old lowering: a diagnostic finds the reads of
@@ -1753,9 +1807,11 @@ pub fn emit_parts(
         op_places: hx.op_places.clone(),
         own_lends,
         value_lends,
+        cap_given: hx.cap_given.clone(),
         row_only_at: hx.row_only_at.clone(),
         caller_muts: hx.caller_muts_at.iter().any(|n| n.index() < entry_nodes),
         made: unions.remove(&entry).map(|mut u| {
+            u.join(&made_in_clauses);
             if let Some(l) = &last {
                 u.join(l);
             }
@@ -1764,6 +1820,7 @@ pub fn emit_parts(
         closures: closure_sums,
         handler_caps,
         cap_runs,
+        self_kept: fn_kept,
         joins,
         abort_joins,
         then_runs: fn_then,
@@ -1962,39 +2019,164 @@ fn live_points(
     for &(v, q) in &facts.points_into {
         into.entry(v).or_default().push(q);
     }
+    // A function can have as many references as nodes, so a visit of a node
+    // for one variable must cost little: the variables that point into the
+    // same places have one number.
+    let mut groups: BTreeMap<Vec<PlaceId>, usize> = BTreeMap::new();
+    let mut group_of: BTreeMap<weft_facts::VarId, usize> = BTreeMap::new();
+    for (v, mut places) in into {
+        places.sort();
+        places.dedup();
+        let next = groups.len();
+        group_of.insert(v, *groups.entry(places).or_insert(next));
+    }
+    let edges = facts.cfg_edge.iter();
+    let nodes = edges
+        .map(|&(a, b)| a.max(b))
+        .chain(facts.uses.iter().map(|x| x.1))
+        .chain(at.iter().copied());
+    let count = nodes.map(|n| n.index() + 1).max().unwrap_or(0);
+    let mut preds: Vec<Vec<weft_facts::NodeId>> = vec![Vec::new(); count];
+    for &(a, b) in &facts.cfg_edge {
+        if let Some(ps) = preds.get_mut(b.index()) {
+            ps.push(a);
+        }
+    }
+    let mut rebound: BTreeMap<weft_facts::VarId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(v, n) in &facts.rebound_at {
+        rebound.entry(v).or_default().push(n);
+    }
+    let mut uses: BTreeMap<weft_facts::VarId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(v, n) in &facts.uses {
+        if group_of.contains_key(&v) {
+            uses.entry(v).or_default().push(n);
+        }
+    }
+    // For each node of `at`: the numbers of the live variables.
+    let mut live: Vec<Option<Vec<bool>>> = vec![None; count];
+    for n in at {
+        if let Some(x) = live.get_mut(n.index()) {
+            *x = Some(vec![false; groups.len()]);
+        }
+    }
+    // One walk back over the nodes for 64 variables: a bit for each. `next`
+    // has the variables that are live before a node, `fresh` those that the
+    // node binds again, `after` those that are live after it.
+    let uses: Vec<_> = uses.into_iter().collect();
+    for some in uses.chunks(64) {
+        let (mut next, mut fresh) = (vec![0_u64; count], vec![0_u64; count]);
+        let mut after = vec![0_u64; count];
+        let mut work: BTreeSet<usize> = BTreeSet::new();
+        for (k, (v, starts)) in some.iter().enumerate() {
+            for n in rebound.get(v).into_iter().flatten() {
+                if let Some(x) = fresh.get_mut(n.index()) {
+                    *x |= 1 << k;
+                }
+            }
+            for n in starts {
+                if let Some(x) = next.get_mut(n.index()) {
+                    *x |= 1 << k;
+                    work.insert(n.index());
+                }
+            }
+        }
+        // The last node first: most edges go to a later node.
+        while let Some(q) = work.pop_last() {
+            let here = next.get(q).copied().unwrap_or(0);
+            for p in preds.get(q).into_iter().flatten().map(|p| p.index()) {
+                // `live_out(v, p)`, with the value that `v` has before the
+                // node (no `rebound_at` of `v` at the node).
+                let out = here & !fresh.get(p).copied().unwrap_or(0);
+                if let Some(x) = after.get_mut(p) {
+                    *x |= out;
+                }
+                if let Some(x) = next.get_mut(p).filter(|x| out & !**x != 0) {
+                    *x |= out;
+                    work.insert(p);
+                }
+            }
+        }
+        for n in at {
+            let bits = after.get(n.index()).copied().unwrap_or(0);
+            let Some(Some(on)) = live.get_mut(n.index()).filter(|_| bits != 0) else {
+                continue;
+            };
+            for (k, (v, _)) in some.iter().enumerate() {
+                let group = group_of.get(v).filter(|_| bits >> k & 1 == 1);
+                if let Some(x) = group.and_then(|&g| on.get_mut(g)) {
+                    *x = true;
+                }
+            }
+        }
+    }
+    let mut kept: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
+    for n in at {
+        let here = live.get(n.index()).and_then(Option::as_ref);
+        let on = |g: usize| here.is_some_and(|x| x.get(g) == Some(&true));
+        let places: BTreeSet<PlaceId> = groups
+            .iter()
+            .filter(|x| on(*x.1))
+            .flat_map(|x| x.0.iter().copied())
+            .collect();
+        if !places.is_empty() {
+            kept.insert(*n, places);
+        }
+    }
+    kept
+}
+
+/// The places that a path from each node of `at` reads (`reads_at`) before
+/// it gives them a new value.
+///
+/// Only the places that a caller, or the site of a clause, can move a part
+/// of: no place of a local of the body, and no place of an `rc` group.
+fn read_after(
+    facts: &FnFacts,
+    roots: &alpha::Roots,
+    at: &std::collections::BTreeSet<weft_facts::NodeId>,
+) -> std::collections::BTreeMap<weft_facts::NodeId, std::collections::BTreeSet<PlaceId>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut reads: BTreeMap<PlaceId, Vec<weft_facts::NodeId>> = BTreeMap::new();
+    for &(n, q) in &facts.reads_at {
+        let own = matches!(
+            roots.role(facts.place(q).root),
+            None | Some(alpha::Role::Local(_) | alpha::Role::Cell(_) | alpha::Role::Group)
+        );
+        if !own {
+            reads.entry(q).or_default().push(n);
+        }
+    }
+    let mut out: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
+    if reads.is_empty() {
+        return out;
+    }
     let mut preds: BTreeMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = BTreeMap::new();
     for &(a, b) in &facts.cfg_edge {
         preds.entry(b).or_default().push(a);
     }
-    let rebound: BTreeSet<(weft_facts::VarId, weft_facts::NodeId)> =
-        facts.rebound_at.iter().copied().collect();
-    let mut uses: BTreeMap<weft_facts::VarId, Vec<weft_facts::NodeId>> = BTreeMap::new();
-    for &(v, n) in &facts.uses {
-        if into.contains_key(&v) {
-            uses.entry(v).or_default().push(n);
-        }
+    let mut writes: BTreeMap<weft_facts::NodeId, Vec<PlaceId>> = BTreeMap::new();
+    for &(n, q) in &facts.mutates_at {
+        writes.entry(n).or_default().push(q);
     }
-    let mut kept: BTreeMap<weft_facts::NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
-    for (v, starts) in &uses {
-        let mut live_in: BTreeSet<weft_facts::NodeId> = starts.iter().copied().collect();
-        let mut work: Vec<weft_facts::NodeId> = live_in.iter().copied().collect();
-        while let Some(q) = work.pop() {
-            for &p in preds.get(&q).into_iter().flatten() {
-                // `live_out(v, p)`, with the value that `v` has before the
-                // node (no `rebound_at` of `v` at the node).
-                let fresh = rebound.contains(&(*v, p));
-                if at.contains(&p) && !fresh {
-                    kept.entry(p)
-                        .or_default()
-                        .extend(into.get(v).into_iter().flatten().copied());
+    for (q, starts) in reads {
+        let mut seen: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
+        let mut work = starts;
+        while let Some(n) = work.pop() {
+            for &p in preds.get(&n).into_iter().flatten() {
+                if !seen.insert(p) {
+                    continue;
                 }
-                if !fresh && live_in.insert(p) {
+                if at.contains(&p) {
+                    out.entry(p).or_default().insert(q);
+                }
+                let mut new = writes.get(&p).into_iter().flatten();
+                if !new.any(|&w| handlers::at_or_below(facts, q, w)) {
                     work.push(p);
                 }
             }
         }
     }
-    kept
+    out
 }
 
 /// Sets `RunOf::ret_changed` and `RunOf::ret_read` of each run of a key of
@@ -2098,6 +2280,23 @@ impl Waiting<'_> {
     }
 }
 
+/// True if place `q` is in a frame that a `resume` of the handler with the
+/// handled body `hb` copies: a local of the handled body, or a callee frame.
+fn in_copied_frames(
+    p: &weft_ir::Program,
+    (facts, roots): (&FnFacts, &alpha::Roots),
+    hb: Option<weft_ir::BodyId>,
+    q: PlaceId,
+) -> bool {
+    match roots.role(facts.place(q).root) {
+        Some(alpha::Role::Frame(_)) => true,
+        Some(alpha::Role::Local(k) | alpha::Role::Cell(k)) => {
+            hb.is_some_and(|hb| crate::analysis::clause::inside_or_made(p, k.0, hb))
+        }
+        _ => false,
+    }
+}
+
 /// The places that the references of the body keep across each run of
 /// `runs` (`RunOf::kept`, stage ALIASRUN): what each variable that is live
 /// after a node of the run points into (`points_into`). The liveness is the
@@ -2186,15 +2385,26 @@ fn kept_runs(
         let more: Vec<PlaceId> = all.iter().flat_map(|&q| arg_places(facts, q)).collect();
         all.extend(more);
     }
-    let mut more = Vec::new();
-    for (n, e, q) in &hx.op_places.kept {
-        more.extend(
-            arg_places(facts, *q)
-                .into_iter()
-                .map(|x| (*n, e.clone(), x)),
-        );
+    let mut read = if ops.is_empty() {
+        BTreeMap::new()
+    } else {
+        read_after(facts, roots, &at)
+    };
+    for all in read.values_mut() {
+        let more: Vec<PlaceId> = all.iter().flat_map(|&q| arg_places(facts, q)).collect();
+        all.extend(more);
     }
-    hx.op_places.kept.extend(more);
+    let mut site = |rows: &[(weft_facts::NodeId, String, PlaceId)]| {
+        let mut out = Vec::new();
+        for (n, e, q) in rows {
+            let at = arg_places(facts, *q);
+            out.extend(at.into_iter().map(|x| (*n, e.clone(), x)));
+        }
+        out
+    };
+    let (more_kept, more_read) = (site(&hx.op_places.kept), site(&hx.op_places.read));
+    hx.op_places.kept.extend(more_kept);
+    hx.op_places.read.extend(more_read);
     let facts = &*facts;
     // A change of the body at the node (a lend of the places that it gives
     // to the run) that makes the reference invalid is W0301 in the body
@@ -2208,6 +2418,15 @@ fn kept_runs(
     let own_of = |ns: &[weft_facts::NodeId]| -> Vec<PlaceId> {
         ns.iter()
             .flat_map(|n| own.get(n).into_iter().flatten().copied())
+            .collect()
+    };
+    // The callee of the node of a perform waits too.
+    let of_callee = |rows: &[(weft_facts::NodeId, String, PlaceId)],
+                     performs: &BTreeSet<(weft_facts::NodeId, &str)>|
+     -> BTreeSet<PlaceId> {
+        rows.iter()
+            .filter(|(n, e, _)| performs.iter().any(|x| x.1 == e && calls.same(x.0, *n)))
+            .map(|x| x.2)
             .collect()
     };
     // The places that the nodes `first` of one step of the body keep, and
@@ -2225,20 +2444,19 @@ fn kept_runs(
                     .any(|&m| crate::analysis::apply::may_invalidate(facts, m, q))
             }));
         }
-        // The callee of the node of a perform waits too.
-        let callee = hx.op_places.kept.iter();
-        out.extend(
-            callee
-                .filter(|(n, e, _)| performs.iter().any(|x| x.1 == e && calls.same(x.0, *n)))
-                .map(|x| x.2),
-        );
+        out.extend(of_callee(&hx.op_places.kept, performs));
         out
     };
     let mut kept_ops = Vec::new();
+    let mut read_ops = Vec::new();
     for (n, e, performs) in &ops {
         for q in places(&[*n], performs) {
             kept_ops.push((*n, (*e).to_owned(), q));
         }
+        let steps = std::iter::once(n).chain(performs.iter().map(|x| &x.0));
+        let mut all = of_callee(&hx.op_places.read, performs);
+        all.extend(steps.filter_map(|n| read.get(n)).flatten());
+        read_ops.extend(all.into_iter().map(|q| (*n, (*e).to_owned(), q)));
     }
     for ((r, _), performs) in runs.iter_mut().zip(&performs) {
         let mut all: BTreeSet<PlaceId> = places(&r.nodes, performs);
@@ -2248,6 +2466,9 @@ fn kept_runs(
     hx.op_places.kept.extend(kept_ops);
     hx.op_places.kept.sort();
     hx.op_places.kept.dedup();
+    hx.op_places.read.extend(read_ops);
+    hx.op_places.read.sort();
+    hx.op_places.read.dedup();
 }
 
 /// The places that the body gives to a run of `runs` and that can be gone at
@@ -2530,7 +2751,7 @@ fn changed_first(
 fn self_kept(
     facts: &FnFacts,
     run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
-) -> Vec<(PlaceId, PlaceId)> {
+) -> Vec<crate::analysis::apply::Pair> {
     use std::collections::BTreeSet;
     let mut writes: Vec<(weft_facts::NodeId, PlaceId)> = facts.mutates_at.clone();
     writes.extend(facts.lends_mut.iter().filter(|r| !run_lends.contains(r)));
@@ -2539,12 +2760,135 @@ fn self_kept(
     let mut out = Vec::new();
     for (n, m) in writes {
         for &k in live.get(&n).into_iter().flatten() {
-            out.push((m, k));
+            out.push((m, k, Clash::Ref));
         }
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// The pairs of `Summary::self_kept` for the tasks of a body: a place that a
+/// task has and a place that a node has while the task can run, if one of
+/// the two is a change (the premises of `task_conflict` of the spec with no
+/// `overlaps`).
+///
+/// The first place of a pair is the change.
+fn task_pairs(facts: &FnFacts) -> Vec<crate::analysis::apply::Pair> {
+    use std::collections::{BTreeMap, BTreeSet};
+    type Sets = (BTreeSet<PlaceId>, BTreeSet<PlaceId>);
+    let tasks: BTreeSet<weft_facts::TaskId> = facts.spawned_at.iter().map(|r| r.0).collect();
+    if tasks.is_empty() {
+        return Vec::new();
+    }
+    let mut out = BTreeSet::new();
+    let succ = gret::successors(facts);
+    // The changes and the reads of each node.
+    let mut at: BTreeMap<usize, Sets> = BTreeMap::new();
+    for rows in [&facts.mutates_at, &facts.releases_at, &facts.lends_mut] {
+        for &(n, q) in rows {
+            at.entry(n.index()).or_default().0.insert(q);
+        }
+    }
+    for &(q, n) in &facts.moved_part {
+        at.entry(n.index()).or_default().0.insert(q);
+    }
+    for &(n, q) in &facts.reads_at {
+        at.entry(n.index()).or_default().1.insert(q);
+    }
+    let of = |rows: &[(weft_facts::TaskId, PlaceId)], t| -> BTreeSet<PlaceId> {
+        rows.iter().filter(|r| r.0 == t).map(|r| r.1).collect()
+    };
+    for t in tasks {
+        let (writes, reads) = (of(&facts.task_writes, t), of(&facts.task_reads, t));
+        let (mut w, mut r): Sets = Default::default();
+        for n in gret::active(facts, &succ, t) {
+            if let Some((nw, nr)) = at.get(&n) {
+                w.extend(nw);
+                r.extend(nr);
+            }
+        }
+        let pairs = |ms: &BTreeSet<PlaceId>, xs: &BTreeSet<PlaceId>| -> Vec<_> {
+            ms.iter()
+                .flat_map(|&m| xs.iter().map(move |&x| (m, x, Clash::Task)))
+                .collect()
+        };
+        out.extend(pairs(&writes, &w));
+        out.extend(pairs(&writes, &r));
+        out.extend(pairs(&w, &reads));
+    }
+    out.into_iter().collect()
+}
+
+/// The pairs of `Summary::self_kept` for the calls of a body: a place that a
+/// call changes and a place of another argument (the premises of
+/// `alias_conflict` of the spec with no `overlaps`).
+fn call_pairs(facts: &FnFacts) -> Vec<crate::analysis::apply::Pair> {
+    let mut args: std::collections::BTreeMap<weft_facts::NodeId, Vec<(PlaceId, u32)>> =
+        std::collections::BTreeMap::new();
+    for &(n, q, i) in &facts.call_arg {
+        args.entry(n).or_default().push((q, i));
+    }
+    let mut out = std::collections::BTreeSet::new();
+    for &(n, m, i) in &facts.call_mut {
+        let others = args.get(&n).into_iter().flatten();
+        out.extend(
+            others
+                .filter(|(q, j)| i != *j && *q != m)
+                .map(|&(q, _)| (m, q, Clash::Call)),
+        );
+    }
+    out.into_iter().collect()
+}
+
+/// Drops each pair of `pairs` (`Summary::self_kept`) of two places that one
+/// parameter or one capture gives, if its type cannot hold two references
+/// (`apply::many_refs`): then the two places are one reference.
+fn one_value_pairs(
+    p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
+    (facts, roots): (&FnFacts, &alpha::Roots),
+    pairs: &mut Vec<crate::analysis::apply::Pair>,
+) {
+    use crate::analysis::apply::many_refs;
+    use alpha::Role;
+    let role = |q: PlaceId| roots.role(facts.places.get(q.index())?.root);
+    // The parameter or the capture (`true`).
+    let of = |q: PlaceId| match role(q)? {
+        Role::Param(b, i) | Role::Held(b, i) => Some((b, i, false)),
+        Role::Capture(b, k) | Role::CaptureHeld(b, k) | Role::CaptureDeep(b, k) => {
+            Some((b, k, true))
+        }
+        _ => None,
+    };
+    let behind = |q: PlaceId| !matches!(role(q), Some(Role::Param(..) | Role::Capture(..)));
+    let mut known = std::collections::BTreeMap::new();
+    pairs.retain(|&(m, k, _)| {
+        let Some(key) = of(m).filter(|x| of(k) == Some(*x)) else {
+            return true;
+        };
+        // The type of the value, and if it is a reference or the variable of
+        // a capture: then only the places behind it are of two references.
+        let (many, one) = *known.entry(key).or_insert_with(|| {
+            let (b, i, capture) = key;
+            let ty = if capture {
+                p.closure_of(b)
+                    .and_then(|(c, _)| alpha::capture_ty(p, tys, c, i))
+            } else {
+                p.body(b).and_then(|x| {
+                    let l = x.params.get(i as usize)?;
+                    Some(x.locals.get(l.index())?.ty)
+                })
+            };
+            let inner = ty.and_then(|t| match tys.try_get(t) {
+                Some(weft_ir::Ty::Ref(x)) => Some(*x),
+                _ => None,
+            });
+            let many = inner.or(ty).is_some_and(|t| many_refs(tys, t, false));
+            (many, capture || inner.is_some())
+        });
+        many && (!one || (behind(m) && behind(k)))
+    });
 }
 
 /// The `CaptureHeld` root of each capture of closure body `cb` that has one:
@@ -2591,21 +2935,119 @@ fn only_run_lends(
     out
 }
 
-/// The pairs of [`self_kept`] for the references in the captures `held` of
-/// closure body `cb`: each place that a node changes, with the places that a
-/// capture points into which a later node reads.
+/// The nodes that read references that no variable has ([`kept_by_reads`]).
+struct LateReads {
+    /// What the references point into.
+    root: PlaceId,
+    /// The nodes that read a place of the references.
+    reads: std::collections::BTreeSet<weft_facts::NodeId>,
+    /// The nodes that end them: a new value of the place that has them.
+    ends: std::collections::BTreeSet<weft_facts::NodeId>,
+}
+
+/// The nodes that use a place of the root of `root`: a read, a change or a
+/// move. A change through a reference uses the reference too.
+fn uses_of(facts: &FnFacts, root: PlaceId) -> std::collections::BTreeSet<weft_facts::NodeId> {
+    let at = |q: PlaceId| facts.places.get(q.index()).map(|x| x.root);
+    [
+        &facts.reads_at,
+        &facts.mutates_at,
+        &facts.lends_mut,
+        &facts.releases_at,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+    .chain(facts.moved_part.iter().map(|&(q, n)| (n, q)))
+    .filter(|&(_, q)| at(q) == at(root))
+    .map(|(n, _)| n)
+    .collect()
+}
+
+/// The reads of the references in the captures of closure body `cb`. A new
+/// value of the capture ends the reference that it had at the entry. The
+/// references behind a captured reference have a root of their own.
+fn capture_reads(
+    p: &weft_ir::Program,
+    (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
+) -> Vec<LateReads> {
+    let part = |q: PlaceId| roots.env_part(facts, cb, q);
+    let held = capture_roots(p, roots, cb);
+    let deep = held
+        .iter()
+        .filter_map(|&(k, _)| roots.capture_deep_at(cb, k))
+        .map(|root| LateReads {
+            root,
+            reads: uses_of(facts, root),
+            ends: std::collections::BTreeSet::new(),
+        });
+    held.iter()
+        .map(|&(k, root)| LateReads {
+            root,
+            reads: facts
+                .reads_at
+                .iter()
+                .filter(|(_, q)| part(*q).is_some_and(|(j, _)| j == k))
+                .map(|&(n, _)| n)
+                .collect(),
+            ends: facts
+                .mutates_at
+                .iter()
+                .filter(|(_, q)| part(*q) == Some((k, true)))
+                .map(|&(n, _)| n)
+                .collect(),
+        })
+        .chain(deep)
+        .collect()
+}
+
+/// The reads through the references behind each reference parameter of body
+/// `b`, if it can have two of them (`fn f(a: &(&T, &U)) { change(a.0);
+/// read(a.1) }`): the value behind the parameter has them, not a variable.
+fn param_reads(
+    p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
+    (facts, roots, b): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
+) -> Vec<LateReads> {
+    let Some(body) = p.body(b) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, l) in (0_u32..).zip(&body.params) {
+        let Some(root) = roots.held_of(b, i) else {
+            continue;
+        };
+        let ty = body.locals.get(l.index()).map(|x| x.ty);
+        let Some(&weft_ir::Ty::Ref(inner)) = ty.and_then(|t| tys.try_get(t)) else {
+            continue;
+        };
+        if !crate::analysis::apply::many_refs(tys, inner, false) {
+            continue;
+        }
+        out.push(LateReads {
+            root,
+            reads: uses_of(facts, root),
+            ends: std::collections::BTreeSet::new(),
+        });
+    }
+    out
+}
+
+/// The pairs of [`self_kept`] for the references `held` ([`capture_reads`],
+/// [`param_reads`]): each place that a node changes, with the places that the
+/// references point into which a later node reads.
 ///
-/// A capture is a part of the environment, not a variable, so it has no
-/// `uses` rows. A read of its place (`reads_at`) is the use. A new value of
-/// the capture on the way ends the reference that it had at the entry.
+/// The references are in a part of the environment or in a value behind a
+/// parameter, not in a variable, so they have no `uses` rows. A read of
+/// their place (`reads_at`) is the use.
 ///
 /// A run of a value of the interface keeps the same references (part `kept`
 /// of `runs`, [`kept_runs`]), and so does an operation of `ops` (they go to
 /// `kept_ops`). The rows `run_lends` of these runs give no
 /// pair: the caller knows what its value changes.
-fn env_kept(
-    (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
-    held: &[(u32, PlaceId)],
+fn kept_by_reads(
+    facts: &FnFacts,
+    held: &[LateReads],
     run_lends: &std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
     waiting: &Waiting<'_>,
     (ops, kept_ops): (
@@ -2613,7 +3055,7 @@ fn env_kept(
         &mut Vec<(weft_facts::NodeId, String, PlaceId)>,
     ),
     runs: &mut [(crate::analysis::transfer::RunOf, bool)],
-) -> Vec<(PlaceId, PlaceId)> {
+) -> Vec<crate::analysis::apply::Pair> {
     use std::collections::{BTreeMap, BTreeSet};
     if held.is_empty() {
         return Vec::new();
@@ -2640,23 +3082,11 @@ fn env_kept(
         preds.entry(b).or_default().push(a);
     }
     let mut out = Vec::new();
-    for &(k, root) in held {
-        let part = |q: PlaceId| roots.env_part(facts, cb, q);
-        let start: BTreeSet<weft_facts::NodeId> = facts
-            .reads_at
-            .iter()
-            .filter(|(_, q)| part(*q).is_some_and(|(j, _)| j == k))
-            .map(|&(n, _)| n)
-            .collect();
-        let ends: BTreeSet<weft_facts::NodeId> = facts
-            .mutates_at
-            .iter()
-            .filter(|(_, q)| part(*q) == Some((k, true)))
-            .map(|&(n, _)| n)
-            .collect();
+    for LateReads { root, reads, ends } in held {
+        let root = *root;
         // The nodes with a read on a path after them.
         let mut before: BTreeSet<weft_facts::NodeId> = BTreeSet::new();
-        let mut work: Vec<weft_facts::NodeId> = start.into_iter().collect();
+        let mut work: Vec<weft_facts::NodeId> = reads.iter().copied().collect();
         while let Some(q) = work.pop() {
             for &x in preds.get(&q).into_iter().flatten() {
                 if !ends.contains(&x) && before.insert(x) {
@@ -2665,7 +3095,13 @@ fn env_kept(
             }
         }
         for n in &before {
-            out.extend(writes.get(n).into_iter().flatten().map(|&m| (m, root)));
+            out.extend(
+                writes
+                    .get(n)
+                    .into_iter()
+                    .flatten()
+                    .map(|&m| (m, root, Clash::Ref)),
+            );
         }
         for ((r, _), ns) in runs.iter_mut().zip(&run_nodes) {
             if ns.iter().any(|n| before.contains(n)) && !r.kept.contains(&root) {
@@ -3251,7 +3687,7 @@ fn closure_summary(
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let closure_inherited: Vec<crate::analysis::tasks::Inherited>;
     let closure_opaque: Vec<weft_facts::TaskId>;
-    let closure_made_kept: Vec<(PlaceId, PlaceId)>;
+    let closure_made_kept: Vec<crate::analysis::apply::Pair>;
     let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let closure_unknown: bool;
     let (returns, aborts, runs, made, (run_nodes, own_lends, started, closure_task_effects)) = {
@@ -3370,7 +3806,7 @@ fn closure_summary(
             ),
         )
     };
-    let mut runs = runs;
+    let (mut runs, mut made) = (runs, made);
     let mut clause_started: Vec<u32> = Vec::new();
     let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
     let mut clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
@@ -3391,7 +3827,7 @@ fn closure_summary(
         let (mut stored, mut cruns, mut escs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut w0314, mut ends, mut frames_of) = (Vec::new(), Vec::new(), Vec::new());
         for c in clauses {
-            let (_, _, _, r, (st, (c_at, c_during))) = emit_clause(
+            let (_, _, u, r, (st, (c_at, c_during))) = emit_clause(
                 &ClosureCx {
                     a,
                     p,
@@ -3420,6 +3856,12 @@ fn closure_summary(
                 c,
             )
             .map_err(|e| unsupported(&e))?;
+            // A function value that the clause puts into a place of a maker
+            // can hold a parameter or a local of the clause, as in
+            // [`emit_parts`].
+            if let Some(m) = made.as_mut() {
+                m.join(&u);
+            }
             // A run of a value of the interface in a clause is `many`: the
             // clause runs at each perform of its operation.
             clause_hows.extend(crate::analysis::tasks::clause_tasks(
@@ -3479,14 +3921,18 @@ fn closure_summary(
         &mut runs,
     );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
+    self_kept.extend(task_pairs(&facts));
+    self_kept.extend(call_pairs(&facts));
+    let mut late_reads = capture_reads(p, (&facts, &roots, cb));
+    late_reads.extend(param_reads(p, &mut tys, (&facts, &roots, cb)));
     let waiting = Waiting {
         p,
         tys: &tys,
         at: &hx.runs,
     };
-    self_kept.extend(env_kept(
-        (&facts, &roots, cb),
-        &capture_roots(p, &roots, cb),
+    self_kept.extend(kept_by_reads(
+        &facts,
+        &late_reads,
         &closure_run_lends,
         &waiting,
         (
@@ -3495,6 +3941,7 @@ fn closure_summary(
         ),
         &mut runs,
     ));
+    one_value_pairs(p, &mut tys, (&facts, &roots), &mut self_kept);
     let rebind_nodes = rebind_nodes(p, &table, cb);
     let joins = crate::analysis::tasks::must_joins(
         &facts.cfg_edge,
@@ -3564,6 +4011,11 @@ fn closure_summary(
         gret::held_over(&facts, &roots, (&closure_after, &returns), &hx.gret_puts),
     );
     let ret_linear = crate::analysis::summarize::ret_linear(p, &tys, &returns, cb);
+    let mut made_kept: Vec<crate::analysis::apply::Pair> = closure_made_kept
+        .into_iter()
+        .chain(hx.inner_kept.iter().copied())
+        .collect();
+    one_value_pairs(p, &mut tys, (&facts, &roots), &mut made_kept);
     let mut sum = crate::analysis::summarize::closure(
         p,
         &tys,
@@ -3574,7 +4026,7 @@ fn closure_summary(
         &aborts,
         &crate::analysis::summarize::FnParts {
             self_kept: &self_kept,
-            made_kept: &closure_made_kept,
+            made_kept: &made_kept,
             runs: &runs,
             returns: &returns,
             code_multi: false,
@@ -3591,6 +4043,7 @@ fn closure_summary(
             rebind_nodes: &rebind_nodes,
             cap_performs: &hx.cap_performs,
             cap_callers: &hx.cap_callers,
+            cap_given: &hx.cap_given,
             row_only_at: &hx.row_only_at,
             perform_sites: &perform_sites(&hx, &table),
             joins: &joins,
@@ -3815,6 +4268,7 @@ fn emit_closure(
         out.table, p, out.tys, cx.sums, out.facts, &frames, cb, &spliced,
     );
     let mut params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
+    entry_fields(p, out.tys, out.facts, out.roots, out.holders, (cb, en));
     // The parameter seeds (stage RCODE-P1, issue #101): a parameter of
     // function type starts with the values that the run sites of the
     // closure give it, as a capture starts with the value of its source.
@@ -4082,6 +4536,7 @@ fn merge_handlers(
     into.w0314_bodies.append(&mut from.w0314_bodies);
     into.cap_performs.append(&mut from.cap_performs);
     into.cap_callers.append(&mut from.cap_callers);
+    into.cap_given.append(&mut from.cap_given);
     into.row_only_at.append(&mut from.row_only_at);
     into.perform_counts.append(&mut from.perform_counts);
     into.maybe_runs.append(&mut from.maybe_runs);
@@ -4154,6 +4609,45 @@ type ClauseDuring = (
     Vec<crate::analysis::tasks::Inherited>,
 );
 
+/// The place fields of the structs behind the parameters of body `body` have
+/// a value from the entry on: each gets a heap slot
+/// ([`holders::Holders::entry_slot`]) that node `at`, the entry, binds.
+fn entry_fields(
+    p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
+    facts: &mut FnFacts,
+    roots: &mut alpha::Roots,
+    holders: &mut holders::Holders,
+    (body, at): (weft_ir::BodyId, weft_facts::NodeId),
+) {
+    let Some(b) = p.bodies.get(body.index()) else {
+        return;
+    };
+    let sp = weft_facts::Span {
+        lo: b.origin.span.lo,
+        hi: b.origin.span.hi,
+    };
+    for i in 0..u32::try_from(b.params.len()).unwrap_or(u32::MAX) {
+        for s in alpha::param_fields(p, tys, facts, roots, body, i) {
+            holders.entry_slot(facts, (s.at, &s.refs), (at, sp));
+        }
+        // The objects of an `Rc` that the parameter reaches.
+        let Some(t) = b
+            .params
+            .get(i as usize)
+            .and_then(|l| b.locals.get(l.index()))
+            .map(|d| d.ty)
+        else {
+            continue;
+        };
+        for x in alpha::rc_targets(tys, roots, t) {
+            for s in alpha::group_fields(tys, facts, roots, x) {
+                holders.entry_slot(facts, (s.at, &s.refs), (at, sp));
+            }
+        }
+    }
+}
+
 /// The facts of clause body `cb` (plan stage F14): its nodes (with the
 /// handled bodies that splice into it), from a node `clause entry` where its
 /// parameters and its continuation bind, in the tables of the component.
@@ -4180,7 +4674,7 @@ fn emit_clause(
         .bodies
         .get(cb.index())
         .ok_or_else(|| alpha::AlphaError::BadPlace("no body".to_string()))?;
-    let weft_ir::BodyKind::Clause(h, _) = body.kind else {
+    let weft_ir::BodyKind::Clause(h, op) = body.kind else {
         return Err(alpha::AlphaError::BadPlace("not a clause".to_string()));
     };
     let spliced = splices.of(cb);
@@ -4193,6 +4687,7 @@ fn emit_clause(
     // The re-entry edges after a node of the clause that can wait at a
     // `multi` operation of a handler of a caller (stage R0k-c2): from each
     // `Return` of the function (or closure) that the clause runs below.
+    let mut waits = false;
     if let Some(root) = handlers::clause_chain(p, cb).and_then(|c| c.last().copied()) {
         let rows: Vec<(weft_ir::BodyId, weft_ir::BlockId)> = spliced
             .iter()
@@ -4202,6 +4697,7 @@ fn emit_clause(
                     .map(move |x| (b, x))
             })
             .collect();
+        waits = !rows.is_empty();
         out.table.row_reentry_edges(p, out.facts, root, &rows);
         clause_row_edges(
             out.table, p, out.tys, cx.sums, out.facts, frames, root, &spliced,
@@ -4222,6 +4718,7 @@ fn emit_clause(
         out.facts.cfg_edge.push((en, first));
     }
     let params = decls::clause_params(p, out.tys, out.facts, out.roots, cb)?;
+    entry_fields(p, out.tys, out.facts, out.roots, out.holders, (cb, en));
     let mut entry = params.entry.clone();
     let states = {
         let seed = hx
@@ -4266,6 +4763,20 @@ fn emit_clause(
                     lin.linear = gv.linear;
                     lin.empty = gv.empty;
                     lin.fns = g.flat().fns;
+                    // A function value has no `Param` root (`decls::clause_params`):
+                    // the parameter points into the places that its
+                    // environment refers to. A run after the `resume` uses it
+                    // (W0301 if a place is gone). A `resume` of a `multi`
+                    // operation runs a copy of the frames of the handled body:
+                    // the places in the frames stay.
+                    if !lin.fns.is_empty() {
+                        let multi = crate::analysis::clause::op_multi(p, acx.tys, h, op);
+                        let hb = p.handlers.get(h.index()).map(|d| d.handled);
+                        lin.refs = g.flat().refs;
+                        lin.refs.retain(|&q| {
+                            !multi || !in_copied_frames(p, (acx.facts, acx.roots), hb, q)
+                        });
+                    }
                     ev.join(&crate::analysis::Tree::leaf(lin));
                 }
             }
@@ -4347,6 +4858,9 @@ fn emit_clause(
         hx,
     };
     handlers::clause_entry(&mut em, en, &entry)?;
+    if waits {
+        handlers::fn_params_bind(&mut em, &entry)?;
+    }
     emit_blocks(&mut em, out.table, frames, &states, body)?;
     // A run of a value that the clause does not know is a run of the body
     // that has the handler (plan stage R0i-b).
@@ -7882,6 +8396,7 @@ fn perform_sites(
 mod kept_tests {
     #![allow(clippy::unwrap_used)]
     use super::{live_points, only_run_lends, self_kept};
+    use crate::analysis::summary::Clash;
     use std::collections::BTreeSet;
     use weft_facts::{FnFacts, NodeId, RootKind, VarId};
 
@@ -7920,7 +8435,7 @@ mod kept_tests {
     #[test]
     fn a_change_pairs_with_the_live_references() {
         let (f, w) = facts();
-        assert_eq!(self_kept(&f, &BTreeSet::new()), vec![(w, w)]);
+        assert_eq!(self_kept(&f, &BTreeSet::new()), vec![(w, w, Clash::Ref)]);
     }
 
     /// A lend of a run of a value of a caller gives no pair. A lend that the
@@ -7937,7 +8452,7 @@ mod kept_tests {
         f.lends_mut.push(lend);
         let runs = only_run_lends(&f, &[lend]);
         assert!(runs.is_empty());
-        assert_eq!(self_kept(&f, &runs), vec![(w, w)]);
+        assert_eq!(self_kept(&f, &runs), vec![(w, w, Clash::Ref)]);
     }
 }
 
