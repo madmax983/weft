@@ -175,7 +175,7 @@ theorem inv_bufSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (own_bufSet h.own hb hw hd hab ha hfl).1 (fun y hy => by
       have : a ≠ y := fun e => by rw [← e, h.own.capB b a hb hab] at hy; cases hy
       exact ⟨keeps_of_eq (by rw [storeCell_heap]; simp [this]), hy⟩)
-    (hbs := fun he => absurd he (erefFree_none hef))
+    (hbs := fun he => absurd he (erefFree_none hef)) (hot := fun he => absurd he (erefFree_none hef))
 
 /-- The store to a buffer in `O` has the footprint of `f`. -/
 theorem foot_bufStore (f : Frame) (s : State) (a : Addr) (x : Val) (hO : O a) :

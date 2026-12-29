@@ -165,6 +165,7 @@ theorem FrameInv.pushT {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : Ce
     (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_pushT X hr))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) (scopesKeep_pushT X r)
+    (hot := fun _ => othersHold_of_heap (taskFrames_pushT X r hr) (fun _ _ => rfl))
 
 theorem StackInv0.pushT {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {X : State} (h : StackInv0 env tys B ann X)

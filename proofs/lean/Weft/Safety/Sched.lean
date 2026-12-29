@@ -35,6 +35,7 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr'.trans hfr, hB, hb, hr, htys,
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
     inv_keep (hbs := fun he => absurd he (erefFree_none (erefFree_args hfo.2.2.2 args.toList)))
+      (hot := fun he => absurd he (erefFree_none (erefFree_args hfo.2.2.2 args.toList)))
       hinv ⟨ws, hfr'.trans hfr⟩
       (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])

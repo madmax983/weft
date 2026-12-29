@@ -311,7 +311,8 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size)
     (hbs : NoErefE env tys B ∨
-      ∀ (a y : Addr), IsCell S a → y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?) :
+      ∀ (a y : Addr), IsCell S a → y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?)
+    (hot : NoErefE env tys B ∨ OthersHold S S') :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo, htk⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -340,6 +341,11 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         · obtain ⟨r, -, hr, hre⟩ := he
           rw [hn _ _ hB hb r hr] at hre; cases hre
         · exact hn a y ha hy)
+      (hot := fun he => by
+        rcases hot with hn | hn
+        · obtain ⟨r, -, hr, hre⟩ := he
+          rw [hn _ _ hB hb r hr] at hre; cases hre
+        · exact hn)
   · rcases (hpm f ws bd hfr hb).1 with h | h
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
@@ -363,7 +369,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact stackInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
-    (by simpa [swState] using hbg.2.2.2.2.2.1) (.inl hnoE)
+    (by simpa [swState] using hbg.2.2.2.2.2.1) (.inl hnoE) (.inl hnoE)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 

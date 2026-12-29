@@ -2807,6 +2807,7 @@ theorem dropT_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun a hc => hkc a hc)
     (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
     (fun he => absurd he (erefFree_none hne))
+    (hot := fun he => absurd he (erefFree_none hne))
   · intro l' a ha
     exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
   · intro w hw l' b hb
@@ -2841,6 +2842,7 @@ theorem waits_keepP {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
     (fun a hc => hkc a hc)
     (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
     (fun he => absurd he (erefFree_none (erefFree_args (her bd blk c0 i0 h1 h2 h3 h4) _)))
+    (hot := fun he => absurd he (erefFree_none (erefFree_args (her bd blk c0 i0 h1 h2 h3 h4) _)))
   · intro l' a ha
     exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
   · intro w hw l' b hb
@@ -2971,6 +2973,7 @@ theorem parked_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun a hc => hkc a hc)
     (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
     (fun he => absurd he (erefFree_none (erefFree_term (her bd blk c0 i0 h1 h2 h3 h4) _ _)))
+    (hot := fun he => absurd he (erefFree_none (erefFree_term (her bd blk c0 i0 h1 h2 h3 h4) _ _)))
   · intro l' a ha
     exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
   · intro w hw l' b hb
@@ -6175,6 +6178,13 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
         (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1)
+        (hot := fun _ => ⟨fun w hw => by
+          show w ∈ taskFrames s'
+          rw [hs']
+          first
+            | rw [(calm_callState _ _ _ _ _ _ _ _ _).conts.2.2]; exact hw
+            | rw [(calm_callState _ _ _ _ _ _ _ _).conts.2.2]; exact hw,
+          fun _ _ _ b _ hb => keeps_of_eq (hold b hb).1⟩)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hG.own
         (fun w hw => .inl (by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -6364,6 +6374,13 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
         (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1)
+        (hot := fun _ => ⟨fun w hw => by
+          show w ∈ taskFrames s'
+          rw [hs']
+          first
+            | rw [(calm_callState _ _ _ _ _ _ _ _ _).conts.2.2]; exact hw
+            | rw [(calm_callState _ _ _ _ _ _ _ _).conts.2.2]; exact hw,
+          fun _ _ _ b _ hb => keeps_of_eq (hold b hb).1⟩)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hG.own
         (fun w hw => .inl (by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -6884,6 +6901,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
     refine inv_keep (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur (.of_eq hPtk))
       (hbs := fun he => absurd he (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
+      (hot := fun he => absurd he (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
       hinvg ⟨xs, rfl⟩ ?_
       (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP ?_
     rotate_left 2
@@ -7376,6 +7394,8 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun _ _ _ => linKeepAt_of_eq h6)
       (hbs := fun he => absurd he
         (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
+      (hot := fun he => absurd he
+        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
     have h1'' := inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
       rfl rfl rfl rfl rfl rfl rfl
     exact h1''
@@ -7595,6 +7615,8 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a hc => hcapk a hc)
       (fun _ _ _ => linKeepAt_of_eq h6) (hct := by rw [hRc]; exact Nat.le_refl _) (hsc := hsco)
       (hbs := fun he => absurd he
+        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
+      (hot := fun he => absurd he
         (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
     exact inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
       rfl rfl rfl rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl rfl)
@@ -9051,6 +9073,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
         by show s3.capture.getD _ _ = _; rw [h3cap]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq h3lins) (by rw [h3csz, ← _hcm1.conts.size]; exact Nat.le_refl _)
       hsc31 (fun _ _ _ _ _ => by show s3.heap[_]? = _; rw [h3heap])
+      (hot := fun _ => othersHold_of_heap (by show taskFrames s3 = _; exact h3t.trans _hcm1.conts.2.2.symm)
+        (fun _ _ => by show s3.heap[_]? = _; rw [h3heap]))
     exact inv_move (s' := { s3 with frames := .code f1 :: ws }) (g := f1) h1 ⟨ws, rfl⟩ hf1c hf1e
       hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) hf1h
   have hW : ∀ b h W, MarkOk env tys B ann s3 h i c o g.henv b W (.code g :: fs) →

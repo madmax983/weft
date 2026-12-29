@@ -587,6 +587,8 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hct := Nat.le_of_eq hcsT.1.symm)
       (hbs := fun he => absurd he
         (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
+      (hot := fun he => absurd he
+        (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
     rotate_left 2
     · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
       intro x hx

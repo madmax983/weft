@@ -83,7 +83,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
+    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hct.2.2 hra⟩
   · rw [hh, hk]; exact h.ksz
   · rw [hc]; exact h.fsz
 
@@ -949,7 +949,7 @@ theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
         by rw [hbk.2 buf hab]; exact hxs, hy, hyk, ?_⟩
       rcases hor with ⟨y', hy', hyb, hh⟩ | ⟨hn, w', hw', l, hl⟩
       · exact .inl ⟨y', htg y' hy', hyb, hh⟩
-      · exact .inr ⟨hn, w', hw', l, hl⟩
+      · exact .inr ⟨hn, .inl ⟨w', hw', l, hl⟩⟩
     have h2 := ref_store_inv h1 d b2 hb _ hra (h1.fsz ▸ lt_of_getElem? hb)
     refine ⟨_, ?_, h2, foot_trans (foot_storeCell f s x a _ ha (hinv.notLent hux))
       (foot_storeCell f _ d b2 _ hb (hinv.notLent hud))⟩

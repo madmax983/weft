@@ -407,6 +407,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [hTc, (hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq (by show T.lins = s1.lins; rw [hTl, hlS]))
       (Nat.le_of_eq (hcS.conts.trans hTeq).1.symm)
+      (hot := fun _ => othersHold_of_heap (by show taskFrames T = _; exact hTeq.2.2.trans hcS.conts.2.2)
+        (fun y hy => by show T.heap[y]? = _; rw [hTh]; exact (hold y hy).1))
     have h2 := inv_move h1 (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
       (s' := { T with frames := .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws })
       ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
@@ -418,6 +420,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun b ⟨w, hw, y, hy⟩ => ⟨w, ?_, y, hy⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hTh])) hownT
       (fun a h => ⟨keeps_of_eq (by rw [hTh]), by rw [hTc]; exact h⟩)
       (fun _ _ _ => linKeepAt_of_eq hTl) (Nat.le_of_eq hTeq.1.symm) hTsc
+      (hot := fun _ => othersHold_of_heap hTeq.2.2 (fun _ _ => by rw [hTh]))
     rw [hSfr] at hw
     rw [hTfr]
     exact List.mem_cons_of_mem _ hw

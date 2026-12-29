@@ -255,6 +255,7 @@ theorem FrameInv.retask {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : C
     (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_of_eq rfl hT.taskFrames))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) hT.scopesKeep
+    (hot := fun _ => othersHold_of_heap hT.taskFrames (fun _ _ => rfl))
 
 theorem At.retask {env : Env} {tys : Tys} {bd : Body} {ca ia : CellAnn} {X : State} {g : Frame}
     (h : At env tys bd ca ia X g) {T : Array Weft.Sem.Task} (hT : Retask X T) :

@@ -2437,6 +2437,12 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
         by show sR.capture.getD _ _ = _; rw [hRcap]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq hRlins) (by rw [hRsz0, ← _hcm1.conts.size]; exact Nat.le_refl _)
       hsc1R
+      (hot := fun _ => othersHold_of_sub (fun w hw => by
+        show w ∈ taskFrames sR
+        rw [_hcm1.conts.2.2, hstask] at hw
+        rw [hRtask]
+        simp only [List.mem_append] at hw ⊢
+        grind) (fun _ _ => by show sR.heap[_]? = _; rw [hRheap]))
     have h2 := inv_move (s' := { sR with frames := .code f1 :: ws }) (g := f1) h1 ⟨ws, rfl⟩ hf1c hf1e
       hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) hf1h
     rw [hReta] at h2
