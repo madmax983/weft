@@ -3016,7 +3016,7 @@ fn reentry_args(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, m: &MapCx<'_
                         ps.extend(r.deps.get(i as usize).into_iter().flatten().copied());
                     }
                     let entry = found.entry(v).or_default();
-                    entry.1.insert(r.node);
+                    entry.1.extend(outer_runs(p, hx, r));
                     entry.2.insert(cc.node);
                     for x in ps {
                         if any_clause(facts, x).is_some() {
@@ -3046,6 +3046,25 @@ fn reentry_args(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, m: &MapCx<'_
     for (v, (xs, runs, copies)) in found {
         shadow(facts, (v, &xs), (&runs, &copies), &succ);
     }
+}
+
+/// The node of run `r` of a clause, and if it is in a clause, the nodes that
+/// run that clause, and so on (hole hunt round 26): the nodes of a clause are
+/// not in the flow of the body that performs its operation.
+fn outer_runs(p: &Program, hx: &Handlers, r: &ClauseRun) -> BTreeSet<NodeId> {
+    let mut out: BTreeSet<NodeId> = BTreeSet::from([r.node]);
+    let mut done: BTreeSet<BodyId> = BTreeSet::new();
+    let mut work: Vec<BodyId> = clause::enclosing_clause(p, r.at).into_iter().collect();
+    while let Some(c) = work.pop() {
+        if !done.insert(c) {
+            continue;
+        }
+        for x in hx.runs.iter().filter(|x| x.clause == c && !x.post) {
+            out.insert(x.node);
+            work.extend(clause::enclosing_clause(p, x.at));
+        }
+    }
+    out
 }
 
 /// A change of a place at a node: a change (`mutates_at`), a lend
