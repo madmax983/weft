@@ -4738,6 +4738,39 @@ fn inner_uses(em: &mut Em<'_>, app: &transfer::Applied, site: u32, n: NodeId) ->
     Ok(())
 }
 
+/// The places of the task of site `site` that the closure of `app` starts in a
+/// scope of this closure body (`Handlers::made_sites`, hole hunt round 26):
+/// `task_writes` and `task_reads`. The code of the closure of `app` is not in
+/// these facts.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn made_task_uses(em: &mut Em<'_>, app: &transfer::Applied, site: u32) -> R {
+    let Some(&t) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) else {
+        return Ok(());
+    };
+    let Some(w) = app.summary.task_uses.get(&site) else {
+        return Ok(());
+    };
+    for (ips, write) in [(&w.writes, true), (&w.reads, false)] {
+        for ip in ips {
+            let places = crate::analysis::apply::iplaces(&mut em.cx(), &app.sigma, ip)?;
+            let to = if write {
+                &mut em.facts.task_writes
+            } else {
+                &mut em.facts.task_reads
+            };
+            for q in places {
+                if !to.contains(&(t, q)) {
+                    to.push((t, q));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The places of the task of site `site` of a scope of the maker of a closure
 /// (`Handlers::maker_uses`, hole hunt round 26): the changes and reads at the
 /// nodes `n` and `second` of its run, after the marks `marks`. The task starts
@@ -6878,6 +6911,11 @@ fn emit_apps(
                     && !(ended && !app.rest_caught)
                 {
                     inner_uses(em, app, site, n)?;
+                }
+                if em.hx.made_sites.contains(&weft_ir::SpawnId(site))
+                    && !(ended && !app.rest_caught)
+                {
+                    made_task_uses(em, app, site)?;
                 }
                 if let Some(&t) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) {
                     em.facts.spawned_at.push((t, n));

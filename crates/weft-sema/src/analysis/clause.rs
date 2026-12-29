@@ -245,6 +245,10 @@ pub struct Handlers {
     /// The places of the tasks that the body starts in a scope of the maker
     /// of the closure, which have no task in the facts (hole hunt round 26).
     pub maker_uses: Vec<super::tasks::MakerUse>,
+    /// The spawn sites of closures that a closure body makes, for tasks in a
+    /// scope of the body (hole hunt round 26). Only in the facts of a closure
+    /// body: they do not have the code of the inner closure.
+    pub made_sites: std::collections::BTreeSet<weft_ir::SpawnId>,
     /// The tasks that a function value starts in a scope of the component,
     /// with the places that the callee that ran the value accesses after the
     /// run (`crate::factgen::templates::rest_places`).

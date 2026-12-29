@@ -3888,6 +3888,13 @@ fn closure_summary(
         .filter(|&s| p.spawns.get(s.index()).is_some_and(|d| !d.fork) && owned(s))
         .collect();
     hx.task_ids = decls::tasks_where(p, &comp, &mut facts, owned, &made);
+    // The code of a closure that the body makes is not in these facts: the
+    // nodes that run it give the places of its tasks (hole hunt round 26).
+    hx.made_sites = made
+        .iter()
+        .copied()
+        .filter(|&s| !handlers::spawned_in(p, &comp, s))
+        .collect();
     let has_tasks = !hx.task_ids.is_empty();
     let closure_then: Vec<(u32, bool)>;
     let mut closure_waits: crate::analysis::tasks::WaitRaw;

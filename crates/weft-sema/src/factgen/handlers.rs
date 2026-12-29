@@ -264,6 +264,15 @@ pub fn owned_site(p: &Program, cb: BodyId, site: weft_ir::SpawnId) -> bool {
         .is_some_and(|d| super::alpha::unit_root(p, d.body) == cb)
 }
 
+/// True if a body of `comp` has the spawn of site `site`.
+pub fn spawned_in(p: &Program, comp: &[BodyId], site: weft_ir::SpawnId) -> bool {
+    comp.iter().filter_map(|&b| p.body(b)).any(|b| {
+        b.blocks
+            .iter()
+            .any(|x| matches!(&x.term.kind, TermKind::Spawn { site: s, .. } if *s == site))
+    })
+}
+
 /// True if the spawn site `site` of body `b` starts its task in a scope
 /// whose scope body is `b` or a body that `b` splices into (plan stage
 /// F18): the facts of the body see each task of the scope.
