@@ -694,11 +694,6 @@ of shape `k`; the first cut asked one shape for all task handles of `B`. -/
 def RetAll (_env : Env) (tys : Tys) (_B : BodyId → Prop) (cb : Body) : Prop :=
   ∃ k, kindOf tys cb cb.ret = some k
 
-/-- No body of `B` has an element reference local with a reference shape (stage EL). -/
-def NoErefE (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
-  ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ r, (refKindOf tys bd r).isSome = true →
-    erefL bd r = false
-
 /-- The program of the fragment: the bodies `B`, each with a cell annotation and an
 init annotation (`ann`). Each body of `B` is of the fragment, and each call in it
 calls a body of `B` with arguments of the kinds of the parameters. -/
@@ -863,9 +858,6 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
     ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
     (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
     ∀ o n u, blk.term.kind = .Assert o n u → AllAbort env tys B
-  /-- A program with an element reference local in a body of `B` spawns no task (stage EL):
-  a task that does not run keeps no fact on the buffers of its cells. -/
-  eref : NoSpawnE env ∨ NoErefE env tys B
 
 /-- The rule for the continuation local of a body of `B`, with the types of the
 program. -/

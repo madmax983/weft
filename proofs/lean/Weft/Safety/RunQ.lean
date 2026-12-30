@@ -627,7 +627,7 @@ theorem seq_tasks (s : State) (a : Array Weft.Sem.Task)
 /-- The scheduler facts at the start of a quantum of task `c`. -/
 theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S P X : State} {c : Nat}
-    (hS : SchedN env tys B ann S) (hsp : NoSpawnE env ∨ NoErefE env tys B)
+    (hS : SchedN env tys B ann S)
     (hp : Popped S P c) (e : SchedEq (TaskView P c) X)
     (hq : X.queues = P.queues) (htm : X.timers = P.timers) (hsm : X.sims = P.sims)
     (_hex : X.expired = P.expired) (hsc : X.scopes = P.scopes)
@@ -704,7 +704,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     ?_, fun x sc e => hS.scopes x sc (hp.scopes ▸ hsc ▸ e), ?_,
     fun hn => hsz.trans (hS.one hn), ⟨t, by rw [hcX]; exact ht,
     hok.mono (by rw [hsm]; exact Nat.le_of_eq hp.seq.simsz.symm), hsus,
-    hwk, hst⟩, hsp⟩, hnfX⟩
+    hwk, hst⟩⟩, hnfX⟩
   rotate_left 3
   · refine TmInv.mono hS.tm (htm.trans hp.timers) (fun k t' hk => ?_) fun k t0 hk => ?_
     · by_cases hkc : k = c
@@ -777,7 +777,7 @@ theorem ownF_view {S : State} (h : OwnInvF S) (hc : S.cur < S.tasks.size) (j : N
 task that runs. -/
 theorem start_run {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S P : State} {c : Nat} {tc : Weft.Sem.Task}
-    (hS : SchedN env tys B ann S) (hsp : NoSpawnE env ∨ NoErefE env tys B)
+    (hS : SchedN env tys B ann S)
     (hp : Popped S P c) (hc : S.tasks[c]? = some tc)
     (hrd : tc.st = .ready) (hok : TaskOkN env tys B S.sims.size tc) (hs : tc.suspended = false)
     (hw : tc.wake = none) :
@@ -794,7 +794,7 @@ theorem start_run {env : Env} {tys : Tys} {B : BodyId → Prop}
   have e : SchedEq V X2 := seq_startSt V c _ fun _ => rfl
   have hXc : X2.tasks[c]? = some { tv with st := .running } := by
     simp [X2, V, startSt, Array.getElem?_modify, htv]
-  obtain ⟨hB, hnf⟩ := runBase_start hS hsp hp e (tv_queues P c) (tv_timers P c) (tv_sims P c)
+  obtain ⟨hB, hnf⟩ := runBase_start hS hp e (tv_queues P c) (tv_timers P c) (tv_sims P c)
     (tv_expired P c) (tv_scopes P c)
     (fun j hj => by simp [X2, V, startSt, Array.getElem?_modify, Ne.symm hj]) _ hXc hok' hs'
     hw' rfl (fun t0 h0 => by rw [hc] at h0; cases h0; exact ⟨hre.waitSeq, fun e => by rw [hrd] at e; cases e⟩)
@@ -808,7 +808,7 @@ theorem start_run {env : Env} {tys : Tys} {B : BodyId → Prop}
 looks for an interrupt, and then gives the wake value to the stack. -/
 theorem start_sus {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S P : State} {c : Nat} {tc : Weft.Sem.Task}
-    (hS : SchedN env tys B ann S) (hsp : NoSpawnE env ∨ NoErefE env tys B)
+    (hS : SchedN env tys B ann S)
     (hp : Popped S P c) (hc : S.tasks[c]? = some tc)
     (hrd : tc.st = .ready) (hok : TaskOkN env tys B S.sims.size tc) (hs : tc.suspended = true) :
     ∃ X tx, RunBase env tys B ann X ∧ (NoFresh X ∨ FreshSl env tys B ann X) ∧
@@ -838,7 +838,7 @@ theorem start_sus {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by first | rfl | (simp [P]; done) | (simp; done))⟩
   have hXc : X3.tasks[c]? = some { tv with st := .running, suspended := false, wake := none } := by
     simp [X3, X2, V, startSt, htv, Array.getElem?_modify]
-  obtain ⟨hB, hnf⟩ := runBase_start hS hsp hp e3 (tv_queues P c) (tv_timers P c) (tv_sims P c)
+  obtain ⟨hB, hnf⟩ := runBase_start hS hp e3 (tv_queues P c) (tv_timers P c) (tv_sims P c)
     (tv_expired P c) (tv_scopes P c)
     (fun j hj => by simp [X3, X2, V, startSt, Array.getElem?_modify, Ne.symm hj]) _ hXc hok'
     rfl rfl rfl (fun t0 h0 => by rw [hc] at h0; cases h0; exact ⟨hre.waitSeq, fun e => by rw [hrd] at e; cases e⟩)
@@ -914,11 +914,11 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_right
   · -- A ready task at its `fork` mark (stage FK).
     cases hs' : tc.suspended
-    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hP.eref hp hc hrd hok hs' h2
+    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h2
       have hF := forkTop_seq h3 eT
       have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
       exact hsafe _ (.inl ⟨⟨hB, .ofFork hF hnf, .inl hfl⟩, hcur⟩)
-    · obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hP.eref hp hc hrd hok hs'
+    · obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok hs'
       have hF := forkTop_seq h3 eT
       have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
       have hks := (forkTop_own hF).2
@@ -950,9 +950,9 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact .inl ⟨⟨hB, ((unwS_seq h3 eT).toI hown hnf (hB.sep.othersF hnf.frames) hks).stk,
         .inl hfl⟩, hcur⟩
     cases hs' : tc.suspended
-    · obtain ⟨X, hB, hnf, eT, hcur, hfl, hsafe⟩ := start_run hS hP.eref hp hc hrd hok hs' h2
+    · obtain ⟨X, hB, hnf, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h2
       exact hsafe _ (hI hB hnf eT hcur hfl)
-    · obtain ⟨X, tx, hB, hnf, eT, hcur, hfl, htx, -, hsafe⟩ := start_sus hS hP.eref hp hc hrd hok hs'
+    · obtain ⟨X, tx, hB, hnf, eT, hcur, hfl, htx, -, hsafe⟩ := start_sus hS hp hc hrd hok hs'
       obtain ⟨W, ab, af, p, k, r, hfr⟩ := h4 hs'
       refine hsafe _ (safe_bind _ _ _ _ _ (safe_checkInterrupt_unw X tx htx W ab af p k r
         (eT.frames.trans hfr)) ?_)
@@ -962,12 +962,12 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   · rw [hrd] at h1; cases h1
   · -- A ready task.
     cases hs' : tc.suspended
-    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hP.eref hp hc hrd hok hs' h3
+    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h3
       have h0 := stackInv0_seq h4 eT
       have hnf : NoFresh X := hnf0.resolve_right fun h => not_stackInv0_sleepF h0 h.2
       exact hsafe _ (.inl ⟨⟨hB, .inl ⟨h0, hnf⟩, .inl hfl⟩, hcur⟩)
     · -- A new task, or a task that waited: it is suspended, and no value waits.
-      obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hP.eref hp hc hrd hok hs'
+      obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok hs'
       have h0 := stackInv0_seq h4 eT
       have hnf : NoFresh X := hnf0.resolve_right fun h => not_stackInv0_sleepF h0 h.2
       refine hsafe _ (safe_bind _ _ _ _ _ (safe_checkInterruptN X tx htx
@@ -983,7 +983,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
           (parKeepAll_aborted hnu .cancelled)
   · -- A task that its timer woke.
-    obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hP.eref hp hc hrd hok h2
+    obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok h2
     have hSA : SleepAny0 env tys B ann X := h4.seq eT
     -- The sleeper has a fresh continuation (U5g.7 part 2), or none.
     have hcase : (SleepInv0 env tys B ann X ∧ NoFresh X) ∨ SleepF env tys B ann X := by

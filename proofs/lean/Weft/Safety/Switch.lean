@@ -447,10 +447,9 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size)
-    (hbs : NoErefE env tys B ∨
-      ∀ (a y : Addr), (∃ w ∈ S.frames, ∃ l : LocalId, w.cellOf l = some a) →
-        y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?)
-    (hot : NoErefE env tys B ∨ OthersHoldB S S') :
+    (hbs : ∀ (a y : Addr), (∃ w ∈ S.frames, ∃ l : LocalId, w.cellOf l = some a) →
+      y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?)
+    (hot : OthersHoldB S S') :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo, htk⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -474,19 +473,12 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (.of_eq (by rw [hfr']))
       (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
       (fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.2) hct hsco
-      (fun he a y ha hy => by
-        rcases hbs with hn | hn
-        · obtain ⟨r, -, hr, hre⟩ := he
-          rw [hn _ _ hB hb r hr] at hre; cases hre
-        · refine hn a y ?_ hy
-          rcases ha with ⟨x, hx⟩ | ⟨w, hw, l, hl⟩
-          · exact ⟨_, hf, x, (cellOf_code f x a).mpr hx⟩
-          · exact ⟨w, List.mem_of_mem_tail hw, l, hl⟩)
-      (hot := fun he => by
-        rcases hot with hn | hn
-        · obtain ⟨r, -, hr, hre⟩ := he
-          rw [hn _ _ hB hb r hr] at hre; cases hre
-        · exact hn)
+      (fun _ a y ha hy => by
+        refine hbs a y ?_ hy
+        rcases ha with ⟨x, hx⟩ | ⟨w, hw, l, hl⟩
+        · exact ⟨_, hf, x, (cellOf_code f x a).mpr hx⟩
+        · exact ⟨w, List.mem_of_mem_tail hw, l, hl⟩)
+      (hot := fun _ => hot)
   · rcases (hpm f ws bd hfr hb).1 with h | h
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
@@ -514,8 +506,8 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
     (by simpa [swState] using hbg.2.2.2.2.2.1)
-    (.inr fun a y ⟨w, hw, l, hl⟩ hy => hOK.swB hi hi' htk w (mem_flatU_self hw) l a hl y hy)
-    (.inr (othersHoldB_sw h.own hcur hc' htkA hOK hpar hoth))
+    (fun a y ⟨w, hw, l, hl⟩ hy => hOK.swB hi hi' htk w (mem_flatU_self hw) l a hl y hy)
+    (othersHoldB_sw h.own hcur hc' htkA hOK hpar hoth)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 
