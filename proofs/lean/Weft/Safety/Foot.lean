@@ -67,13 +67,6 @@ theorem foot_drop (f : Frame) (s : State) (l : LocalId) (a : Addr)
     by rw [dropState_eq], by rw [dropState_eq]; exact calm_same rfl rfl, linFoot_of_eq (by rw [dropState_eq])⟩
   exact heap_dropState _ _ _ _ (fun e => hn l hl (e ▸ ha)) (fun hm => ho (hO b hm))
 
-theorem foot_alloc (f : Frame) (s : State) (v : Val) : Foot f O s (allocState s v) := by
-  refine ⟨by simp [allocState], fun b hb _ _ => ⟨keeps_of_eq ?_, ?_, ?_⟩, rfl, calm_same rfl rfl, linFoot_of_eq (by lins_eq)⟩
-  · simp only [allocState]
-    rw [Array.getElem?_push]; simp [Nat.ne_of_lt hb]
-  · simp only [allocState]; exact getD_push_false _ _
-  · simp only [allocState]; exact getD_push_false _ _
-
 /-- A change of the frames only keeps the footprint. -/
 theorem foot_frames (f : Frame) (s s' : State) (hh : s'.heap = s.heap) (hk : s'.kept = s.kept)
     (hcp : s'.capture = s.capture)

@@ -705,6 +705,17 @@ def mkClosure (env : Env) (c : ClosureId) (ops : List Operand) : M Val := do
     | _, _ => ub "a capability or a continuation capture is not a place"
   return .closure c cells.toList owned.toList (← top).henv
 
+/-- The ghost tag of a `Vec` literal with the elements `vs` (stage VL): the shape of the
+first element, if it is a scalar. A literal with no element, or with another first element,
+has no tag. The tag is ghost: no step reads it, except the proofs. -/
+def litTag : List Val → Option Weft.Safety.VTy
+  | .int _ :: _ => some .int
+  | .bool _ :: _ => some .bool
+  | .unit :: _ => some .unit
+  | .str _ :: _ => some .str
+  | .dur _ :: _ => some .dur
+  | _ => none
+
 /-- The place of `&v[]`: the place before the `Elems` step. -/
 def elemsBase (pl : Place) : Option Place :=
   if pl.proj.back? == some .Elems then some { pl with proj := pl.proj.pop } else none
@@ -735,7 +746,9 @@ def evalRvalue (env : Env) (rv : Rvalue) : M Val := do
     let vs ← ops.toList.mapM readOperand
     match k with
     | .Tuple => return .tuple vs
-    | .Array | .Vec => return .vec (← alloc (.list none vs)) none
+    | .Array | .Vec =>
+      let t := litTag vs
+      return .vec (← alloc (.list t vs)) t
     | .Struct t =>
       let a ← adtOf env t
       match env.tys.adts[a]? with
