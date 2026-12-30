@@ -2763,32 +2763,10 @@ fn a_parameter_seed_gives_the_run_node_the_accesses_of_the_code() {
 /// now, with the reason. Each one is a defect of the fact generator. When a
 /// fix closes one, its run passes C6 and this test fails: remove the program
 /// from the list then. The list must only get shorter.
-const KNOWN_C6: &[(&str, &str)] = &[
-    (
-        "bad_one_clause_body_reads.wf",
-        "a clause stores `&u[0]` in `h.r` and then frees `u`; the facts put the store (`rebound_at` of `h.r`) after the free, at the `ret` phase of the perform. Hole-hunt round 20 (`factgen/handlers.rs`) closes it.",
-    ),
-    (
-        "bad_store_then_read_in_body.wf",
-        "as above; a clause of an outer handler reads `h.r`. Hole-hunt round 20 closes it.",
-    ),
-    (
-        "bad_one_clause_twice.wf",
-        "the same hole: the perform is in a callee that runs the clause twice. Hole-hunt round 20.",
-    ),
-    (
-        "bad_store_clear_in_other_clause.wf",
-        "the same hole: one clause stores, another frees, a third reads, all from a callee. Hole-hunt round 20.",
-    ),
-    (
-        "bad_store_then_read_in_callee.wf",
-        "the same hole: the performs are in a callee. Hole-hunt round 20.",
-    ),
-    (
-        "bad_store_then_read_outer_store.wf",
-        "the same hole: the handler that stores is the outer one. Hole-hunt round 20.",
-    ),
-];
+/// The six `bad_` programs of the clause field-store hole (hole-hunt round
+/// 20) were here until the fix of the facts landed on main: the checker
+/// rejects each of them now, and the error is on the path of the run.
+const KNOWN_C6: &[(&str, &str)] = &[];
 
 /// C6 (the fault cover): a run that reads a freed cell has an error in
 /// the facts of a frame that was alive at the free. Each program of
@@ -2817,7 +2795,7 @@ fn a_read_of_a_freed_cell_needs_an_error_in_the_facts() {
             Ok(o) => o.fact_oracle.clone(),
             Err(e) => e.outcome.fact_oracle.clone(),
         };
-        faults += report.map_or(0, |x| x.faults);
+        faults += report.as_ref().map_or(0, |x| x.faults);
         let known = KNOWN_C6.iter().any(|(n, _)| *n == name);
         match failure(&r) {
             Some(m) if known => {
@@ -2832,7 +2810,16 @@ fn a_read_of_a_freed_cell_needs_an_error_in_the_facts() {
                 c.diags.len()
             ),
             Some(m) => panic!("{name}: {m}"),
-            None => {}
+            None => {
+                // A bad program reads a freed cell. C6 must check the read
+                // and find the error in the facts, not pass it only because
+                // another check rejects the program.
+                if name.starts_with("bad_") {
+                    let x = report.unwrap_or_default();
+                    assert!(x.faults > 0, "{name}: {x:?}");
+                    assert_eq!(x.fault_rejected, 0, "{name}: {x:?}");
+                }
+            }
         }
     }
     assert!(faults >= KNOWN_C6.len() as u64, "{faults}");
