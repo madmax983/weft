@@ -1,0 +1,340 @@
+// The properties of a part of a value come from the type of the part and
+// from the closures in the value. A function part of a value with a linear
+// part is no linear value if no closure in the value moves a linear value.
+// A caller that gives a linear closure in a part makes the part linear.
+linear struct T { id: u64 }
+    on abort = close
+
+fn close(t: T) { let T(id) = t }
+
+// A `multi` operation in the file: a linear value cannot be live across it.
+effect Choice { multi fn choose() -> bool }
+
+fn may(n: u64) / fail { if n > 5 { fail("big") } }
+
+fn run1(f: fn()) { f() }
+
+fn noop() {}
+
+struct Hook { t: T, f: fn() }
+
+enum Job { Both(fn(), T), Nothing(u64) }
+
+enum E { One(u64, T), Two(u64) }
+
+enum G<X> { GOne(u64, X), GTwo(u64) }
+
+fn held<A, B>(p: (A, B)) -> (A, B) { p }
+
+// A linear struct is linear also if no part of it is linear.
+linear struct Token { callback: fn() }
+
+linear struct LGen<X> { x: X }
+
+enum Opt { Has(Token), No(u64) }
+
+struct Wrap { token: Token }
+
+fn use_wrap(w: Wrap) {
+    let Wrap(tk) = w
+    let Token(f) = tk
+    f()
+}
+
+fn use_token(t: Token) {
+    let Token(cb) = t
+    cb()
+}
+
+// Clean: the callers give function items in the function parts.
+
+fn tup(p: (T, fn())) / fail {
+    may(1)
+    let (t, f) = p
+    close(t)
+    run1(f)
+}
+
+fn hook(h: Hook) / fail {
+    may(2)
+    let Hook(t, f) = h
+    close(t)
+    run1(f)
+}
+
+fn nested(p: (u64, (T, fn()))) / fail {
+    may(3)
+    let (n, (t, f)) = p
+    close(t)
+    run1(f)
+}
+
+fn job(j: Job) {
+    match j {
+        Both(f, t) => { close(t); f() },
+        Nothing(n) => {}
+    }
+}
+
+// Clean: the arm of a variant whose payload holds nothing linear does not
+// drop the value. Another arm takes it, so no code reads it after the match.
+fn one(p: E) {
+    match p {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+}
+
+fn gen(p: G<T>) {
+    match p {
+        GOne(a, t) => { close(t) },
+        GTwo(n) => {}
+    }
+}
+
+fn direct(p: (T, fn())) / fail {
+    let (t, f) = p
+    may(4)
+    close(t)
+    f()
+}
+
+fn first(p: (fn(), T)) -> fn() {
+    let (f, t) = p
+    close(t)
+    f
+}
+
+// Clean: the arm `Two(n)` names the scrutinee and moves it. The arm does
+// not finish the value before its body.
+fn identity(p: E) -> E {
+    match p {
+        One(a, t) => One(a, t),
+        Two(n) => p
+    }
+}
+
+// Clean: the only arm that moves a part returns. The code after the
+// `match` reads the value, so the arm `Two(n)` does not finish it.
+fn early_identity(p: E) -> E {
+    match p {
+        One(a, t) => { return One(a, t) },
+        Two(n) => {}
+    }
+    p
+}
+
+fn pair_token(p: (u64, Token)) {
+    let (n, t) = p
+    use_token(t)
+}
+
+fn gen_token(g: LGen<fn()>) {
+    let LGen(f) = g
+    f()
+}
+
+fn opt_token(o: Opt) {
+    match o {
+        Has(t) => use_token(t),
+        No(n) => {}
+    }
+}
+
+// Clean: the linear flag of a struct value is not the flag of its parts.
+// `cb` holds a function item.
+fn local_token() {
+    let t = Token { callback: noop }
+    let Token(cb) = t
+}
+
+// Clean: a call of a function value that holds only a function with a body
+// gives the result of that body. `mk_plain` gives a function item.
+fn mk_plain() -> (T, fn()) { (T { id: 22 }, noop) }
+
+fn drop_ok(p: (T, fn())) {
+    let (t, f) = p
+    close(t)
+}
+
+fn plain_ok() {
+    let factory = mk_plain
+    drop_ok(factory())
+}
+
+// Clean: after the join of the parameter and the literal, each part of the
+// token holds a function item.
+fn pick_ok(w: Wrap, c: bool) {
+    let x = if c { w } else { use_wrap(w); Wrap { token: Token { callback: noop } } }
+    let t = x.token
+    let Token(cb) = t
+}
+
+fn clean() / fail {
+    tup((T { id: 1 }, noop))
+    hook(Hook { t: T { id: 2 }, f: noop })
+    nested((1, (T { id: 3 }, noop)))
+    job(Both(noop, T { id: 4 }))
+    job(Nothing(5))
+    let g = first((noop, T { id: 6 }))
+    g()
+    let (f, b) = held((noop, T { id: 7 }))
+    close(b)
+    f()
+    one(One(1, T { id: 14 }))
+    one(Two(2))
+    gen(GOne(3, T { id: 15 }))
+    direct((T { id: 16 }, noop))
+    let p = One(4, T { id: 17 })
+    match p {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match identity(One(5, T { id: 19 })) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match identity(Two(6)) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match early_identity(One(9, T { id: 21 })) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    match early_identity(Two(10)) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    use_token(Token { callback: noop })
+    pair_token((7, Token { callback: noop }))
+    gen_token(LGen { x: noop })
+    opt_token(Has(Token { callback: noop }))
+    opt_token(No(8))
+    local_token()
+    plain_ok()
+    pick_ok(Wrap { token: Token { callback: noop } }, true)
+}
+
+// Bad: a caller gives a closure that moves a linear value in a function
+// part. The part is linear, and the callee drops it.
+
+fn tup_drops(p: (T, fn())) {
+    let (t, f) = p
+    close(t)
+}   //~ W0601
+
+fn hook_drops(h: Hook) {
+    let Hook(t, f) = h
+    close(t)
+}   //~ W0601
+
+fn job_drops(j: Job) {
+    match j {
+        Both(f, t) => { close(t) },   //~ W0601
+        Nothing(n) => {}
+    }
+}
+
+// Bad: no arm takes the value, so the value stays live after the match.
+fn keeps(p: E) {   //~ W0601
+    match p {
+        One(a, _) => {},
+        Two(n) => {}
+    }
+}
+
+// Bad: the arm of `One` drops the linear part.
+fn part_drops(p: E) {
+    match p {
+        One(a, t) => {},   //~ W0601
+        Two(n) => {}
+    }
+}
+
+// Bad: the value of a linear struct is linear, also if each part of it is
+// plain. The callee drops it.
+fn token_drops(t: Token) {}   //~ W0601
+
+fn pair_drops(p: (u64, Token)) {
+    let (n, t) = p
+}   //~ W0601
+
+fn gen_drops(g: LGen<fn()>) {}   //~ W0601
+
+fn opt_drops(o: Opt) {
+    match o {
+        Has(t) => {},   //~ W0601
+        No(n) => {}
+    }
+}
+
+// Bad: the part holds a closure that moves a linear value.
+fn local_drops() {
+    let x = T { id: 20 }
+    let t = Token { callback: || close(x) }
+    let Token(cb) = t
+}   //~ W0601
+
+// Bad: the arm `One` moves a part and comes to the end of the `match`.
+fn reuse(p: E) -> E {
+    match p {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+    p   //~ W0302
+}
+
+// Bad: a function with no body can give a linear closure. A call of a
+// function value that can be it gives a value that the analysis does not
+// see. No code runs `ext_drops`: the interpreter has no `make`.
+extern fn make() -> (T, fn())
+
+fn drop_fn(p: (T, fn())) {
+    let (t, f) = p
+    close(t)
+}   //~ W0601
+
+fn ext_drops() {
+    let factory = make
+    drop_fn(factory())
+}
+
+// Bad: the join of the parameter and the literal holds the closure of the
+// caller. The parameter came in as a whole, so its linear flag goes to each
+// part of the token.
+fn pick_drops(w: Wrap, c: bool) {
+    let x = if c { w } else { use_wrap(w); Wrap { token: Token { callback: noop } } }
+    let t = x.token
+    let Token(cb) = t
+}   //~ W0601
+
+fn bad() {
+    let x = T { id: 8 }
+    let k = || close(x)
+    tup_drops((T { id: 9 }, k))
+    let y = T { id: 10 }
+    let m = || close(y)
+    hook_drops(Hook { t: T { id: 11 }, f: m })
+    let z = T { id: 12 }
+    let q = || close(z)
+    job_drops(Both(q, T { id: 13 }))
+    keeps(Two(1))
+    part_drops(One(2, T { id: 18 }))
+    token_drops(Token { callback: noop })
+    pair_drops((1, Token { callback: noop }))
+    gen_drops(LGen { x: noop })
+    opt_drops(Has(Token { callback: noop }))
+    local_drops()
+    let b = T { id: 23 }
+    pick_drops(Wrap { token: Token { callback: || close(b) } }, true)
+    match reuse(Two(11)) {
+        One(a, t) => { close(t) },
+        Two(n) => {}
+    }
+}
+
+fn main() / fail {
+    clean()
+    bad()
+}

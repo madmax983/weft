@@ -1330,6 +1330,19 @@ test_n+1: Unreachable                    (W0120 says that the arms cover each va
   either: a `_` over a part of a function type does not move it, so a `Consume` would
   hide a lost closure. The bad case stays W0601: an arm `Some(_)` does not run the
   closure, and the local is still linear at its end.
+- An arm that matches a variant whose payload holds nothing linear (`Two(n)` with
+  `n: u64`, no part that can be linear or hold a function value) also consumes a linear
+  scrutinee, if the `match` takes the value: an arm moves a part of it, or the value is
+  a temporary (`Act::Empty`, `Plan::takes_all`). Then no code reads the value after the
+  `match`, so the `Consume` cannot make a use after a move. An arm whose body names the
+  scrutinee (`Two(n) => p`) has no `Consume`: the body can read the value or move it.
+  If no arm that moves a part comes to the end of the `match` (each one returns), the
+  builder takes the `Consume` statements out again: the code after the `match` can read
+  the value (`match p { One(a, t) => { return One(a, t) }, Two(n) => {} }; p`).
+  Before, the arm `Two(n)` did not end the value, and
+  `match p { One(a, t) => close(t), Two(n) => {} }` was W0601 at the end of the scope
+  of `p`. A `match` that takes no part (`One(a, _)` in each arm)
+  does not consume the value: it stays live after the `match`.
 - W0120 (exhaustiveness) stays in `typeck`. A variant pattern in a `let` is W0113 in
   `typeck`: a `let` pattern never fails.
 
@@ -1935,6 +1948,20 @@ body c (Closure):  params _1 = env, _2 = p; _0
   holds a value that the body does not know, so the analysis gives it no closure modes.
   A field of a function type has the props of its type: the facts take the modes of the
   closures that it can hold from the analysis (2.3).
+- **The modes of a part.** The analysis keeps the modes of a whole local. A read of a part
+  (`p.1`, a payload, a field) and the result of a call get the modes of their type, and
+  for a type that can hold a function value also the modes of the closures in the value
+  (`irbuild::parts`): in `p: (T, fn())` with a linear `T`, `p.1` is not linear if no
+  closure in `p` is linear. A value from a source that the analysis does not see (a
+  parameter of a closure, of a clause or of a function that the program uses as a value,
+  a callee with no body, an unknown function value) keeps the modes of the whole value.
+  A caller can give a linear closure in a part of a parameter whose type is linear, so a
+  function that the program calls only by its item gets the modes of the function values
+  of its arguments. `irbuild::Built::plain_params` names each parameter whose type can be
+  linear and can hold a function value, and whose callers give no linear closure in it:
+  the fact generator gives each part of it the linear flag of its type at the entry
+  (`factgen::decls::plain_tree`). A part of another value has the linear flag of its type
+  if no function value in the value can be linear (`analysis::transfer::part_of_whole`).
 - **Goes away:** `{closure}` hidden variables, `note_capture`, `moved_captures`,
   `captures_live_at`, the `closure end` node, `late_join` and its functions (RR7, V103,
   V104, O3-11, F3-11), `union_ret`, the `by_value` export (OR2, V017).

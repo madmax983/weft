@@ -1495,3 +1495,33 @@ fn main() { a(|| print(1), || print(3), 3) }
     assert!(c.ok());
     assert!(took.as_secs() < 10, "the check took {took:?}");
 }
+
+/// Structs nested `depth` levels deep, each with `width` fields of the
+/// struct of the level below. The lowest struct holds a linear value and a
+/// function value. A function that nobody calls takes the top struct.
+fn wide_parts(depth: usize, width: usize) -> String {
+    let mut s = String::from(
+        "linear struct T { id: u64 }\nfn close(t: T) { let T(id) = t }\n\
+         struct S0 { t: T, f: fn() }\n",
+    );
+    for d in 1..=depth {
+        let fields: Vec<String> = (0..width).map(|i| format!("f{i}: S{}", d - 1)).collect();
+        let _ = writeln!(s, "struct S{d} {{ {} }}", fields.join(", "));
+    }
+    let _ = writeln!(s, "fn unused(p: S{depth}) {{ }}   //~ W0601");
+    s
+}
+
+/// The value of a parameter has a part for each field only up to a total
+/// number of parts. So a parameter of a type with 8 levels of 8 fields
+/// (16 777 216 parts) checks fast, and its value is still linear.
+#[test]
+fn a_parameter_with_many_parts_checks_fast() {
+    let src = wide_parts(8, 8);
+    let start = Instant::now();
+    let c = check_source("wide.wf", &src, Options::default());
+    let time = start.elapsed();
+    assert!(time < Duration::from_secs(20), "{time:?}");
+    let codes: Vec<String> = c.diags.iter().map(|d| format!("{:?}", d.code)).collect();
+    assert_eq!(codes, ["W0601"], "{:?}", c.diags);
+}

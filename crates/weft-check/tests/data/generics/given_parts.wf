@@ -1,22 +1,21 @@
 // A closure in a part of an argument that is not a part of the held type
 // parameter (Codex review of PR 445): `give` holds `A` across the `multi`
 // operation `choose`, and it gives the `fn()` part back. The closure in the
-// `fn()` part gets its own node at the call (`given_out`): W0503 at line 17.
-// The markers at lines 13 and 17 to 19 that are not that W0503 come from a
-// known false positive: the value flow of the IR builder gives a part of a
-// value the properties of the whole value, so `f` is linear in `give`.
+// `fn()` part gets its own node at the call (`given_out`): W0503 at line 16.
+// A part of a value has the properties of its type and of its closures
+// (program 446), so `f` is not linear in `give`.
 effect Choice { multi fn choose() -> bool }
 linear struct T { id: u64 } on abort = close
 fn close(l: T) { let T(i) = l; print(i) }
 fn take(v: Vec<u64>) { print(v.len()) }
 fn drop_it<A>(a: A) { }
-fn give<A>(p: (A, fn(), T)) -> fn() / Choice { let (a, f, t) = p; close(t); let b = choose(); drop_it(a); f } //~ W0503 W0601 W0601 W0602 W0601 W0601
+fn give<A>(p: (A, fn(), T)) -> fn() / Choice { let (a, f, t) = p; close(t); let b = choose(); drop_it(a); f } //~ W0503
 fn bad_given() / Choice {
     let v = [1]
     let t = T { id: 1 }
-    let g = give((3, || take(v), t)) //~ W0503 W0601
-    g() //~ W0601
-} //~ W0601
+    let g = give((3, || take(v), t)) //~ W0503
+    g()
+}
 
 fn main() {
     handle Choice { fn choose() { resume(true); resume(false) } } in { bad_given() }
