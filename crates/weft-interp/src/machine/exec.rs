@@ -291,7 +291,10 @@ impl super::Machine<'_, '_> {
         if let Err(m) = self.before_op(uid, &code, pc, op) {
             return Err(self.fault(m));
         }
-        let flow = self.exec(op)?;
+        let flow = match self.exec(op) {
+            Ok(f) => f,
+            Err(e) => return Err(self.fault_cover(uid, e)),
+        };
         if let Err(m) = self.after_op(uid, &code, op) {
             return Err(self.fault(m));
         }
@@ -355,8 +358,55 @@ impl super::Machine<'_, '_> {
         Ok(())
     }
 
+    /// The tracked frames below frame `uid` on the stack of the current
+    /// task, the nearest first (C6, the fault cover).
+    fn tracked_below(&self, uid: u64) -> Vec<u64> {
+        self.tasks.get(self.cur).map_or_else(Vec::new, |t| {
+            t.frames
+                .iter()
+                .rev()
+                .filter_map(|f| match f {
+                    Frame::Code(c) => Some(c.uid),
+                    _ => None,
+                })
+                .skip_while(|&u| u != uid)
+                .skip(1)
+                .filter(|&u| crate::oracle::facts::tracked(u))
+                .collect()
+        })
+    }
+
+    /// An op of frame `uid` stops the run with error `e`. With the fact
+    /// oracle on, C6 checks the reads of freed cells of the op first: the
+    /// memory oracle stops a read of a freed cell, and the facts must see
+    /// it. A failure of C6 replaces `e`.
+    fn fault_cover(
+        &mut self,
+        uid: u64,
+        e: crate::error::RuntimeError,
+    ) -> crate::error::RuntimeError {
+        if self.facts.is_none() {
+            return e;
+        }
+        let below = self.tracked_below(uid);
+        let events = self.heap.take_facts_log();
+        let Some(fo) = self.facts.as_mut() else {
+            return e;
+        };
+        fo.wait_events(self.cur, (uid, None), &events);
+        match fo.check_faults(uid, &below, &self.heap, &events) {
+            Ok(()) => e,
+            Err(m) => self.fault(m),
+        }
+    }
+
     /// After op `op` of frame `uid`: C5 and D1 for the accesses of the op.
     fn after_op(&mut self, uid: u64, code: &Code, op: &Op) -> Result<(), String> {
+        if self.facts.is_none() {
+            return Ok(());
+        }
+        // C6 (the fault cover): the tracked frames below the frame.
+        let below = self.tracked_below(uid);
         let Some(fo) = self.facts.as_mut() else {
             return Ok(());
         };
@@ -385,6 +435,7 @@ impl super::Machine<'_, '_> {
         // a value that is not a copy value). A take in another op (a drop,
         // the code of a native function) changes the place.
         let moves = matches!(op, Op::Take | Op::Read);
+        fo.check_faults(uid, &below, &self.heap, &events)?;
         fo.check_events(uid, code, &cf.slots, &self.heap, &events, moves)?;
         // The summary oracle (A3): the frames below wait at their run nodes,
         // and the accesses of the op are accesses of their callees.

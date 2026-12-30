@@ -219,7 +219,13 @@ pub fn stealable_spans(checked: &Checked) -> BTreeSet<(usize, u32, u32)> {
 /// programs.
 pub fn run_main(checked: &Checked, opts: &RunOptions) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let rt = runtime(&checked.analysis, stealable_spans(checked), opts, None)?;
+        let rt = runtime(
+            &checked.analysis,
+            stealable_spans(checked),
+            opts,
+            None,
+            Some(!checked.ok()),
+        )?;
         run_main_with(&rt, opts)
     })
 }
@@ -302,7 +308,7 @@ pub fn run_analysis_main(
     opts: &RunOptions,
 ) -> Result<RunOutcome, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let rt = runtime(analysis, BTreeSet::new(), opts, None)?;
+        let rt = runtime(analysis, BTreeSet::new(), opts, None, None)?;
         run_main_with(&rt, opts)
     })
 }
@@ -317,7 +323,13 @@ pub fn run_analysis_main(
 /// [`TestOutcome`].
 pub fn run_tests(checked: &Checked, opts: &RunOptions) -> Result<Vec<TestOutcome>, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let rt = runtime(&checked.analysis, stealable_spans(checked), opts, None)?;
+        let rt = runtime(
+            &checked.analysis,
+            stealable_spans(checked),
+            opts,
+            None,
+            Some(!checked.ok()),
+        )?;
         Ok(run_tests_with(&rt, opts))
     })
 }
@@ -333,7 +345,7 @@ pub fn run_analysis_tests(
     opts: &RunOptions,
 ) -> Result<Vec<TestOutcome>, RuntimeError> {
     weft_sema::on_large_stack(|| {
-        let rt = runtime(analysis, BTreeSet::new(), opts, None)?;
+        let rt = runtime(analysis, BTreeSet::new(), opts, None, None)?;
         Ok(run_tests_with(&rt, opts))
     })
 }
@@ -373,6 +385,7 @@ fn runtime<'a>(
     stealable: BTreeSet<(usize, u32, u32)>,
     opts: &RunOptions,
     edit: Option<FactEdit<'_>>,
+    rejected: Option<bool>,
 ) -> Result<Runtime<'a>, RuntimeError> {
     let mut built = weft_sema::irbuild::build(analysis);
     if !opts.fact_oracle {
@@ -424,7 +437,11 @@ fn runtime<'a>(
             c.emitted.cap_runs.clear();
         }
     }
-    rt.facts = Some(std::rc::Rc::new(oracle::facts::FactInput { built, comps }));
+    rt.facts = Some(std::rc::Rc::new(oracle::facts::FactInput {
+        built,
+        comps,
+        rejected,
+    }));
     Ok(rt)
 }
 
@@ -456,6 +473,7 @@ pub fn run_main_with_facts(
             stealable_spans(checked),
             opts,
             Some(&edit),
+            Some(!checked.ok()),
         )?;
         run_main_with(&rt, opts)
     })

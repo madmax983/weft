@@ -1,0 +1,9 @@
+// bad: a clause stores a reference in a field of the site and frees its target. The checker accepts it on main (hole-hunt round 20), and the run reads a freed cell.
+effect A { fn a(k: u64) -> u64 }
+effect B { fn b(k: u64) -> u64 }
+struct Held<T> { r: T, n: u64 }
+fn store_then_read() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { print(b(1)); print(h.r) }
+}
+fn main() { store_then_read() }

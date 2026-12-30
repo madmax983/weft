@@ -80,6 +80,9 @@ nonportable value are run-time errors.
 --fact-oracle runs the core IR and checks the facts of the ir pipeline on the
 run (docs/ir.md 8.5): each step follows an edge of the facts, and the facts of
 each node cover the references, frees, changes, moves and aborts of the run.
+A read of a freed cell must have a W0301 error in the facts (C6). With --oracle
+too, a change of the length of a `Vec` frees its old buffer, so C6 sees a read
+through a reference into it.
 A failure is a run-time error; a note gives what the oracle checked.
 --ir-trace writes the IR location of each step of each frame to standard error.
 The interpreter runs the core IR (docs/ir.md 8.1). A program with a body that
@@ -1131,8 +1134,8 @@ fn trace_notes(o: &weft_interp::RunOutcome) -> String {
             None => {
                 let _ = writeln!(
                     s,
-                    "note: --fact-oracle: {} frame(s), {} step(s), {} check(s), {} place(s) with no name, {} summary check(s), {} summary access(es) not checked, {} frame op(s) not checked, {} abort check(s) not made, {} task check(s), {} task access(es) not checked, {} with check(s), {} resume event(s) of a clause frame, {} at another node, {} copied frame(s) of A5, {} handler mismatch(es) of A5, {} copied wait(s) of A4",
-                    r.frames, r.steps, r.checks, r.unnamed, r.summary, r.summary_unnamed, r.summary_skipped, r.abort_skipped, r.task, r.task_unnamed, r.with, r.site_flips, r.site_flips_other, r.clause_copied, r.clause_handler_mismatch, r.copy_waits
+                    "note: --fact-oracle: {} frame(s), {} step(s), {} check(s), {} place(s) with no name, {} summary check(s), {} summary access(es) not checked, {} frame op(s) not checked, {} abort check(s) not made, {} task check(s), {} task access(es) not checked, {} with check(s), {} resume event(s) of a clause frame, {} at another node, {} copied frame(s) of A5, {} handler mismatch(es) of A5, {} copied wait(s) of A4, {} fault check(s) of C6, {} fault(s) not checked, {} fault(s) of a rejected program",
+                    r.frames, r.steps, r.checks, r.unnamed, r.summary, r.summary_unnamed, r.summary_skipped, r.abort_skipped, r.task, r.task_unnamed, r.with, r.site_flips, r.site_flips_other, r.clause_copied, r.clause_handler_mismatch, r.copy_waits, r.faults, r.fault_skipped, r.fault_rejected
                 );
             }
         }
