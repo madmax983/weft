@@ -517,12 +517,21 @@ theorem FrameU.notLent {env : Env} {s : State} {f : Frame} {bd : Body} {l : Loca
 
 /-- A mark of an unwinding: a `handle` mark, the clause mark of a continuation of the
 state, a `with_timeout` mark (U5b), a `sim` mark that names a simulation of the state
-and gives back worker 0 (stage X1), or the mark of a scope of the running task (stage
-X). -/
+and gives back worker 0 (stage X1), or the mark of a scope or of a `fork` of the running
+task (stage X, stage FK). -/
 def MarkU (s : State) (w : SFrame) : Prop :=
   (∃ i c o, w = .handle i c o) ∨ (∃ k r, w = .clause k ∧ s.conts[k]? = some r) ∨
     (∃ id h, w = .timeout id h) ∨ (∃ si, w = .sim si 0 ∧ si < s.sims.size) ∨
-    ∃ sid sc, w = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
+    (∃ sid sc, w = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur) ∨
+    ∃ sid ts h sc, w = .fork sid ts h ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
+
+/-- The frame is no mark of a scope and no `fork` mark (stage FK): `childrenIn` finds no
+child in it. -/
+def NoScopeW (w : SFrame) : Prop := (∀ sid, w ≠ .scope sid) ∧ ∀ sid ts h, w ≠ .fork sid ts h
+
+/-- A code frame is no mark of a scope. -/
+theorem noScopeW_code (g : Frame) : NoScopeW (.code g) :=
+  ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
 
 /-- The simulations do not get fewer, a scope of the running task stays a scope of the
 running task (stage X), and a child task after the running task stays such a task (stage
@@ -560,25 +569,29 @@ macro_rules
 
 theorem MarkU.congr {s s' : State} {w : SFrame} (h : MarkU s w) (hc : s'.conts = s.conts)
     (hz : MarksLe s s' := by marks_le0) : MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩ |
+    ⟨sid, ts, h, sc, hw, hs, ho⟩
   · exact .inl hm
   · exact .inr (.inl ⟨k, r, hw, by rw [hc]; exact hr⟩)
   · exact .inr (.inr (.inl hm))
   · exact .inr (.inr (.inr (.inl ⟨si, hw, Nat.lt_of_lt_of_le hs hz.sims⟩)))
   · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
-    exact .inr (.inr (.inr (.inr ⟨sid, sc', hw, h1, h2⟩)))
+    exact .inr (.inr (.inr (.inr (.inl ⟨sid, sc', hw, h1, h2⟩))))
+  · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
+    exact .inr (.inr (.inr (.inr (.inr ⟨sid, ts, h, sc', hw, h1, h2⟩))))
 
 theorem MarkU.not_code {s : State} {g : Frame} (h : MarkU s (.code g)) : False := by
-  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ | ⟨_, _, h, _⟩ <;> cases h
+  rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h, _⟩ | ⟨_, _, h⟩ | ⟨_, h, _⟩ | ⟨_, _, h, _⟩ |
+    ⟨_, _, _, _, h, _⟩ <;> cases h
 
 /-- A mark of an unwinding has no cell. -/
 theorem MarkU.no_cell {s : State} {w : SFrame} (h : MarkU s w) (l : LocalId) :
     w.cellOf l = none := by
   rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ |
-    ⟨_, _, rfl, _⟩ <;> rfl
+    ⟨_, _, rfl, _⟩ | ⟨_, _, _, _, rfl, _⟩ <;> rfl
 
 theorem MarkU.noU {s : State} {w : SFrame} (h : MarkU s w) : isUnwind w = false := by
   rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ |
-    ⟨_, _, rfl, _⟩ <;> rfl
+    ⟨_, _, rfl, _⟩ | ⟨_, _, _, _, rfl, _⟩ <;> rfl
 
 end Weft.Safety

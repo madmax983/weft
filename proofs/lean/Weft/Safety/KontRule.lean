@@ -121,10 +121,10 @@ def afterRegion (bd : Body) : List BlockId :=
   fwdIter bd (bd.blocks.size + 1) (resumeNexts bd)
 
 /-- The local that a terminator that waits writes (a call, a `perform`, a `handle`, a
-`resume` or a `Scope`). -/
+`resume`, a `Scope` or a `Fork`). -/
 def waitDest : TermKind → Option LocalId
   | .Call _ _ d _ _ _ | .Handle _ d _ _ | .Resume _ _ d _ _ | .Scope _ d _ _
-  | .Perform _ _ _ d _ _ => some d.local
+  | .Perform _ _ _ d _ _ | .Fork _ _ d _ _ => some d.local
   | _ => none
 
 /-- The rule for the continuation local of body `bd` (MM-d1). A `resume` reads the

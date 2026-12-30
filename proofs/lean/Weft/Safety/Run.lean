@@ -94,6 +94,23 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
     (hsco := hsc) (hrf := rootFits_re hc (hfr ▸ hro))
 
+/-- `ForkTop` does not depend on the parts of the state that the scheduler changes
+(stage FK). -/
+theorem forkTop_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : ForkTop env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
+    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
+    (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
+    (hsz : s.sims.size ≤ s'.sims.size) (hsp : ScopesKeepP s s') :
+    ForkTop env tys B ann s' := by
+  have ho := forkTop_own h
+  exact forkTop_keep h hf
+    (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk], linKeepAt_of_eq hli⟩)
+    (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
+    (own_eq ho.1 hh hk hcp hf (by apply linsUp_of_eq; rw [hli]) hct)
+    (by rw [hh, hk]; exact ho.2) hct.le hn (fun _ _ hd => hd.keep hct) hsc hrt hsz hsp
+
 /-- The stack invariant does not depend on the parts of the state that the scheduler
 changes. -/
 theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -102,9 +119,10 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hn : s.nextId ≤ s'.nextId := by nid_le)
     (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hsp : ScopesKeepP s s' := by intro _ sc h _; exact ⟨sc, h, rfl, rfl, rfl, rfl, rfl⟩) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨h0, hnc⟩ | h | h | h | h | h | h
+  rcases h with ⟨h0, hnc⟩ | h | h | h | h | h | h | ⟨h, hnf⟩
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt), hnc.keep hct⟩
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct (.of hsc hsz), h.2⟩))
@@ -112,6 +130,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inr (.inr (.inr (.inr (.inl (unwT_congr h hh hk hcp hf hli hct (.of hsc hsz))))))
   · exact .ofT (.inr (unwTH_congr h hh hk hcp hf hli hct hn hsc hrt))
   · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt)
+  · exact .ofFork (forkTop_congr h hh hk hcp hf hli hct hn hsc (.inl hrt) hsz hsp) (hnf.keep hct)
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
 state of `I`, a round that stops gives a state of `Q`. -/
@@ -154,13 +173,14 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs)
       have ih' := ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
         (fun w hw => hn w (List.mem_cons_of_mem _ hw))
       rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ |
-          ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩
+          ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ | ⟨sid, ts, h0, rfl⟩
       · exact ih'
       · exact ih'
       · exact ih'
       · exact ih'
       · exact ih'
       · exact absurd rfl (hn _ (List.mem_cons_self ..) si so)
+      · exact ih'
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
@@ -191,8 +211,8 @@ theorem simIn_code_mem (m : Nat) (fs : List SFrame) (h : AllCode fs) (si : Nat)
     | succ m =>
       have ih' := ih m (fun w hw => h w (List.mem_cons_of_mem _ hw))
       rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ |
-          ⟨id, th, rfl⟩ | ⟨si', so, rfl⟩
-      rotate_right
+          ⟨id, th, rfl⟩ | ⟨si', so, rfl⟩ | ⟨sid, ts, h0, rfl⟩
+      rotate_right 2
       · simp only [simIn.go] at hs; cases hs; exact ⟨so, List.mem_cons_self ..⟩
       all_goals
         simp only [simIn.go] at hs
@@ -289,19 +309,22 @@ def StackInvU (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
     (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨
     (∃ (m : String) (h : HEnv) (rest : List SFrame), UnwInvR env (.fail m h) rest s ∧
-      s.kept.size ≤ s.heap.size) ∨ UnwTF env tys B ann s
+      s.kept.size ≤ s.heap.size) ∨ UnwTF env tys B ann s ∨ ForkTop env tys B ann s
 
 theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     StackInvU env tys B ann s := by
-  rcases h with h | h | h | h | ⟨m, hh, rest, hU, hks, -⟩ | ⟨m, g, fs, -, hU, -, -, -, hks, -⟩ | h
+  rcases h with h | h | h | h | ⟨m, hh, rest, hU, hks, -⟩ | ⟨m, g, fs, -, hU, -, -, -, hks, -⟩ | h |
+    ⟨h, -⟩
+  rotate_right
+  · exact .inr (.inr (.inr (.inr (.inr (.inr h)))))
   · exact .inl h
   · exact .inr (.inl h)
   · exact .inr (.inr (.inl h))
   · exact .inr (.inr (.inr (.inl h)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨m, hh, rest, hU, hks⟩))))
   · exact .inr (.inr (.inr (.inr (.inl ⟨m, _, _, hU, hks⟩))))
-  · exact .inr (.inr (.inr (.inr (.inr h))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
 
 theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OwnInvF s := by
@@ -333,7 +356,9 @@ theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInvF s := by
-  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h | h
+  rotate_right
+  · exact OwnInvF.of_own' (forkTop_own h).1 (forkTop_allCode h).flat
   · exact OwnInvF.of_own' (stackInv_own (.inl h)).1 (stack_flat (.inl h))
   · exact OwnInvF.of_own' (stackInv_own (.inr (.inl h))).1 (stack_flat (.inr h))
   · exact unwInvR_ownF hu
@@ -345,7 +370,9 @@ theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
     (hO : Others s) : OthersF s := by
-  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h | h
+  rotate_right
+  · exact hO.toF' (forkTop_allCode h).flat
   · exact hO.toF' (stack_flat (.inl h))
   · exact hO.toF' (stack_flat (.inr h))
   · exact unwInvR_othersF hu
