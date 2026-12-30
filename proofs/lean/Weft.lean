@@ -91,6 +91,7 @@ import Weft.Safety.ProgCheck
 import Weft.Safety.Task
 import Weft.Safety.Run
 import Weft.Safety.Spawn
+import Weft.Safety.ForkInv
 import Weft.Safety.Fork
 import Weft.Safety.Join
 import Weft.Safety.RunN
