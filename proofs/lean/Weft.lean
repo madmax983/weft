@@ -95,5 +95,6 @@ import Weft.Safety.ForkInv
 import Weft.Safety.Fork
 import Weft.Safety.Join
 import Weft.Safety.RunN
+import Weft.Safety.ForkRun
 import Weft.Safety.Advance
 import Weft.Safety.RunQ
