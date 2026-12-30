@@ -6971,28 +6971,45 @@ fn via_gives(
     }
     // The code can store the value that it gets (`f().push(g)`).
     for (f, arg, vals, env) in stored {
+        let refs: Vec<PlaceId> = env.iter().copied().collect();
         for k in apps.apps_of(&f) {
-            let Some(a) = apps.out.get_mut(k).filter(|a| a.run.is_none()) else {
+            if let Some(a) = apps.out.get_mut(k) {
+                put_param(cx, a, arg, (&refs, &vals))?;
+            }
+        }
+    }
+    // The value can store a function value that the code gives it, and the
+    // environment of that one can point into a local of the code (`k(|| x)`).
+    for (_, f, arg, g) in &links {
+        let mut given: Vec<(u32, Vec<PlaceId>)> = Vec::new();
+        for k in apps.apps_of(f) {
+            let Some(a) = apps.out.get(k).filter(|a| a.run.is_none()) else {
                 continue;
             };
-            let refs: Vec<PlaceId> = env.iter().copied().collect();
-            for (into, rets) in &a.summary.put_fns {
-                if !rets.contains(&super::summary::RetFn::Param(arg)) {
+            let of_arg = |x: &&super::summary::Run| !x.capture && !x.result && x.param == *arg;
+            for x in a.summary.runs.iter().filter(of_arg) {
+                for (j, ps) in (0u32..).zip(x.by_arg.iter().flatten()) {
+                    given.push((j, all_iplaces(cx, &a.sigma, ps)?));
+                }
+            }
+        }
+        for k in apps.apps_of(g) {
+            for (j, refs) in given.iter().filter(|(_, refs)| !refs.is_empty()) {
+                let Some(a) = apps.out.get_mut(k) else {
                     continue;
-                }
-                let at: Vec<PlaceId> = match into.root {
-                    super::summary::IRoot::Result(i, capture) => {
-                        let at = super::apply::result_targets(cx, &a.sigma, (i, capture));
-                        at.into_iter().map(|x| x.0).collect()
-                    }
-                    _ => super::apply::iplaces(cx, &a.sigma, into)?,
                 };
-                for q in at {
-                    if !refs.is_empty() {
-                        a.stores.push((q, refs.clone()));
+                // A value of the interface: its run gets the places.
+                if let Some(x) = a.run.as_mut() {
+                    x.places.extend(refs.iter().copied());
+                    x.places.sort();
+                    x.places.dedup();
+                    if let Some(at) = x.by_arg.as_mut().and_then(|b| b.get_mut(*j as usize)) {
+                        at.extend(refs.iter().copied());
+                        at.sort();
+                        at.dedup();
                     }
-                    a.put_fns.push((q, vals.clone()));
                 }
+                put_param(cx, a, *j, (refs, &BTreeSet::new()))?;
             }
         }
     }
@@ -7052,6 +7069,54 @@ fn code_summary<'s>(cx: &'s Cx<'_>, f: &FnVal) -> Option<&'s super::summary::Sum
         FnVal::Item(g, _) => cx.sums.get(*g).ok(),
         _ => None,
     }
+}
+
+/// The body of the app `a` stores the function value of its parameter `arg`
+/// (part `put_fns`): the places there get the values `fns` with the references
+/// `refs` of their environments.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn put_param(
+    cx: &mut Cx<'_>,
+    a: &mut Applied,
+    arg: u32,
+    (refs, fns): (&[PlaceId], &BTreeSet<FnVal>),
+) -> Result<(), AlphaError> {
+    use super::summary::{IRoot, RetFn};
+    if a.run.is_some() {
+        return Ok(());
+    }
+    for (into, rets) in &a.summary.put_fns {
+        if !rets.contains(&RetFn::Param(arg)) {
+            continue;
+        }
+        let at: Vec<PlaceId> = match into.root {
+            IRoot::Result(i, capture) => {
+                let at = super::apply::result_targets(cx, &a.sigma, (i, capture));
+                at.into_iter().map(|x| x.0).collect()
+            }
+            _ => super::apply::iplaces(cx, &a.sigma, into)?,
+        };
+        for q in at {
+            // A capture that gets a new value as a whole.
+            let path = cx.roots.path_of(cx.facts, q);
+            for (key, v) in &mut a.rebinds {
+                if path.as_ref().is_some_and(|(k, _)| k == key) {
+                    v.top.add_refs(refs.iter().copied());
+                    v.top.fns.extend(fns.iter().cloned());
+                }
+            }
+            if !refs.is_empty() {
+                a.stores.push((q, refs.to_vec()));
+            }
+            if !fns.is_empty() {
+                a.put_fns.push((q, fns.clone()));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The places that the app `k` gives back, and the places behind them, as
