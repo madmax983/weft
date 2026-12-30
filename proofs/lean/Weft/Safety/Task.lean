@@ -569,8 +569,9 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
   refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j _ hj => ?_, ?_⟩, ?_, ?_,
     fun k r h => hnf k r (by rw [← hct]; exact h)⟩
-  · obtain ⟨h1, h2, h3⟩ := hOK w hw (htf w hw) l a ha
-    refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e⟩
+  · obtain ⟨h1, h2, h3, h4⟩ := hOK w hw (htf w hw) l a ha
+    refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e,
+      fun b hb => by have k := h4 b hb; unfold Keeps at k ⊢; rw [hh]; exact k⟩
     unfold Keeps at h1 ⊢; rw [hh]; exact h1
   · obtain ⟨h1, h2⟩ := hbg.1 a ha
     refine ⟨?_, by rw [hcp]; exact h2⟩
@@ -847,8 +848,15 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact (hnfR w hw l' y hl').1 hy
   have hOK : OthersKept s s2 := fun w hw _ l' x hx => by
     obtain ⟨h1, h2⟩ := hnfR w hw l' x hx
-    exact ⟨keeps_of_eq (hPh x h1 h2 (hcb x (hcsR w hw l' x hx))), by rw [hPk],
-      linKeepAt_of_eq hPl⟩
+    refine ⟨keeps_of_eq (hPh x h1 h2 (hcb x (hcsR w hw l' x hx))), by rw [hPk],
+      linKeepAt_of_eq hPl, fun y hy => keeps_of_eq ?_⟩
+    -- A buffer of a cell of another task keeps its value.
+    have hxc1 := hcsR w hw l' x hx
+    have hy1 : y ∈ bufsAt (storeCell s a .moved).heap x := by
+      rw [bufsAt_store_other hinv.own hxc1 (isCell_top hinv.top ha) h2]; exact hy
+    have hyc := (hown1.out x y hxc1 hy1).1
+    exact hPh y (fun hm => hyc (hcl1 y hm)) (fun e => hyc (by rw [e]; exact isCell_top ht1 ha))
+      fun z hz hm => hown1.disj x z hxc1 (hcl1 z hz) (fun e => h1 (e ▸ hz)) y hy1 hm
   have hbg : BgKeep s s2 := by
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
@@ -881,7 +889,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
     (hsc : t.scope = none ∨ (r = .cancelled ∧ AllAbort env tys B ∧ ¬ NoScopes env B)) (hnb : NoBlocked s)
     (hown : OwnInv s) (hks : s.kept.size ≤ s.heap.size) (hnf : NoFresh s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
-  have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩
+  have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩
   have hbg : BgKeep s s :=
     ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _,
       Nat.le_refl _, .refl _⟩

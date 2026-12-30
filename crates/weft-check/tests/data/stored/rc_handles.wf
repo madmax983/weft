@@ -56,7 +56,7 @@ fn tuple_part(c: Rc<Cache>) / mut(Cache) {
 }
 fn vec_param(c: Rc<Cache>, hs: Vec<Rc<Cache>>) / mut(Cache) {
     hs[0].data.push(1)
-    stash(c, &hs[0].data[0])   //~ W0204 W0312
+    stash(c, &hs[0].data[0])   //~ W0204 W0301 W0312
 }
 fn main() / mut(Cache) {
     let c = newc()

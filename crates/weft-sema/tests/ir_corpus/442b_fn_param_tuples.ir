@@ -1352,8 +1352,8 @@ body b40: clause h8 fail; parent b34; cap_env e0; unwind_exit bb1
 body b41: handled h9; parent b34; cap_env e15; unwind_exit bb7
   _0: () (Return)
   _1: Cap<Fail> (Cap(Fail) `Fail`)
-  _2: Option<(T, fn() -> () / ())> (Temp(Operand))
-  _3: (T, fn() -> () / ()) (Temp(Operand))
+  _2: Option<(T, fn() -> ())> (Temp(Operand))
+  _3: (T, fn() -> ()) (Temp(Operand))
   _4: T (Upvar(_7) `d`)
   _5: T (Temp(Operand))
   _6: fn() -> () / () (Temp(Operand))
@@ -1365,7 +1365,7 @@ body b41: handled h9; parent b34; cap_env e15; unwind_exit bb7
     Live(_6)
     _6 = const noop
     _3 = (move _5, move _6)
-    _2 = Option<(T, fn() -> () / ())>::Some(move _3)
+    _2 = Option<(T, fn() -> ())>::Some(move _3)
     _0 = call tup_opt(move _2) / e15 -> [bb1, unwind: bb2]
   bb1:
     Dead(_6)

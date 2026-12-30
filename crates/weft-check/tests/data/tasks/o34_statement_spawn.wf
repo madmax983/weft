@@ -9,7 +9,7 @@ fn unlock(l: Lk) { let Lk(id) = l; print("unlock", id) }
 fn make() -> Lk { Lk { id: 5 } }
 
 fn fresh() {
-    scope { s =>
+    scope { s => //~ W0602
         s.spawn(|| Lk { id: 1 }) //~ W0601
         print(1)
     }
@@ -24,7 +24,7 @@ fn captured() {
 }
 
 fn item() {
-    scope { s =>
+    scope { s => //~ W0602
         s.spawn(make) //~ W0601
         print(3)
     }
@@ -33,7 +33,7 @@ fn item() {
 fn joined() {
     scope { s =>
         let h = s.spawn(|| Lk { id: 6 })
-        unlock(h.join())
+        unlock(h.join()) //~ W0602
     }
 }
 

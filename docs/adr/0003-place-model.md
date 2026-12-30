@@ -403,8 +403,8 @@ Status: accepted. Date: 2026-10-18.
   or into an `rc` object. The check covers only the nodes that run it in the body. A
   function value does not state where the references that it gets live. So the check
   does not cover unknown code that runs such a closure. It does not cover a callee
-  that gives it a reference into its own local either. That case stays open until the
-  core IR (F3-2, `tests/ir_targets/f3_2_callee_local_refs.wf`, see the last item).
+  that gives it a reference into its own local either. The core IR covers that case
+  (F3-2, `tests/programs/406_references_into_callee_locals.wf`, see the last item).
 - `points_into` is not flow-sensitive. A reference that got a place inside a block, and
   then a place outside it before the block ends, is still invalid after the end. This
   is the same imprecision as for mutations.
@@ -434,11 +434,9 @@ Status: accepted. Date: 2026-10-18.
 - What stays open (not checked): a reference stored behind a reference parameter of a
   closure or a clause. The value sees the outer place only (ADR 0005). A reference to
   a local of the closure that the closure puts there is not checked either.
-- What stays open until the core IR replaces the fact generation (review round 3).
-  The checker does not enforce these rules yet. Each rule has an acceptance target in
-  `tests/ir_targets` (`docs/traceability.md`). From plan stage C3, the `ir` pipeline (the
-  default) enforces each rule whose target moved to `tests/programs`; the old pipeline
-  (`--facts=old`) does not:
+- What stayed open until the core IR replaced the fact generation (review round 3).
+  The checker enforces these rules now; each acceptance target is in `tests/programs`
+  (`docs/traceability.md`):
   - A `match` that reaches its scrutinee through a reference binds a reference to a
     part, such as `e` in `match p { Some(e) => .. }` for `p: &Option<&Entity>`. A
     place below the binding is a place where the stored reference points, not a place
@@ -471,7 +469,7 @@ Status: accepted. Date: 2026-10-18.
     function value, when it gives the closure on to another callee, and when a
     callee of the handled body performs the operation in its own callee. A core IR
     alone does not give this rule: its fact generator must add it (F3-2,
-    `tests/ir_targets/f3_2_callee_local_refs.wf`, ADR 0005).
+    `tests/programs/406_references_into_callee_locals.wf`, ADR 0005).
   - A reference through a handle depends on the handle (`handle.*`). The rule: a
     place through an `Rc` handle also reads the handle place, which is the variable
     or the field that holds the handle. This is also true for the reads of a task. So

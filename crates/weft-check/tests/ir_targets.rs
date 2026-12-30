@@ -26,8 +26,8 @@
 //!   not report yet. To see them, run
 //!   `cargo test -p weft-check --test ir_targets -- --nocapture`.
 //!
-//! The directory must hold at least one `.wf` file, and no file can have a
-//! function `main` (the test parses the file to find it). The test `ir_targets`
+//! The directory can have no `.wf` file: then no target is open. No file can have
+//! a function `main` (the test parses the file to find it). The test `ir_targets`
 //! of `weft-interp` shows that each target is real: each bad case faults, and
 //! each clean case runs clean.
 
@@ -198,7 +198,6 @@ fn a_target_is_open_until_each_marker_is_found() {
 #[test]
 fn ir_targets() {
     let paths = wf_paths(&tests_dir("ir_targets"));
-    assert!(!paths.is_empty(), "tests/ir_targets has no .wf file");
     let mut next = next_corpus_number();
     let mut failures = Vec::new();
     for path in &paths {

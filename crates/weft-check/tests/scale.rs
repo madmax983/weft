@@ -1472,3 +1472,26 @@ fn step_facts_of_a_wide_struct_are_fast() {
     assert_eq!(alias, n as usize);
     assert!(took.as_secs_f64() < 1.0, "the step facts took {took:?}");
 }
+
+/// Functions that call each other more than once and give their function values
+/// on, in other places. The walk of the operations that such a call can
+/// perform followed each chain of calls (`7^8` chains here, more than a
+/// minute). Now it has a limit (`HOOK_WALKS` of `factgen::frames`). Bound 10 s,
+/// in a release build.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn calls_with_swapped_function_values_check_quickly() {
+    let src = "fn a(f: fn(), h: fn(), n: u64) {
+    if n > 0 { a(h, h, n - 1); b(f, h, n - 1); b(f, f, n - 1) }
+}
+fn b(f: fn(), h: fn(), n: u64) {
+    if n > 0 { a(h, h, n - 1); b(f, f, n - 1); b(f, f, n - 1); b(h, f, n - 1) }
+}
+fn main() { a(|| print(1), || print(3), 3) }
+";
+    let start = Instant::now();
+    let c = check_source("swap.wf", src, Options::default());
+    let took = start.elapsed();
+    assert!(c.ok());
+    assert!(took.as_secs() < 10, "the check took {took:?}");
+}

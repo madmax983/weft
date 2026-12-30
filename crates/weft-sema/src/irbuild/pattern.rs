@@ -280,7 +280,7 @@ impl Builder<'_> {
             .map_or(&[][..], Vec::as_slice);
         let (mut q, mut t) = (q, t);
         for i in 0..=steps.len() {
-            if bty == t {
+            if self.tys.same_but_rows(bty, t) {
                 if self.copies(&q, t) {
                     return Ok((b, How::Copy, q));
                 }
@@ -290,7 +290,7 @@ impl Builder<'_> {
                 }
                 return Ok((b, How::Move, q));
             }
-            if self.tys.find(&Ty::Ref(t)) == Some(bty) {
+            if matches!(self.tys.try_get(bty), Some(&Ty::Ref(x)) if self.tys.same_but_rows(x, t)) {
                 return Ok((b, How::Ref, q));
             }
             if let Some(&k) = steps.get(i) {

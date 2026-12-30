@@ -1,0 +1,172 @@
+// Hole hunt round 26: a task (or tasks that run one after the other) runs two
+// callbacks by turns. The first callback keeps a reference into `w`, and the
+// second one changes `w`. So the next run of the first callback reads a freed
+// place. The summary of `mid` says that `h` runs between two runs of `f`.
+
+mod one_task {
+    fn mid(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(|| {
+                f()
+                h()
+                f()
+                h()
+            })
+            ()
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+}
+
+mod tasks_in_order {
+    fn mid(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(|| f()).join()
+            s.spawn(|| h()).join()
+            s.spawn(|| f()).join()
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+}
+
+mod task_then_call {
+    fn mid(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(|| {
+                f()
+                h()
+            })
+            ()
+        }
+        f()
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+}
+
+mod list {
+    fn mid(f: fn(), h: fn()) / async {
+        let v: Vec<fn()> = [f, h]
+        scope { s =>
+            s.spawn(|| {
+                for i in 0..4 {
+                    let g = v[i % 2]
+                    g()
+                }
+            })
+            ()
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+}
+
+mod through_a_callee {
+    fn turn(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(|| {
+                for i in 0..2 {
+                    f()
+                    h()
+                }
+            })
+            ()
+        }
+    }
+
+    fn mid(f: fn(), h: fn()) / async {
+        turn(f, h)
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+}
+
+// Each run of `f` comes before the runs of `h`.
+
+mod not_by_turns {
+    fn mid(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(|| {
+                f()
+                f()
+                h()
+                h()
+            })
+            ()
+        }
+    }
+
+    fn ok() / async {
+        let w = [1]
+        mid(|| print(w[0]), || w.push(2))
+    }
+}
+
+// The clause runs `f` again, after the task of `h`.
+mod run_in_a_clause {
+    fn bg(k: fn()) / async {
+        scope { s =>
+            s.spawn(k)
+            ()
+        }
+    }
+
+    fn mid(f: fn(), h: fn()) / async {
+        handle Fail { fn fail(m) { f() } } in {
+            bg(f)
+            bg(h)
+            fail("x")
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+
+    fn ok() / async {
+        let w = [1]
+        mid(|| print(w[0]), || w.push(2))
+    }
+}

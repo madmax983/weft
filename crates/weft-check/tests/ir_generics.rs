@@ -237,3 +237,11 @@ fn a_closure_that_copies_a_generic_value_keeps_its_places() {
 fn the_second_run_of_a_value_sees_the_changes_of_the_first_run() {
     check("value_reads_then_rebinds.wf");
 }
+
+/// Issue #73 (hole hunt round 19): a generic body drops or holds the result
+/// of a task, and the caller gives the linear type (W0601 and W0602 at the
+/// call).
+#[test]
+fn a_generic_task_with_a_linear_result_is_an_error_at_the_caller() {
+    check("generic_task_results.wf");
+}

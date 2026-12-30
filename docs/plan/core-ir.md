@@ -19198,6 +19198,34 @@ this change accepts 52 bad programs of 2,500. A closure that a callback keeps an
 in the same run (`|h| { g = h; g = || print(0) }`) is a false W0301: the summary of the callback
 does not know the order of its stores. References have the same limit.
 
+Round 17 looked at handlers that run after, or while, code runs a function value. Most of the
+forms are simple, for example with `fn wq(f: fn()) / fail { f() }`:
+
+```
+handle Fail { fn fail(m) { } } in { wq(|| { v.clear(); fail("x") }); e = &w[0] }
+print(e)    // `e` still points into `v`
+```
+
+The checker accepted these forms, and each one is an error now:
+
+- The code after the `handle` reads a reference into a place that the run changed before the
+  abort. The abort edges of a call leave from `Main`, and a late run changes its places at `Ret`.
+  Now each `FrameEnd` node of an abort path has the changes too (`changes_before_abort`). The
+  same holds for the changes of a task of the callee.
+- A clause reads a reference that the run changed first: the time limit of `with_timeout` ends
+  the run, the reference points to a local of the run, or the change is in a run of a run.
+- A callee runs the value in a clause of its own, and then it aborts. `changed_first` did not
+  see that the nodes of a clause run where the callee performs (`clause_sites`).
+- A callee runs a value two times, and the second run reads a reference to a local of the first
+  run.
+- A callback calls a function that starts a task and performs while the task runs
+  (`h5(|| h4(|| v.push(2)))`). The clause raced with the task. The part `waits` of a closure had
+  no operation of a handler of its maker, and the part `waits` of a body had no late run
+  (`waits_of_calls`). This is W0405.
+
+The programs 398 and 399 have the cases. The test `runs_and_handlers.rs` makes such programs: in
+16,000 programs, the checker before this change accepts 61 bad ones.
+
 Known limits:
 
 - A generic callee gives the result of a callback to a second generic callee, which gives it to a
@@ -19228,6 +19256,367 @@ Known limits:
   it a new value (`value_reads_then_rebinds.wf`). `main` has this too.
 - The proof does not cover a result node that does not follow its call. This is the case of a
   held result in a handled body (`clause_changes_under_result.wf`).
+
+### Linear values in callbacks as built (hole hunt round 18)
+
+Round 18 looked at closures that consume a linear value and that a callee runs:
+
+```
+fn stop_first(f: fn()) / fail { may(1); f() }
+stop_first(|| done(t))    // `t` is lost, and its type has no `on abort`
+```
+
+The checker accepted these forms, and each one is an error now:
+
+- The callee can abort before it runs the closure. The unwinder must finish the captured value,
+  so its type needs `on abort` (W0602 at the call). Before, only a value of a type parameter had
+  this rule. A run in the part `runs` of a summary now has `late` (`Run::late`): a path of the body
+  reaches an abort before a sure run of the value (`factgen::unsure_runs`). The call gets a node
+  of its own where the closure is live, with `may_abort` (`templates::held_closure`).
+- A handler of the callee catches the abort, so the call does not abort, but the value is lost.
+  This was also accepted for a value of a type parameter. Now a summary says so: `Run::caught` for
+  a function value, `Summary::lost` for a type parameter. `caught_nodes` finds the nodes whose
+  abort reaches the `Landing` node of a `handle`. A callee that only runs another function value
+  first (`h(); f(x)`) is still clean.
+- The callee runs the closure in a `scope` or a `handle` that is under an `if`. The search for a
+  path with no run (`Run::maybe`) compared block numbers of different bodies, so such a run
+  counted as a sure one. The search now uses the nodes of the facts (W0601).
+
+The program 400 has the cases. The test `linear_callbacks.rs` makes such programs: the
+checker before this change accepts 33 bad ones of the first 400.
+
+An abort counts also if the clause of a local handler always resumes, as for a value that the
+body itself holds (`one(); commit(t)`).
+
+### Old known holes as built (hole hunt round 19)
+
+Round 19 took the programs of this repository that the checker accepted and that fault with
+the oracle, and closed the reasons:
+
+- **The result of a task that is done** (issue #73, F3-6, ADR 0007). A `fork`, a `join` and the
+  end of a scope can abort when a task is done. The unwinder cannot finish a linear result with
+  no `on abort`, so it is W0602 there (`templates::held_result`). A spawn with no handle gives
+  its result to the scope from the spawn on. The program 401 was the acceptance target.
+- **A clause that runs while a task of a callee runs.** The callee starts its parameter as a
+  task and performs an operation. The clause in the caller runs at the same time as the task.
+  `TaskHow::waits` has the operations that the callee performs while the task runs
+  (`tasks::add_waits`). The caller finds the code of their clauses, also through the clauses of
+  its outer handlers (`handlers::clause_slot_code`), and gives it to the task (W0405, program
+  402). The order of the operations of a perform site (`SiteCount::order`) gives the operations;
+  with no order, each operation of the effect counts.
+- **A second `resume` runs an operation again** (issue #76). A function handles a `multi`
+  operation, and performs another one after it. The facts have the second run as a cycle, but
+  the count of the performs did not use it. A perform on a cycle of `cfg_edge` now counts as two
+  (`summarize::cycle_nodes`; W0502, W0302, W0601, program 403).
+- **References that the caller put into an `rc` object** (issue #41). A body with a handle
+  parameter now has a value from the entry on in each heap slot of the group that can hold a
+  reference with no stated place (`alpha::group_refs`). It can point to each place of the
+  group. A read of it after a change of the group is W0301 (program 404). `push`, `clear` and
+  `len` move or drop the references of a list and do not read through them, so they are not
+  such a read (`templates::grows`). A callee or a closure that only does a `push` still counts
+  as a reader for its caller: `c.data.push(1); fill(c)` is a false W0301, if `c` comes from a
+  parameter.
+- **A callee that gives a closure a reference into its own local** (F3-2). A store of the closure
+  into an `rc` object was W0204 only for a clause; now it is for a closure too. The program 406
+  was the last acceptance target of `tests/ir_targets`.
+- **A task that gives a captured variable a new closure** (issue #78). The task ran the footprint
+  with the old value. `transfer::task_out` takes the state after the task and repeats the run
+  until it does not change (W0405, W0301, program 405).
+- **A callee that stores a reference into its own parameter.** `fn f(b: &K) { b.one = Some(&b.e[0]) }`
+  puts a reference to a place of the argument into the argument. The summary had only the
+  references of the other parameters, so `f(&a); a.e.push(1); print(a.one)` was accepted. The
+  part `puts` now has them too (`summarize::stored_parts_of`). Two more parts of the summary
+  have the changes in the callee (program 407):
+  - `Summary::stale`: the references in a slot at `Return` that a change in the callee made
+    invalid. The caller does the change again at the last node of the call
+    (`templates::stale_at_end`), so a later read is W0301.
+  - `Summary::self_read`: the places that the callee changes before it reads the references
+    that the caller has in a slot. If the argument has a reference to such a place, it is
+    W0312 at the call (`apply::self_reads`).
+
+  A value that runs more than one time can read the reference that its earlier run left: also
+  W0312. The rules are for references, `rc` objects, closures and handler clauses. A change that
+  comes before the store of a new reference does not make that reference invalid
+  (`templates::first_stores`). A second run of the callee does (`Summary::stale_again`). Known
+  limit: a callee that changes a place and then stores a reference to it is a false W0301 if it
+  runs two times, also when the second store replaces the first reference.
+- **References in an `rc` object that the body gets from a callee or a field.** A group with no
+  handle in the body is treated as a group at the entry (`embed::hidden_groups`).
+- **The proof** has one gap that stays: a body that has a type parameter `T` and spawns a
+  function value `fn() -> T`.
+
+### Values across a second `resume` and two handlers at a call as built (hole hunt round 20)
+
+Three generators made the programs: parts of locals across a `multi` call, operations that run
+again, and calls that run the clauses of more than one handler. They found six holes:
+
+- **A part of a local gets the result of a call with the old part as its argument.** The callee
+  of `h.r = f(h.r)` waits at a `multi` operation. The part has its own variable, and
+  `handlers::copy_node` did not see the reference in the argument of the call. It now takes the
+  places of the references of each argument (W0301, program 440).
+- **The performs of a clause at a call.** `perform_counts` has the counts of the callee. A clause
+  that runs at the same node can perform the effect too. `factgen::perform_sites` gave only the
+  count of the callee, so a function that performs an effect two times looked like one time. A
+  node with such a clause now has no count (W0502, program 441).
+- **Two handlers at one call.** A callee performs `A` and then `B`, and the caller handles both.
+  The runs of the two clauses were alternatives at the node (`handlers::split_moves`), so each of
+  them could take the same linear value. `Summary::perform_after` has the order of the effects of
+  a body. If a clause of the later handler uses a value that a clause of the earlier handler
+  moved, the use is at the nodes after the call (`handlers::use_after_runs`; W0302, W0502, program
+  441). Two effects in two branches have no order, so that is no error. A body with more than 16
+  effects has no known order.
+- **The code after `resume` of a clause that another clause runs.** The clause of `B` performs `A`,
+  and one call performs `B` two times. `Frames::twice_of` counted the clause of `A` one time
+  (W0502, program 441).
+- **A clause stores a reference into a part of a local, and other code of the call changes the
+  referent.** `fn b(k) { h.r = &u[0]; resume(1) }`, and then the same clause, a clause of another
+  handler, another operation of the same handler, a function value or a failure clears `u`. The
+  part has versions, and the new version starts after the call. The change is at a node of the
+  call, so no fact showed that it comes after the store. `handlers::clause_stale` did this only
+  for the slots in the heap. It now has the parts of locals too (`Holders::clause_holds`), and the
+  later changes of the call (`handlers::later_changes`): each comes again at the last node of the
+  call. A clause that cannot write a local (`handlers::written_locals`) leaves no reference there
+  (W0301, program 441).
+- **Other code of the same call reads that reference.** `handlers::LostRead` has the variable, and
+  the use is at the nodes after `Main`, in the versions of the variable
+  (`handlers::use_lost_reads`; W0301, program 441). The reader must be able to run after the store
+  and after the change. A function value counts as a reader that can always do so.
+
+### Failures that leave the code in the middle as built (hole hunt round 21)
+
+One generator made the programs (`crates/weft-cli/tests/failure_paths.rs`): `handle`, `scope`,
+closures, branches and loops in each other, with a change and a failure at each place. The normal
+path often gives the variable a new value, so only the path of the failure has the old one. The
+generator and variants made by hand found six holes. Program 450 has each of them.
+
+- **The state after a scope body.** The `FrameEnd` node of a `scope` had the state before the
+  `scope`. A part of a local that got a reference in the scope body was not current there, so the
+  version bound again and lost its invalid state (W0301). The node now has the state after the
+  scope body (`factgen::emit_scope`).
+- **The state of an abort out of a `handle`.** The abort edge of a `handle` had the state before
+  the `handle`. It now has the join of the states where an abort leaves the handled body or the
+  code of a clause after its `resume` (`HandleOut::unwind`), as for a `scope` (W0301).
+- **A clause that stores a reference, changes the referent and aborts past its handler.** The
+  store and the change are at one node of the site. `handlers::clause_stale` gave the change again
+  only on the normal path and at the `Landing` of the handler of the clause. It now gives it also
+  where the site goes on after the abort (`handlers::abort_nodes_of`): at the last node of the
+  terminator for the destination, or else at the first node of the cleanup copy (W0301).
+- **An abort of a clause out of a `scope`.** `Frames::clause_aborts` adds the aborts of the
+  clauses to the nodes that run them, and then to each `handle` around them. It did not add them to
+  a `scope`, so the path had no edges after the cleanup of the inner body. It now adds them to a
+  `scope` too, and to a `join`, a `fork` and a wait for a scope, whose failure runs a `fail` clause
+  (W0601, W0301).
+- **A clause that runs in another clause.** The change that `clause_stale` gives again is a change
+  of the clause around it too. So `clause_stale` runs again while it gives a change to the code of
+  a clause (W0301).
+- **A clause that moves a value, aborts, and would give a new value after that.** Each normal path
+  of the clause ends with a new value, so the run node does not move the variable
+  (`handlers::renew`). The path of the abort lost the move. `kept_on_a_path` now has the values of
+  the variable where an abort leaves the clause (`PathEnds::aborts`), and the site gets the move
+  where it goes on after the abort (W0302, and W0502 for a `once` closure).
+
+### Results with stated places as built (hole hunt round 22)
+
+A generator for parallel chains (`par_iter`) found no hole, but the checker was very slow. With six
+chains `ps.par_iter().for_each(|p| { p.r = &p.d[0] })` over one list, the check did not end in a
+minute.
+
+**The cause.** A result `&P<&u64> in v[]` held the stated place `v[]`, and also the places that flow
+from the argument: all that the items of `v` point into (`Held`). So the result `p` of the hidden
+method `par_item` pointed into `w`, a list of numbers, and `&p.d[0]` made a place `w[].d[]`. The
+store put it in the items, and the next chain made places below it. A `fork` with the two sides of
+the list multiplied the places with each chain.
+
+**The change.** If each reference of the result has a stated place, `sig::ret_of` adds no flow
+(`sig::has_unstated_part`). A body must give a reference into the stated place (W0204), so the
+references in the item stay behind the result. A caller finds them in the state of the place, as for
+`&v[0]`. The parts of a tuple with stated places had no flow before this change too. A value of a
+type parameter (`(&T in v[], T)`) and a reference with no stated place (`Option<&T>`) keep the flow.
+
+The change also removes a false W0301: `let p = f(&ps); w.push(1); print(p.x)`, where `ps[0].r`
+points into `w`. Program 451 has the forms. `crates/weft-cli/tests/stated_results.rs` makes programs
+with such results and with chains.
+
+### Tasks that start in a clause or a closure as built (hole hunt round 23)
+
+The fact generator emits the body of a function first, then its clauses. It took two parts of the
+summary from the body and dropped the same parts of the clauses. Four holes came from it:
+
+- **`waits`** (the places that a task uses while the function waits at an operation of a handler of a
+  caller). `tasks::waits_of` read only the nodes of the body, so a clause that starts a task and
+  performs an operation gave no part. Now it reads all nodes of the component.
+- **`waits` of a call in a clause.** `emit_clause` dropped the rows `Em::waits` of its calls. Now
+  they go to the function or the closure that has the clause (`ClosureOut::waits`).
+- **`task_effects` in a clause** (the effects that a task performs through a handler of a caller).
+  `emit_clause` dropped this set too (`ClosureOut::task_effects`).
+- **`task_effects` of a closure.** The summary of a closure did not have this part at all. So
+  `let c = || spi(); c()` had no W0314, but `spi()` had it.
+
+The other parts that a clause can give were tried too. The aborts of a clause come from its nodes. The
+runs of a parameter in a task of a clause are the worst case (`tasks::clause_tasks`). The tasks that run
+code of a caller (`code_opaque`) pin the function if a clause starts them, which is the safe side.
+
+Program 452 has the forms. `crates/weft-cli/tests/clause_tasks.rs` makes programs with tasks in clauses,
+closures and callees. The check before this round accepts 278 of its 2,500 programs with a fault.
+
+### Values of type parameters that go to tasks as built (hole hunt round 24)
+
+A generic body does not know if a value of `T` holds an `Rc`. Two holes came from it:
+
+- **A task of a scope.** The facts of `fn g<T>(x: T) { scope { s => s.spawn(|| look(&x)); () } }` had no
+  nonportable capture, so the task was `stealable`. With `g(Rc.new(..))` it could move to another
+  worker. The interpreter has one mode for each spawn site, so `generic::finish` now makes such a
+  task `opaque` (the rule `pinned`), for each type argument. No program gets an error from it. The part
+  `pins` of the summary pins the tasks of the callers too.
+- **A branch of a `fork`.** The part `forks` gives W0401 for a type argument that is nonportable by its
+  type. The type of a closure does not say what it captures: `g(|| print(z.k))` had no error. Now the
+  call reads the function values in the arguments whose types name the type parameter
+  (`templates::held_fns`). The branch at the call gets their captures (`task_captures`), and a
+  function value of a caller goes to the part `runs` as a task (`kept_value`).
+
+Program 453 has the forms. `crates/weft-cli/tests/generic_tasks.rs` makes programs with such functions,
+and checks that a value with no `Rc` gets no W0401.
+
+### Calls that move into other code as built (hole hunt round 25)
+
+A generator took a call of a correct or faulty program and put it into a closure, a clause, a callee,
+a list or a scope. The program does the same as before, so a fault stays a fault. The checker
+accepted some of these programs. Thirteen holes had these causes:
+
+- **Clauses of the maker, in a closure.** A call in a closure runs the clauses of the handlers around
+  the closure. `emit_closure` did not give the rows of such a call to the summary, and
+  `Em::waits` had no such handler. So a task that the callee starts could run at the same time as the
+  clause with no W0405 (`frames::add_tasks`, `handlers::captured_calls`).
+- **Groups of `Rc` objects.** The part `row_refs` of a callee that runs a function value of its caller
+  does not name the groups that the frames of this value hold (`handlers::named_row_refs`). Then
+  `held_groups` takes each group that the call uses.
+- **Changes of a linear field in a handled body.** `templates::fn_typed` looked for the local in the
+  body itself only. A call in a clause or in a handled body that writes over a linear closure of a
+  body around it now gives W0601.
+- **Rows of function types.** `let g = calm; g = work` had the row of `calm`. A function type of a
+  place is now a type variable that is bound (`Tc::open_fn`). Its row gets the effects of each value
+  that goes into the place (`Tc::fn_joins`, `join_rows`). So types in the core IR can differ in the
+  stated rows only (`TyTable::same_but_rows`).
+- **A clause that runs while a task of the interface runs.** `clause_perform_run_at` counts the run of
+  a clause at a call that can perform its operation. The how-parts of the tasks (`task_hows`) are
+  computed again after the summary has its places, for functions and for closures.
+- **The code after a run.** `fn step(f, p) { f(p); p.clear() }`: the first `resume` runs `p.clear()`,
+  and a later one continues a copy of the frame of `f`, which has an old reference into `p`. The part
+  `runs` has the changes after the run (`Run::later`), and the caller that knows `f` compares them
+  with the places that `f` keeps across the operation (`templates::rest_copies`, W0312 with the root
+  `roots::KEPT_COPY`).
+- **The copy of the frame and values in values.** The variable "the copy of the frame" now also
+  points into the places that the locals of the copied frames point into
+  (`let h = H { f: || reads(p) }; field(&h)`), also if the callee value itself points only to such a
+  local (`handlers::copy_node`).
+- **`once` closures behind two references.** `once_vars` follows three levels, and a run gives the
+  places behind its captures (`Applied::once_refs`). The owner of the place moves (W0302).
+- **Closures that a closure or a callee makes.** A capture of such a closure can be a value that holds
+  a function value. `transfer::made_fns` takes the function values from the variable of the capture,
+  or from the places that the capture points into. `transfer::once_moves` does the same for the `once`
+  closures that the run takes.
+
+Limits: with an `Rc` object that has a changed part and another part that is read, a call of a
+function value gives a false W0301, because the callee does not name the part. A callee that waits
+at a `multi` operation and then reads a length gets the same error as one that keeps a reference.
+
+Program 454 has the forms. `crates/weft-cli/tests/moved_calls.rs` makes 3,000 programs from 21 base
+programs and 26 forms of code around the call. The check before this round accepts all eleven
+marked calls of program 454.
+
+### Runs again, late runs and runs by turns as built (hole hunt round 26)
+
+The generator of round 25 ran on each program of the repository that has a fault. Then 20 to 50
+small programs by hand looked at the area of each hole. A second generator makes random functions
+that run two callbacks. Together they found twenty accepted faults. The causes:
+
+- **A value that a node applies more than one time.** A call applies each function value one time
+  for each set of places. If another frame runs the same value, the app now joins both ways
+  (`Apps::ways`, `Apps::again`, `Apps::settle`): it runs again, a handler counts only if it is
+  around each way, and code that must stay closed stays closed. Two closures that hold one parameter are two
+  runs (`Apps::owned`), and a value that code of a caller gives to other code of the caller goes
+  up as a run of the body (`transfer::via_up`).
+- **Tasks of a scope of the maker.** A closure can start a task in a scope of its maker and then
+  run a callback. The task has no row in the facts of the closure. Its places are in
+  `Handlers::maker_uses`, and the callback gets them in `Run::during`
+  (`tasks::maker_during`). The summary gives the places to the maker (`Summary::task_uses`), and
+  `Run::follows` says which callback can come after the start (`transfer::started_before`). A closure
+  that a closure body makes can start a task in a scope of that body. This task has a row, but its
+  code is not in the facts, so its places also come from the summary
+  (`Handlers::made_sites`, `templates::made_task_uses`; program 457).
+- **Aborts after a late run.** The abort edges of a call leave from `Main`, and late runs are at
+  `Ret`. So each effect of a late run must also be at the abort nodes: the moves of `once` values
+  (`templates::changes_before_abort`), and the runs that can resume more than once. The runs at an
+  abort node also count for the changes that come after them (`NodeTable::abort_twins`).
+- **Made closures and handlers.** A closure that a callee made performs to the handlers around the
+  place where the callee ran, not to the handlers of the node that runs it. The arguments of the
+  callee must be from there too (`frames::made_under`).
+- **References that a value keeps.** `f(&v); v.clear(); g()` where `f` keeps `&x[0]`: the part `lost` of the
+  summary now also has the parts of a local that a change makes invalid
+  (`factgen::lost_runs`, W0312). Before, it had only the locals that ended or got a new value.
+- **Closures in a clause.** A clause gives a closure to a callee, and the closure performs an
+  operation of a handler around the `handle` of the clause. The node now runs the clause of that
+  handler (`clause::runs_inside`; program 459). Before, a closure with the capability was refused
+  (W0708), and a function value in a field was accepted with a fault. The refusal is gone.
+- **Runs by turns.** `s.spawn(|| { f(); h(); f(); h() })`: `f` keeps a reference, and `h` changes the
+  place before `f` runs again. A call emits the task of each callback alone, so no node had the
+  change between two runs of `f`. `Run::turns` says which other callbacks can run before a run and
+  between two runs (`tasks::turns`, from the order of the nodes, the order in each callee and the
+  clauses that a node runs). The caller changes the places of the callbacks in between
+  before the next run (`Applied::between`, W0301; program 458).
+
+`tasks::task_hows` runs a second time after the facts have the code of the clauses. With the separate
+places of parallel iterators (ADR 0029, stage F4), `tasks::add_same` joins the second result, and
+the nodes that run a clause keep no lend of a run only (`Aparts::with_clauses`).
+
+Limits (correct programs that the checker refuses):
+
+- A task that runs one callback again and another one only one time is W0708, as before
+  (`templates::two_runs`; program 240).
+- A closure whose maker is a call with an argument from outside an inner handler, but that
+  runs only inside it, can get a false W0301 (`frames::made_under`).
+- A callback that keeps `x` itself (not a part of it) gets W0312 when the callee changes the list and
+  runs another callback that reads only the list.
+- A program that already has an error can get a second one that is not correct (W0405, W0314).
+
+Programs 455 to 459 have the forms, with a clean case for each. `moved_calls.rs` has 24 programs
+with a fault and 11 clean ones in 30 forms now. `callback_turns.rs` makes 2,000 random functions. With
+no `Run::turns`, the checker accepts 19 of 6,000 such programs that have a fault.
+
+### References that a type does not show as built (hole hunt round 27)
+
+`enum E { A(&u64), B }` holds a reference, but the name `E` does not show it. The summary of a
+function item looks at the type of the result: if a reference of the type has no stated place, the
+result points into the arguments (`sig::ret_of`). The count of the references of a type
+(`sig::count_refs`) looked only at the type arguments, so `fn mk(v: &Vec<u64>) -> E` gave a value with no
+places, and also `fn id(e: E) -> E`, a struct with such an enum, and `Option<E>`. The caller then accepted
+`let e = mk(&v); v.clear(); show(e)`. Now a definition with a reference in a part of its own counts as one
+more reference. No verdict of an older program of the repository changes. Program 460 has the forms.
+
+The order of the callbacks (`Run::turns`, round 26) had two more holes. First, `sig::join_run` did not
+join this part, so in a recursive group a run kept the order of the first round of the fixpoint (found in
+review). Second, the runs of one call can be at two nodes: the `Main` node and the node of a task. The order
+that the callee states then did not agree with the order of the nodes, and `tasks::turns` used it only for runs
+at one node. Now the stated order counts together with each run of a call before and after. Program 461 has the
+forms. The second test of `callback_turns.rs` makes up to three functions that call each other: the old build
+accepts 12 of 2,000 such programs that have a fault, and the new one accepts none of 15,000.
+
+### References that callbacks keep as built (hole hunt round 28)
+
+`callback_refs.rs` makes random functions that give references to the callbacks of the caller and get
+references from them. It found two holes.
+
+- **A local of a closure.** `call(|| { { let l = [7]; keep(&l[0]) }; read() })`: `Run::lost` says that a place
+  that `keep` got is gone at the run of `read`. The end of a local comes from its `owner` row, but the facts of
+  a closure had these rows only when the closure has a handler. Now each closure has them
+  (`factgen::owned_locals`). Program 462.
+- **Keep and then change, in a task.** `s.spawn(|| { keep(); change() })`: the references that `keep` stores
+  come into their places at the `Ret` node of the call, but the change of the task of `change` came before
+  `Ret`. So the caller read the reference after the call with no error. `Applied::behind` has the places that
+  the values change that the callee can run after a value (from `Run::turns`), and the change is at `Ret` too
+  if the value stores a reference. Program 463.
+
+A run of 12,000 programs has 2,077 with a fault, and the checker accepts none of them.
 
 ### The copy of the frame that holds a reference as built (track P)
 
@@ -19416,7 +19805,7 @@ The glue (`embed.rs`):
 
 Each mirror is still decided by `embed_errors`, `accepts`, `rc_ok` and `refines`. Program 387
 has the clean shapes and a bad case (W0301: the first run changes `w`, and the copy reads the
-old reference into `w`). The proof gap of `copied_refs` is 1190 bodies now (1325 before; "a kill
+old reference into `w`). The proof gap of `copied_refs` is 1055 bodies now (1325 before; "a kill
 that is not a binding or the end of a version": 887 before, 755 after), and no new body.
 
 In a sample of the rest, most of the remaining bodies of that reason have the variable "the copy

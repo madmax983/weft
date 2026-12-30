@@ -1,0 +1,116 @@
+// A second `resume` of a `multi` operation runs an operation again (issue
+// #76, hole hunt round 19). The function has the handler of `pick`, and it
+// performs `o` after `pick`. So one call of the function performs `o` two
+// times, and the clause of `o` in the caller runs two times. A clause that
+// runs a `once` closure is W0502, and a clause that moves a linear value is
+// W0503 or W0601.
+effect Pick { multi fn pick() -> bool }
+effect O { fn o() -> u64 }
+
+fn take(v: Vec<u64>) { print(v.len()) }
+fn call(f: fn()) { f() }
+fn just_o() -> u64 / O { o() }
+
+fn after_pick() -> u64 / O {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        if pick() { 1 } else { 2 } + o()
+    }
+}
+fn on_each_branch() -> u64 / O {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        if pick() { o() } else { o() }
+    }
+}
+fn in_closure() -> u64 / O {
+    let f = || handle Pick { fn pick() { resume(true); resume(false) } } in { pick(); o() }
+    f()
+}
+fn closure_performs() -> u64 / O {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let f = || o()
+        pick()
+        f()
+    }
+}
+fn callee_picks() -> u64 / O {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        call(|| { pick(); () })
+        o()
+    }
+}
+fn callee_performs() -> u64 / O {
+    handle Pick { fn pick() { resume(true); resume(false) } } in { pick(); just_o() }
+}
+
+fn bad_after_pick() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(after_pick()) }   //~ W0502
+}
+fn bad_on_each_branch() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(on_each_branch()) }   //~ W0502
+}
+fn bad_in_closure() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(in_closure()) }   //~ W0502
+}
+fn bad_closure_performs() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(closure_performs()) }   //~ W0502
+}
+fn bad_callee_picks() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(callee_picks()) }   //~ W0502
+}
+fn bad_callee_performs() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(callee_performs()) }   //~ W0502
+}
+
+// Clean: the operation is before `pick`, on one branch, or after the `handle`.
+fn before_pick() -> u64 / O {
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let x = o()
+        if pick() { x } else { 2 }
+    }
+}
+fn after_handle() -> u64 / O {
+    let r = handle Pick { fn pick() { resume(true); resume(false) } } in {
+        if pick() { 1 } else { 2 }
+    }
+    r + o()
+}
+fn one_resume() -> u64 / O {
+    handle Pick { fn pick() { resume(true) } } in { if pick() { 1 } else { 2 } + o() }
+}
+fn ok_before() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(before_pick()) }
+}
+fn ok_after() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(after_handle()) }
+}
+fn ok_one_resume() {
+    let v = [1]
+    let t = || take(v)
+    handle O { fn o() { t(); resume(0) } } in { print(one_resume()) }
+}
+// Clean: the clause can run two times.
+fn ok_clause_again() {
+    let v = [1]
+    handle O { fn o() { print(v[0]); resume(0) } } in { print(after_pick()) }
+}
+
+test "ok_before" { ok_before() }
+test "ok_after" { ok_after() }
+test "ok_one_resume" { ok_one_resume() }
+test "ok_clause_again" { ok_clause_again() }

@@ -163,7 +163,11 @@ impl Builder<'_> {
                 let Some(ty) = self.t.binding_of(b).map(|x| x.ty) else {
                     return unsupported(Construct::NoThir, id.span);
                 };
-                let by_value = self.t.pat_ty.get(&pat.id).is_none_or(|&p| p == ty)
+                let by_value = self
+                    .t
+                    .pat_ty
+                    .get(&pat.id)
+                    .is_none_or(|&p| self.tys.same_but_rows(p, ty))
                     && self.t.pat_adjust.get(&pat.id).is_none_or(Vec::is_empty);
                 if !by_value {
                     return unsupported(Construct::NoThir, pat.span());

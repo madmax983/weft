@@ -1,0 +1,140 @@
+// Hole hunt round 27: the order in which a function runs two callbacks (program
+// 458) comes from the summaries of the functions that it calls. In a recursive
+// group the summaries grow, and the order must grow too. A call can also have
+// its runs at two nodes: the order that the callee states counts.
+
+// `mid` finds in a later round that `turn` runs `h` before `f`.
+mod two_functions {
+    fn mid(f: fn(), h: fn(), n: u64) / async {
+        scope { s =>
+            s.spawn(f)
+            ()
+        }
+        if n > 0 { turn(f, h, n) }
+    }
+
+    fn turn(f: fn(), h: fn(), n: u64) / async {
+        scope { s =>
+            s.spawn(h)
+            ()
+        }
+        mid(f, h, n - 1)
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2), 1)
+    }
+}
+
+mod one_function {
+    fn mid(f: fn(), h: fn(), n: u64) / async {
+        if n > 0 {
+            mid(f, h, n - 1)
+            scope { s =>
+                s.spawn(h)
+                ()
+            }
+        }
+        scope { s =>
+            s.spawn(f)
+            ()
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2), 1)
+    }
+}
+
+mod changed_places {
+    fn mid(f: fn(), h: fn(), n: u64) / async {
+        scope { s =>
+            s.spawn(|| {
+                f()
+                f()
+            })
+            ()
+        }
+        if n > 0 { swap(h, f, n - 1) }
+    }
+
+    fn swap(h: fn(), f: fn(), n: u64) / async {
+        mid(h, f, n)
+        mid(f, h, n)
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2), 1)
+    }
+}
+
+// No recursion: `then` runs `h` before `f`, and `mid` runs `f` before.
+mod order_of_the_callee {
+    fn then(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(h)
+            ()
+        }
+        scope { s =>
+            s.spawn(f)
+            ()
+        }
+    }
+
+    fn mid(f: fn(), h: fn()) / async {
+        scope { s =>
+            s.spawn(f)
+            ()
+        }
+        then(f, h)
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let a: Option<&u64> = None
+        mid(|| { //~ W0301
+            match a { Some(y) => print(y), None => print(0) }
+            a = Some(&w[0])
+        }, || w.push(2))
+    }
+}
+
+// The second callback changes nothing that the first one keeps.
+mod other_list {
+    fn mid(f: fn(), h: fn(), n: u64) / async {
+        scope { s =>
+            s.spawn(f)
+            ()
+        }
+        if n > 0 { turn(f, h, n) }
+    }
+
+    fn turn(f: fn(), h: fn(), n: u64) / async {
+        scope { s =>
+            s.spawn(h)
+            ()
+        }
+        mid(f, h, n - 1)
+    }
+
+    fn ok() / async {
+        let w = [1]
+        let z = [1]
+        mid(|| print(w[0]), || z.push(2), 1)
+    }
+}

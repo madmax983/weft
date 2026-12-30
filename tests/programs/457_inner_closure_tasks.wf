@@ -1,0 +1,123 @@
+// Hole hunt round 26: a closure in a closure starts a task in a scope of the
+// outer closure. The outer closure then runs a callback while the task runs.
+// The caller that gives the callback compares its places with the places of
+// the task.
+
+mod direct {
+    fn cw(f: fn(), v: &Vec<u64>) / async, fail, mut(v) {
+        let k = || {
+            scope { s =>
+                let g = || {
+                    s.spawn(|| v.clear())
+                    ()
+                }
+                g()
+                f()
+            }
+        }
+        k()
+    }
+
+    fn bad() / async, fail {
+        let w = [1]
+        cw(|| print(w[0]), &w) //~ W0312
+    }
+
+    fn ok() / async, fail {
+        let w = [1]
+        let z = [2]
+        cw(|| print(z[0]), &w)
+    }
+}
+
+mod timeout {
+    fn cw(f: fn(), v: &Vec<u64>) / async, fail, mut(v) {
+        with_timeout(1.s) {
+            scope { s =>
+                let g = || {
+                    s.spawn(|| v.clear())
+                    ()
+                }
+                g()
+                f()
+            }
+        }
+    }
+
+    fn bad() / async, fail {
+        let w = [1]
+        cw(|| print(w[0]), &w) //~ W0312
+    }
+}
+
+mod deep {
+    fn call(f: fn()) {
+        f()
+    }
+
+    fn cw(f: fn(), v: &Vec<u64>) / async, fail, mut(v) {
+        let k = || {
+            scope { s =>
+                let g = || {
+                    let h = || {
+                        s.spawn(|| v.clear())
+                        ()
+                    }
+                    call(h)
+                }
+                g()
+                call(f)
+            }
+        }
+        k()
+    }
+
+    fn bad() / async, fail {
+        let w = [1]
+        cw(|| print(w[0]), &w) //~ W0312
+    }
+}
+
+// The inner closure joins the task, so the callback runs after it.
+mod joined {
+    fn cw(f: fn(), v: &Vec<u64>) / async, fail, mut(v) {
+        let k = || {
+            scope { s =>
+                let g = || {
+                    let t = s.spawn(|| v.clear())
+                    t.join()
+                }
+                g()
+                f()
+            }
+        }
+        k()
+    }
+
+    fn ok() / async, fail {
+        let w = [1]
+        cw(|| print(w[0]), &w)
+    }
+}
+
+// The scope ends before the callback runs.
+mod after {
+    fn cw(f: fn(), v: &Vec<u64>) / async, fail, mut(v) {
+        let k = || {
+            scope { s =>
+                let g = || {
+                    s.spawn(|| v.clear())
+                    ()
+                }
+                g()
+            }
+            f()
+        }
+        k()
+    }
+
+    fn ok() / async, fail {
+        let w = [1]
+        cw(|| print(w[0]), &w)
+    }
+}
