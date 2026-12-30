@@ -624,6 +624,135 @@ pub fn ir_has_refs(table: &TyTable, t: TyId) -> bool {
     ir_has(table, t, TyProp::Refs)
 }
 
+/// Returns true if no reference in a value of the final type `t` can point at
+/// a part of that value or at a place that holds the value.
+///
+/// The parts of a value of `t` are the types that the value holds by value
+/// (the fields, the elements, the payloads, and `t` itself). The targets are the
+/// pointee types of the references in the value, also of the references behind
+/// these references, and the types that the targets hold by value. A
+/// reference can point only at a place of its pointee type, or at a part of
+/// such a place. So, if no part type is a target type, no reference in the
+/// value points into the value, and no target holds the value.
+///
+/// Then a change at or below the place `c` of the value changes no target of
+/// its references: these stay valid, and `c` stays where it is. A reference to
+/// `c` that holds the references of the value too (the holder of a result of a
+/// callback) stays valid after the change. This is the condition of
+/// `writes_via` for a receiver whose pointee holds references.
+///
+/// False for a type that the function cannot see into: a type parameter, a
+/// function value, an `rc` handle, an extern type with type arguments or a
+/// pointer step (other than `Vec`, `Box` and `String`), a `!Move` type, a type
+/// with a place field, and a type that the table does not have.
+pub fn ir_refs_apart(table: &TyTable, t: TyId) -> bool {
+    let mut parts = std::collections::BTreeSet::new();
+    let mut todo = Vec::new();
+    if !by_value_parts(table, t, &mut parts, &mut todo, 0) {
+        return false;
+    }
+    let mut targets = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(x) = todo.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        if !by_value_parts(table, x, &mut targets, &mut todo, 0) {
+            return false;
+        }
+    }
+    parts.is_disjoint(&targets)
+}
+
+/// Adds `t` and each type that a value of `t` holds by value to `out`, and
+/// the pointee type of each reference among them to `refs`
+/// ([`ir_refs_apart`]). Returns false for a type that it cannot see into.
+fn by_value_parts(
+    table: &TyTable,
+    t: TyId,
+    out: &mut std::collections::BTreeSet<TyId>,
+    refs: &mut Vec<TyId>,
+    depth: u32,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    if !out.insert(t) {
+        return true;
+    }
+    let Some(ty) = table.try_get(t) else {
+        return false;
+    };
+    let mut go = |x: TyId, out: &mut std::collections::BTreeSet<TyId>| {
+        by_value_parts(table, x, out, refs, depth + 1)
+    };
+    match ty {
+        IrTy::Unit | IrTy::Bool | IrTy::Never | IrTy::Int(_) => true,
+        IrTy::Tuple(ts) => ts.iter().all(|&x| go(x, out)),
+        IrTy::Array(x, _) | IrTy::Slice(x) => go(*x, out),
+        IrTy::Ref(x) => {
+            refs.push(*x);
+            true
+        }
+        IrTy::Adt(a, args) => {
+            let Some(d) = table.adts().get(a.index()) else {
+                return false;
+            };
+            if d.immovable {
+                return false;
+            }
+            match &d.kind {
+                weft_ir::ty::AdtKind::Extern { deref, .. } => match d.lang {
+                    Some(Lang::Vec | Lang::Box | Lang::String) => args.iter().all(|&x| go(x, out)),
+                    None => {
+                        args.is_empty()
+                            && deref.is_none()
+                            && !d.row(TyProp::Refs).always
+                            && !d.row(TyProp::Fns).always
+                    }
+                    Some(_) => false,
+                },
+                weft_ir::ty::AdtKind::Struct(fs) => fs
+                    .iter()
+                    .all(|f| !f.place && subst(table, f.ty, args).is_some_and(|x| go(x, out))),
+                weft_ir::ty::AdtKind::Enum(vs) => vs.iter().all(|v| {
+                    v.fields
+                        .iter()
+                        .all(|&f| subst(table, f, args).is_some_and(|x| go(x, out)))
+                }),
+            }
+        }
+        IrTy::Fn(_)
+        | IrTy::Param(_)
+        | IrTy::Scope
+        | IrTy::Cap(_)
+        | IrTy::Cont(..)
+        | IrTy::Iter(_) => false,
+    }
+}
+
+/// Type `t` with type parameter `i` replaced by `args[i]`, if the table has
+/// the result. A type with no type parameter is the same type.
+fn subst(table: &TyTable, t: TyId, args: &[TyId]) -> Option<TyId> {
+    if !table.mentions_param(t) {
+        return Some(t);
+    }
+    let s = |x: TyId| subst(table, x, args);
+    let list = |xs: &[TyId]| xs.iter().map(|&x| s(x)).collect::<Option<Vec<TyId>>>();
+    let new = match table.try_get(t)? {
+        IrTy::Param(i) => return args.get(*i as usize).copied(),
+        IrTy::Tuple(ts) => IrTy::Tuple(list(ts)?),
+        IrTy::Array(x, n) => IrTy::Array(s(*x)?, *n),
+        IrTy::Slice(x) => IrTy::Slice(s(*x)?),
+        IrTy::Ref(x) => IrTy::Ref(s(*x)?),
+        IrTy::Adt(a, xs) => IrTy::Adt(*a, list(xs)?),
+        // A function value, an iterator or a continuation: the caller does
+        // not see into it.
+        _ => return None,
+    };
+    table.find(&new)
+}
+
 thread_local! {
     /// A type parameter is linear in [`ir_props`] ([`GenericBody`]).
     static PARAMS_LINEAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -928,6 +1057,53 @@ mod tests {
         assert!(get("Hooks", Prop::Resource).always);
         assert!(!get("Nums", Prop::Resource).always);
         assert!(get("Gen", Prop::Resource).always);
+    }
+
+    #[test]
+    fn references_apart_from_their_value() {
+        // Each function takes a reference to the type of the test. True: no
+        // reference in the value can point into a value of that type.
+        let src = "struct Holder { v: Vec<u64>, b: Option<&u64> }\n\
+                   struct Pair { a: Vec<&u64>, n: u64 }\n\
+                   struct Up { v: Vec<u64>, up: &Vec<Vec<u64>> }\n\
+                   fn f0(x: &Vec<&u64>) {}\n\
+                   fn f1(x: &Vec<&Vec<u64>>) {}\n\
+                   fn f2(x: &Vec<&&u64>) {}\n\
+                   fn f3(x: &Holder) {}\n\
+                   fn f4(x: &Pair) {}\n\
+                   fn f5(x: &Up) {}\n\
+                   fn f6(x: &Vec<fn() -> &u64>) {}\n\
+                   fn f7(x: &Vec<Rc<u64>>) {}\n\
+                   fn f8(x: &(u64, &u64)) {}\n\
+                   fn f9(x: &Option<&Vec<u8>>) {}\n";
+        let Ok(a) = analyze_source(src, Options::default()) else {
+            unreachable!("the source parses")
+        };
+        let built = crate::irbuild::build(&a);
+        let apart = |name: &str| {
+            let f = built.program.fns.iter().find(|f| f.name == name);
+            let x = f
+                .and_then(|f| f.params.first())
+                .and_then(|&t| match built.tys.try_get(t) {
+                    Some(IrTy::Ref(x)) => Some(*x),
+                    _ => None,
+                });
+            x.map(|x| ir_refs_apart(&built.tys, x))
+        };
+        assert_eq!(apart("f0"), Some(true));
+        assert_eq!(apart("f1"), Some(true));
+        assert_eq!(apart("f2"), Some(true));
+        // `b` can point into `v`.
+        assert_eq!(apart("f3"), Some(false));
+        // `a` holds references to `u64`, and `n` is a `u64`.
+        assert_eq!(apart("f4"), Some(false));
+        // `up` can point to the list that holds the value.
+        assert_eq!(apart("f5"), Some(false));
+        // A function value and an `rc` handle: the function cannot see into them.
+        assert_eq!(apart("f6"), Some(false));
+        assert_eq!(apart("f7"), Some(false));
+        assert_eq!(apart("f8"), Some(false));
+        assert_eq!(apart("f9"), Some(true));
     }
 
     #[test]

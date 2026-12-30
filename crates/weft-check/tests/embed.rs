@@ -2915,6 +2915,64 @@ fn main() {}
     );
 }
 
+/// A call through the receiver temporary of the result of a callback: the
+/// result has more places, and the call changes only one of them. The
+/// result has `writes_via` at the call, so the call changes through it too:
+/// the result is an argument (rule 4 keeps it), and the second call can use
+/// it.
+#[test]
+fn a_change_through_the_source_of_a_receiver_keeps_the_source() {
+    let src = "fn twice(m: fn() -> &Vec<&u64>, a: &u64) { let q = m(); q.push(a); q.push(a) }
+fn once(m: fn() -> &Vec<u64>) { let q = m(); q.push(1); q.push(2) }
+fn main() {}
+";
+    let body = |name: &str| {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+    };
+    for name in ["twice", "once"] {
+        let get = || body(name).unwrap_or_else(|e| panic!("`{name}` is out: {e}"));
+        let m = get();
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}: {m:?}");
+        // Each call has a mutable argument that a later call uses again.
+        let calls: Vec<usize> = (0..m.nodes.len())
+            .filter(|&i| match &m.nodes[i].instr {
+                EmbedInstr::Call { args } => args.iter().filter(|a| a.1).count() == 1,
+                _ => false,
+            })
+            .collect();
+        assert!(
+            calls.len() >= 2,
+            "{name}: two calls with one mutable argument"
+        );
+        // Mutation: the first call changes through its temporary only. Then
+        // the change kills the result, and the second call cannot read it.
+        let mut bad = get();
+        if let EmbedInstr::Call { args } = &mut bad.nodes[calls[0]].instr {
+            for a in args.iter_mut() {
+                a.1 = !a.1;
+            }
+        }
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: a change through the temporary only"
+        );
+    }
+}
+
 /// Two joins of part versions can have the same edge into their regions.
 /// The copies of the two joins then make a chain on that edge, and each
 /// copy is on a path to its read.

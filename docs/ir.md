@@ -4931,6 +4931,10 @@ As built (plan stage F5, `factgen/templates.rs` `call`, `crate::analysis::apply`
   `arg_aliased`. `writes_via(n, S(r))` at a method call whose callee changes only places
   below `self` (`only_self`), if the receiver reaches through a local `r` of type `&X`
   with no reference in `X` and each change of the node is at or below a place of `r`.
+  `X` can hold references if the callee changes and lends only places below `self`
+  (no `Held(0)` place), the receiver is `r` or a borrow of `(*r).q` with no other
+  dereference, and no reference in `X` can point into a value of `X`
+  (`props::ir_refs_apart`; track P, "The places of a callback result as built").
 - The callee frame root `F(n)` (a `Local` root, the text `a local of f`) binds at `Main`
   if the part `ret` names the frame; it ends at `FrameEnd`, on each path. A linear type
   argument of a type parameter in `drops` gets a variable of kind `Dropped` that binds at

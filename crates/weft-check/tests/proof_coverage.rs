@@ -272,7 +272,8 @@ use weft_sema::Options;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// The program 444 (the copies of the frames in more shapes) adds 16.
-const BORROWING_BODIES: usize = 8872;
+/// The program 470 (the places of a callback result) adds 12.
+const BORROWING_BODIES: usize = 8884;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -415,7 +416,8 @@ const BORROWING_BODIES: usize = 8872;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// The program 444 (the copies of the frames in more shapes) adds 18.
-const EFFECTS_BODIES: usize = 9117;
+/// The program 470 (the places of a callback result) adds 15.
+const EFFECTS_BODIES: usize = 9132;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -633,7 +635,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// The program 444 (the copies of the frames in more shapes) adds 16.
-const PROVED_BODIES: usize = 8331;
+/// The program 470 (the places of a callback result) adds 12.
+const PROVED_BODIES: usize = 8343;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -789,7 +792,8 @@ const PROVED_BODIES: usize = 8331;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// The program 444 (the copies of the frames in more shapes) adds 8.
-const PROVED_FUNCTIONS: usize = 3918;
+/// The program 470 (the places of a callback result) adds 8.
+const PROVED_FUNCTIONS: usize = 3926;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
