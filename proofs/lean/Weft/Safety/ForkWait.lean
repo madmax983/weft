@@ -6,6 +6,7 @@ scope failure) or a block on the scope. Each interrupt needs `AllAbort`; then th
 the task are frames of an unwinding (`fork_framesU`).
 -/
 import Weft.Safety.ForkStep
+import Weft.Safety.Wait
 
 namespace Weft.Safety
 
@@ -79,5 +80,204 @@ theorem fork_abort {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact .inl ⟨w', List.mem_append_left _ hw', l', hl'⟩
     · have hw' : w ∈ contFrames s := hw
       rw [hnc] at hw'; cases hw'
+
+/-- An interrupt that fires on the stack of a task that waits at its `fork` mark (a late
+timeout or a scope failure, stage FK): the unwinding after it (`UnwT`), or, when a handler
+takes the `fail`, the unwinding on the frame that waits below the mark (`UnwTH`). For a
+failure of the scope of the `fork`, that frame waits at the `Fork` (`WaitsK`). -/
+theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
+    {s : State} (hT : ForkTop env tys B ann s) (hnf : NoFresh s) (hO : Others s)
+    (hks : s.kept.size ≤ s.heap.size) (hty : env.tys = tys) (hso : ScopesOk env tys B s)
+    {S' : State} (hL : IntFire s S') :
+    ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
+  have hmL := markFrom_int hL
+  obtain ⟨sid, ts, g, fs, hfr, hW, hsc, hC, hd, hid⟩ := id hT
+  obtain ⟨mk, m, h, xs, sc', pre, rest, hSf, hpre, hi, rfl⟩ := hL
+  -- The frame below the mark, the handlers of the mark and the facts at the end.
+  obtain ⟨g0, fs0, b0, hrest, hC0, hW0, hhg, htm, hat⟩ : ∃ g0 fs0 b0, rest = .code g0 :: fs0 ∧
+      Chain env tys B ann s g0.body g0.henv fs0 ∧ WaitsK env tys B ann s g0 fs0 b0 ∧
+      h = g0.henv ∧ TmOk env tys B ∧ AtMark env g0 := by
+    rcases pre with _ | ⟨x, pre⟩
+    · simp only [List.nil_append, hfr, List.cons.injEq] at hSf
+      obtain ⟨rfl, rfl⟩ := hSf
+      rcases hi with ⟨_, e, -⟩ | ⟨sid', sc, e | ⟨ts', h', e⟩, h4, h5, -, -, h8, -⟩
+      · cases e
+      · cases e
+      · cases e
+        obtain ⟨sc0, e0, -, h0, -, -⟩ := hsc
+        rw [h4] at e0; cases e0
+        obtain ⟨h7, h9, -⟩ := (hso sid _ h4).1 (by rw [h5]; simp)
+        exact ⟨g, fs, g.body, rfl, hC, .inr ⟨sid, ts, hW⟩, h8.symm.trans h0, h7.tmOk h9,
+          .inr (.inr hW.atFork)⟩
+    rw [hfr] at hSf
+    simp only [List.cons_append, List.cons.injEq] at hSf
+    obtain ⟨-, hws⟩ := hSf
+    rcases pre with _ | ⟨y, pre⟩
+    · simp only [List.nil_append, List.cons.injEq] at hws
+      rw [← hws.1] at hi
+      rcases hi with ⟨_, e, -⟩ | ⟨_, _, e | ⟨_, _, e⟩, -⟩ <;> cases e
+    simp only [List.cons_append, List.cons.injEq] at hws
+    obtain ⟨rfl, hws⟩ := hws
+    have hpre' : ∀ z ∈ pre, isUnwind z = false := fun z hz =>
+      hpre z (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hz))
+    have hac : ∀ w ∈ fs, isUnwind w = false := by
+      rcases chain_code fs g.body g.henv hC with h0 | ⟨W, ab, af, p', k, rest', rfl, -⟩
+      · exact h0.noU
+      · exfalso
+        rcases pre with _ | ⟨z, pre⟩
+        · simp only [List.nil_append, List.cons.injEq] at hws
+          have := hi.noU
+          rw [← hws.1] at this; cases this
+        · simp only [List.cons_append, List.cons.injEq] at hws
+          obtain ⟨rfl, -⟩ := hws
+          exact absurd (hpre' _ (List.mem_cons_self ..)) (by simp [isUnwind])
+    obtain ⟨g', fs', hr', hcf, ⟨b', hwg⟩, hmk⟩ :=
+      chain_mark fs.length fs g.body g.henv (Nat.le_refl _) hC pre mk rest
+        (hi.mark fun sid ts h' e => chain_noFork fs g.body g.henv hC hac mk
+          (by rw [hws]; exact List.mem_append_right _ (List.mem_cons_self ..)) sid ts h' e) hws hpre'
+    subst hr'
+    rcases hmk with ⟨id, rfl, h1, h2⟩ | ⟨sid', rfl, h1, sc0, h2, -, h3⟩
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e | ⟨_, _, e⟩, -⟩
+      · cases e
+        exact ⟨g', fs', b', rfl, hcf, .inl hwg, rfl, h2, .inl h1⟩
+      · cases e
+      · cases e
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, sc, e | ⟨_, _, e⟩, h4, h5, -, -, h6, -⟩
+      · cases e
+      · cases e
+        rw [h2] at h4; cases h4
+        obtain ⟨h7, h8, -⟩ := (hso sid' _ h2).1 (by rw [h5]; simp)
+        exact ⟨g', fs', b', rfl, hcf, .inl hwg, h6.symm.trans h3, h7.tmOk h8,
+          .inr (.inl h1)⟩
+      · cases e
+  subst hhg hrest
+  have hFU := fork_framesU hP htm.1 hT hnf hO
+  generalize hS' : ({ s with
+    expired := s.expired.filter (fun x => !xs.contains x), scopes := sc',
+    frames := .unwind (pre ++ [mk]) [] (.fail m g0.henv) false [] :: SFrame.code g0 :: fs0 } :
+      State) = S'
+  have hU : UnwInvR env (.fail m g0.henv) (.code g0 :: fs0) S' := by
+    refine unwInvR_one (fs := pre ++ [mk]) (ab := []) (pre := false)
+      (by rw [← hS']) abVs_nil (.inr rfl) ?_
+    rw [List.append_assoc, List.singleton_append, ← hSf, ← hS']
+    exact framesU_congr hFU rfl rfl rfl rfl rfl rfl
+      (.of (ScopesUp.keep hi.up rfl (.of_eq rfl)) (Nat.le_refl _))
+  have hks' : S'.kept.size ≤ S'.heap.size := by rw [← hS']; exact hks
+  have hSt : StillD s S' := by
+    refine ⟨[], xs, ⟨?_, by rw [← hS']; rfl⟩, .of_eq (by rw [← hS']), by rw [← hS']; exact hi.up⟩
+    rw [← hS']
+    simp only [schedView, tmDels, tmKeep_nil, filter_all_true, Prod.mk.injEq]
+  have hOS : OthersStep s S' := by
+    subst hS'
+    refine ⟨fun w _ _ l a _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl,
+      fun _ _ => keeps_of_eq rfl⟩, ?_, ⟨fun a h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
+      Nat.le_refl _, fun _ _ h => h, hSt.scopesLe, Nat.le_refl _, TemplEq.refl _⟩, hmL⟩
+    intro w hw l a ha
+    rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+        refine .inl ⟨w', List.mem_append_left _ ?_, l', hl'⟩
+        rw [hSf]
+        simp only [List.mem_append, List.mem_cons, List.mem_singleton] at hw' ⊢
+        rcases hw' with h | h | h
+        · exact .inl h
+        · exact .inr (.inl h)
+        · simp at h
+      · exact .inl ⟨w, List.mem_append_left _ (by
+          rw [hSf]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hw)), l, ha⟩
+    · have hw' : w ∈ contFrames s := hw
+      rw [hnf.frames] at hw'
+      cases hw'
+  refine ⟨⟨?_, hSt⟩, hOS⟩
+  by_cases hno : ∀ e, failEff env = some e → findH (.code g0 :: fs0) e (failOp env e) g0.henv = none
+  · exact .inl ⟨_, _, _, hU, hks', htm, hno, by simp, botFits_code hC0⟩
+  have hown' := unwInvR_own hU
+  have hsub : ∀ w ∈ (SFrame.code g0 :: fs0), w ∈ S'.frames ∨ w ∈ contFrames S' :=
+    fun w hw => .inl (unwInvR_rest hU w hw)
+  have hScS := hSt.scopesLe
+  obtain ⟨hW', hC'⟩ := wcK_move (S' := S') hW0 hC0 (by subst hS'; rfl) (by subst hS'; rfl)
+    (by subst hS'; rfl) (by subst hS'; rfl) (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl))
+    (by subst hS'; exact Nat.le_refl _) hScS (.inl (by subst hS'; rfl)) hown' hsub
+    (by subst hS'; exact Nat.le_refl _)
+  exact .inr ⟨_, g0, fs0, b0, hU, hW', hat, hC', hks', htm, hty⟩
+
+/-- Each task of `ts` is done (or is no task): the `fork` mark can go (stage FK). -/
+def TsDone (s : State) (ts : List Nat) : Prop :=
+  ∀ c ∈ ts, ∀ tc : Weft.Sem.Task, s.tasks[c]? = some tc → tc.st = .done
+
+theorem ts_isDone_false {s : State} {ts : List Nat} (h : ¬ TsDone s ts) :
+    (ts.all fun c => ((s.tasks[c]?).map (·.st == .done)).getD true) = false := by
+  cases e : ts.all fun c => ((s.tasks[c]?).map (·.st == .done)).getD true
+  · rfl
+  · refine absurd (fun c hc tc htc => ?_) h
+    have hx := List.all_eq_true.mp e c hc
+    rw [htc] at hx
+    simp only [Option.map_some, Option.getD_some] at hx
+    cases hst : tc.st <;> rw [hst] at hx <;> first | rfl | cases hx
+
+theorem ts_isDone {s : State} {ts : List Nat} (h : TsDone s ts) :
+    (ts.all fun c => ((s.tasks[c]?).map (·.st == .done)).getD true) = true := by
+  rw [List.all_eq_true]
+  intro c hc
+  cases e : s.tasks[c]? with
+  | none => rfl
+  | some tc => simp only [h c hc tc e, Option.map_some, Option.getD_some]; rfl
+
+/-- A step with a `fork` mark on top runs `forkStep`. -/
+theorem run_step_fork (env : Env) (s : State) (sid : Nat) (ts : List Nat) (h : HEnv)
+    (fs : List SFrame) (hfr : s.frames = .fork sid ts h :: fs) :
+    StateT.run (ExceptT.run (step env)) s = StateT.run (ExceptT.run (forkStep env)) s := by
+  conv => lhs; unfold step
+  simp only [run_bind, run_get, hfr]
+
+/-- The frames of a task that waits at its `fork` mark are code frames and marks. -/
+theorem forkTop_allCode {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
+    AllCode s.frames := by
+  obtain ⟨sid, ts, g, fs, hfr, hW, -, hC, -, -⟩ := h
+  rw [hfr]
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inl ⟨g, rfl⟩
+  · exact chain_code_nl hC (fun hl => hW.not_leaf hl) w hw
+
+/-- A step of a task that waits at its `fork` mark, with a branch task that is not done
+(stage FK): no UB. The task blocks on the scope of the `fork` (`waitedState`), or it aborts
+(a cancel), or an interrupt fires (a late timeout or a scope failure). -/
+theorem fork_wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hT : ForkTop env tys B ann s) (hnf : NoFresh s) (hks : s.kept.size ≤ s.heap.size)
+    (sid : Nat) (ts : List Nat) (h : HEnv) (fs : List SFrame)
+    (hfr : s.frames = .fork sid ts h :: fs) (hnd : ¬ TsDone s ts)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
+    (hso : ScopesOk env tys B s) (hO : Others s) (hty : env.tys = tys) :
+    Safe (step env) s fun _ s' => s' = waitedState s sid ∨
+      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
+      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
+  have hac := forkTop_allCode hT
+  unfold Safe
+  rw [run_step_fork env s sid ts h fs hfr]
+  unfold forkStep
+  simp only [run_bind, run_get, hfr, List.head?_cons, run_allM_isDone, ts_isDone_false hnd,
+    Bool.false_eq_true, ↓reduceIte]
+  cases hcn : t.cancel
+  · have hci := safe_checkInterruptF s t ht hcn hac
+    unfold Safe at hci
+    revert hci
+    generalize StateT.run (ExceptT.run checkInterrupt) s = r
+    rcases r with ⟨e | b, s1⟩
+    · cases e <;> simp
+    rintro (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩)
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      unfold block setTask
+      simp only [run_bind, run_get, run_modify, run_pure]
+      exact .inl rfl
+    · simp only [↓reduceIte, run_pure]
+      exact .inr (.inr (fork_late hP hT hnf hO hks hty hso hL))
+  · simp only [run_bind, run_checkInterrupt_cancel s t ht hcn hac, ↓reduceIte, run_pure]
+    exact .inr (.inl (fork_abort hP (hca hcn) hT hnf hO hks .cancelled))
 
 end Weft.Safety
