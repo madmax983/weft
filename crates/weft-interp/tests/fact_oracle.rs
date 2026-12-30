@@ -3,7 +3,8 @@
 //! With `RunOptions::fact_oracle`, the IR engine checks the hypotheses of the
 //! proof link on the run: each step of a frame follows a `cfg_edge` of the
 //! facts (trace conformance), and the facts of each node cover what the run
-//! does there (C1, C2, C4, C5, D1, D4). The tests here check:
+//! does there (C1, C2, C4, C5, D1, D4). A read of a freed cell needs an
+//! error in the facts (C6, the fault cover). The tests here check:
 //!
 //! - a fact set that a test breaks by hand (a `scope_end`, a `points_into`,
 //!   an edge, a `uses`, a `moved_at`, a `mutates_at` or a `may_abort`
@@ -2756,4 +2757,182 @@ fn a_parameter_seed_gives_the_run_node_the_accesses_of_the_code() {
         };
         assert!(m.starts_with("summary oracle (A3)"), "{name}: {m}");
     }
+}
+
+/// The programs of `tests/fault_cover` that C6 (the fault cover) fails on
+/// now, with the reason. Each one is a defect of the fact generator. When a
+/// fix closes one, its run passes C6 and this test fails: remove the program
+/// from the list then. The list must only get shorter.
+/// The six `bad_` programs of the clause field-store hole (hole-hunt round
+/// 20) were here until the fix of the facts landed on main: the checker
+/// rejects each of them now, and the error is on the path of the run.
+const KNOWN_C6: &[(&str, &str)] = &[];
+
+/// C6 (the fault cover): a run that reads a freed cell has an error in
+/// the facts of a frame that was alive at the free. Each program of
+/// `tests/fault_cover` that the checker accepts and that is not in
+/// [`KNOWN_C6`] passes the fact oracle (a clean program, or a fixed one).
+/// Each program in [`KNOWN_C6`] fails with C6, and the message names a fact.
+#[test]
+fn a_read_of_a_freed_cell_needs_an_error_in_the_facts() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fault_cover");
+    let files = programs(&dir);
+    assert!(files.len() >= 12);
+    for (name, _) in KNOWN_C6 {
+        assert!(
+            dir.join(name).exists(),
+            "{name} is in KNOWN_C6 but not in {}",
+            dir.display()
+        );
+    }
+    let mut faults = 0;
+    for p in files {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        let src = fs::read_to_string(&p).unwrap();
+        let c = check_abcd(&src);
+        let r = run_main(&c, &opts());
+        let report = match &r {
+            Ok(o) => o.fact_oracle.clone(),
+            Err(e) => e.outcome.fact_oracle.clone(),
+        };
+        faults += report.as_ref().map_or(0, |x| x.faults);
+        let known = KNOWN_C6.iter().any(|(n, _)| *n == name);
+        match failure(&r) {
+            Some(m) if known => {
+                assert!(m.starts_with("fact oracle (C6)"), "{name}: {m}");
+                assert!(
+                    m.contains("`invalidated_at(") || m.contains("`rebound_at("),
+                    "{name}: {m}"
+                );
+            }
+            None if known => panic!(
+                "{name} passes C6 now (its checker result: {} error(s)): remove it from KNOWN_C6",
+                c.diags.len()
+            ),
+            Some(m) => panic!("{name}: {m}"),
+            None => {
+                // A bad program reads a freed cell. C6 must check the read
+                // and find the error in the facts, not pass it only because
+                // another check rejects the program.
+                if name.starts_with("bad_") {
+                    let x = report.unwrap_or_default();
+                    assert!(x.faults > 0, "{name}: {x:?}");
+                    assert_eq!(x.fault_rejected, 0, "{name}: {x:?}");
+                }
+            }
+        }
+    }
+    assert!(faults >= KNOWN_C6.len() as u64, "{faults}");
+}
+
+/// C6 on a fact set that a test breaks by hand: the facts of a program that
+/// reads a freed cell, with the W0301 error that the checker gives. The test
+/// removes the diagnostics, so C6 cannot pass the read because the checker
+/// rejects the program: only the facts count. With the facts as the
+/// generator gives them, C6 passes (the error is on the path of the run).
+/// With no `uses` of the reference, the error goes, and C6 fails.
+#[test]
+fn a_lost_use_of_an_invalid_reference_fails_the_fault_cover() {
+    let src = "fn main() {\n let v = [1]\n let r = &v[0]\n v.clear()\n print(r)\n}\n";
+    let mut c = check(src);
+    assert!(!c.ok(), "the checker rejects the program");
+    c.diags.clear();
+    let ok = run_main_with_facts(&c, &opts(), |_| {});
+    assert!(failure(&ok).is_none(), "{:?}", failure(&ok));
+    let report = ok.err().and_then(|e| e.outcome.fact_oracle).unwrap();
+    assert!(report.faults > 0, "{report:?}");
+    assert_eq!(report.fault_rejected, 0, "{report:?}");
+    let bad = run_main_with_facts(&c, &opts(), |f| f.uses.clear());
+    let m = failure(&bad).unwrap_or_default();
+    assert!(m.starts_with("fact oracle (C6)"), "{m}");
+    assert!(m.contains("`invalidated_at("), "{m}");
+}
+
+/// The slice form of [`a_lost_use_of_an_invalid_reference_fails_the_fault_cover`]:
+/// a display of a slice reads the elements of the buffer, not a place, so
+/// the heap records the access of the freed buffer as `Freed`. With the
+/// facts as the generator gives them, C6 passes. With no `uses`, it fails.
+#[test]
+fn a_lost_use_of_an_invalid_slice_fails_the_fault_cover() {
+    let src =
+        "fn main() {\n let v = Vec.new()\n v.push(1)\n let s = &v[]\n v.push(2)\n print(s)\n}\n";
+    let mut c = check(src);
+    assert!(!c.ok(), "the checker rejects the program");
+    c.diags.clear();
+    let ok = run_main_with_facts(&c, &opts(), |_| {});
+    assert!(failure(&ok).is_none(), "{:?}", failure(&ok));
+    let report = ok.err().and_then(|e| e.outcome.fact_oracle).unwrap();
+    assert!(report.faults > 0, "{report:?}");
+    assert_eq!(report.fault_rejected, 0, "{report:?}");
+    let bad = run_main_with_facts(&c, &opts(), |f| f.uses.clear());
+    let m = failure(&bad).unwrap_or_default();
+    assert!(m.starts_with("fact oracle (C6)"), "{m}");
+    assert!(m.contains("`invalidated_at("), "{m}");
+}
+
+/// C6 on the facts of `src` (a program that the checker rejects with an
+/// error of memory safety) as the generator gives them, and with no `uses`.
+/// The test removes the diagnostics, so only the facts count. With the facts
+/// as they are, C6 checks the read of the dead cell and passes. With no
+/// `uses`, the error goes, and C6 fails.
+fn assert_lost_use_fails_the_fault_cover(src: &str) {
+    let mut c = check(src);
+    assert!(!c.ok(), "the checker rejects the program");
+    c.diags.clear();
+    let ok = run_main_with_facts(&c, &opts(), |_| {});
+    assert!(failure(&ok).is_none(), "{:?}", failure(&ok));
+    let report = ok.err().and_then(|e| e.outcome.fact_oracle).unwrap();
+    assert!(report.faults > 0, "{report:?}");
+    assert_eq!(report.fault_rejected, 0, "{report:?}");
+    let bad = run_main_with_facts(&c, &opts(), |f| f.uses.clear());
+    let m = failure(&bad).unwrap_or_default();
+    assert!(m.starts_with("fact oracle (C6)"), "{m}");
+    assert!(m.contains("`invalidated_at("), "{m}");
+}
+
+/// The scalar local form of
+/// [`a_lost_use_of_an_invalid_reference_fails_the_fault_cover`]: a
+/// reference outlives the scope of a local with a copy value. The end of the
+/// scope does not free the slot of the cell (a closure can still read a
+/// captured copy value), but the life of the local ends there. C6 must check
+/// the read through the reference.
+#[test]
+fn a_lost_use_of_a_reference_to_an_ended_local_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "fn main() {\n let r = &0\n {\n let x = 5\n r = &x\n }\n print(r)\n}\n",
+    );
+}
+
+/// The `Rc` form of
+/// [`a_lost_use_of_an_invalid_reference_fails_the_fault_cover`]: the last
+/// strong handle goes, but a weak handle keeps the slot of the object. The
+/// life of the object ends there. C6 must check the read through a reference
+/// into the object.
+#[test]
+fn a_lost_use_of_a_reference_into_a_dropped_rc_with_a_weak_handle_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "struct G { x: u64 }\nfn main() {\n let a = Rc.new(G { x: 5 })\n let w = a.downgrade()\n let r = &a.x\n a = Rc.new(G { x: 6 })\n print(r)\n match w.upgrade() { Some(b) => print(b.x), None => print(0) }\n}\n",
+    );
+}
+
+/// The JSON form of
+/// [`a_lost_use_of_a_reference_to_an_ended_local_fails_the_fault_cover`]:
+/// `Response.json` follows the reference in its argument for the JSON text.
+/// C6 must check that access too.
+#[test]
+fn a_lost_use_of_a_reference_to_an_ended_local_in_json_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "fn main() {\n let r = &0\n {\n let x = 5\n r = &x\n }\n let s = Response.json(r)\n}\n",
+    );
+}
+
+/// The equality form of
+/// [`a_lost_use_of_a_reference_to_an_ended_local_fails_the_fault_cover`]:
+/// structural equality follows the references in the parts of a tuple.
+/// C6 must check that access too.
+#[test]
+fn a_lost_use_of_a_reference_to_an_ended_local_in_an_equality_fails_the_fault_cover() {
+    assert_lost_use_fails_the_fault_cover(
+        "fn main() {\n let r = &0\n {\n let x = 5\n r = &x\n }\n print((r, 1) == (r, 1))\n}\n",
+    );
 }
