@@ -567,7 +567,7 @@ def anyB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl
         (match vrefOf tys bd r with
          | some (.vec e) => kindOf tys bd dest.local == some e
          | _ => false) &&
-        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r
+        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r && erefFree tys bd i
     | _ => false
 
 theorem anyB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
@@ -581,7 +581,7 @@ theorem anyB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
   split at ha
   · rename_i r pr hargs
     simp only [Bool.and_eq_true] at ha
-    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩ := ha
+    obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩, hef⟩ := ha
     obtain ⟨e, he, hkl⟩ : ∃ e, vrefOf tys bd r = some (.vec e) ∧ kindOf tys bd dest.local = some e := by
       split at he
       · rename_i e he'; exact ⟨e, he', by simpa using he⟩
@@ -589,7 +589,7 @@ theorem anyB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
     have hpr' : pr = #[] := by simpa using hpr
     subst hpr'
     exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
-      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
+      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur, hef⟩
   · cases ha
 
 /-- The check of a call of `sim.clock.advance` with one constant `Duration` (stage V). -/
@@ -3042,7 +3042,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     obtain ⟨⟨⟨-, hall⟩, hfree⟩, hux⟩ := this
     exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree, by simpa using hux⟩
   · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 sites branches dest n u hk
-    obtain ⟨bd', hbd', -, -, -, -, -, hcall⟩ := hb b hB
+    obtain ⟨bd', hbd', -, -, -, -, -, hcall, -⟩ := hb b hB
     rw [hbd] at hbd'; cases hbd'
     simp only [anno, hbd] at hc0 hi0
     have hkl : k < bd.blocks.size := lt_of_getElem? hblk

@@ -19,7 +19,7 @@ theorem fork_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s : State} (h : ForkTop env tys B ann s) (hnf : NoFresh s) (hO : Others s) :
     FramesU env s s.frames := by
   obtain ⟨sid, ts, g, fs, hfr, hW, hsc, hC, hd, -⟩ := h
-  obtain ⟨-, hB, hwo, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk, -, -, -, -, hkd,
+  obtain ⟨-, hB, hwo, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk, -, -, -, -, hkd,
     -, -, -, -, hinv⟩ := hW
   have hac : ∀ w ∈ fs, isUnwind w = false :=
     (chain_code_nl hC (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT]))).noU

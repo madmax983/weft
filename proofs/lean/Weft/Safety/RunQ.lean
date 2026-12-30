@@ -174,7 +174,7 @@ theorem fork_done_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   simp only [List.cons.injEq, SFrame.fork.injEq, SFrame.code.injEq] at hfr'
   obtain ⟨⟨rfl, rfl, -⟩, rfl, rfl⟩ := hfr'
   obtain ⟨sc, hsc, how, hhe, hpr, hfan⟩ := hcur
-  obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
+  obtain ⟨-, -, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
     -, -, -, hFT, -⟩ := id hW
   -- The tasks of the fork are done children of the scope, with results of no linear value.
   have hkid : ∀ c ∈ ts, c ≠ s.cur ∧ ∃ x : Weft.Sem.Task, s.tasks[c]? = some x ∧
@@ -887,11 +887,11 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_right
   · -- A ready task at its `fork` mark (stage FK).
     cases hs' : tc.suspended
-    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h2
+    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hP.eref hp hc hrd hok hs' h2
       have hF := forkTop_seq h3 eT
       have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
       exact hsafe _ (.inl ⟨⟨hB, .ofFork hF hnf, .inl hfl⟩, hcur⟩)
-    · obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok hs'
+    · obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hP.eref hp hc hrd hok hs'
       have hF := forkTop_seq h3 eT
       have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
       have hks := (forkTop_own hF).2

@@ -187,7 +187,7 @@ theorem unwS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
   rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty, hD⟩
   · exact .inl ⟨after, rest, hU.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]),
       linKeepAt_of_eq e.lins⟩) (Nat.le_of_eq (by rw [e.conts])) (.of hsc (Nat.le_of_eq e.simsz.symm)), h2⟩
-  obtain ⟨-, -, _, _, _, -, hinv⟩ := hW.dropT
+  obtain ⟨-, -, _, _, _, -, -, hinv⟩ := hW.dropT
   have hown : OwnInv (atG S' g fs) :=
     own_eq hinv.own e.heap e.kept e.capture rfl (by apply linsUp_of_eq; rw [e.lins]) e.contsSame
   obtain ⟨hW', hC'⟩ := wcK_move (S' := atG S' g fs) hW hC e.heap e.kept e.capture e.lins
@@ -2431,7 +2431,7 @@ theorem unwS_exp {env : Env} {tys : Tys} {B : BodyId → Prop}
   rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty, hD⟩
   · exact .inl ⟨after, rest, hU.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl,
       linKeepAt_of_eq rfl⟩) (Nat.le_refl _) (.of (hA.keep rfl rfl rfl) (Nat.le_refl _)), h2⟩
-  obtain ⟨-, -, _, _, _, -, hinv⟩ := hW.dropT
+  obtain ⟨-, -, _, _, _, -, -, hinv⟩ := hW.dropT
   obtain ⟨hW', hC'⟩ := wcK_move (S' := atG { S with expired := E, scopes := A } g fs) hW hC rfl rfl rfl rfl
     hcs (Nat.le_refl _) (hA.keep rfl rfl rfl) (.inl rfl)
     (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) hcs) (fun w hw => .inl hw) (Nat.le_refl _)
@@ -3723,6 +3723,7 @@ theorem runInv_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
         exact ⟨x, by rw [htS j e]; exact hx, rfl, rfl⟩
   have hrv : RootOf (spawnState env P G sid pt so ds hd) = RootOf (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys)))) :=
     hrS.trans (rootOf_pushT _ hc).symm
+  have hstk := stackOf_spawn (env := env) (hd := hd) P G sid pt so ds hc
   generalize spawnState env P G sid pt so ds hd = S at *
   generalize hT : P.tasks.size = t at *
   have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
@@ -3744,6 +3745,19 @@ theorem runInv_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
     stackInv0_keep h0 hpm efr
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]; rfl), by rw [ek]; rfl, linKeepAt_of_eq eli⟩)
       hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hskv (.inl hrv) hbg.2.2.2.2.2.1
+      (.inr fun _ _ _ _ => by rw [eh]; rfl)
+      (.inr (othersHold_of_sub (fun w hw => by
+        rw [taskFrames_pushT _ _ rfl] at hw
+        rcases mem_taskFrames_stackOf.mp hw with ⟨j, hj, hwj⟩ | hwt
+        · have hjt : j ≠ t := by
+            rintro rfl
+            simp [StackOf, ← hT, flatU] at hwj
+            rcases hwj with ⟨_, ⟨e, _⟩, _⟩
+            grind
+          exact mem_taskFrames_stackOf.mpr (.inl ⟨j, by rw [ecur]; exact hj, by
+            rw [hstk, ite_eq_right hjt]; exact hwj⟩)
+        · exact mem_taskFrames_stackOf.mpr (.inr (by rw [templFrames_of_conts ect]; exact hwt)))
+        (fun _ _ => by rw [eh]; rfl)))
   have hnfS : NoFresh S := fun k r hk => hnf k r (by rw [← ect]; exact hk)
   have hpmS : PreMoveS env tys S := fun f ws bd h hb => hpm f ws bd (efr ▸ h) hb
   refine ⟨hRB, .inl ⟨hS0, hnfS⟩, ?_⟩

@@ -794,7 +794,7 @@ def AnyOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalI
   ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
     freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some e ∧
     (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false ∧
-    upvarL bd r = false
+    upvarL bd r = false ∧ erefFree tys bd i = true
 
 /-- A step of a frame of the fragment at a call of `Vec.par_any` has no UB (stage PA): the
 first element of the `Vec` goes out of its buffer to local `l`, and the frame goes on at the
@@ -818,7 +818,7 @@ theorem any_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr, hur⟩ := hok i0 hi0
+  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
@@ -876,7 +876,8 @@ theorem any_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     · rw [bufsAt_some h1b hbs]; exact (get_vec_tree _ ps _ w bs a _ hbs hga).1
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   have hinv2 := inv_bufSet (ys := xs) hinv1 hcb1 h1b hdw hab1 h1a
-    fun z hz => hinv.own.nolin b a hcb.isCell hab _ hav z (List.mem_cons_of_mem _ hz)
+    (fun z hz => hinv.own.nolin b a hcb.isCell hab _ hav z (List.mem_cons_of_mem _ hz))
+    (erefFree_mono hef fun _ hr => has_kill_of hr)
   have hfr2 : (storeCell s1 a (.list (some e) xs)).frames = .code f :: fs := by
     simp only [storeCell]; exact hfr1
   have ht := native_tail (O := O) env tys bd ca ia _ f fs hfrag hb hr htys blk c0 i0 hblk hc0 hi0 hcl

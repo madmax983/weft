@@ -238,7 +238,7 @@ theorem wcK_move {env : Env} {tys : Tys} {B : BodyId → Prop}
     WaitsK env tys B ann S' g fs b ∧ Chain env tys B ann S' g.body g.henv fs := by
   rcases hW with hW | ⟨sid, ts, hF⟩
   · exact (wc_move hW hC hh hk hcp hl hcs hn hsc hrt hown hsub hsz).imp_left .inl
-  obtain ⟨-, -, bd, _, _, -, hinv⟩ := hF.dropT
+  obtain ⟨-, -, bd, _, _, -, -, hinv⟩ := hF.dropT
   have hks : S'.kept.size ≤ S'.heap.size := by rw [hk, hh]; exact hinv.ksz
   have hct : S.conts.size ≤ S'.conts.size := Nat.le_of_eq hcs.size.symm
   refine ⟨.inr ⟨sid, ts, forkWaits_keepP g fs sid ts hF
@@ -657,7 +657,7 @@ theorem forkTop_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
   rcases List.mem_cons.mp hw with rfl | hw
   · simp [SFrame.cellOf] at ha
   rcases List.mem_cons.mp hw with rfl | hw
-  · obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l', n, u, ks, -, -, -, -, -, -, -,
+  · obtain ⟨-, -, -, -, -, bd, blk, c0, i0, sites, branches, l', n, u, ks, -, -, -, -, -, -, -,
       -, -, -, -, hinv⟩ := hW
     exact addr_lt hinv ((cellOf_code g l a).mp ha)
   · exact chain_lt fs g.body hC w hw l a ha
