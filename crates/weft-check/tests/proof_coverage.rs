@@ -271,9 +271,10 @@ use weft_sema::Options;
 /// The program 454 (calls that move into other code) adds 81.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 16.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 8894.
-const BORROWING_BODIES: usize = 8894;
+/// to 8872.
+const BORROWING_BODIES: usize = 8872;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -415,9 +416,10 @@ const BORROWING_BODIES: usize = 8894;
 /// The program 454 (calls that move into other code) adds 81.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 18.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 9126.
-const EFFECTS_BODIES: usize = 9126;
+/// to 9117.
+const EFFECTS_BODIES: usize = 9117;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -636,9 +638,10 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 454 (calls that move into other code) adds 77.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 16.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 8342.
-const PROVED_BODIES: usize = 8342;
+/// to 8331.
+const PROVED_BODIES: usize = 8331;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -793,9 +796,10 @@ const PROVED_BODIES: usize = 8342;
 /// The program 454 (calls that move into other code) adds 29.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 8.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 3933.
-const PROVED_FUNCTIONS: usize = 3933;
+/// to 3918.
+const PROVED_FUNCTIONS: usize = 3918;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1129,6 +1133,32 @@ fn fn_proof(src: &str, name: &str) -> weft_check::proof::FnProof {
         .into_iter()
         .find(|f| f.name == name)
         .unwrap_or_else(|| panic!("no function `{name}`"))
+}
+
+/// The copies of the frames and the versions of a part get their values in
+/// more shapes (program 444): a callee frame below a parameter
+/// (`embed::base_chain`), a part of a loop (`Retry::idle_frames`), a clause
+/// that no perform runs, a write of a part with no later read
+/// (`Retry::unread`), and two borrows of one wildcard group of an `Rc`
+/// object (`embed::only_gen_errors`). Each body of the clean functions gets
+/// the proofs.
+#[test]
+fn the_copied_frame_bindings_are_proved() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/programs/444_copied_frame_bindings.wf"
+    );
+    let src = std::fs::read_to_string(path).expect("program 444");
+    for f in [
+        "below_a_parameter",
+        "part_of_a_loop",
+        "clause_with_no_run",
+        "part_with_no_read",
+        "two_changes_of_an_object",
+    ] {
+        let p = fn_proof(&src, f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
 }
 
 /// Two makers capture the same versions of a part (program 388). Each maker
