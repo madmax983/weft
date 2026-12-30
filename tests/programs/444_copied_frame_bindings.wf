@@ -1,0 +1,139 @@
+// A later `resume` of a `multi` operation runs a copy of the frames of the
+// time of the operation. The proof glue gives the copies of the frames and
+// the versions of a part their values in more shapes: a callee frame that
+// holds a reference below a parameter, a part that a loop gives a new
+// value, a clause that is not run, a write of a part with no later read, and
+// two borrows of one wildcard group of an `Rc` object. The clean functions have a proof (track P).
+
+effect Choice { multi fn pick() -> bool }
+
+effect Put { multi fn put(x: &u64) }
+
+effect One { fn one(x: &u64) }
+
+struct H<T> { r: T, n: u64 }
+
+struct S { v: Vec<u64> }
+
+fn ask(x: &u64) -> &u64 in x.. / Choice { if pick() { x } else { x } }
+
+fn askg<T>(x: T) -> T / Choice { if pick() { x } else { x } }
+
+// Clean: the copy of the frame of `ask` holds a reference below the
+// parameter `w`, after a change of `w`.
+fn below_a_parameter(w: &Vec<u64>) / mut(w) {
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        w.push(3)
+        let r = ask(&w[0])
+        print(r)
+    }
+}
+
+// Bad: the first run changes `w` after the call, and the copy of the frame
+// of `ask` gives back the old reference.
+fn below_a_parameter_changed(w: &Vec<u64>) / mut(w) {
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let r = ask(&w[0])   //~ W0301
+        print(r)
+        w.clear()
+    }
+}
+
+// Clean: a part of a local gets a new value in a loop. The facts kill the
+// copy of the frame that holds it at a node that runs no code.
+fn part_of_a_loop() {
+    let z = [5]
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let h = H { r: &b.v[0], n: 1 }
+        for i in 0..2 {
+            h.r = &z[0]
+            if pick() {
+                print(3)
+            }
+            print(h.r)
+        }
+    }
+}
+
+// Bad: the first run changes `z` after the read, and the copy of the frame
+// reads the old reference.
+fn part_of_a_loop_changed() {
+    let z = [5]
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let h = H { r: &b.v[0], n: 1 }
+        for i in 0..2 {
+            h.r = &z[0]
+            if pick() {   //~ W0301
+                print(3)
+            }
+            print(h.r)
+            z.push(1)
+        }
+    }
+}
+
+// Clean: a clause that no perform runs reads a captured reference and then
+// gives it a new value.
+fn clause_with_no_run() {
+    let z = [5]
+    let o = &z[0]
+    handle Put { fn put(x) {
+        print(o)
+        o = x
+        resume(())
+    } } in {
+    }
+}
+
+// Clean: a write of a part with no later read.
+fn part_with_no_read() {
+    let v = [6]
+    let u = [8]
+    let q = &u[0]
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        let h = H { r: q, n: 1 }
+        h.r = ask(&v[0])
+    }
+}
+
+// Clean: two changes of the list of an `Rc` object, then a generic callee
+// gets a reference into it.
+fn two_changes_of_an_object() {
+    let b = Rc.new(S { v: [2] })
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in {
+        handle One { fn one(x) { resume(()) } } in {
+            b.v.push(4)
+            b.v.push(3)
+            one(askg(&b.v[0]))
+        }
+    }
+}
+
+fn main() {
+    let w = [1]
+    below_a_parameter(&w)
+    part_of_a_loop()
+    clause_with_no_run()
+    part_with_no_read()
+    two_changes_of_an_object()
+}

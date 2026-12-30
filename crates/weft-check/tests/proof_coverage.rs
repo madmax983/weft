@@ -274,7 +274,9 @@ use weft_sema::Options;
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 142.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 182.
 /// The program 468 (hole hunt, round 35) adds 74.
-const BORROWING_BODIES: usize = 9254;
+/// The program 469 (hole hunt, round 38) adds 92.
+/// The program 444 (the copies of the frames in more shapes) adds 16.
+const BORROWING_BODIES: usize = 9362;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -419,7 +421,9 @@ const BORROWING_BODIES: usize = 9254;
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 148.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 186.
 /// The program 468 (hole hunt, round 35) adds 84.
-const EFFECTS_BODIES: usize = 9517;
+/// The program 469 (hole hunt, round 38) adds 101.
+/// The program 444 (the copies of the frames in more shapes) adds 18.
+const EFFECTS_BODIES: usize = 9636;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -639,7 +643,9 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 138.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 182.
 /// The program 468 (hole hunt, round 35) adds 74.
-const PROVED_BODIES: usize = 8709;
+/// The program 469 (hole hunt, round 38) adds 92.
+/// The program 444 (the copies of the frames in more shapes) adds 16.
+const PROVED_BODIES: usize = 8817;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -797,7 +803,9 @@ const PROVED_BODIES: usize = 8709;
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 57.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 77.
 /// The program 468 (hole hunt, round 35) adds 35.
-const PROVED_FUNCTIONS: usize = 4079;
+/// The program 469 (hole hunt, round 38) adds 47.
+/// The program 444 (the copies of the frames in more shapes) adds 8.
+const PROVED_FUNCTIONS: usize = 4134;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
@@ -1131,6 +1139,32 @@ fn fn_proof(src: &str, name: &str) -> weft_check::proof::FnProof {
         .into_iter()
         .find(|f| f.name == name)
         .unwrap_or_else(|| panic!("no function `{name}`"))
+}
+
+/// The copies of the frames and the versions of a part get their values in
+/// more shapes (program 444): a callee frame below a parameter
+/// (`embed::base_chain`), a part of a loop (`Retry::idle_frames`), a clause
+/// that no perform runs, a write of a part with no later read
+/// (`Retry::unread`), and two borrows of one wildcard group of an `Rc`
+/// object (`embed::only_gen_errors`). Each body of the clean functions gets
+/// the proofs.
+#[test]
+fn the_copied_frame_bindings_are_proved() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/programs/444_copied_frame_bindings.wf"
+    );
+    let src = std::fs::read_to_string(path).expect("program 444");
+    for f in [
+        "below_a_parameter",
+        "part_of_a_loop",
+        "clause_with_no_run",
+        "part_with_no_read",
+        "two_changes_of_an_object",
+    ] {
+        let p = fn_proof(&src, f);
+        assert!(p.proved(), "`{f}` has no proof: {:?}", p.first_unproved());
+    }
 }
 
 /// Two makers capture the same versions of a part (program 388). Each maker
