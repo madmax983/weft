@@ -172,4 +172,55 @@ theorem run_forkLoop (env : Env) (sid : Nat) (pt : Weft.Sem.Task) :
     rw [List.append_assoc, hids, ← hQ']
     rfl
 
+/-- The state `S1` with the new scope of a `fork` from the frame `f`. -/
+def forkScoped (S1 : State) (f : Frame) : State :=
+  { S1 with scopes := S1.scopes.push { owner := S1.cur, henv := f.henv } }
+
+/-- The state after a `Fork` terminator with no fan (stage FK): `S1` is the state after the
+reads of the branch closures `vs`; the scope of the fork is the new scope `S1.scopes.size`;
+the tasks of the branches start (`forkSpawns`); the frame `f` waits for the value of
+`dest` and goes on at `next`; the `fork` mark goes on top. -/
+def forkState (env : Env) (S1 : State) (f : Frame) (ws : List SFrame) (pt : Weft.Sem.Task)
+    (vs : List Val) (dest : Place) (next : BlockId) : State :=
+  let F := forkSpawns env S1.scopes.size pt (pSim S1.frames pt) (forkScoped S1 f) vs
+  { F with frames := .fork S1.scopes.size (forkIds S1.tasks.size vs.length) f.henv ::
+      .code { f with pending := some ⟨dest, some next⟩ } :: ws }
+
+theorem forkSpawns_frames {env : Env} {sid : Nat} {pt : Weft.Sem.Task} {so : Option Nat} :
+    ∀ (Q : State) (vs : List Val), (forkSpawns env sid pt so Q vs).frames = Q.frames
+  | _, [] => rfl
+  | Q, v :: vs => (forkSpawns_frames _ vs).trans (forkOne_frames Q v)
+
+/-- The run of a `Fork` terminator with no fan, after the reads of its branch closures
+(stage FK). -/
+theorem run_fork (env : Env) (bd : Body) (sites : Array SpawnId) (branches : Array Operand)
+    (dest : Place) (next : BlockId) (u : Option BlockId) (s S1 : State) (f : Frame)
+    (ws : List SFrame) (vs : List Val) (pt : Weft.Sem.Task)
+    (hread : StateT.run (ExceptT.run (branches.toList.mapM readOperand)) s = (.ok vs, S1))
+    (hfr : S1.frames = .code f :: ws)
+    (hnf : (sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan) = none)
+    (hvs : ∀ v ∈ vs, ForkClo env v) (hpt : S1.tasks[S1.cur]? = some pt)
+    (hk : SimTo S1.sims.size (pSim S1.frames pt)) :
+    StateT.run (ExceptT.run (execTerm env bd (.Fork sites branches dest next u))) s =
+      (.ok (), forkState env S1 f ws pt vs dest next) := by
+  unfold execTerm
+  simp only [run_bind, hread, hnf]
+  have ht : TopIs S1 f := ⟨ws, hfr⟩
+  simp only [run_top S1 f ht]
+  unfold newScope
+  simp only [run_bind, run_get, run_set, run_pure]
+  have hpt1 : (forkScoped S1 f).tasks[(forkScoped S1 f).cur]? = some pt := hpt
+  have hk1 : SimTo (forkScoped S1 f).sims.size (pSim (forkScoped S1 f).frames pt) := hk
+  have e := run_forkLoop env S1.scopes.size pt vs [] (forkScoped S1 f) hvs hpt1 hk1
+  simp only [forkScoped] at e
+  rw [e]
+  dsimp only
+  have ht2 : TopIs (forkSpawns env S1.scopes.size pt (pSim S1.frames pt) (forkScoped S1 f) vs) f :=
+    ⟨ws, by rw [forkSpawns_frames]; exact hfr⟩
+  unfold await
+  simp only [forkScoped] at ht2
+  simp only [run_bind, run_top _ f ht2, run_setTop _ f _ ht2, push, run_modify]
+  simp only [List.nil_append, forkState, forkScoped, withTop]
+  rw [forkSpawns_frames, hfr]
+
 end Weft.Safety
