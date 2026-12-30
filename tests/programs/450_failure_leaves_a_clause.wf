@@ -1,0 +1,176 @@
+// A failure leaves the code in the middle (hole hunt round 21). A clause, a
+// handled body or a scope body puts a reference into a list in a part of a
+// local and changes the list. Then a failure goes to a handler outside, and
+// the site reads the reference (W0301). The normal path gives the part a new
+// reference, so only the path of the failure has the old one.
+//
+// Also: the same change in a `scope`, with no failure. And a clause that moves a
+// value and gives a new value after the failure (W0302).
+effect A { fn a(k: u64) -> u64 }
+effect B { fn b(k: u64) -> u64 }
+struct Held<T> { r: T, n: u64 }
+linear struct Tx { id: u64 }
+fn commit(t: Tx) { let Tx(id) = t; print(id) }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn one() { print(b(1)) }
+fn maybe() { if random() % 2 == 0 { fail("maybe") } }
+
+fn bad_scope() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    scope { s =>
+        h.r = &u[0]
+        u.clear()
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_clause_in_scope() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    scope { s =>
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { one() }
+        u.clear()
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_handled_body() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { resume(1) } } in {
+            h.r = &u[0]
+            u.clear()
+            maybe()
+        }
+        h.r = &w[0]
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_clause_at_a_call() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); fail("b") } } in { one() }
+        h.r = &w[0]
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_clause_at_a_perform() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { () } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); print(a(1)); resume(1) } } in { print(b(1)) }
+        h.r = &w[0]
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_after_resume() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { resume(1); h.r = &u[0]; u.clear(); fail("b") } } in { one() }
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_out_of_a_scope() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        scope { s =>
+            handle B { fn b(k) { h.r = &u[0]; u.clear(); fail("b") } } in { one() }
+        }
+        h.r = &w[0]
+    }
+    print(h.r)   //~ W0301
+}
+// The code after the scope does not run, so the value is not used.
+fn bad_leak_out_of_a_scope() {
+    let t = Tx { id: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        scope { s =>   //~ W0602
+            handle B { fn b(k) { fail("b") } } in { one() }
+        }
+        commit(t)
+    }
+}   //~ W0601
+// The `fail` clause runs in the clause of `A`: its change is a change of that
+// clause too.
+fn bad_clause_in_a_clause() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle A {
+        fn a(k) {
+            handle Fail { fn fail(m) { h.r = &u[0]; u.clear() } } in { fail("x") }
+        }
+    } in { print(a(1)) }
+    print(h.r)   //~ W0301
+}
+// The failure comes between the move and the new value.
+fn bad_move() {
+    let v = [1]
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { take(v); maybe(); v = [2]; resume(1) } } in { one() }
+    }
+    print(v.len())   //~ W0302
+}
+fn bad_linear_move() {
+    let t = Tx { id: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { resume(1); commit(t); maybe(); t = Tx { id: 2 } } } in { print(b(1)) }   //~ W0602
+    }
+    commit(t)   //~ W0302
+}
+
+// The clause changes the list first.
+fn change_first() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { u.clear(); h.r = &w[0]; fail("b") } } in { one() }
+    }
+    print(h.r)
+}
+// The clause gives the part a new reference before it fails.
+fn new_reference_first() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); h.r = &w[0]; fail("b") } } in { one() }
+    }
+    print(h.r)
+}
+// The handler outside gives the part a new reference.
+fn new_reference_in_the_handler() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    handle Fail { fn fail(m) { h.r = &w[0] } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); fail("b") } } in { one() }
+        h.r = &w[0]
+    }
+    print(h.r)
+}
+fn new_reference_in_the_scope() {
+    let (u, w) = ([1], [2])
+    let h = Held { r: &w[0], n: 1 }
+    scope { s =>
+        h.r = &u[0]
+        u.clear()
+        h.r = &w[0]
+    }
+    print(h.r)
+}
+fn new_value_before_the_failure() {
+    let v = [1]
+    handle Fail { fn fail(m) { () } } in {
+        handle B { fn b(k) { take(v); v = [2]; maybe(); resume(1) } } in { one() }
+    }
+    print(v.len())
+}
+
+fn main() {
+    new_value_before_the_failure()
+    change_first()
+    new_reference_first()
+    new_reference_in_the_handler()
+    new_reference_in_the_scope()
+}

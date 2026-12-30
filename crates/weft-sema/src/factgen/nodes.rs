@@ -1457,6 +1457,27 @@ impl NodeTable {
         self.ids.range(lo..=hi)
     }
 
+    /// The `FrameEnd` nodes of the aborts of the instruction whose `Ret` node
+    /// is one of `at` (hole hunt round 26).
+    ///
+    /// The abort edges of a call leave from `Main`. A value that the callee
+    /// runs at `Ret` can run before the callee aborts, so the code after the
+    /// abort is code after the run too.
+    pub fn abort_twins(&self, at: &std::collections::BTreeSet<NodeId>) -> Vec<(NodeId, NodeId)> {
+        let mut out = Vec::new();
+        for (k, &n) in &self.ids {
+            if k.phase != Phase::Ret || !at.contains(&n) {
+                continue;
+            }
+            for (x, &m) in self.nodes_at(k.body, k.block, k.at) {
+                if x.phase == Phase::FrameEnd {
+                    out.push((n, m));
+                }
+            }
+        }
+        out
+    }
+
     /// The number of nodes.
     pub fn len(&self) -> usize {
         self.ids.len()

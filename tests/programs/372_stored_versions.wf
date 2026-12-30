@@ -75,7 +75,7 @@ fn part_stores_cleared() {
     let w: Vec<u64> = [3]
     let r = &v[0]
     let j = J { f: noop }
-    handle T { fn ta() { resume(()); apply(j.f); () } fn tb() { j.f = || show(r); resume(()) } } in {   //~ W0301 W0301
+    handle T { fn ta() { resume(()); apply(j.f); () } fn tb() { j.f = || show(r); resume(()) } } in {   //~ W0301 W0301 W0301
         let f = || { tb(); v.clear(); ta(); () }
         f()
         ()

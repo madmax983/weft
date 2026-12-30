@@ -13,9 +13,9 @@ fn f11 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
 fn f12 Vec.clear<T0>(&Vec<T0>) -> () / (): extern
 closure c0: body b7, maker b5, cap_env e1, captures [Kept _5]
 closure c1: body b11, maker b9, cap_env e2, captures [Kept _5]
-closure c2: body b15, maker b13, cap_env e3, captures [Kept _5]
-closure c3: body b19, maker b17, cap_env e4, captures [Kept _5]
-closure c4: body b23, maker b21, cap_env e5, captures [Kept _5, Cap _1]
+closure c2: body b15, maker b13, cap_env e3, captures [Kept _5, Cap _1]
+closure c3: body b19, maker b17, cap_env e5, captures [Kept _5, Cap _1]
+closure c4: body b23, maker b21, cap_env e7, captures [Kept _5, Cap _1]
 handler h0 main.Log: handled b5, site b4, clauses [log: b6]
 handler h1 main.Log: handled b9, site b8, clauses [log: b10]
 handler h2 main.Log: handled b13, site b12, clauses [log: b14]
@@ -26,10 +26,12 @@ cap_env e0
 cap_env e1: parent e0, main.Log _1
 cap_env e2: parent e0, main.Log _1
 cap_env e3: parent e0, main.Log _1
-cap_env e4: parent e0, main.Log _1
+cap_env e4: parent e3, main.Log _1.1
 cap_env e5: parent e0, main.Log _1
 cap_env e6: parent e5, main.Log _1.1
 cap_env e7: parent e0, main.Log _1
+cap_env e8: parent e7, main.Log _1.1
+cap_env e9: parent e0, main.Log _1
 
 body b0: fn rep_log; cap_env e0; unwind_exit bb3
   _0: () (Return)
@@ -384,7 +386,7 @@ body b13: handled h2; parent b12; cap_env e3; unwind_exit bb7
   _2: &i64 (User `r`)
   _3: Vec<i64> (Upvar(_1) `v`)
   _4: usize (Temp(Operand))
-  _5: fn() -> () / () (User `m`)
+  _5: fn() -> () / main.Log (User `m`)
   _6: fn() -> () / main.Log (Temp(Operand))
   _7: fn() -> () (User `c`)
   _8: () (Temp(Discarded))
@@ -403,7 +405,7 @@ body b13: handled h2; parent b12; cap_env e3; unwind_exit bb7
     _5 = move _6
     Dead(_6)
     Live(_7)
-    _7 = closure c2(copy _5)
+    _7 = closure c2(copy _5, copy _1)
     Live(_8)
     _8 = call (copy _7)() / e3 -> [bb1, unwind: bb2]
   bb1:
@@ -468,11 +470,11 @@ body b14: clause h2 log; parent b12; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b15: closure c2; parent b13; cap_env e3; unwind_exit bb3
+body b15: closure c2; parent b13; cap_env e4; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
-    _0 = call (copy _1.0)() / e3 -> [bb1, unwind: bb2]
+    _0 = call (copy _1.0)() / e4 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):
@@ -514,13 +516,13 @@ body b16: fn if_write_bad; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b17: handled h3; parent b16; cap_env e4; unwind_exit bb10
+body b17: handled h3; parent b16; cap_env e5; unwind_exit bb10
   _0: () (Return)
   _1: Cap<main.Log> (Cap(main.Log) `Log`)
   _2: &i64 (User `r`)
   _3: Vec<i64> (Upvar(_2) `v`)
   _4: usize (Temp(Operand))
-  _5: fn() -> () / () (User `m`)
+  _5: fn() -> () / main.Log (User `m`)
   _6: () (Temp(Discarded))
   _7: bool (Upvar(_1) `b`)
   _8: fn() -> () / main.Log (Temp(Operand))
@@ -551,9 +553,9 @@ body b17: handled h3; parent b16; cap_env e4; unwind_exit bb10
   bb3:
     Dead(_6)
     Live(_9)
-    _9 = closure c3(copy _5)
+    _9 = closure c3(copy _5, copy _1)
     Live(_10)
-    _10 = call (copy _9)() / e4 -> [bb4, unwind: bb5]
+    _10 = call (copy _9)() / e5 -> [bb4, unwind: bb5]
   bb4:
     Dead(_10)
     Live(_11)
@@ -616,11 +618,11 @@ body b18: clause h3 log; parent b16; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b19: closure c3; parent b17; cap_env e4; unwind_exit bb3
+body b19: closure c3; parent b17; cap_env e6; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
-    _0 = call (copy _1.0)() / e4 -> [bb1, unwind: bb2]
+    _0 = call (copy _1.0)() / e6 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):
@@ -659,7 +661,7 @@ body b20: fn ref_bad; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b21: handled h4; parent b20; cap_env e5; unwind_exit bb10
+body b21: handled h4; parent b20; cap_env e7; unwind_exit bb10
   _0: () (Return)
   _1: Cap<main.Log> (Cap(main.Log) `Log`)
   _2: &i64 (User `r`)
@@ -683,14 +685,14 @@ body b21: handled h4; parent b20; cap_env e5; unwind_exit bb10
     Live(_6)
     Live(_7)
     _7 = &_5
-    _6 = call look(move _7) / e5 -> [bb1, unwind: bb5]
+    _6 = call look(move _7) / e7 -> [bb1, unwind: bb5]
   bb1:
     Dead(_7)
     Dead(_6)
     Live(_8)
     _8 = closure c4(copy _5, copy _1)
     Live(_9)
-    _9 = call (copy _8)() / e5 -> [bb2, unwind: bb3]
+    _9 = call (copy _8)() / e7 -> [bb2, unwind: bb3]
   bb2:
     Dead(_9)
     Live(_10)
@@ -759,11 +761,11 @@ body b22: clause h4 log; parent b20; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b23: closure c4; parent b21; cap_env e6; unwind_exit bb3
+body b23: closure c4; parent b21; cap_env e8; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
-    _0 = call (copy _1.0)() / e6 -> [bb1, unwind: bb2]
+    _0 = call (copy _1.0)() / e8 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):
@@ -784,16 +786,16 @@ body b24: fn main; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b25: handled h5; parent b24; cap_env e7; unwind_exit bb5
+body b25: handled h5; parent b24; cap_env e9; unwind_exit bb5
   _0: () (Return)
   _1: Cap<main.Log> (Cap(main.Log) `Log`)
   _2: () (Temp(Discarded))
   bb0:
     Live(_2)
-    _2 = call two_writes_ok() / e7 -> [bb1, unwind: bb3]
+    _2 = call two_writes_ok() / e9 -> [bb1, unwind: bb3]
   bb1:
     Dead(_2)
-    _0 = call ref_ok() / e7 -> [bb2, unwind: bb4]
+    _0 = call ref_ok() / e9 -> [bb2, unwind: bb4]
   bb2:
     Dead(_1)
     Return

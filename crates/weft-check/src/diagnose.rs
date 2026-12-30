@@ -1177,6 +1177,23 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         // A call in the callee gets the two places as separate arguments
         // (`weft_sema::roots::KEPT_CALL`).
         let call = !kept && !kept_op && !task && has(weft_sema::roots::KEPT_CALL);
+        // The callee reads a reference behind an argument after it changes the
+        // place behind the same argument (`weft_sema::roots::KEPT_SELF`).
+        let own = !kept
+            && !kept_op
+            && !task
+            && !call
+            && has(weft_sema::roots::KEPT_SELF)
+            && f.call_mut.contains(&(n, m, weft_sema::roots::KEPT_CHANGE));
+        // The callee changes the place after it runs a value that keeps the
+        // reference for a later `resume` (`weft_sema::roots::KEPT_COPY`).
+        let copy = !kept
+            && !kept_op
+            && !task
+            && !call
+            && !own
+            && has(weft_sema::roots::KEPT_COPY)
+            && f.call_mut.contains(&(n, m, weft_sema::roots::KEPT_CHANGE));
         // The error reports each pair of the call.
         let keys = v
             .alias_conflict
@@ -1202,6 +1219,14 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
                 f.shown(m)
             ));
         }
+        if own {
+            d = d.note(format!(
+                "one argument holds a reference into `{}`, and `{}` reads the references in it after it changes or moves `{}`",
+                f.shown(a),
+                at.label,
+                f.shown(m)
+            ));
+        }
         if task {
             d = d.note(format!(
                 "a task that `{}` starts can run at the same time as the change of `{}`: this is a data race",
@@ -1212,6 +1237,14 @@ fn alias_conflict(f: &FnFacts, v: &Violations, out: &mut Vec<Diagnostic>) {
         if call {
             d = d.note(format!(
                 "`{}` gives `{}` and `{}` to one call in its body, as separate places",
+                at.label,
+                f.shown(m),
+                f.shown(a)
+            ));
+        }
+        if copy {
+            d = d.note(format!(
+                "`{}` runs a function value that you give, and changes `{}` later. The value keeps a reference into `{}` across a `multi` operation, and a later `resume` uses this reference",
                 at.label,
                 f.shown(m),
                 f.shown(a)

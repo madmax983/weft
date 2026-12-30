@@ -233,7 +233,7 @@ body b7: fn pick_later; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: fn() -> () (Param(0) `g`)
   _2: bool (Param(1) `b`)
-  _3: fn() -> () / () (User `q`)
+  _3: fn() -> () (User `q`)
   _4: () (Temp(Discarded))
   _5: fn() -> () (Temp(Operand))
   bb0:

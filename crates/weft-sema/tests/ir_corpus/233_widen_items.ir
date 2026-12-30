@@ -873,7 +873,7 @@ body b72: clause h0 log; parent b70; cap_env e0; unwind_exit bb5
 body b73: fn pick_bad; cap_env e0; unwind_exit bb106
   _0: () (Return)
   _1: u64 (Param(0) `n`)
-  _2: fn() -> () / () (User `g`)
+  _2: fn() -> () / main.Log (User `g`)
   _3: () (Temp(Discarded))
   _4: bool (Temp(Operand))
   _5: fn() -> () / main.Log (Temp(Operand))
@@ -1575,7 +1575,7 @@ body b73: fn pick_bad; cap_env e0; unwind_exit bb106
 body b74: fn get; cap_env e0; unwind_exit bb103
   _0: fn() -> () (Return)
   _1: u64 (Param(0) `n`)
-  _2: fn() -> () / () (User `g`)
+  _2: fn() -> () / main.Log (User `g`)
   _3: () (Temp(Discarded))
   _4: bool (Temp(Operand))
   _5: fn() -> () / main.Log (Temp(Operand))
@@ -2292,7 +2292,7 @@ body b75: fn get_bad; cap_env e0; unwind_exit bb5
 body b76: fn direct_bad; cap_env e0; unwind_exit bb109
   _0: () (Return)
   _1: u64 (Param(0) `n`)
-  _2: fn() -> () / () (User `g`)
+  _2: fn() -> () / main.Log (User `g`)
   _3: () (Temp(Discarded))
   _4: bool (Temp(Operand))
   _5: fn() -> () / main.Log (Temp(Operand))
@@ -3016,7 +3016,7 @@ body b77: handled h1; parent b76; cap_env e2; unwind_exit bb5
   _3: Vec<i64> (Upvar(_105) `v`)
   _4: usize (Temp(Operand))
   _5: () (Temp(Discarded))
-  _6: fn() -> () / () (Upvar(_2) `g`)
+  _6: fn() -> () / main.Log (Upvar(_2) `g`)
   _7: i64 (Temp(Operand))
   bb0:
     Live(_2)

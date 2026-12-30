@@ -501,16 +501,16 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rcases List.mem_append.mp hw with hw | hw
       · exact hWlt w (List.mem_append_right _ hw) x a hx
       · exact (hO w hw x a hx).1
-  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCell s a' ∧ a ∈ bufsAt s.heap a' := by
+  have hnotO : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCellS s a' ∧ a ∈ bufsAt s.heap a' := by
     rintro a hca ⟨a', ha', hm⟩
-    exact (hinv.own.out a' a ha' hm).1 hca
+    exact (hinv.own.out a' a ha'.isCell hm).1 hca
   -- The step: the continuation local, the argument, the wait, and the `resume`.
   refine (safe_congr _ _ s _ (run_step_code env s f ws bd blk hfr hb hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hterm]
   refine (safe_congr _ _ s _ (run_resume_term env bd s f ws kl arg ⟨l, #[]⟩ n u a k hfr
     (plain_of_inv hinv ha) hv)).mpr ?_
   refine safe_bind _ _ s _ _ (safe_and _ _ _ _ (opKindM_step
-    (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
+    (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) hinv arg vk hvk)
     (opKindM_keepCellIf hinv arg vk hvk kl a ha (KontRule env.tys bd)
       fun hK => by obtain ⟨_, _, hm⟩ := kont_of_resume hK hblk hterm; exact hm)) ?_
   rintro v s1 ⟨⟨hvv, hinv1, hft⟩, hka⟩
@@ -648,7 +648,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hcap3 : ∀ a : Addr, s.capture.getD a false = true →
       Keeps s s3 a ∧ s3.capture.getD a false = true := by
     intro a ha
-    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm)
+    obtain ⟨h1, h2⟩ := foot_capture hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm)
       hft a ha
     exact ⟨hK a h1, by rw [h3cap]; exact h2⟩
   have hlkA : ∀ w ∈ ws ++ contFrames s, ∀ (x : LocalId)
@@ -1082,7 +1082,13 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
         congrArg (fun v => v.2.2.2.2.2.2.2.2) (hcm.1.trans (h3sv.trans _hcm1.1))
       rw [e]; exact hx
   have hOS : OthersStep s s4 := by
-    refine ⟨othersKept_of_foot hfr hO hnotO hft (fun a _ ⟨w, hw, y, hy⟩ => ?_) (by rw [hli, h3lins]),
+    have hbcS : IsCell s b := .inr ⟨.code f0, List.mem_append_left _ (by rw [hcf, hrf]; simp), l0,
+      (cellOf_code f0 l0 b).mpr hbc⟩
+    refine ⟨othersKept_of_foot hfr hO hnotO hft (fun a _ ⟨w, hw, y, hy⟩ => ?_) (by rw [hli, h3lins])
+      hinv.own (notTaskBuf_of_own hinv.own hO) (fun y _ ⟨w, hw, x, a', hx, hy⟩ => by
+        have hyb : ¬ b = y := fun e =>
+          (hinv.own.out a' y (.inr ⟨w, List.mem_append_right _ hw, x, hx⟩) hy).1 (e ▸ hbcS)
+        rw [hheap, storeCell_heap]; simp [hyb, h3heap]),
       fun w hw y a hy => ?_, ⟨fun a ha => ?_, Nat.le_trans hct3 (Nat.le_of_eq hcm.conts.size.symm),
       Nat.le_trans hnid3 hcm.nextId, fun j h0 hj => (hcd3 j h0 hj).keep hcm.conts,
       hsc3.trans hcm.scopesLe, Nat.le_trans hsz3 hcm.simsLe,

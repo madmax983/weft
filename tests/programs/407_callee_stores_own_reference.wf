@@ -1,0 +1,200 @@
+// A function stores a reference behind a parameter that points into the same
+// parameter (hole hunt round 19). The caller must see that reference: a change
+// of the place that it points into makes a later read of it W0301. The change
+// can also be in the function, after the store: the object keeps the invalid
+// reference after the call. The function can also read a reference that the
+// caller has there, after it changes the place: that is W0312 at the call.
+struct K { one: Option<&u64>, refs: Vec<&u64>, d: Vec<u64>, e: Vec<u64> }
+effect Step { fn step() }
+
+fn plain() -> K { K { one: None, refs: Vec.new(), d: [5], e: [6] } }
+fn shared() -> Rc<K> { Rc.new(plain()) }
+
+fn link(b: &K) { b.one = Some(&b.e[0]) }
+fn link_push(b: &K) { b.refs.push(&b.e[0]) }
+fn link_then_grow(b: &K) { b.one = Some(&b.e[0]); b.e.push(1) }
+fn link_rc(b: Rc<K>) { b.one = Some(&b.e[0]) }
+fn link_rc_then_grow(b: Rc<K>) { b.one = Some(&b.e[0]); b.e.push(1) }
+fn link_rc_then_call(b: Rc<K>) { link_rc(b.clone()); b.e.push(1) }
+fn link_rc_then_run(b: Rc<K>, f: fn()) { b.one = Some(&b.e[0]); f() }
+fn link_rc_then_step(b: Rc<K>) / Step, mut(K) { b.one = Some(&b.e[0]); Step.step() }
+fn grow_then_link_rc(b: Rc<K>) { b.e.push(1); b.one = Some(&b.e[0]) }
+
+fn show(a: &K) { match a.one { Some(q) => print(q), None => {} } }
+
+fn bad_change_after_call() {
+    let a = plain()
+    link(&a)
+    a.e.push(1)
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+fn bad_new_list_after_call() {
+    let a = plain()
+    link_push(&a)
+    a.e = [2]
+    print(a.refs[0])   //~ W0301
+}
+fn bad_change_in_callee() {
+    let a = plain()
+    link_then_grow(&a)
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+fn bad_parameter(a: &K) {
+    link(a)
+    a.e.push(1)
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+fn bad_rc_change_in_callee() {
+    let a = shared()
+    link_rc_then_grow(a.clone())
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+fn bad_rc_change_after_nested_call() {
+    let a = shared()
+    link_rc_then_call(a.clone())
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+fn bad_rc_change_in_closure() {
+    let a = shared()
+    let f = || { a.one = Some(&a.e[0]); a.e.push(1) }
+    f()
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+fn bad_rc_change_in_argument() {
+    let a = shared()
+    link_rc_then_run(a.clone(), || a.e.push(1))   //~ W0312
+    match a.one { Some(q) => print(q), None => {} }
+}
+fn bad_rc_change_in_clause() {
+    let a = shared()
+    handle Step { fn step() { a.e.push(1); resume(()) } } in { link_rc_then_step(a.clone()) }   //~ W0312
+    match a.one { Some(q) => print(q), None => {} }   //~ W0301
+}
+
+// The caller has the reference already. The function changes the place and then
+// reads the references behind its parameter: W0312 at the call.
+fn grow(a: &K) { a.e.push(1) }
+fn grow_and_show(a: &K) { a.e.push(1); show(a) }
+fn grow_and_show_in_calls(a: &K) { grow(a); show(a) }
+fn grow_and_show_in_closure(a: &K) {
+    let f = || { a.e.push(1); show(a) }
+    f()
+}
+fn grow_and_show_in_clause(a: &K) {
+    handle Step { fn step() { a.e.push(1); show(a); resume(()) } } in { Step.step() }
+}
+fn grow_and_give(a: &K, f: fn(&K)) { a.e.push(1); f(a) }
+fn show_and_grow(a: &K) { show(a); a.e.push(1) }
+fn grow_other_and_show(a: &K) { a.d.push(1); show(a) }
+fn show_value(a: K) { match a.one { Some(q) => print(q), None => {} } }
+fn two_times(f: fn()) { f(); f() }
+
+fn bad_reference_of_caller() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    grow_and_show(&a)   //~ W0312
+}
+fn bad_reference_of_caller_in_calls() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    grow_and_show_in_calls(&a)   //~ W0312
+}
+fn bad_reference_of_caller_in_closure() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    grow_and_show_in_closure(&a)   //~ W0312
+}
+fn bad_reference_of_caller_in_clause() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    grow_and_show_in_clause(&a)   //~ W0312
+}
+fn bad_reference_of_caller_in_argument() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    grow_and_give(&a, |b| show(b))   //~ W0312
+}
+fn bad_value_moves() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    show_value(a)   //~ W0312
+}
+fn bad_second_run(a: &K) {
+    two_times(|| { show(a); a.one = Some(&a.e[0]); a.e.push(1) })   //~ W0312
+}
+// A second run changes the place that the reference of the first run points to.
+fn grow_and_add(a: &K) { a.e.push(1); a.refs.push(&a.e[0]) }
+fn show_first(a: &K) { if a.refs.len() > 0 { print(a.refs[0]) } }
+fn bad_two_runs(a: &K) {
+    two_times(|| grow_and_add(a))
+    show_first(a)   //~ W0301
+}
+fn ok_one_run(a: &K) {
+    let f = || grow_and_add(a)
+    f()
+    show_first(a)
+}
+// A clause stores the reference, and then changes the place.
+fn step() / Step { Step.step() }
+fn bad_clause(a: &K) {
+    handle Step { fn step() { a.one = Some(&a.e[0]); a.e.push(1); resume(()) } } in { step() }
+    show(a)   //~ W0301
+}
+fn bad_clause_with_no_resume(a: &K) {
+    handle Step { fn step() { a.one = Some(&a.e[0]); a.e.push(1) } } in { step() }
+    show(a)   //~ W0301
+}
+fn ok_clause(a: &K) {
+    handle Step { fn step() { a.e.push(1); a.one = Some(&a.e[0]); resume(()) } } in { step() }
+    show(a)
+}
+fn ok_read_before_change() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    show_and_grow(&a)
+}
+fn ok_change_of_other_field() {
+    let a = plain()
+    a.one = Some(&a.e[0])
+    grow_other_and_show(&a)
+}
+fn ok_reference_to_other_field() {
+    let a = plain()
+    a.one = Some(&a.d[0])
+    grow_and_show(&a)
+}
+
+// The other field, and a change before the store.
+fn ok_other_field() {
+    let a = plain()
+    link(&a)
+    a.d.push(1)
+    show(&a)
+}
+fn ok_change_before() {
+    let a = shared()
+    grow_then_link_rc(a.clone())
+    match a.one { Some(q) => print(q), None => {} }
+}
+fn ok_argument_changes_other_field() {
+    let a = shared()
+    link_rc_then_run(a.clone(), || a.d.push(1))
+    match a.one { Some(q) => print(q), None => {} }
+}
+fn ok_not_read() {
+    let a = shared()
+    link_rc_then_grow(a.clone())
+    print(a.e[0])
+}
+
+// One test for each function: the checker has one group for all objects of a
+// type, so a change of one object counts for each other object of the body.
+fn main() { ok_other_field() }
+test "change before the store" { ok_change_before() }
+test "change of the other field" { ok_argument_changes_other_field() }
+test "no read" { ok_not_read() }
+test "read before the change" { ok_read_before_change() }
+test "change of another field" { ok_change_of_other_field() }
+test "reference to another field" { ok_reference_to_other_field() }
+test "one run of a closure" { let a = plain(); ok_one_run(&a) }
+test "a clause that stores last" { let a = plain(); ok_clause(&a) }

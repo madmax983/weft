@@ -12,7 +12,7 @@ closure c0: body b5, maker b3, cap_env e1, captures [Kept _5]
 closure c1: body b9, maker b7, cap_env e2, captures [Kept _5, Cap _1]
 closure c2: body b10, maker b9, cap_env e3, captures [Kept _1.0]
 closure c3: body b14, maker b12, cap_env e4, captures [Kept _5, Cap _1]
-closure c4: body b18, maker b16, cap_env e6, captures [Kept _5]
+closure c4: body b18, maker b16, cap_env e6, captures [Kept _5, Cap _1]
 handler h0 main.Log: handled b3, site b2, clauses [log: b4]
 handler h1 main.Log: handled b7, site b6, clauses [log: b8]
 handler h2 main.Log: handled b12, site b11, clauses [log: b13]
@@ -25,7 +25,8 @@ cap_env e3: parent e2, main.Log _1.1
 cap_env e4: parent e0, main.Log _1
 cap_env e5: parent e4, main.Log _1.1
 cap_env e6: parent e0, main.Log _1
-cap_env e7: parent e0, main.Log _1
+cap_env e7: parent e6, main.Log _1.1
+cap_env e8: parent e0, main.Log _1
 
 body b0: fn rep_log; cap_env e0; unwind_exit bb3
   _0: () (Return)
@@ -488,7 +489,7 @@ body b16: handled h3; parent b15; cap_env e6; unwind_exit bb7
   _2: &i64 (User `r`)
   _3: Vec<i64> (Upvar(_1) `v`)
   _4: usize (Temp(Operand))
-  _5: fn() -> () / () (User `m`)
+  _5: fn() -> () / main.Log (User `m`)
   _6: fn() -> () (User `c`)
   _7: fn() -> () / main.Log (Temp(Operand))
   _8: () (Temp(Discarded))
@@ -503,7 +504,7 @@ body b16: handled h3; parent b15; cap_env e6; unwind_exit bb7
     Live(_5)
     _5 = const nop
     Live(_6)
-    _6 = closure c4(copy _5)
+    _6 = closure c4(copy _5, copy _1)
     Live(_7)
     _7 = const rep_log
     _5 = move _7
@@ -572,11 +573,11 @@ body b17: clause h3 log; parent b15; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b18: closure c4; parent b16; cap_env e6; unwind_exit bb3
+body b18: closure c4; parent b16; cap_env e7; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
-    _0 = call (copy _1.0)() / e6 -> [bb1, unwind: bb2]
+    _0 = call (copy _1.0)() / e7 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):
@@ -597,16 +598,16 @@ body b19: fn main; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b20: handled h4; parent b19; cap_env e7; unwind_exit bb5
+body b20: handled h4; parent b19; cap_env e8; unwind_exit bb5
   _0: () (Return)
   _1: Cap<main.Log> (Cap(main.Log) `Log`)
   _2: () (Temp(Discarded))
   bb0:
     Live(_2)
-    _2 = call item_nop_ok() / e7 -> [bb1, unwind: bb3]
+    _2 = call item_nop_ok() / e8 -> [bb1, unwind: bb3]
   bb1:
     Dead(_2)
-    _0 = call nested_nop_ok() / e7 -> [bb2, unwind: bb4]
+    _0 = call nested_nop_ok() / e8 -> [bb2, unwind: bb4]
   bb2:
     Dead(_1)
     Return

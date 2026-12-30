@@ -80,6 +80,10 @@ pub struct SiteCount {
     /// The order of the operations. `None`: each operation can lead and
     /// follow.
     pub order: Option<super::summary::OpOrder>,
+    /// The other effects that the node can perform after this one
+    /// (`Summary::perform_after`). `None`: the node can perform the effect
+    /// before and after each other effect.
+    pub after: Option<BTreeSet<String>>,
     /// The effects whose performs are the only aborts of the node. `None`:
     /// the node can abort in other ways too. For a callee, the set keeps
     /// only the effect of the count and one other effect
@@ -88,6 +92,13 @@ pub struct SiteCount {
 }
 
 impl SiteCount {
+    /// True if the node can perform effect `e` (with the count `other`)
+    /// after the effect of `self`.
+    #[must_use]
+    pub fn can_precede(&self, e: &str, other: &Self) -> bool {
+        other.after.is_none() || self.after.as_ref().is_none_or(|x| x.contains(e))
+    }
+
     /// The count of a node that performs operation `op` one time.
     #[must_use]
     pub fn perform(op: u32) -> Self {
@@ -102,6 +113,7 @@ impl SiteCount {
                 lead: BTreeSet::new(),
                 follow: BTreeSet::new(),
             }),
+            after: Some(BTreeSet::new()),
             abort_by: None,
         }
     }
@@ -120,6 +132,7 @@ impl SiteCount {
             (Some(a), Some(b)) => Some(a.both(b)),
             _ => None,
         };
+        self.after = None;
         self.abort_by = match (&self.abort_by, &other.abort_by) {
             (Some(a), Some(b)) => Some(a.union(b).cloned().collect()),
             _ => None,
@@ -233,6 +246,13 @@ pub struct Handlers {
     /// true if the task ends before the run does (`Summary::tasks_ended`),
     /// with the node of the run.
     pub run_starts: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The places of the tasks that the body starts in a scope of the maker
+    /// of the closure, which have no task in the facts (hole hunt round 26).
+    pub maker_uses: Vec<super::tasks::MakerUse>,
+    /// The spawn sites of closures that a closure body makes, for tasks in a
+    /// scope of the body (hole hunt round 26). Only in the facts of a closure
+    /// body: they do not have the code of the inner closure.
+    pub made_sites: std::collections::BTreeSet<weft_ir::SpawnId>,
     /// The tasks that a function value starts in a scope of the component,
     /// with the places that the callee that ran the value accesses after the
     /// run (`crate::factgen::templates::rest_places`).
@@ -304,6 +324,11 @@ pub struct Handlers {
     /// `crate::factgen::handlers::frame_vars` gives the nodes where each one
     /// gets a new value.
     pub frame_vars: Vec<crate::factgen::handlers::FrameVar>,
+    /// The parts `first` and `run_changes` of [`OpNodes`] of the closure
+    /// bodies of the component. A clause runs at these nodes too, but they
+    /// are no part of the summary of the function: the summary of the
+    /// closure has them.
+    pub inner_ops: OpNodes,
     /// The variables of the versions of each part, by the variable that the
     /// templates use (`crate::factgen::holders::Holders::finish`).
     pub versions: std::collections::HashMap<weft_facts::VarId, Vec<weft_facts::VarId>>,
@@ -382,6 +407,12 @@ pub struct Handlers {
     /// of the site on each path, and the run does not touch that value, it
     /// does not keep the old value (`split_moves`, `Settle`).
     pub later_runs: BTreeSet<(weft_facts::NodeId, HandlerId, BodyId)>,
+    /// The nodes of the values that a callee loses in an abort that a handler
+    /// of the callee catches (`Summary::lost`, `Run::caught`).
+    pub lost_at: BTreeSet<weft_facts::NodeId>,
+    /// The places of the parts `self_read` of the callees, at the nodes of
+    /// their calls (`Summary::self_read`).
+    pub self_reads: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The `Main` nodes of calls where the callee can abort before it
     /// performs the effect of a handler (no `SiteCount::early`). On that
     /// abort no clause of the handler ran: a value of the site that a
@@ -398,6 +429,12 @@ pub struct Handlers {
     /// its uses of the values of the site are uses at that node too
     /// (`project`).
     pub land_uses: BTreeMap<(weft_facts::NodeId, HandlerId), weft_facts::NodeId>,
+    /// The pairs of handlers `(n, g, h)` whose clauses run at the `Main`
+    /// node `n` of one call, where the callee can perform the effect of `h`
+    /// after the effect of `g`. The nodes are the ones that follow `n`: a
+    /// use by a clause of `h` of a value that a clause of `g` moves is a use
+    /// there (`project`).
+    pub after_runs: BTreeMap<(weft_facts::NodeId, HandlerId, HandlerId), Vec<weft_facts::NodeId>>,
     /// The nodes of [`Self::cap_performs`] whose capture is a capture of a
     /// capability of the maker of the closure body (plan stage R0z Z8, part
     /// c, [`maker_cap_of`]): their runs of clauses are [`ClauseRun::maker`].
@@ -1005,6 +1042,26 @@ pub fn spliced_into(p: &Program, b: BodyId, hb: BodyId) -> bool {
         match (x.kind, x.parent) {
             // A scope body splices into its site too (plan stage F19).
             (BodyKind::Handled(_) | BodyKind::Scope(_), Some(site)) => at = site,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// [`spliced_into`], also through clauses: the code of a clause runs with the
+/// handlers around its `handle` active, so a node of the clause can run their
+/// clauses (hole hunt round 26).
+pub fn runs_inside(p: &Program, b: BodyId, hb: BodyId) -> bool {
+    let mut at = b;
+    for _ in 0..=p.bodies.len() {
+        if at == hb {
+            return true;
+        }
+        match p.body(at).map(|x| (x.kind, x.parent)) {
+            Some((
+                BodyKind::Handled(_) | BodyKind::Scope(_) | BodyKind::Clause(..),
+                Some(site),
+            )) => at = site,
             _ => return false,
         }
     }
@@ -1979,6 +2036,9 @@ pub struct HandleOut {
     /// resume points, and the clauses that end with no `resume`. It has no
     /// local of the handled body or of a clause.
     pub after: State,
+    /// The join of the states where an abort leaves the `handle` for a
+    /// handler outside it (or for the caller), with the locals of `after`.
+    pub unwind: Option<State>,
     /// The value of the `handle`.
     pub value: Tree,
     /// The join of the states where a clause ended with no `resume` (the
@@ -2153,6 +2213,8 @@ struct HandledRun {
     /// The state after the `handle` (see [`HandleOut::after`]), with the
     /// locals of the handled body and of the clauses.
     after: State,
+    /// See [`HandleOut::unwind`], with the same locals as `after`.
+    unwind: Option<State>,
     /// The value of the handled body.
     body_value: Tree,
     /// What a `resume` gives back.
@@ -2428,6 +2490,9 @@ struct PostRun {
     values: Tree,
     /// The state at each end of a clause after a `resume`.
     post: Vec<(BodyId, State)>,
+    /// The states where an abort leaves the code of a clause after a
+    /// `resume`.
+    unwinds: Vec<State>,
     /// See [`HandledRun::again`].
     again: Vec<(Tree, State)>,
     /// The clauses whose state in `enter` got the state after a clause.
@@ -2449,6 +2514,7 @@ impl PostCode<'_> {
     ) -> Result<(), AlphaError> {
         let p = cx.p;
         run.post.clear();
+        run.unwinds.clear();
         run.values = Tree::none();
         cx.hx.open.push(Open::new(self.h));
         let mut each = || -> Result<(), AlphaError> {
@@ -2457,7 +2523,7 @@ impl PostCode<'_> {
                 if Some(clause_around(p, rbody)) == skip {
                     continue;
                 }
-                let (cb, returns) = post_run(cx, rbody, seeds)?;
+                let (cb, returns) = post_run(cx, rbody, seeds, &mut run.unwinds)?;
                 let ret = body_of(p, cb)?.ret;
                 for s in returns {
                     let v = s.value((cb, ret), &[]);
@@ -2667,9 +2733,19 @@ fn run_handled(
         resumed,
         values: clause_values,
         post,
+        unwinds,
         again,
         ..
     } = run;
+    let mut unwind: Option<State> = None;
+    for s in ends.unwinds.values().chain(&unwinds) {
+        match &mut unwind {
+            Some(u) => {
+                u.join(s);
+            }
+            None => unwind = Some(s.clone()),
+        }
+    }
     let mut after: Option<State> = exit.clone();
     for s in post.iter().map(|(_, s)| s).chain(open.landings.values()) {
         match &mut after {
@@ -2687,6 +2763,7 @@ fn run_handled(
         exit,
         enter,
         after,
+        unwind,
         body_value,
         resumed,
         landed,
@@ -2729,20 +2806,25 @@ fn finish_handle(
             None => landing = Some(s.clone()),
         }
     }
-    let mut after = r.after;
-    // A closure that the handled body makes keeps the values of the locals
-    // that it captures (`Kept`, `ByRef`): it can run after the `handle`.
-    let captured: Vec<(super::Key, Tree)> = captured_locals(p, hb)
-        .into_iter()
-        .filter_map(|k| after.tree(k).map(|t| (k, t.clone())))
-        .collect();
     let mut roots = clauses;
     roots.push(hb);
     let frame = InsideAny::new(p, roots);
-    after.remove_bodies(&|b| frame.test(b));
-    for (k, t) in captured {
-        after.keep_value(k, t);
-    }
+    // A closure that the handled body makes keeps the values of the locals
+    // that it captures (`Kept`, `ByRef`): it can run after the `handle`.
+    let captured = captured_locals(p, hb);
+    let finish = |mut s: State| {
+        let kept: Vec<(super::Key, Tree)> = captured
+            .iter()
+            .filter_map(|&k| s.tree(k).map(|t| (k, t.clone())))
+            .collect();
+        s.remove_bodies(&|b| frame.test(b));
+        for (k, t) in kept {
+            s.keep_value(k, t);
+        }
+        s
+    };
+    let after = finish(r.after);
+    let unwind = r.unwind.map(finish);
     let mut value = r.body_value;
     value.join(&r.clause_values);
     for v in r.open.landing_values.values() {
@@ -2825,6 +2907,7 @@ fn finish_handle(
         states: r.states,
         exit: r.exit,
         after,
+        unwind,
         value,
         landing,
         reentries,
@@ -3569,6 +3652,8 @@ fn post_seeds(
 /// scope body, and the run goes on in the body around it from the normal
 /// successor of the `scope`, up to the clause body.
 ///
+/// The states where an abort leaves one of these bodies go to `unwinds`.
+///
 /// # Errors
 ///
 /// The errors of the transfer functions.
@@ -3576,12 +3661,14 @@ fn post_run(
     cx: &mut Cx<'_>,
     body: BodyId,
     seeds: Seeds,
+    unwinds: &mut Vec<State>,
 ) -> Result<(BodyId, Vec<State>), AlphaError> {
     let p = cx.p;
     let mut at = body;
     let mut seeds = seeds;
     for _ in 0..=p.bodies.len() {
         let (_, ends) = run_from(cx, at, seeds, Mode::default())?;
+        unwinds.extend(ends.unwinds.into_values());
         let b = body_of(p, at)?;
         // A handled body of a record (plan stage R0z Z4 Part B): from its
         // `Return`s the `handle` ends ([`handled_after`]), and the run goes on
@@ -3947,6 +4034,9 @@ fn must_written(cx: &Cx<'_>, h: HandlerId) -> Result<BTreeSet<super::domain::Key
 /// handled body and of the clauses ([`handle_run`]), then the destination
 /// gets the value of the `handle`.
 ///
+/// The abort edge of the `handle` gets the states where an abort leaves the
+/// handled body or a clause.
+///
 /// # Errors
 ///
 /// The errors of [`handle_run`].
@@ -3959,6 +4049,7 @@ pub fn handle(
 ) -> Result<(), AlphaError> {
     let out = handle_run(cx, body, st, h)?;
     *st = out.after;
+    cx.hx.abort_edge = out.unwind.map(AbortEdge::Replace);
     let no_normal = out.no_normal;
     transfer::bind_result(cx, body, st, &[], dest, out.value)?;
     // A handled body that stops at a resume point of a clause on each path

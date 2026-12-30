@@ -340,7 +340,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hc : Chain env tys B ann s f.body f.henv ws) (hd : List.Pairwise Disj s.frames)
     (hnf : NoFresh s) (hO : Others s) (hinv : FrameInv tys bd s f c i)
     (hinv1 : FrameInv tys bd s1 f c1 i1)
-    (hft : Foot f (fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a) s s1)
+    (hft : Foot f (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) s s1)
     (p : Option Ret) (hty : env.tys = tys) {S' : State}
     (hso : ScopesOk env tys B s)
     (hL : IntFire { s1 with frames := .code { f with pending := p } :: ws } S') :
@@ -454,10 +454,10 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   subst hS'
   have hdf : ∀ w ∈ ws, Disj (.code f) w := (List.pairwise_cons.mp (hfr ▸ hd)).1
   have hlt := chain_lt ws f.body hc
-  have hO1 : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCell s a' ∧ a ∈ bufsAt s.heap a' :=
-    fun a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha' hm).1 ha
-  have hO2 : ∀ b, (∃ a' : Addr, IsCell s a' ∧ b ∈ bufsAt s.heap a') →
-      s.capture.getD b false = false := fun b ⟨a', ha', hm⟩ => hinv.own.capB a' b ha' hm
+  have hO1 : ∀ a, IsCell s a → ¬ ∃ a' : Addr, IsCellS s a' ∧ a ∈ bufsAt s.heap a' :=
+    fun a ha ⟨a', ha', hm⟩ => (hinv.own.out a' a ha'.isCell hm).1 ha
+  have hO2 : ∀ b, (∃ a' : Addr, IsCellS s a' ∧ b ∈ bufsAt s.heap a') →
+      s.capture.getD b false = false := fun b ⟨a', ha', hm⟩ => hinv.own.capB a' b ha'.isCell hm
   have hwr : ∀ w ∈ SFrame.code g :: fs, w ∈ ws := fun w hw => by
     rw [hws, hrest]; exact List.mem_append_right _ (List.mem_cons_of_mem _ hw)
   have hh : ∀ w ∈ (SFrame.code g :: fs), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →

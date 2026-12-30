@@ -450,7 +450,7 @@ body b13: handled h1; parent b12; cap_env e2; unwind_exit bb8
   _4: usize (Temp(Operand))
   _5: () (Temp(Discarded))
   _6: fn(Option<fn() -> ()>) -> () / () (Temp(Operand))
-  _7: Option<fn() -> () / main.Log> (Temp(Operand))
+  _7: Option<fn() -> ()> (Temp(Operand))
   _8: fn() -> () / main.Log (Temp(Operand))
   _9: i64 (Temp(Operand))
   bb0:
@@ -466,7 +466,7 @@ body b13: handled h1; parent b12; cap_env e2; unwind_exit bb8
     Live(_7)
     Live(_8)
     _8 = const rep_log
-    _7 = Option<fn() -> () / main.Log>::Some(move _8)
+    _7 = Option<fn() -> ()>::Some(move _8)
     _5 = call run1<Option<fn() -> ()>>(move _6, move _7) / e2 -> [bb1, unwind: bb2]
   bb1:
     Dead(_8)
@@ -846,7 +846,7 @@ body b22: handled h4; parent b21; cap_env e5; unwind_exit bb8
   _4: usize (Temp(Operand))
   _5: () (Temp(Discarded))
   _6: fn(Option<fn() -> ()>) -> () / () (Temp(Operand))
-  _7: Option<fn() -> () / ()> (Temp(Operand))
+  _7: Option<fn() -> ()> (Temp(Operand))
   _8: fn() -> () / () (Temp(Operand))
   _9: i64 (Temp(Operand))
   bb0:
@@ -862,7 +862,7 @@ body b22: handled h4; parent b21; cap_env e5; unwind_exit bb8
     Live(_7)
     Live(_8)
     _8 = const quiet
-    _7 = Option<fn() -> () / ()>::Some(move _8)
+    _7 = Option<fn() -> ()>::Some(move _8)
     _5 = call run1<Option<fn() -> ()>>(move _6, move _7) / e5 -> [bb1, unwind: bb2]
   bb1:
     Dead(_8)

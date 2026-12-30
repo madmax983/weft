@@ -387,7 +387,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (.inl h)
     · exact .inl (.inr (h.1 k hsh))
     · exact .inr h
-  let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
+  let O : Addr → Prop := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a
   -- The move of the handle.
   obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux
   let S0 := storeCell s a .moved

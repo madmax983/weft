@@ -14,6 +14,6 @@ fn main() {
     let v = Vec.new()
     v.push(1)
     handle Pick { fn pick() { resume(true) } } in {
-        k(choose, &v)
+        k(choose, &v)   //~ W0312
     }
 }

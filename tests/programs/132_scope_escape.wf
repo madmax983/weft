@@ -35,7 +35,7 @@ fn as_value(st: &Stats) / mut(st), async {   //~ W0405 old:
 fn as_field(st: &Stats) / mut(st), async {   //~ W0405 old:
     let j = Job { f: || print(0) }
     scope { s => j.f = || { s.spawn(|| st.count += 1); () } }
-    let g = j.f   //~ old: W0301
+    let g = j.f   //~ W0301
     g()   //~ W0301
 }
 

@@ -411,13 +411,13 @@ body b13: handled h3; parent b11; cap_env e4; unwind_exit bb3
 body b14: clause h3 give_o; parent b11; cap_env e3; unwind_exit bb6
   _0: () (Return)
   _1: resume(Option<fn() -> ()>) -> () (Kont(once) `resume`)
-  _2: Option<fn() -> () / main.Log> (Temp(Operand))
+  _2: Option<fn() -> ()> (Temp(Operand))
   _3: fn() -> () / main.Log (Temp(Operand))
   bb0:
     Live(_2)
     Live(_3)
     _3 = const rep_log
-    _2 = Option<fn() -> () / main.Log>::Some(move _3)
+    _2 = Option<fn() -> ()>::Some(move _3)
     _0 = resume _1(move _2) -> [bb1, unwind: bb2]
   bb1:
     Dead(_3)

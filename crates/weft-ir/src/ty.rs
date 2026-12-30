@@ -435,6 +435,35 @@ impl TyTable {
         self.tys.get(id.index())
     }
 
+    /// Returns true if types `a` and `b` are equal but for the stated rows of
+    /// the function types in them.
+    ///
+    /// A place of a function type can hold values with more rows than the
+    /// value that goes into it, so its type can state more effects.
+    pub fn same_but_rows(&self, a: TyId, b: TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        let all = |xs: &[TyId], ys: &[TyId]| {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(&x, &y)| self.same_but_rows(x, y))
+        };
+        match (self.try_get(a), self.try_get(b)) {
+            (Some(Ty::Tuple(xs)), Some(Ty::Tuple(ys))) => all(xs, ys),
+            (Some(Ty::Array(x, n)), Some(Ty::Array(y, m))) => n == m && self.same_but_rows(*x, *y),
+            (Some(Ty::Slice(x)), Some(Ty::Slice(y)))
+            | (Some(Ty::Ref(x)), Some(Ty::Ref(y)))
+            | (Some(Ty::Iter(x)), Some(Ty::Iter(y))) => self.same_but_rows(*x, *y),
+            (Some(Ty::Adt(i, xs)), Some(Ty::Adt(j, ys))) => i == j && all(xs, ys),
+            (Some(Ty::Fn(f)), Some(Ty::Fn(g))) => {
+                all(&f.params, &g.params) && self.same_but_rows(f.ret, g.ret)
+            }
+            (Some(Ty::Cont(x, r)), Some(Ty::Cont(y, s))) => {
+                self.same_but_rows(*x, *y) && self.same_but_rows(*r, *s)
+            }
+            _ => false,
+        }
+    }
+
     /// Returns the number of types.
     pub fn len(&self) -> usize {
         self.tys.len()

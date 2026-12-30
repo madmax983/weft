@@ -1,0 +1,218 @@
+// One call can run the clauses of two handlers (hole hunt round 20): the
+// callee performs the effects of both. The runs come one after the other, so
+// a value that a clause of the first one takes is gone for a clause of the
+// second one (W0302, W0502). The order of the effects in the callee tells
+// which run is first.
+//
+// Also: how many times a call runs a clause. The performs of a clause count
+// too, not only the performs of the callee.
+//
+// Also: a clause stores a reference into a part of a local, and later code of
+// the same call changes the referent or reads the reference (W0301).
+effect A { fn a(k: u64) -> u64 }
+effect B { fn b(k: u64) -> u64 }
+effect C { fn c(k: u64) -> u64, fn d(k: u64) -> u64 }
+linear struct Tx { id: u64 } on abort = commit
+fn commit(t: Tx) { let Tx(id) = t; print(id) }
+struct Held<T> { r: T, n: u64 }
+fn take(v: Vec<u64>) { print(v.len()) }
+fn twice(f: fn()) { f(); f() }
+
+fn a_then_b() { print(a(1)); print(b(1)) }
+fn b_then_a() { print(b(1)); print(a(1)) }
+fn one_of_them() { if random() % 2 == 0 { print(b(1)) } else { print(a(1)) } }
+fn in_a_loop() { for i in 0..2 { one_of_them() } }
+fn b_one_time() { print(b(1)) }
+fn b_two_times() { print(b(1)); print(b(2)) }
+
+fn bad_linear() {
+    let x = Tx(1)
+    handle A { fn a(k) { commit(x); resume(1) } } in {
+        handle B { fn b(k) { commit(x); resume(1) } } in { a_then_b() }   //~ W0302
+    }
+}
+fn bad_read_after_move() {
+    let v = [1]
+    handle A { fn a(k) { take(v); resume(1) } } in {
+        handle B { fn b(k) { print(v.len()); resume(1) } } in { a_then_b() }   //~ W0302
+    }
+}
+fn bad_loop() {
+    let v = [1]
+    handle A { fn a(k) { take(v); v = [2]; resume(1) } } in {
+        handle B { fn b(k) { take(v); resume(1) } } in { in_a_loop() }   //~ W0302
+    }
+}
+fn bad_once_closure() {
+    let v = [1]
+    let t = || take(v)
+    handle A { fn a(k) { t(); resume(1) } } in {
+        handle B { fn b(k) { t(); resume(1) } } in { b_then_a() }   //~ W0502
+    }
+}
+// The clause of `B` performs `A` too, so the clause of `A` runs two times.
+fn bad_clause_performs() {
+    let v = [1]
+    let t = || take(v)
+    handle A { fn a(k) { t(); resume(1) } } in {
+        handle B { fn b(k) { print(a(1)); resume(1) } } in { a_then_b() }   //~ W0502
+    }
+}
+fn performs_two_times() {
+    handle B { fn b(k) { print(b(1)); print(b(1)); resume(1) } } in { b_one_time() }
+}
+// `b_one_time` performs `B` one time, but the clause at that call performs it
+// two times.
+fn bad_count_of_a_clause() {
+    let v = [1]
+    let t = || take(v)
+    handle B { fn b(k) { t(); resume(1) } } in { performs_two_times() }   //~ W0502
+}
+// The code after `resume` runs one time for each run of the clause. The clause
+// of `B` runs two times in one call.
+fn bad_after_resume() {
+    let v = [1]
+    let t = || take(v)
+    handle A { fn a(k) { resume(1); t() } } in {   //~ W0502
+        handle B { fn b(k) { print(a(1)); resume(1) } } in { b_two_times() }
+    }
+}
+fn bad_after_resume_callback() {
+    let v = [1]
+    let t = || take(v)
+    handle A { fn a(k) { resume(1); t() } } in {   //~ W0502
+        handle B { fn b(k) { print(a(1)); resume(1) } } in { twice(b_one_time) }
+    }
+}
+
+// A clause stores a reference into a list in a field. Other code of the same
+// call then changes the list: the clause itself, the clause of another
+// handler, a function value that the callee runs, a clause that fails, or a
+// clause that performs the operation.
+fn b_then_run(f: fn()) { print(b(1)); f() }
+fn b_then_fail() { print(b(1)); fail("x") }
+fn c_then_d() { print(c(1)); print(d(1)) }
+fn bad_own_change() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { b_one_time() }
+    print(h.r)   //~ W0301
+}
+fn bad_other_clause() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { u.clear(); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { b_then_a() }
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_function_value() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { b_then_run(|| u.clear()) }
+    print(h.r)   //~ W0301
+}
+fn bad_failure() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle Fail { fn fail(m) { u.clear() } } in {
+        handle B { fn b(k) { t.0 = &u[0]; resume(1) } } in { b_then_fail() }
+    }
+    print(t.0)   //~ W0301
+}
+fn bad_clause_that_performs() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { h.r = &u[0]; resume(1) } } in {
+        handle A { fn a(k) { print(b(1)); u.clear(); resume(1) } } in { print(a(1)) }
+    }
+    print(h.r)   //~ W0301
+}
+fn bad_other_operation() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle C { fn c(k) { t.0 = &u[0]; resume(1) } fn d(k) { u.clear(); resume(1) } } in { c_then_d() }
+    print(t.0)   //~ W0301
+}
+// The read is in the same call: in a clause that runs later, in the next run
+// of the clause, or in a function value.
+fn bad_read_in_a_clause() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { print(h.r); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; u.clear(); resume(1) } } in { b_then_a() }   //~ W0301
+    }
+}
+fn bad_read_in_the_next_run() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { print(h.r); h.r = &u[0]; u.clear(); resume(1) } } in {
+        b_two_times()   //~ W0301
+    }
+}
+fn bad_read_in_a_function_value() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle B { fn b(k) { t.0 = &u[0]; u.clear(); resume(1) } } in {
+        b_then_run(|| print(t.0))   //~ W0301
+    }
+}
+
+// Clean: the read comes before the store.
+fn read_then_store() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { print(h.r); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { a_then_b() }
+    }
+}
+// Clean: the store comes after the change.
+fn other_operation_before() {
+    let u = [1]; let w = [2]; let t = (&w[0], 1)
+    handle C {
+        fn c(k) { u.clear(); u.push(3); resume(1) }
+        fn d(k) { t.0 = &u[0]; resume(1) }
+    } in { c_then_d() }
+    print(t.0)
+}
+fn change_then_store() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { u.clear(); u.push(3); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { a_then_b() }
+    }
+    print(h.r)
+}
+fn change_then_store_in_a_clause() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle B { fn b(k) { u.clear(); u.push(3); h.r = &u[0]; resume(1) } } in { b_one_time() }
+    print(h.r)
+}
+// Clean: the read comes before the move.
+fn read_then_move() {
+    let v = [1]
+    handle A { fn a(k) { take(v); resume(1) } } in {
+        handle B { fn b(k) { print(v.len()); resume(1) } } in { b_then_a() }
+    }
+}
+// Clean: only one of the clauses runs.
+fn only_one() {
+    let v = [1]
+    handle A { fn a(k) { take(v); resume(1) } } in {
+        handle B { fn b(k) { take(v); resume(1) } } in { one_of_them() }
+    }
+}
+// Clean: the first clause gives the variable a new value.
+fn new_value() {
+    let v = [1]
+    handle A { fn a(k) { take(v); v = [2, 3]; resume(1) } } in {
+        handle B { fn b(k) { take(v); resume(1) } } in { a_then_b() }
+    }
+}
+fn after_resume() {
+    let v = [1]
+    let t = || take(v)
+    handle A { fn a(k) { resume(1); t() } } in {
+        handle B { fn b(k) { print(a(1)); resume(1) } } in { b_one_time() }
+    }
+}
+
+test "the clean cases run" {
+    read_then_move()
+    only_one()
+    new_value()
+    after_resume()
+    read_then_store()
+    other_operation_before()
+    change_then_store()
+    change_then_store_in_a_clause()
+}

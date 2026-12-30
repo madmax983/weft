@@ -1,11 +1,11 @@
-// Core IR target F3-2 (review round 3). A closure or a handler clause keeps its
+// References into locals of a callee (review round 3, F3-2). A closure or a handler clause keeps its
 // reference parameter in a local outside it, or stores it there. A callee runs
 // the closure, or performs the operation, with a reference into a local of the
 // callee. The local ends before the call returns, so the kept reference
 // dangles after the call. The node that runs the closure gives a place that
 // the caller cannot name, so the holder gets no new place. For a clause, the
 // end of the `resume` is in the clause, which has no edge to the body.
-// Decision (ADR 0003 and ADR 0005, open item): at each node that runs a
+// Decision (ADR 0003 and ADR 0005): at each node that runs a
 // closure or a clause through a callee, each place that the callee lends there
 // and that the caller cannot name gets a root of its own. A hidden variable
 // owns that root. It goes out of scope at a node right after the call, and on
@@ -13,8 +13,7 @@
 // after the call (W0301). A store of such a place behind a reference parameter,
 // or into an `rc` object, is W0204. This is true also when the callee is a
 // function value, when a callee gives the closure on to another callee, and
-// when a callee of the handled body performs the operation in a callee. The
-// checker does not enforce it yet.
+// when a callee of the handled body performs the operation in a callee.
 effect Keep { fn keep(r: &u64) }
 struct Cache { refs: Vec<&u64>, vals: Vec<u64> }
 

@@ -1,0 +1,141 @@
+// A linear value in a closure that a callee runs (hole hunt round 18).
+//
+// The callee can abort before it runs the closure. Then the unwinder must
+// finish the value, so its type needs `on abort` (W0602 at the call). A value
+// of a type parameter has the same rule. A callee that runs the closure only
+// on some paths loses the value on the other paths (W0601), also if the run is
+// in a `scope` or in a `handle`. A handler of the callee that catches the abort
+// changes nothing: the value is lost.
+linear struct Lk { id: u64 }
+linear struct Ok { id: u64 } on abort = close
+effect Ask { fn ask(k: u64) -> u64 }
+
+fn done(l: Lk) { let Lk(i) = l; print(i) }
+fn close(l: Ok) { let Ok(i) = l; print(i) }
+fn may(k: u64) / fail { if k == 1 { fail("x") } }
+
+// The callees.
+fn stop_first(f: fn()) / fail { may(1); f() }
+fn stop_after(f: fn()) / fail { f(); may(1) }
+fn pass_on(f: fn()) / fail { stop_first(f) }
+fn in_closure(f: fn()) / fail { let g = || f(); may(1); g() }
+fn ask_first(f: fn()) / Ask { print(ask(1)); f() }
+fn give_back(f: fn()) -> fn() / fail { may(1); f }
+fn in_order(f: fn(), g: fn()) { f(); g() }
+fn some_scope(f: fn(), c: bool) { if c { scope { s => f() } } }
+fn some_handle(f: fn(), c: bool) {
+    if c {
+        handle Ask { fn ask(k) { resume(1) } } in { f() }
+    }
+}
+fn whole_handle(f: fn()) {
+    handle Ask { fn ask(k) { resume(1) } } in { print(ask(1)); f() }
+}
+fn caught(f: fn()) {
+    handle Fail { fn fail(m) { print(0) } } in { f() }
+}
+fn caught_first(f: fn()) {
+    handle Fail { fn fail(m) { print(0) } } in { may(1) }
+    f()
+}
+
+// A handler of the callee catches the abort.
+fn caught_inside(f: fn()) {
+    handle Fail { fn fail(m) { print(0) } } in { stop_first(f) }
+}
+fn keep<X>(x: X) -> X / fail { may(1); x }
+fn generic_inside<X>(x: X, f: fn(X)) {
+    handle Fail { fn fail(m) { print(0) } } in { f(keep(x)) }
+}
+
+fn bad_stop_first() / fail {
+    let t = Lk { id: 1 }
+    stop_first(|| done(t))   //~ W0602
+}
+fn bad_pass_on() / fail {
+    let t = Lk { id: 1 }
+    pass_on(|| done(t))   //~ W0602
+}
+fn bad_in_closure() / fail {
+    let t = Lk { id: 1 }
+    in_closure(|| done(t))   //~ W0602
+}
+fn bad_local_handler() {
+    let t = Lk { id: 1 }
+    handle Ask { fn ask(k) { print(k) } } in {
+        ask_first(|| done(t))   //~ W0602
+    }
+}
+fn bad_given_back() / fail {
+    let t = Lk { id: 1 }
+    let g = give_back(|| done(t))   //~ W0602
+    g()
+}
+// The first closure can abort, and the callee still has the second one.
+fn bad_in_order() / fail {
+    let t = Lk { id: 1 }
+    in_order(|| may(1), || done(t))   //~ W0602
+}
+// The callee is a closure.
+fn bad_local_callee() / fail {
+    let t = Lk { id: 1 }
+    let g = |f: fn()| {
+        may(1)
+        f()
+    }
+    g(|| done(t))   //~ W0602
+}
+fn bad_caught_inside() {
+    let t = Lk { id: 1 }
+    caught_inside(|| done(t))   //~ W0602
+}
+fn bad_generic_inside() {
+    let t = Lk { id: 1 }
+    generic_inside(t, done)   //~ W0602
+}
+fn bad_some_scope(c: bool) {
+    let t = Ok { id: 1 }
+    some_scope(|| close(t), c)   //~ W0601
+}
+fn bad_some_handle(c: bool) {
+    let t = Ok { id: 1 }
+    some_handle(|| close(t), c)   //~ W0601
+}
+
+// Clean: the type has `on abort`.
+fn with_on_abort() / fail {
+    let t = Ok { id: 1 }
+    stop_first(|| close(t))
+}
+// Clean: the callee runs the closure before it can abort, or it cannot abort.
+fn runs_first() / fail {
+    let t = Lk { id: 1 }
+    stop_after(|| done(t))
+}
+fn caught_with_on_abort() {
+    let t = Ok { id: 1 }
+    generic_inside(t, close)
+}
+fn no_abort() {
+    let t = Lk { id: 1 }
+    let u = Lk { id: 2 }
+    in_order(|| done(t), || done(u))
+}
+fn runs_in_a_handler() {
+    let t = Lk { id: 1 }
+    whole_handle(|| done(t))
+    let u = Lk { id: 2 }
+    caught(|| done(u))
+    let v = Lk { id: 3 }
+    caught_first(|| done(v))
+}
+
+fn main() {
+    handle Fail { fn fail(m) { print(9) } } in {
+        with_on_abort()
+        runs_first()
+    }
+    caught_with_on_abort()
+    no_abort()
+    runs_in_a_handler()
+}
