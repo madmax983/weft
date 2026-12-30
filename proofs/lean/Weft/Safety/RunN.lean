@@ -3368,60 +3368,44 @@ theorem RunInv.noBlocked {env : Env} {tys : Tys} {B : BodyId → Prop}
   · subst ei; rw [ht] at hx; cases hx; rw [hst] at hb; cases hb
   · exact ⟨ei, blocked_simLt (h.task i (lt_of_getElem? hx) ei) hx hb⟩
 
-/-- A `spawn` keeps `RunInv` (M10 part 3, step 3d.3): `P` is the state of the parent
-after its step, `G` the first frame of the new task. The cells of `G` are new, and each
-cell of `P` is an address below them. -/
-theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
+/-- A `spawn` keeps `RunBase` (stage FK): `P` is the state of the parent after its step,
+with a stack of any flat shape, and `G` the first frame of the new task. The cells of `G`
+are new, and each cell of `P` is an address below them. -/
+theorem runBase_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {P : State} {G : Frame} {sid : Nat} {pt : Weft.Sem.Task}
     {so : Option Nat} {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunBase env tys B ann P)
-    (hks : P.kept.size ≤ P.heap.size) (hfl : P.flow = .cont ∨ P.flow = .preempt)
-    (h0 : StackInv0 env tys B ann (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys))))) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
+    (hks : P.kept.size ≤ P.heap.size) (hF : UnwFlat P.frames)
     (hsc : P.scopes[sid]? = some sc) (how : sc.owner = P.cur)
-    (h0n : StackInv0 env tys B ann (swState (spawnState env P G sid pt so ds) P.tasks.size))
-    (hpmn : PreMoveS env tys (swState (spawnState env P G sid pt so ds) P.tasks.size))
-    (hown : OwnInv (spawnState env P G sid pt so ds))
+    (h0n : StackInv0 env tys B ann (swState (spawnState env P G sid pt so ds hd) P.tasks.size))
+    (hpmn : PreMoveS env tys (swState (spawnState env P G sid pt so ds hd) P.tasks.size))
+    (hown : OwnInv (spawnState env P G sid pt so ds hd))
     (hG : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → H ≤ a ∧ a < P.heap.size)
     (hlt : ∀ a, IsCell P a → a < H) (hna : ¬ NoScopes env B) (hpw : pt.simWorker = 0)
     (hso : SimTo P.sims.size so) (hns : ¬ NoSpawnE env) :
-    RunInv env tys B ann (spawnState env P G sid pt so ds) := by
+    RunBase env tys B ann (spawnState env P G sid pt so ds hd) := by
   have hc : P.cur < P.tasks.size := hR.cur
   have hct : P.cur ≠ P.tasks.size := Nat.ne_of_lt hc
   obtain ⟨eh, ek, ecp, efr, ect, eli, eid, ecur, etm, esm, eex, efl, eqs, esc⟩ :=
-    spawnState_eqs (env := env) P G sid pt so ds
-  have hsz := spawnState_size (env := env) P G sid pt so ds
-  have htS : ∀ j, j ≠ P.tasks.size → (spawnState env P G sid pt so ds).tasks[j]? = P.tasks[j]? :=
+    spawnState_eqs (env := env) (hd := hd) P G sid pt so ds
+  have hsz := spawnState_size (env := env) (hd := hd) P G sid pt so ds
+  have htS : ∀ j, j ≠ P.tasks.size → (spawnState env P G sid pt so ds hd).tasks[j]? = P.tasks[j]? :=
     fun j hj => by rw [spawnState_tasks, ite_eq_right hj]
-  have htt : (spawnState env P G sid pt so ds).tasks[P.tasks.size]? = some (spawnRecW env P G sid pt so) := by
+  have htt : (spawnState env P G sid pt so ds hd).tasks[P.tasks.size]? = some (spawnRecW env P G sid pt so hd) := by
     rw [spawnState_tasks]; simp
-  have hstk := stackOf_spawn (env := env) P G sid pt so ds hc
-  have hq : (qAll (spawnState env P G sid pt so ds)).Perm (qAll P ++ [P.tasks.size]) :=
-    enqS_qAll (spawnPre env P G sid pt so) P.tasks.size (spawnRec env G sid pt so) hR.qsize
-      (fun si e => by rw [spawn_key P G sid pt so hc] at e; exact hso si e) hR.sims
-  have hsimsS : SimsOk (spawnState env P G sid pt so ds).sims := enqS_simsOk _ _ _ hR.sims
-  have hrd : (spawnRecW env P G sid pt so).st = .ready := by simp [spawnRecW, spawnRec]
-  have hok' : TaskOkN env tys B P.sims.size (spawnRecW env P G sid pt so) :=
+  have hstk := stackOf_spawn (env := env) (hd := hd) P G sid pt so ds hc
+  have hq : (qAll (spawnState env P G sid pt so ds hd)).Perm (qAll P ++ [P.tasks.size]) :=
+    enqS_qAll (spawnPre env P G sid pt so hd) P.tasks.size (spawnRec env G sid pt so hd) hR.qsize
+      (fun si e => by rw [spawn_key (hd := hd) P G sid pt so hc] at e; exact hso si e) hR.sims
+  have hsimsS : SimsOk (spawnState env P G sid pt so ds hd).sims := enqS_simsOk _ _ _ hR.sims
+  have hrd : (spawnRecW env P G sid pt so hd).st = .ready := by simp [spawnRecW, spawnRec]
+  have hok' : TaskOkN env tys B P.sims.size (spawnRecW env P G sid pt so hd) :=
     ⟨by simp [spawnRecW, spawnRec], by simp [spawnRecW, spawnRec],
       ⟨fun si e => hso si (by simpa [spawnRecW, spawnRec] using e), enqRec_simWorker _ _ _ _ hpw hpw⟩,
       .inr ⟨hna, hns⟩, .inr (.inl (by simp [spawnRecW, spawnRec]))⟩
-  have hwk' : (spawnRecW env P G sid pt so).wake = none := by simp [spawnRecW, spawnRec]
-  have hrS : RootOf (spawnState env P G sid pt so ds) = RootOf P := by
+  have hwk' : (spawnRecW env P G sid pt so hd).wake = none := by simp [spawnRecW, spawnRec]
+  have hrS : RootOf (spawnState env P G sid pt so ds hd) = RootOf P := by
     unfold RootOf; rw [ecur, htS P.cur hct]
-  have hskv : ScopesKeep (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys)))) (spawnState env P G sid pt so ds) := by
-    refine ⟨by rw [esc]; simp [pushT], ecur, fun x sc0 hx => ?_, fun j x hx => ?_⟩
-    · by_cases e : sid = x
-      · exact ⟨addChild P.tasks.size sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl, rfl⟩
-      · exact ⟨sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl, rfl⟩
-    · simp only [pushT, Array.getElem?_push] at hx
-      split at hx
-      · rename_i e
-        cases hx
-        exact ⟨spawnRecW env P G sid pt so, by rw [e]; exact htt, by simp [spawnRecW, spawnRec, vRec],
-          by simp [spawnRecW, spawnRec, vRec]⟩
-      · rename_i e
-        exact ⟨x, by rw [htS j e]; exact hx, rfl, rfl⟩
-  have hrv : RootOf (spawnState env P G sid pt so ds) = RootOf (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys)))) :=
-    hrS.trans (rootOf_pushT _ hc).symm
-  generalize spawnState env P G sid pt so ds = S at *
+  generalize spawnState env P G sid pt so ds hd = S at *
   generalize hT : P.tasks.size = t at *
   have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
     fun j x hx => by rw [← hT]; exact Nat.ne_of_lt (lt_of_getElem? hx)
@@ -3432,7 +3416,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     by_cases ek : k = P.cur
     · subst ek
       rw [stackOf_cur] at hw
-      obtain ⟨w', hw', l', hl'⟩ := (stackInv0_flat (s := pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys)))) h0).cell hw ha
+      obtain ⟨w', hw', l', hl'⟩ := hF.cell hw ha
       exact hlt a (.inl ⟨w', hw', l', hl'⟩)
     · exact hlt a (.inr ⟨w, List.mem_append_right _ (mem_taskFrames_stackOf.mpr (.inl ⟨k, ek, hw⟩)), l, ha⟩)
   have hcellS : ∀ j, j ≠ t → ∀ w ∈ flatU (StackOf S j), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
@@ -3457,21 +3441,14 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     ⟨fun a hca => ⟨keeps_of_eq (by rw [eh]), by rw [ecp]; exact hca⟩,
       by rw [ect]; exact Nat.le_refl _, by rw [eid]; exact Nat.le_refl _, hcd, hsk,
       Nat.le_of_eq esm.symm, templEq_of_conts ect⟩
-  have hS0 : StackInv0 env tys B ann S :=
-    stackInv0_keep h0 hpm efr
-      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]; rfl), by rw [ek]; rfl, linKeepAt_of_eq eli⟩)
-      hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hskv (.inl hrv) hbg.2.2.2.2.2.1
-  have hnfS : NoFresh S := fun k r hk => hnf k r (by rw [← ect]; exact hk)
-  have hpmS : PreMoveS env tys S := fun f ws bd h hb => hpm f ws bd (efr ▸ h) hb
   have hcf : contFrames S = contFrames P := by unfold contFrames; rw [ect]
   obtain ⟨pr, hpr, hokr, hsusr, hwkr, hstr⟩ := hR.run
   have hcS : S.cur < S.tasks.size := by rw [ecur, hsz]; omega
-  refine ⟨⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_,
+  refine ⟨hcS, hsimsS, eqs ▸ hR.qsize, ?_, ?_,
     hR.templ.keep hbg (fun _ _ _ _ _ _ =>
       ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli, fun _ _ => keeps_of_eq (by rw [eh])⟩),
     ?_, ?_, ?_, ?_, ?_, fun hn => absurd hn hns,
-    pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
-    .inl ⟨hS0, hnfS⟩, ?_⟩
+    pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩
   · -- Sep
     refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw l a ha => ?_,
       hR.sep.2.2.1.of_new hstk (fun x ⟨_, hx⟩ => by simp [flatU, flatW] at hx) eid hcf ecur,
@@ -3535,7 +3512,7 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact taskInv_step (hR.task j hjP (by rw [← ecur]; exact hjc)) (by rw [← ecur]; exact hjc) ecur
         hcS (.inl (htS j ej)) (othersKept_of_eq eh ek eli) hbg
         (markFrom_of (fun x th h => .inl (by rw [efr, hcf] at h; exact h)) (fun x hx => .inl (eex ▸ hx)))
-        hR.sep.2.2.1 (OwnInvF.of_own' hown (stackInv0_flat hS0)) hks' (fun hn => absurd hn hns)
+        hR.sep.2.2.1 (OwnInvF.of_own' hown (by rw [efr]; exact hF)) hks' (fun hn => absurd hn hns)
         fun x sc0 e ho => by
           rw [esc, Array.getElem?_modify]
           split
@@ -3634,11 +3611,78 @@ theorem runInv_spawn {env : Env} {tys : Tys} {B : BodyId → Prop}
     refine ⟨sc0, by rw [esc, Array.getElem?_modify]; simp [hsd, hsc0], how0, fun hcd' => hnd ?_⟩
     intro c hc' tc htc
     exact hcd' c hc' tc (by rw [htS c (hne c tc htc)]; exact htc)
-  · -- The flow.
-    rw [efl]
-    rcases hfl with e | e
-    · exact .inl e
-    · exact .inr (.inl ⟨e, hS0, hnfS, hpmS⟩)
+
+/-- A `spawn` keeps `RunInv` (M10 part 3, step 3d.3): `P` is the state of the parent
+after its step, `G` the first frame of the new task. The cells of `G` are new, and each
+cell of `P` is an address below them. -/
+theorem runInv_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {P : State} {G : Frame} {sid : Nat} {pt : Weft.Sem.Task}
+    {so : Option Nat} {ds : List Nat} {sc : ScopeRec} {H : Nat} (hR : RunBase env tys B ann P)
+    (hks : P.kept.size ≤ P.heap.size) (hfl : P.flow = .cont ∨ P.flow = .preempt)
+    (h0 : StackInv0 env tys B ann (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys))))) (hnf : NoFresh P) (hpm : PreMoveS env tys P)
+    (hsc : P.scopes[sid]? = some sc) (how : sc.owner = P.cur)
+    (h0n : StackInv0 env tys B ann (swState (spawnState env P G sid pt so ds hd) P.tasks.size))
+    (hpmn : PreMoveS env tys (swState (spawnState env P G sid pt so ds hd) P.tasks.size))
+    (hown : OwnInv (spawnState env P G sid pt so ds hd))
+    (hG : ∀ (l : LocalId) (a : Addr), G.cells[l]? = some (some a) → H ≤ a ∧ a < P.heap.size)
+    (hlt : ∀ a, IsCell P a → a < H) (hna : ¬ NoScopes env B) (hpw : pt.simWorker = 0)
+    (hso : SimTo P.sims.size so) (hns : ¬ NoSpawnE env) :
+    RunInv env tys B ann (spawnState env P G sid pt so ds hd) := by
+  have hc : P.cur < P.tasks.size := hR.cur
+  have hct : P.cur ≠ P.tasks.size := Nat.ne_of_lt hc
+  have hRB := runBase_spawn hR hks (stackInv0_flat (s := pushT P _) h0) hsc how h0n hpmn hown hG hlt hna hpw
+    hso hns
+  obtain ⟨eh, ek, ecp, efr, ect, eli, eid, ecur, etm, esm, eex, efl, eqs, esc⟩ :=
+    spawnState_eqs (env := env) (hd := hd) P G sid pt so ds
+  have htS : ∀ j, j ≠ P.tasks.size → (spawnState env P G sid pt so ds hd).tasks[j]? = P.tasks[j]? :=
+    fun j hj => by rw [spawnState_tasks, ite_eq_right hj]
+  have htt : (spawnState env P G sid pt so ds hd).tasks[P.tasks.size]? = some (spawnRecW env P G sid pt so hd) := by
+    rw [spawnState_tasks]; simp
+  have hrS : RootOf (spawnState env P G sid pt so ds hd) = RootOf P := by
+    unfold RootOf; rw [ecur, htS P.cur hct]
+  have hskv : ScopesKeep (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys)))) (spawnState env P G sid pt so ds hd) := by
+    refine ⟨by rw [esc]; simp [pushT], ecur, fun x sc0 hx => ?_, fun j x hx => ?_⟩
+    · by_cases e : sid = x
+      · exact ⟨addChild P.tasks.size sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl, rfl⟩
+      · exact ⟨sc0, by rw [esc, Array.getElem?_modify]; simp [pushT] at hx; simp [e, hx], rfl, rfl⟩
+    · simp only [pushT, Array.getElem?_push] at hx
+      split at hx
+      · rename_i e
+        cases hx
+        exact ⟨spawnRecW env P G sid pt so hd, by rw [e]; exact htt, by simp [spawnRecW, spawnRec, vRec],
+          by simp [spawnRecW, spawnRec, vRec]⟩
+      · rename_i e
+        exact ⟨x, by rw [htS j e]; exact hx, rfl, rfl⟩
+  have hrv : RootOf (spawnState env P G sid pt so ds hd) = RootOf (pushT P (vRec sid ((env.prog.bodies[G.body]?).bind (retShape env.tys)))) :=
+    hrS.trans (rootOf_pushT _ hc).symm
+  generalize spawnState env P G sid pt so ds hd = S at *
+  generalize hT : P.tasks.size = t at *
+  have hne : ∀ j (x : Weft.Sem.Task), P.tasks[j]? = some x → j ≠ t :=
+    fun j x hx => by rw [← hT]; exact Nat.ne_of_lt (lt_of_getElem? hx)
+  have hks' : S.kept.size ≤ S.heap.size := by rw [ek, eh]; exact hks
+  have hcd : ∀ j h, ClauseDone P j h → ClauseDone S j h :=
+    fun j _ hj => by unfold ClauseDone at hj ⊢; rw [ect]; exact hj
+  have hsk : ScopesKeep P S :=
+    ⟨by rw [esc]; simp, ecur, fun x sc0 hx => by
+      by_cases e : sid = x
+      · exact ⟨addChild t sc0, by rw [esc, Array.getElem?_modify, hx]; simp [e], rfl, rfl⟩
+      · exact ⟨sc0, by rw [esc, Array.getElem?_modify, hx]; simp [e], rfl, rfl⟩,
+      fun j x hx => ⟨x, by rw [htS j (hne j x hx)]; exact hx, rfl, rfl⟩⟩
+  have hbg : BgKeep P S :=
+    ⟨fun a hca => ⟨keeps_of_eq (by rw [eh]), by rw [ecp]; exact hca⟩,
+      by rw [ect]; exact Nat.le_refl _, by rw [eid]; exact Nat.le_refl _, hcd, hsk,
+      Nat.le_of_eq esm.symm, templEq_of_conts ect⟩
+  have hS0 : StackInv0 env tys B ann S :=
+    stackInv0_keep h0 hpm efr
+      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]; rfl), by rw [ek]; rfl, linKeepAt_of_eq eli⟩)
+      hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hskv (.inl hrv) hbg.2.2.2.2.2.1
+  have hnfS : NoFresh S := fun k r hk => hnf k r (by rw [← ect]; exact hk)
+  have hpmS : PreMoveS env tys S := fun f ws bd h hb => hpm f ws bd (efr ▸ h) hb
+  refine ⟨hRB, .inl ⟨hS0, hnfS⟩, ?_⟩
+  rw [efl]
+  rcases hfl with e | e
+  · exact .inl e
+  · exact .inr (.inl ⟨e, hS0, hnfS, hpmS⟩)
 
 theorem WaitHeld.map {s s' : State} {g : Nat → Weft.Sem.Task → Weft.Sem.Task} (h : WaitHeld s)
     (hm : RecMap s s' g) (hsc : s'.scopes = s.scopes) (hK : KidsOk s → KidsOk s') : WaitHeld s' :=
