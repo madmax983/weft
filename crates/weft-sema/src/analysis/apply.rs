@@ -2380,16 +2380,22 @@ pub fn ret_value(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: TyId) -> Result
 fn ret_at(s: &Sigma, at: &[PlaceId], pos: &[u32]) -> Vec<PlaceId> {
     let mut out = at.to_vec();
     for &j in pos {
-        let given = s
-            .by_arg
-            .as_ref()
-            .and_then(|b| b.get(j as usize))
-            .or_else(|| s.args.get(j as usize));
-        out.extend(given.into_iter().flatten().copied());
+        out.extend(given_at(s, j));
     }
     out.sort();
     out.dedup();
     out
+}
+
+/// The places that the run node gives at position `j`: `by_arg` if it is
+/// known, else `args`.
+pub fn given_at(s: &Sigma, j: u32) -> Vec<PlaceId> {
+    let given = s
+        .by_arg
+        .as_ref()
+        .and_then(|b| b.get(j as usize))
+        .or_else(|| s.args.get(j as usize));
+    given.into_iter().flatten().copied().collect()
 }
 
 /// The places that a result of the run node of `sum` with σ `s` can point

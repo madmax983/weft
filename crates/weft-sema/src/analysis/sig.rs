@@ -1398,7 +1398,7 @@ fn join_via(x: &mut Run, r: &Run) {
         match x
             .via
             .iter_mut()
-            .find(|w| (w.value, w.capture, w.arg) == (v.value, v.capture, v.arg))
+            .find(|w| (w.key(), w.arg) == (v.key(), v.arg))
         {
             Some(w) => w.again |= v.again,
             None => x.via.push(v.clone()),

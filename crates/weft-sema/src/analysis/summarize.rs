@@ -1015,7 +1015,7 @@ fn runs_of(
                             && x.result == r.result
                             && x.via
                                 .iter()
-                                .any(|w| (w.value, w.capture, w.arg) == (v.value, v.capture, v.arg))
+                                .any(|w| (w.key(), w.arg) == (v.key(), v.arg))
                     })
                     .map(|(x, _)| x.block)
                     .collect();

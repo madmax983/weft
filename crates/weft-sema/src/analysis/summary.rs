@@ -462,11 +462,22 @@ pub struct Via {
     pub value: u32,
     /// True if `value` is a capture of the closure.
     pub capture: bool,
+    /// True if the code is a result of `value` (`let c = z(); c(f)`, hole
+    /// hunt round 38).
+    pub result: bool,
     /// The index of the argument of that run that gets the value.
     pub arg: u32,
     /// The body can give the value there more than once (two run nodes, or
     /// a run node in a loop).
     pub again: bool,
+}
+
+impl Via {
+    /// The key of the runs of the code (`Run::param`, `capture`, `result`).
+    #[must_use]
+    pub const fn key(&self) -> RunKey {
+        (self.value, self.capture, self.result)
+    }
 }
 
 /// How a body runs a function value of its interface as a task.
