@@ -298,6 +298,21 @@ theorem capEff_sound {tys : Tys} {bd : Body} {i : Cells} {cap : CapOperand} {e :
         · cases h
       · cases h
 
+/-- The local of a branch operand of a `fork`: a move of a whole local (stage FK). -/
+def forkLocal : Operand → Option LocalId
+  | .Move ⟨x, px⟩ => if px.isEmpty then some x else none
+  | _ => none
+
+/-- The shape check of a `Fork` (stage FK): the destination is a whole local that is not an
+environment local, and each branch moves a whole function local with a value, which is not
+the destination; the branch locals are distinct. -/
+def forkFrag (tys : Tys) (bd : Body) (i : Cells) (branches : Array Operand) (dest : Place) : Bool :=
+  dest.proj.isEmpty && !isEnvL bd dest.local &&
+    branches.toList.all (fun o => match forkLocal o with
+      | some x => fnOf tys bd x && i.has x && x != dest.local
+      | none => false) &&
+    decide (branches.toList.filterMap forkLocal).Nodup
+
 /-- A call of the fragment in init state `i`: a call of a function item, or of the value
 of a whole function local with a value (M7 part 1), with arguments of the fragment,
 whose result goes to a whole local of a shape, a `Vec` local or (for an item, step T) a
@@ -354,13 +369,59 @@ def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   | .Perform cap _ args ⟨l, pd⟩ _ _ =>
     pd.isEmpty && (capEff tys bd i cap).isSome && (kindOf tys bd l).isSome &&
       (opsKindM tys bd (i.run (capOps cap)) args.toList).isSome
+  -- A `fork` (stage FK): each branch moves a whole function local with a value, and the
+  -- tuple of the results goes to a whole local.
+  | .Fork _ branches dest _ _ => forkFrag tys bd i branches dest
   | _ => false
+
+theorem forkLocal_eq {o : Operand} {x : LocalId} (h : forkLocal o = some x) : o = .Move ⟨x, #[]⟩ := by
+  rcases o with ⟨⟨y, py⟩⟩ | ⟨⟨y, py⟩⟩ | _ <;> simp [forkLocal] at h
+  obtain ⟨hp, rfl⟩ := h
+  have : py = #[] := by simpa using hp
+  subst this; rfl
+
+theorem forkLocals_eq : ∀ (os : List Operand), (∀ o ∈ os, (forkLocal o).isSome = true) →
+    os = (os.filterMap forkLocal).map fun x => .Move ⟨x, #[]⟩
+  | [], _ => rfl
+  | o :: os, h => by
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (h o (List.mem_cons_self ..))
+    rw [List.filterMap_cons, hx]
+    simp only [List.map_cons]
+    rw [← forkLocal_eq hx, ← forkLocals_eq os (fun o' ho' => h o' (List.mem_cons_of_mem _ ho'))]
+
+theorem forkFrag_sound {tys : Tys} {bd : Body} {i : Cells} {branches : Array Operand} {dest : Place}
+    (h : forkFrag tys bd i branches dest = true) :
+    ∃ xs : List LocalId, branches.toList = xs.map (fun x => .Move ⟨x, #[]⟩) ∧ xs.Nodup ∧
+      (∀ x ∈ xs, fnOf tys bd x = true ∧ i.has x = true ∧ x ≠ dest.local) ∧
+      dest = ⟨dest.local, #[]⟩ ∧ isEnvL bd dest.local = false := by
+  simp only [forkFrag, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨hp, he⟩, hall⟩, hnd⟩ := h
+  have hsome : ∀ o ∈ branches.toList, (forkLocal o).isSome = true := fun o ho => by
+    have := hall o ho
+    revert this
+    cases forkLocal o <;> simp
+  refine ⟨_, forkLocals_eq _ hsome, hnd, fun x hx => ?_, ?_, he⟩
+  · obtain ⟨o, ho, hox⟩ := List.mem_filterMap.mp hx
+    have := hall o ho
+    rw [hox] at this
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at this
+    exact ⟨this.1.1, this.1.2, this.2⟩
+  · obtain ⟨l, pl⟩ := dest
+    have : pl = #[] := by simpa using hp
+    subst this; rfl
+
+/-- A `Fork` of the fragment passes `forkFrag` (stage FK). -/
+theorem callFrag_fork {tys : Tys} {bd : Body} {i : Cells} {sites : Array SpawnId}
+    {branches : Array Operand} {dest : Place} {n : BlockId} {u : Option BlockId}
+    (h : callFrag tys bd i (.Fork sites branches dest n u) = true) :
+    forkFrag tys bd i branches dest = true := by
+  simpa [callFrag] using h
 
 /-- A terminator that leaves the frame: a `Return` or a call, or an `assert`, which can
 abort the task. -/
 def _root_.Weft.IR.TermKind.leaves : TermKind → Bool
   | .Return | .Call .. | .Handle .. | .Resume .. | .Perform .. | .Scope .. | .Spawn .. | .Join ..
-  | .Assert .. => true
+  | .Assert .. | .Fork .. => true
   | _ => false
 
 /-- Each normal successor of the block is a block that is not a cleanup block. A

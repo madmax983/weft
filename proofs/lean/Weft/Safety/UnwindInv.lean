@@ -768,7 +768,7 @@ of the running task. The marks of continuations have no frames, and with no scop
 no child. -/
 theorem run_childrenIn {env : Env} (fs : List SFrame) (s : State)
     (hfs : ∀ w ∈ fs, CodeOrHandle s w) (hnf : NoFresh s) (hTd : TemplDrop env s) : ∃ out, StateT.run (ExceptT.run (childrenIn fs)) s = (.ok out, s) ∧
-      (∀ c ∈ out, ScopeKid s c) ∧ ((∀ w ∈ fs, ∀ sid, w ≠ .scope sid) → out = []) := by
+      (∀ c ∈ out, ScopeKid s c) ∧ ((∀ w ∈ fs, NoScopeW w) → out = []) := by
   unfold childrenIn
   rw [show deepFuel = 99998 + 1 + 1 from rfl]
   unfold childrenIn.go
@@ -784,7 +784,7 @@ theorem run_childrenIn {env : Env} (fs : List SFrame) (s : State)
           | .unwind inner .. => do
             pure (ForInStep.yield (out ++ (← childrenIn.go (99998 + 1) inner)))
           | _ => pure (ForInStep.yield out) : M (ForInStep (List Nat))))) s = (.ok out, s) ∧
-        (∀ c ∈ out, ScopeKid s c) ∧ ((∀ w ∈ fs, ∀ sid, w ≠ .scope sid) → out = acc) by
+        (∀ c ∈ out, ScopeKid s c) ∧ ((∀ w ∈ fs, NoScopeW w) → out = acc) by
     obtain ⟨out, h1, h2, h3⟩ := H fs [] hfs (fun _ h => by cases h)
     refine ⟨out, ?_, h2, h3⟩
     erw [h1]
@@ -797,7 +797,7 @@ theorem run_childrenIn {env : Env} (fs : List SFrame) (s : State)
     have h' := fun w hw => h w (List.mem_cons_of_mem _ hw)
     rw [List.forIn_cons]
     rcases h a (List.mem_cons_self ..) with ⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, hk⟩ |
-      ⟨id, h0, rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, hsc, how⟩
+      ⟨id, h0, rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, hsc, how⟩ | ⟨sid, ts, h0, sc, rfl, hsc, how⟩
     · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
       exact ⟨out, e, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
     · obtain ⟨out, e, h2, h3⟩ := ih acc h' ha
@@ -815,7 +815,12 @@ theorem run_childrenIn {env : Env} (fs : List SFrame) (s : State)
       exact ⟨out, e, h2, fun hn => h3 fun w hw => hn w (List.mem_cons_of_mem _ hw)⟩
     · obtain ⟨out, e, h2, h3⟩ := ih (acc ++ sc.children) h' fun c hc =>
         (List.mem_append.mp hc).elim (ha c) fun hc => ⟨sid, sc, hsc, how, hc⟩
-      refine ⟨out, ?_, h2, fun hn => absurd rfl (hn _ (List.mem_cons_self ..) sid)⟩
+      refine ⟨out, ?_, h2, fun hn => absurd rfl ((hn _ (List.mem_cons_self ..)).1 sid)⟩
+      simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
+      exact e
+    · obtain ⟨out, e, h2, h3⟩ := ih (acc ++ sc.children) h' fun c hc =>
+        (List.mem_append.mp hc).elim (ha c) fun hc => ⟨sid, sc, hsc, how, hc⟩
+      refine ⟨out, ?_, h2, fun hn => absurd rfl ((hn _ (List.mem_cons_self ..)).2 sid ts h0)⟩
       simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
       exact e
 
@@ -1326,7 +1331,8 @@ theorem UnwAt.memU {env : Env} {s : State} {after : After} {rest fr W : List SFr
 
 theorem allCode_notU {W : List SFrame} (hac : AllCode W) {fs : List SFrame} {ab : List Val}
     {af : After} {p : Bool} {k : List Nat} (hw : SFrame.unwind fs ab af p k ∈ W) : False := by
-  rcases hac _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  rcases hac _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ |
+    ⟨_, _, _, h⟩ <;> cases h
 
 /-- Each frame of `Y`, or of an unwinding in it, is a frame of `R`, or its cells are cells
 of frames of `R`. -/
@@ -1806,9 +1812,10 @@ theorem unw_stepA (env : Env) (s : State) (w : SFrame) (more Y : List SFrame) (a
   have h1 : FramesU env { s with frames := .unwind more [] af true [] :: Y } (w :: (more ++ R)) :=
     framesU_congr h rfl rfl rfl rfl rfl
   rcases h.each w (List.mem_cons_self ..) with ⟨f, rfl, hU⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, hk⟩ |
-    ⟨id, h', rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
-  rotate_right
-  · exact absurd rfl ((hnw _ _ _ _ _ hfr).2.1 rfl sid more)
+    ⟨id, h', rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩ | ⟨sid, ts, h0, sc, rfl, -⟩
+  rotate_right 2
+  · exact absurd rfl (((hnw _ _ _ _ _ hfr).2.1 rfl _ more rfl).1 sid)
+  · exact absurd rfl (((hnw _ _ _ _ _ hfr).2.1 rfl _ more rfl).2 sid ts h0)
   rotate_left 3
   · -- A `with_timeout` mark: its timer goes (U5b).
     unfold Safe

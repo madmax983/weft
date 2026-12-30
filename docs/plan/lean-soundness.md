@@ -4620,6 +4620,37 @@ No change to the machine. Yield: +34 bodies in the program fragment on the 193 p
 the C1 survey (950). On the corpus of `cargo xtask ir-corpus` (195 programs): 1231 and 960
 (343 with a call). Mutations mpa1-mpa3.
 
+### 4.4z Stage FK: a `fork` with branches that give units (2026-12-30)
+
+The program fragment now has the `Fork` terminator with no `Fan`. Each branch is a `move`
+of a whole function local with a closure of no parameters. The task starts one task for
+each branch, waits at the fork mark, and gets the tuple of the results.
+
+Decision: stage FK accepts only a `fork` whose branches give the unit (`forkB`: each part
+of the tuple shape of the destination is the unit). A branch that gives a value needs an
+invariant on the results of the other tasks at the fork mark. That is stage FK-v.
+
+As built:
+
+- The checker: `forkB` and `forkB_sound` (`ProgCheck.lean`), `forkFrag` and
+  `forkFrag_sound` (`Block.lean`). The bodies of the branches are inner roots.
+- The start (`ForkStep.lean`): `fork_step`. The new tasks are children of the scope of the
+  fork (`ForkKids`), and the task waits at the mark with `ForkTop` (`ForkInv.lean`).
+- `ForkTop` and `NoFresh` are the 8th case of `StackInv`. A task that is not the running
+  task can be ready or blocked on the scope at its fork mark (cases 8 and 9 of `TaskSt`).
+- The wait (`ForkWait.lean`): `fork_wait_step`. A task that is not done makes the task
+  block on the scope, or a cancel aborts the task (`fork_abort`), or an interrupt fires
+  (`fork_late`).
+- The end (`RunQ.lean`): `fork_done_step`. A failure of the scope that the task did not
+  see starts the unwinding of `fail` after the results go (`fork_fail_mid`). Else the loop
+  over the results gives a unit for each task (`run_forkStep_ok`, `run_forkVals`), and
+  the tuple goes to the frame below the mark (`deliver_fork` in `Stack.lean`,
+  `othersStep_forkDeliv`).
+
+No change to the machine. Yield: +1 body in the program fragment and +6 in the scalar
+fragment on the 193 programs of the C1 survey (951 and 1209). On the corpus of `cargo xtask ir-corpus` (195 programs): 1237 and 961 (343 with a call). A trial that accepts each
+`fork` without a `Fan` gives +5 more bodies (stage FK-v). Mutations mfk1-mfk3.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.

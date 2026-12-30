@@ -36,7 +36,8 @@ theorem disjR_of_disj {env : Env} {s : State} {x y : SFrame} (hk : NoKidsE env)
     cases e; rw [hf.lent_nil hk]; exact List.not_mem_nil
   · have hn : ¬ ∃ f, x = .code f := fun ⟨f, e⟩ => by subst e; exact MarkU.not_code hm
     have hu : isUnwind x = false := by
-      rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
+      rcases hm with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, _⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ |
+        ⟨_, _, _, _, rfl, _⟩ <;> rfl
     rw [cellOf_mark hn hu] at h₁; cases h₁
 
 theorem DisjR.symm {x y : SFrame} (h : DisjR x y) : DisjR y x :=
@@ -187,7 +188,7 @@ theorem unwTH_of_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU2 w hw)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
   have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
-  refine ⟨m, g, fs, b, hU2, waits_keep g fs b hW
+  refine ⟨m, g, fs, b, hU2, waitsK_keep g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩
@@ -321,7 +322,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     (pre : Bool) (k : Nat) (r : ContRec) (G : Frame)
     (hfr : s.frames = .unwind (.code G :: .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hnk : SFrame.clause k ∉ r.frames)
-    (hnw : SFrame.clause k ∉ W1) (hnc : ∀ w ∈ r.frames ++ W1, ∀ sid, w ≠ .scope sid)
+    (hnw : SFrame.clause k ∉ W1) (hnc : ∀ w ∈ r.frames ++ W1, NoScopeW w)
     (hG : PadG env s G k r)
     (hv : UnwT env tys B (vOf s [.code G] W1 rest h pre k r) ∨
       UnwTH env tys B ann (vOf s [.code G] W1 rest h pre k r))
@@ -345,11 +346,11 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨out, h1, -, h3⟩ := run_childrenIn (.code G :: (r.frames ++ W1)) _
       (fun x hx => hU.coh x (List.cons_subset_cons _ (List.subset_append_left _ _) hx)) hU.nf
       (hTd.inlK hk hst)
-    rw [h3 fun w hw sid => ?_] at h1
+    rw [h3 fun w hw => ?_] at h1
     · exact noPend_of_nil h1
     · rcases List.mem_cons.mp hw with rfl | hw
-      · intro e; cases e
-      · exact hnc w hw sid
+      · exact noScopeW_code _
+      · exact hnc w hw
   have hvirt : StateT.run (ExceptT.run (step env)) (vOf s [.code G] W1 rest h pre k r) =
       (.ok (), inlK s k r (.code (chainOf G p) ::
         .unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) := by
@@ -359,7 +360,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hkw : NoWait (vOf s [.code G] W1 rest h pre k r) := by
     intro fs ab af p Y e
     rw [hfr0] at e; cases e
-    exact ⟨fun _ => hvnp, (fun _ sid more e => by cases e), (fun _ _ e => by cases e)⟩
+    exact ⟨fun _ => hvnp, (fun _ w more e => by cases e; exact noScopeW_code _), (fun _ _ e => by cases e)⟩
   have hne' : ¬ UnwTEnd (vOf s [.code G] W1 rest h pre k r) := by
     rintro ⟨_, _, _, e⟩; rw [hfr0] at e; simp at e
   have hab : ¬ UnwAb (vOf s [.code G] W1 rest h pre k r) := by

@@ -712,7 +712,7 @@ value of its abort list is not a task handle (stage X3: the unwinder cancels the
 proof takes the other steps (`RunN.lean`), because they change other tasks. -/
 def NoWait (s : State) : Prop :=
   ∀ fs ab af p Y, s.frames = .unwind fs ab af p [] :: Y →
-    (p = false → NoPend s fs) ∧ (ab = [] → ∀ sid more, fs ≠ .scope sid :: more) ∧
+    (p = false → NoPend s fs) ∧ (ab = [] → ∀ w more, fs = w :: more → NoScopeW w) ∧
       ∀ k more, ab ≠ .task k :: more
 
 theorem noPend_of_nil {s : State} {fs : List SFrame}

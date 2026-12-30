@@ -86,12 +86,14 @@ theorem wake_coreU {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [ht] at ht0; cases ht0
   have hasl : t.suspended = true ∧ SleepAny0 env tys B ann (TaskView s j) := by
     rcases hst0 with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, -, h3, -, h5⟩ | ⟨h1, -⟩ | ⟨-, ⟨sid, h2⟩ | ⟨j', h2⟩, -⟩ |
-      ⟨h1, -⟩ | ⟨-, ⟨ks, h2⟩, -⟩
+      ⟨h1, -⟩ | ⟨-, ⟨ks, h2⟩, -⟩ | ⟨h1, -⟩ | ⟨-, ⟨sid, h2⟩, -⟩
     · rw [hst] at h1; cases h1
     · rw [hst] at h1; cases h1
     · exact ⟨h3, h5⟩
     · rw [hst] at h1; cases h1
     · rw [hsl] at h2; cases h2
+    · rw [hsl] at h2; cases h2
+    · rw [hst] at h1; cases h1
     · rw [hsl] at h2; cases h2
     · rw [hst] at h1; cases h1
     · rw [hsl] at h2; cases h2
@@ -191,7 +193,11 @@ theorem wake_coreN {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [ht] at ht0; cases ht0
   have hf : t.wait ≠ some .sleep ∨ WokeT (TaskView s j) { t with wake := none } := by
     rcases hst0 with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, -, -, -, h5⟩ | ⟨h1, -⟩ | ⟨-, hw, -, -, h5, -⟩ | ⟨h1, -⟩ |
-      ⟨-, ⟨ks, hw⟩, -, -, h5, -⟩
+      ⟨-, ⟨ks, hw⟩, -, -, h5, -⟩ | ⟨h1, -⟩ | ⟨-, ⟨sid, hw⟩, -, -, h5⟩
+    rotate_right
+    · exact .inl (by rw [hw]; intro h; cases h)
+    rotate_right
+    · rw [hb] at h1; cases h1
     rotate_right
     · exact .inl (by rw [hw]; intro h; cases h)
     · rw [hb] at h1; cases h1
