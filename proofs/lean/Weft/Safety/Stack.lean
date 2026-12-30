@@ -7090,7 +7090,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
     (hfh := fun _ x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr
-      ((forkHeld_dropBufs.mp (forkHeld_storeCell.mp h)).congr hPcur.symm hPtk.symm)))
+      ((forkHeld_dropBufs.mp (forkHeld_storeCell.mp h)).congr hPcur.symm hPtk.symm
+        (.of_eq hPsc.symm))))
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1])
     (by rw [hcapt, ← hPc]; show _ = (dropBufs P.heap P b).capture; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
     (by rw [hli, ← hPl]; show _ = (dropBufs P.heap P b).lins; rw [hfrP.1])

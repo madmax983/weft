@@ -66,6 +66,8 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
     inv_keep hinv hinv.top (fun _ _ _ => ⟨keeps_of_eq rfl, rfl⟩) hinv.ksz rfl
       (fun _ _ _ _ _ => keeps_of_eq rfl) hown
       (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _) hk
+      (hot := fun _ => othersHold_of_heap (fun _ hb => hb.congr rfl rfl (ScopesUp.grow (s' := Y) hup))
+        (fun _ _ => rfl))
   have hcY : Chain env tys B ann Y f.body f.henv ws :=
     chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
       (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hinv.ksz hown

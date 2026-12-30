@@ -61,12 +61,13 @@ def RefAtC (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Va
 /-- The stack `fs` of a task waits at a fork of scope `sid` that has task `t` in its list
 (stage C2): the fork mark is on top, or it is the first frame of the unwinding on top
 (an interrupt at the fork starts an unwinding, and the unwinding waits for the children
-of the fork before it drops a frame). -/
+of the fork before it drops a frame). The unwinding has no abort value, it did not
+drop a frame, and it has no list of children (`unwindStep` waits for the children). -/
 inductive ForkTopP (t sid : Nat) : List SFrame → Prop
   | top {ts : List Nat} {h : HEnv} {rest : List SFrame} (ht : t ∈ ts) :
       ForkTopP t sid (.fork sid ts h :: rest)
-  | unw {fs : List SFrame} {after : After} {pre : Bool} {ch : List Nat} {rest : List SFrame}
-      (h : ForkTopP t sid fs) : ForkTopP t sid (.unwind fs [] after pre ch :: rest)
+  | unw {ts : List Nat} {h : HEnv} {more : List SFrame} {after : After} {rest : List SFrame}
+      (ht : t ∈ ts) : ForkTopP t sid (.unwind (.fork sid ts h :: more) [] after false [] :: rest)
 
 /-- Cell `b` is a cell of a task `j` that is not the running task, and the stack of `j`
 waits at a fork that has the running task in its list (stage C2). While the running task
@@ -74,37 +75,65 @@ is not done, `j` does not go past its fork, so the steps keep the cells of `j` a
 buffers. -/
 def ForkHeld (s : State) (b : Addr) : Prop :=
   ∃ (j sid : Nat) (x : Weft.Sem.Task), j ≠ s.cur ∧ s.tasks[j]? = some x ∧
-    ForkTopP s.cur sid x.frames ∧ ∃ w ∈ flatU x.frames, ∃ l : LocalId, w.cellOf l = some b
+    ForkTopP s.cur sid x.frames ∧
+    (∃ sc : Weft.Sem.ScopeRec, s.scopes[sid]? = some sc ∧ sc.owner = j ∧ s.cur ∈ sc.children) ∧
+    ∃ w ∈ flatU x.frames, ∃ l : LocalId, w.cellOf l = some b
 
-/-- A step that keeps the running task and the frames of each other task keeps
-`ForkHeld`. -/
+/-- Each scope stays a scope with the same owner and with the old children (stage C2). -/
+def ScopesGrow (s s' : State) : Prop :=
+  ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc →
+    ∃ sc' : Weft.Sem.ScopeRec, s'.scopes[x]? = some sc' ∧ sc'.owner = sc.owner ∧
+      ∀ c ∈ sc.children, c ∈ sc'.children
+
+theorem ScopesGrow.of_eq {s s' : State} (h : s'.scopes = s.scopes) : ScopesGrow s s' :=
+  fun _ sc hx => ⟨sc, by rw [h]; exact hx, rfl, fun _ hc => hc⟩
+
+theorem ScopesGrow.trans {s s' s'' : State} (h1 : ScopesGrow s s') (h2 : ScopesGrow s' s'') :
+    ScopesGrow s s'' := by
+  intro x sc hx
+  obtain ⟨sc1, e1, o1, c1⟩ := h1 x sc hx
+  obtain ⟨sc2, e2, o2, c2⟩ := h2 x sc1 e1
+  exact ⟨sc2, e2, o2.trans o1, fun c hc => c2 c (c1 c hc)⟩
+
+/-- The default proof of `ScopesGrow`: the scopes do not change. -/
+syntax "scopes_grow" : tactic
+macro_rules
+  | `(tactic| scopes_grow) => `(tactic| exact ScopesGrow.of_eq (by first | rfl | (unfold withTop; split <;> rfl)))
+
+/-- A step that keeps the running task, the frames of each other task and the scopes
+keeps `ForkHeld`. -/
 theorem ForkHeld.of_tasks {s s' : State} {b : Addr} (h : ForkHeld s b) (hcur : s'.cur = s.cur)
     (htk : ∀ (j : Nat) (x : Weft.Sem.Task), j ≠ s.cur → s.tasks[j]? = some x →
-      ∃ x' : Weft.Sem.Task, s'.tasks[j]? = some x' ∧ x'.frames = x.frames) :
+      ∃ x' : Weft.Sem.Task, s'.tasks[j]? = some x' ∧ x'.frames = x.frames)
+    (hsg : ScopesGrow s s' := by scopes_grow) :
     ForkHeld s' b := by
-  obtain ⟨j, sid, x, hj, hx, hf, w, hw, l, hl⟩ := h
+  obtain ⟨j, sid, x, hj, hx, hf, ⟨sc, hsc, ho, hc⟩, w, hw, l, hl⟩ := h
   obtain ⟨x', hx', hfr⟩ := htk j x hj hx
-  exact ⟨j, sid, x', hcur ▸ hj, hx', by rw [hfr, hcur]; exact hf, w, by rw [hfr]; exact hw, l, hl⟩
+  obtain ⟨sc', hsc', ho', hc'⟩ := hsg sid sc hsc
+  exact ⟨j, sid, x', hcur ▸ hj, hx', by rw [hfr, hcur]; exact hf,
+    ⟨sc', hsc', ho'.trans ho, by rw [hcur]; exact hc' _ hc⟩, w, by rw [hfr]; exact hw, l, hl⟩
 
-/-- A state with the same running task and the same frames of each task keeps
-`ForkHeld`. -/
+/-- A state with the same running task, the same frames of each task and the same
+scopes keeps `ForkHeld`. -/
 theorem ForkHeld.of_frames {s s' : State} {b : Addr} (h : ForkHeld s b) (hcur : s'.cur = s.cur)
     (hfr : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames) =
-      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)) : ForkHeld s' b := by
-  refine h.of_tasks hcur fun j x _ hx => ?_
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames))
+    (hsg : ScopesGrow s s' := by scopes_grow) : ForkHeld s' b := by
+  refine h.of_tasks hcur (fun j x _ hx => ?_) hsg
   have e := hfr j
   rw [hx] at e
   cases hx' : s'.tasks[j]? with
   | none => rw [hx'] at e; cases e
   | some x' => rw [hx'] at e; exact ⟨x', rfl, Option.some.inj e⟩
 
-/-- A state with the same running task and the same tasks keeps `ForkHeld`. -/
+/-- A state with the same running task, the same tasks and the same scopes keeps
+`ForkHeld`. -/
 theorem ForkHeld.congr {s s' : State} {b : Addr} (h : ForkHeld s b) (hcur : s'.cur = s.cur)
-    (htk : s'.tasks = s.tasks) : ForkHeld s' b :=
-  h.of_tasks hcur fun _ x _ hx => ⟨x, by rw [htk]; exact hx, rfl⟩
+    (htk : s'.tasks = s.tasks) (hsg : ScopesGrow s s' := by scopes_grow) : ForkHeld s' b :=
+  h.of_tasks hcur (fun _ x _ hx => ⟨x, by rw [htk]; exact hx, rfl⟩) hsg
 
-/-- The default proof that a step keeps `ForkHeld`: it keeps the running task and the
-tasks. -/
+/-- The default proof that a step keeps `ForkHeld`: it keeps the running task, the
+tasks and the scopes. -/
 syntax "fork_held" : tactic
 macro_rules
   | `(tactic| fork_held) => `(tactic| exact fun _ h => h)
@@ -143,7 +172,7 @@ macro_rules
 /-- A cell of `ForkHeld` is a cell of a frame of another task. -/
 theorem ForkHeld.task {s : State} {b : Addr} (h : ForkHeld s b) :
     ∃ w ∈ taskFrames s, ∃ l : LocalId, w.cellOf l = some b := by
-  obtain ⟨j, -, x, hj, hx, -, w, hw, l, hl⟩ := h
+  obtain ⟨j, -, x, hj, hx, -, -, w, hw, l, hl⟩ := h
   refine ⟨w, List.mem_append_left _ ?_, l, hl⟩
   unfold otherTaskFrames
   simp only [List.mem_flatMap, List.mem_range]
@@ -1135,6 +1164,12 @@ theorem lt_of_getElem? {α} {xs : Array α} {a : Nat} {x : α} (h : xs[a]? = som
   · exact h'
   · rw [Array.getElem?_eq_none h'] at h; cases h
 
+/-- A new scope keeps `ScopesGrow` (stage C2). -/
+theorem ScopesGrow.of_push {s s' : State} {r : Weft.Sem.ScopeRec}
+    (h : s'.scopes = s.scopes.push r) : ScopesGrow s s' :=
+  fun _ sc hx => ⟨sc, by rw [h, Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (lt_of_getElem? hx))]; exact hx,
+    rfl, fun _ hc => hc⟩
+
 /-- A `Vec` field of the environment of closure `c` is a field of it. -/
 theorem envField_vec_lt {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
     (h : envField tys c j = some (.vec e)) : j < envSize tys c := by
@@ -1937,6 +1972,52 @@ theorem keeps_bufKeep {s s' : State} {b : Addr} (h : OwnInv s) (hb : IsCell s b)
     have e1 : bufsAt s'.heap b = [] := by
       unfold bufsAt; simp only [h1, flat_tree _ (flat_of_valOk hk1 hs.2), Option.getD_some]
     exact ⟨e1.trans e0.symm, fun _ hy => by rw [e0] at hy; cases hy⟩
+
+/-- `OthersHold` with the buffers (stage C2): each cell of `ForkHeld` stays a cell of
+`ForkHeld`, and it keeps its value or its shape and its buffers. The switch rules give
+it: a task that waits at its fork does not change its cells. -/
+def OthersHoldB (s s' : State) : Prop :=
+  ∀ b, ForkHeld s b → ForkHeld s' b ∧ (b < s.heap.size → Keeps s s' b ∧ BufKeep s s' b)
+
+/-- A buffer of a cell holds a list or a `Vec` (stage C2). -/
+theorem bufV_of_mem_bufsAt {h : Array (Option Val)} {a y : Addr} (hy : y ∈ bufsAt h a) :
+    BufV h y := by
+  unfold bufsAt at hy
+  split at hy
+  · rename_i v _
+    cases ht : treeBufs h treeDepth v with
+    | none => rw [ht] at hy; cases hy
+    | some bs => rw [ht] at hy; exact treeBufs_bufV h treeDepth v bs ht y hy
+  · cases hy
+
+/-- A buffer that keeps its value or its flat shape keeps its value: a flat value is not
+a list or a `Vec` (stage C2). -/
+theorem keeps_eq_of_bufV {s s' : State} {y : Addr} (hk : Keeps s s' y) (hb : BufV s.heap y) :
+    s'.heap[y]? = s.heap[y]? := by
+  rcases hk with hk | ⟨k, w, w', hs, h0, -, hk0, -⟩
+  · exact hk
+  · have hf := flat_of_valOk hk0 hs.2
+    exfalso
+    rcases hb with ⟨t, xs, hb⟩ | ⟨b, t, hb⟩
+    · rw [hb] at h0; cases h0; simp [Flat, Data] at hf
+    · rw [hb] at h0; cases h0; simp [Flat, Data] at hf
+
+/-- A step that keeps `ForkHeld` and the heap keeps `OthersHoldB`. -/
+theorem othersHoldB_of_eq {s s' : State} (hfh : ∀ b, ForkHeld s b → ForkHeld s' b)
+    (he : s'.heap = s.heap) : OthersHoldB s s' :=
+  fun b hb => ⟨hfh b hb, fun _ => ⟨keeps_of_eq (by rw [he]),
+    by unfold BufKeep; rw [he]; exact ⟨rfl, fun _ _ => rfl⟩⟩⟩
+
+/-- `OthersHold` and the same buffers at each cell give `OthersHoldB`. -/
+theorem OthersHold.withBufs {s s' : State} (h : OthersHold s s') (hown : OwnInv s)
+    (hbs : ∀ (a y : Addr), IsCell s a → y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]?) :
+    OthersHoldB s s' := by
+  intro b hb
+  have hbc : IsCell s b := by
+    obtain ⟨w, hw, l, hl⟩ := hb.task
+    exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
+  exact ⟨(h b hb).1, fun hlt => ⟨(h b hb).2 hlt,
+    keeps_bufKeep hown hbc ((h b hb).2 hlt) fun y hy => hbs b y hbc hy⟩⟩
 
 /-- A drop of cell `a` keeps the buffers of each other cell `b`. -/
 theorem bufKeep_drop {s s' : State} {a b : Addr} (h : OwnInv s) (ha : IsCell s a)
@@ -3021,7 +3102,6 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     (hDc : D.capture = s.capture) (hDo : OwnInv (withTop D { f with cells := f.cells.set! l none }))
     (hDl : D.lins = s.lins) (hDct : D.conts = s.conts) (hDsc : ScopesKeep s D)
     (hu : upvarL bd l = false)
-    (hDtf : taskFrames D = taskFrames s := by first | rfl | exact taskFrames_dropState _ _ _)
     (hDfh : ∀ b, ForkHeld s b → ForkHeld D b := by fork_held) :
     FrameInv tys bd (withTop D { f with cells := f.cells.set! l none })
       { f with cells := f.cells.set! l none } (c.run [.kill l]) (i.run [.kill l]) := by
@@ -3347,7 +3427,7 @@ theorem schedView_forkHeld {s s' : State} (h : schedView s' = schedView s) :
     ∀ b, ForkHeld s b → ForkHeld s' b := by
   intro b hb
   simp only [schedView, Prod.mk.injEq] at h
-  exact hb.congr h.2.1 h.1
+  exact hb.congr h.2.1 h.1 (.of_eq h.2.2.2.2.2.1)
 
 theorem CalmP.forkHeld {s s' : State} (h : CalmP s s') : ∀ b, ForkHeld s b → ForkHeld s' b :=
   schedView_forkHeld h.1
@@ -3378,6 +3458,16 @@ def ScopesUp (c : Nat) (a b : Array Weft.Sem.ScopeRec) : Prop :=
     (∃ sc0 p, a[x]? = some sc0 ∧ sc = { sc0 with propagated := p } ∧
       (p = sc0.propagated ∨ sc0.owner = c)) ∨
     (a[x]? = none ∧ ScopeClean sc ∧ sc.owner = c)
+
+/-- `ScopesUp` keeps each old scope with its owner and its children (stage C2). -/
+theorem ScopesUp.grow {c : Nat} {s s' : State} (h : ScopesUp c s.scopes s'.scopes) :
+    ScopesGrow s s' := by
+  intro x sc hsc
+  have hb : x < s'.scopes.size := Nat.lt_of_lt_of_le (lt_of_getElem? hsc) h.1
+  rcases h.2 x _ (Array.getElem?_eq_getElem hb) with ⟨sc0, p, e0, e1, -⟩ | ⟨e0, -⟩
+  · rw [hsc] at e0; cases e0
+    exact ⟨_, Array.getElem?_eq_getElem hb, by rw [e1], fun y hy => by rw [e1]; exact hy⟩
+  · rw [hsc] at e0; cases e0
 
 theorem ScopesUp.refl {c : Nat} (a : Array Weft.Sem.ScopeRec) : ScopesUp c a a :=
   ⟨Nat.le_refl _, fun _ sc h => .inl ⟨sc, sc.propagated, h, rfl, .inl rfl⟩⟩
@@ -4368,9 +4458,9 @@ macro_rules
   | `(tactic| conts_le) =>
     `(tactic| exact Nat.le_of_eq (ContsSame.size (by conts_same)).symm)
 
-/-- The frame invariant holds in a new state where each cell of the frame and of the
-frames below keeps its value or its shape (`Keeps`). -/
-theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
+/-- `inv_keepT` with the weak buffer facts (stage C2): the buffers of the cells of the
+stack, and `OthersHoldB` for the cells of `ForkHeld`. -/
+theorem inv_keepTG {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (ht : TopIs s' f)
     (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
@@ -4384,10 +4474,11 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
     (hsc : ScopesKeep s s' := by scopes_le)
     (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
-      ∀ (a y : Addr), IsCell s a → y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]? := by
-      bufs_same)
+      ∀ (a y : Addr), ((∃ x : LocalId, f.cells[x]? = some (some a)) ∨
+        ∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some a) →
+        y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]?)
     (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
-      OthersHold s s' := by others_same) :
+      OthersHoldB s s') :
     FrameInv tys bd s' f c i := by
   refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz, hown, fun l hl hv0 => ?_,
     vrefs_keep h rfl (fun _ hr => hr) (fun l a ha => (hh l a ha).1) htl hout, ?_, ?_,
@@ -4420,11 +4511,12 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
       exact (hh x b hxb).1
     · intro hre b hel hblt
       have hbc := hel.isCell h.top
-      refine keeps_bufKeep h.own hbc ?_ (fun y hy => hbs ⟨l, hl, hr, hre⟩ b y hbc hy)
       rcases hel with ⟨x, -, hxb, -⟩ | ⟨-, ⟨w, hw, l', hl'⟩ | hfb⟩
-      · exact (hh x b hxb).1
-      · exact hout w hw l' b hl'
-      · exact ((hot ⟨l, hl, hr, hre⟩) b hfb).2 hblt
+      · exact keeps_bufKeep h.own hbc (hh x b hxb).1
+          (fun y hy => hbs ⟨l, hl, hr, hre⟩ b y (.inl ⟨x, hxb⟩) hy)
+      · exact keeps_bufKeep h.own hbc (hout w hw l' b hl')
+          (fun y hy => hbs ⟨l, hl, hr, hre⟩ b y (.inr ⟨w, hw, l', hl'⟩) hy)
+      · exact (((hot ⟨l, hl, hr, hre⟩) b hfb).2 hblt).2
   · obtain ⟨a, b, ha, hv⟩ := h.vecs l hl hv0
     exact ⟨a, b, ha, keeps_vec (hh l a ha).1 hv⟩
   · intro l k hl ho
@@ -4439,6 +4531,34 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
           (fun _ _ hb => .inl hb) (fun b _ ⟨w, hw, y, hy⟩ _ => hout w hw y b hy)⟩
     · obtain ⟨u, hu⟩ := hold hxi
       exact ⟨u, keeps_vec (hh x b hb).1 hu⟩
+
+/-- The frame invariant holds in a new state where each cell of the frame and of the
+frames below keeps its value or its shape (`Keeps`). -/
+theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells}
+    (h : FrameInv tys bd s f c i) (ht : TopIs s' f)
+    (hh : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hks : s'.kept.size ≤ s'.heap.size) (htl : TailSub s s')
+    (hout : ∀ w ∈ s.frames.tail, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
+      Keeps s s' b) (hown : OwnInv s')
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hlk : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → LinKeepAt s s' a := by
+      lin_keep)
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le)
+    (hsc : ScopesKeep s s' := by scopes_le)
+    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+      ∀ (a y : Addr), IsCell s a → y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]? := by
+      bufs_same)
+    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+      OthersHold s s' := by others_same) :
+    FrameInv tys bd s' f c i :=
+  inv_keepTG h ht hh hks htl hout hown hkc hlk hct hsc
+    (fun he a y hc hy => hbs he a y (by
+      rcases hc with ⟨x, hx⟩ | ⟨w, hw, l, hl⟩
+      · exact isCell_top h.top hx
+      · exact .inl ⟨w, List.mem_of_mem_tail hw, l, hl⟩) hy)
+    (fun he => (hot he).withBufs h.own (hbs he))
 
 /-- The frame invariant holds in a new state where each cell of the frame and of the
 frames below keeps its value or its shape (`Keeps`). -/

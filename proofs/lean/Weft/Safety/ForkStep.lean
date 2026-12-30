@@ -236,6 +236,7 @@ theorem fork_parent {env : Env} {tys : Tys} {B : BodyId → Prop}
         (linsUp_of_eq rfl) (contsSame_of_eq rfl rfl))
       (fun a ha => ⟨keeps_of_eq rfl, ha⟩) (fun _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _)
       (ScopesKeep.push (r := { owner := s.cur, henv := f.henv }) rfl rfl rfl)
+      (hot := fun _ => othersHold_of_heap (fun _ hb => hb.congr rfl rfl (.of_push rfl)) (fun _ _ => rfl))
     exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) rfl
       (ScopesKeep.of_eq rfl rfl) rfl
   refine ⟨views_keep hvw rfl (fun y a h => .inl ⟨y, h⟩)
