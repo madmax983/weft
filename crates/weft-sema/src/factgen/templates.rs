@@ -4844,7 +4844,8 @@ fn captures_given_out(
             // The variable of the maker: a maker that is not in the state of
             // this body gives a value that the analysis does not know.
             weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef => {
-                if let Ok(t) = transfer::place_value(&mut em.cx(), decl.maker, st, &cap.source) {
+                let of = em.hx.waiting.of_maker(em.p, decl.maker, st);
+                if let Ok(t) = transfer::place_value(&mut em.cx(), decl.maker, &of, &cap.source) {
                     t.flat().fns
                 } else {
                     once = true;

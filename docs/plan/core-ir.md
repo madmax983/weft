@@ -19899,6 +19899,39 @@ Limits: `fn(l, a) { l.push(a); resume(()) }` as a clause that gets two arguments
 false W0312. The type of a local that is a function value says nothing about its captures, so paths below it can still
 grow to the widening limit; such a check takes some seconds.
 
+### Locals of a clause that the handled code uses as built (hole hunt round 42)
+
+Programs 483 and 484, and `clause_leftovers.rs` (4,776 programs). A clause can give a reference to its own local, or a
+closure over it, to a place outside the handler. The handled code uses it after the `resume`, and so does a later run of
+the clause. The local is there while the clause waits. About 14,200 systematic programs, from the notes of issue #78,
+found six holes:
+
+1. The first run of a clause waits with a reference to its local, and a later run changes the local through a closure in
+   `m`. The changes of a clause that can run again now go to its `resume` node too, also for its own locals
+   (`handlers::continuations`).
+2. `fn e(k) { { let v = [k]; m.push(&v[0]) }; resume(()) }` with `print(m[0])` in the handled code. The local ends, changes
+   or moves away before the `resume`. The facts of the clause had this, but not the node of the handled code that runs the
+   clause. That node now has the reads, the changes and the ends of the locals that the clause gives away
+   (`handlers::own_rows`, `local_ends`). A move counts if the variable has no new value at the `resume`
+   (`handlers::moved_cells`). The end node of the operation has them for the references in parts and in heap slots
+   (`SlotHolds::ended`).
+3. `fn e(k) { let a = || v.clear(); m = || a(); resume(()) }` with `m()` in the handled code. The states of the handled
+   body have no values for the locals of the clause, so the run of `m` found no function value in `a` and did nothing.
+4. A later run of the clause runs `m`. The analysis read the variable `a` of the later run, not the one of the first run.
+5. A clause stores `m = || print(a)` and `t = || { a = 2 }`, and a task runs `t` while a later run of the clause runs `m`.
+   A value does not point into the cell of each variable that its closures capture. So the node that runs the clause had
+   no read of `a`, and there was no W0405. Now the closures of a value name their variables (`Waiting::shared`).
+6. `t = || { a = &w }` with `t()` in the handled code. The new value of `a` was lost, for `m = || a.clear()` and for the
+   clause after its `resume`.
+
+For 3, 4 and 6, the analysis keeps the locals of each clause at its `resume`, at its end, and where other code gave them a
+value (`clause::Waiting`). A read of a captured variable of a clause joins these values with the values in the state. If
+they change after a read, the analysis runs again.
+
+Limits: a clause that moves a part of a local (`eat(s.b)`) after it gave away a closure that reads another part (`s.a`)
+is refused. `v.push(3); m.push(&v[0])` in a clause is a false W0301 (old). A clause that starts a task with a stored
+closure gives a false W0405 if the clause runs one time only and other code runs another closure after it.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

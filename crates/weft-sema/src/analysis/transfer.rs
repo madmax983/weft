@@ -457,6 +457,7 @@ pub fn place_value(
     st: &State,
     place: &Place,
 ) -> Result<Tree, AlphaError> {
+    let st = &*cx.hx.waiting.with_locals(cx.p, body, st);
     if let Some((k, path)) = move_path(cx.p, body, place)? {
         let mut v = if path.is_empty() {
             st.value(k, &path)
@@ -801,7 +802,8 @@ fn copy_env_value(
     // those of the capture.
     if let Some((sb, src)) = super::apply::frame_capture_source(cx.p, c, k as usize, body) {
         let known = st.tree(key(cx.p, sb, src.local)?).is_some();
-        let sv = place_value(cx, sb, st, &src)?.flat();
+        let of = cx.hx.waiting.of_maker(cx.p, sb, st);
+        let sv = place_value(cx, sb, &of, &src)?.flat();
         if known && fns_ty {
             v.fns.clone_from(&sv.fns);
         }
@@ -849,7 +851,8 @@ fn copy_env_value_of(
             None => false,
         };
         if let (Some((sb, q)), true) = (&src, known) {
-            let sv = place_value(cx, *sb, st, q)?.flat();
+            let of = cx.hx.waiting.of_maker(cx.p, *sb, st);
+            let sv = place_value(cx, *sb, &of, q)?.flat();
             v.join(&sv);
         } else if fns_ty {
             if has_made(&whole.fns, c) {
@@ -5222,7 +5225,8 @@ fn capture_slot_keys(
         let Some(cap) = decl.captures.get(k as usize) else {
             return Ok(none);
         };
-        let held = reach_fns(cx, maker, st, &Operand::Copy(cap.source.clone()))?;
+        let of = cx.hx.waiting.of_maker(cx.p, maker, st);
+        let held = reach_fns(cx, maker, &of, &Operand::Copy(cap.source.clone()))?;
         if held.is_empty() || held.contains(&FnVal::Unknown) {
             return Ok(none);
         }
@@ -12029,7 +12033,8 @@ fn apply_value_at(
                     for f in &summary.ret.fns {
                         if let (super::summary::RetFn::Capture(k), false) = (f, made) {
                             if let Some(cap) = decl.captures.get(*k as usize) {
-                                let x = place_value(cx, decl.maker, st, &cap.source)?;
+                                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                                let x = place_value(cx, decl.maker, &of, &cap.source)?;
                                 let x = x.flat();
                                 v.top.many |= x.many;
                                 if summary.ret.fns.len() == 1 {
@@ -12395,10 +12400,11 @@ fn apply_value_at(
                     // N1 of the second review of the ABC preview:
                     // `|| run(mk())`).
                     let src = Operand::Copy(cap.source.clone());
-                    let fns = reach_fns(cx, maker, st, &src)?;
+                    let of = cx.hx.waiting.of_maker(cx.p, maker, st);
+                    let fns = reach_fns(cx, maker, &of, &src)?;
                     let fns = if run.result {
                         let env: Vec<PlaceId> =
-                            reach_refs(cx, maker, st, &src)?.into_iter().collect();
+                            reach_refs(cx, maker, &of, &src)?.into_iter().collect();
                         results_of(cx, Run0 { env: &env, ..r }, &fns)?
                     } else {
                         fns
@@ -12639,7 +12645,8 @@ fn made_fns(
     if let Some((sb, src)) = source {
         let ty = place_ty(cx, sb, &src)?;
         if !matches!(cx.tys.try_get(ty), Some(Ty::Fn(_))) {
-            let fns = reach_fns(cx, sb, r.st, &Operand::Copy(src))?;
+            let of = cx.hx.waiting.of_maker(cx.p, sb, r.st);
+            let fns = reach_fns(cx, sb, &of, &Operand::Copy(src))?;
             if !fns.is_empty() {
                 return Ok(fns);
             }
@@ -12989,7 +12996,8 @@ fn capture_fns(
     };
     match decl.captures.get(k as usize) {
         Some(cap) if cap.mode != weft_ir::CaptureMode::ByMove => {
-            reach_fns(cx, decl.maker, r.st, &Operand::Copy(cap.source.clone()))
+            let of = cx.hx.waiting.of_maker(cx.p, decl.maker, r.st);
+            reach_fns(cx, decl.maker, &of, &Operand::Copy(cap.source.clone()))
         }
         // The closure owns the value of a `ByMove` capture: the value of the
         // closure holds the values of it (a `once` closure `f` stays `once`
@@ -13113,8 +13121,9 @@ fn capture_refs(
     match cap {
         Some((maker, cap)) if !made && cap.mode != weft_ir::CaptureMode::ByMove => {
             let src = Operand::Copy(cap.source.clone());
-            let mut out = reach_refs(cx, maker, r.st, &src)?;
-            for fv in reach_fns(cx, maker, r.st, &src)? {
+            let of = cx.hx.waiting.of_maker(cx.p, maker, r.st);
+            let mut out = reach_refs(cx, maker, &of, &src)?;
+            for fv in reach_fns(cx, maker, &of, &src)? {
                 out.extend(result_refs(cx, r, &fv, (&src, maker), &mut Vec::new())?);
             }
             Ok(out)
@@ -13209,7 +13218,8 @@ fn result_refs(
             continue;
         }
         let src = Operand::Copy(cap.source.clone());
-        for g in reach_fns(cx, decl.maker, r.st, &src)? {
+        let of = cx.hx.waiting.of_maker(cx.p, decl.maker, r.st);
+        for g in reach_fns(cx, decl.maker, &of, &src)? {
             out.extend(result_refs(cx, r, &g, (&src, decl.maker), seen)?);
         }
     }

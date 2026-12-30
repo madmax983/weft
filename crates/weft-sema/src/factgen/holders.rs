@@ -275,6 +275,10 @@ fn reach(facts: &FnFacts, from: &[NodeId], stop: &BTreeSet<NodeId>) -> BTreeSet<
     seen
 }
 
+/// True if a change of the first place makes a reference to the second place
+/// invalid.
+type Hit<'a> = &'a dyn Fn(PlaceId, PlaceId) -> bool;
+
 impl SlotHolds {
     /// Whether the body puts a reference into a heap slot.
     pub fn any(&self) -> bool {
@@ -334,6 +338,41 @@ impl SlotHolds {
         changes: &[(NodeId, PlaceId)],
         skip: &dyn Fn(Key) -> bool,
     ) -> BTreeSet<(usize, PlaceId)> {
+        let hit = |m, r| crate::analysis::apply::may_invalidate(facts, m, r);
+        self.reached_slots(facts, returns, (changes, &hit), skip)
+    }
+
+    /// The roots of `ends` (a local that ends at a node) that a slot of
+    /// [`SlotHolds::held`] still points into at a node of `returns`: the
+    /// reference is there when the local ends (hole hunt round 42).
+    pub fn ended(
+        &self,
+        facts: &FnFacts,
+        returns: &[NodeId],
+        ends: &[(NodeId, PlaceId)],
+        skip: &dyn Fn(Key) -> bool,
+    ) -> BTreeSet<PlaceId> {
+        let root = |q: PlaceId| facts.place(q).root;
+        let hit = |m, r| root(m) == root(r);
+        let left: BTreeSet<_> = self
+            .reached_slots(facts, returns, (ends, &hit), skip)
+            .into_iter()
+            .map(|x| root(x.1))
+            .collect();
+        let all = ends.iter().map(|x| x.1);
+        all.filter(|&q| left.contains(&root(q))).collect()
+    }
+
+    /// The references that a slot holds at a node of `returns`, and at each
+    /// node of a path from a change `(n, m)` of `changes` that hits the
+    /// reference.
+    fn reached_slots(
+        &self,
+        facts: &FnFacts,
+        returns: &[NodeId],
+        (changes, hit): (&[(NodeId, PlaceId)], Hit<'_>),
+        skip: &dyn Fn(Key) -> bool,
+    ) -> BTreeSet<(usize, PlaceId)> {
         let mut out = BTreeSet::new();
         let left = self.held(returns, skip);
         if left.is_empty() || changes.is_empty() {
@@ -355,7 +394,7 @@ impl SlotHolds {
             seen.clear();
             let mut work: Vec<NodeId> = changes
                 .iter()
-                .filter(|&&(_, m)| crate::analysis::apply::may_invalidate(facts, m, r))
+                .filter(|&&(_, m)| hit(m, r))
                 .map(|c| c.0)
                 .collect();
             while let Some(n) = work.pop() {

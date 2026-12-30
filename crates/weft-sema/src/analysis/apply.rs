@@ -1509,8 +1509,9 @@ pub fn closure_sigma(
     for cap in &decl.captures {
         match cap.mode {
             weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef => {
-                let a = transfer::alpha(cx, decl.maker, st, &cap.source)?;
-                let v = transfer::place_value(cx, decl.maker, st, &cap.source)?.flat();
+                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                let a = transfer::alpha(cx, decl.maker, &of, &cap.source)?;
+                let v = transfer::place_value(cx, decl.maker, &of, &cap.source)?.flat();
                 let refs: Vec<PlaceId> = v.refs.into_iter().collect();
                 s.cap_deeps.push(held(cx, &refs)?);
                 s.captures.push(a.places);
@@ -1716,11 +1717,13 @@ pub fn made_sigma(
         // body, a handled body and a clause run in the frame of their site:
         // a variable of the site is a variable there too (hole B1 of the
         // review of stage R0g: a run in a scope body, or as a task).
-        if let Some((sb, src)) =
-            frame_capture_source(p, c, k, body).or_else(|| maker_capture_source(p, c, k, body))
+        if let Some((sb, src)) = frame_capture_source(p, c, k, body)
+            .or_else(|| maker_capture_source(p, c, k, body))
+            .or_else(|| cx.hx.waiting.source(p, c, k))
         {
-            let a = transfer::alpha(cx, sb, st, &src)?;
-            let v = transfer::place_value(cx, sb, st, &src)?.flat();
+            let of = cx.hx.waiting.of_maker(cx.p, sb, st);
+            let a = transfer::alpha(cx, sb, &of, &src)?;
+            let v = transfer::place_value(cx, sb, &of, &src)?.flat();
             let refs: Vec<PlaceId> = v.refs.into_iter().collect();
             let mut deeps = Vec::new();
             for &q in &refs {

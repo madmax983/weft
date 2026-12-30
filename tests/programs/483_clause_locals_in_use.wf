@@ -1,0 +1,223 @@
+// Hole hunt round 42: a clause gives a reference to its own local to a place
+// outside the handler, and the handled code uses it after the `resume`
+// (issue #78). The local must live and stay as it is until then.
+effect Run { fn go(k: u64) }
+effect Other { fn other() }
+
+fn eat(v: Vec<u64>) { print(v.len()) }
+
+mod the_block_of_the_local_ends {
+    fn bad() {
+        let m: Vec<&u64> = []
+        handle Run {
+            fn go(k) {
+                { let v: Vec<u64> = [k]; m.push(&v[0]) }
+                resume(())
+            }
+        } in {
+            go(1)
+            print(m[0]) //~ W0301
+        }
+    }
+
+    pub fn ok() {
+        let m: Vec<&u64> = []
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                m.push(&v[0])
+                resume(())
+            }
+        } in {
+            go(1)
+            print(m[0])
+        }
+    }
+}
+
+mod the_clause_changes_the_local {
+    fn bad() {
+        let m: Vec<&u64> = []
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                m.push(&v[0])
+                v.clear()
+                resume(())
+            }
+        } in {
+            go(1)
+            print(m[0]) //~ W0301
+        }
+    }
+
+    // The change is of another list.
+    pub fn ok() {
+        let m: Vec<&u64> = []
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                let z: Vec<u64> = [k]
+                m.push(&v[0])
+                z.clear()
+                resume(())
+            }
+        } in {
+            go(1)
+            print(m[0])
+        }
+    }
+}
+
+mod the_clause_moves_the_local {
+    fn bad() {
+        let m: fn() = || ()
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                m = || print(v[0])
+                eat(v)
+                resume(())
+            }
+        } in {
+            go(1)
+            m() //~ W0301
+        }
+    }
+
+    // The local has a new value before the `resume`.
+    pub fn ok() {
+        let m: fn() = || ()
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                m = || print(v[0])
+                eat(v)
+                v = [4]
+                resume(())
+            }
+        } in {
+            go(1)
+            m()
+        }
+    }
+}
+
+mod a_later_run_changes_the_local {
+    fn bad() {
+        let m: fn() = || ()
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                if k == 1 {
+                    let r = &v[0]
+                    m = || v.clear()
+                    resume(())
+                    print(r) //~ W0301
+                } else {
+                    m()
+                    resume(())
+                }
+            }
+        } in {
+            go(1)
+            go(2)
+        }
+    }
+}
+
+// The variable `a` of the later run refers to another list.
+mod a_later_run_has_its_own_variable {
+    fn bad() {
+        let m: fn() = || ()
+        let p: Vec<&u64> = []
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                let z: Vec<u64> = [k]
+                let a = &z
+                if k == 1 {
+                    a = &v
+                    m = || a.clear()
+                    p.push(&v[0])
+                    resume(())
+                } else {
+                    m()
+                    resume(())
+                }
+            }
+        } in {
+            go(1)
+            go(2) //~ W0301
+            print(p[0])
+        }
+    }
+
+    pub fn ok() {
+        let m: fn() = || ()
+        let p: Vec<&u64> = []
+        handle Run {
+            fn go(k) {
+                let v: Vec<u64> = [k]
+                let z: Vec<u64> = [k]
+                let a = &z
+                if k == 1 {
+                    m = || a.clear()
+                    p.push(&v[0])
+                    resume(())
+                } else {
+                    m()
+                    resume(())
+                }
+            }
+        } in {
+            go(1)
+            go(2)
+            print(p[0])
+        }
+    }
+}
+
+mod a_closure_runs_a_closure_of_the_clause {
+    fn bad() {
+        let m: fn() = || ()
+        let v: Vec<u64> = [1]
+        handle Run {
+            fn go(k) {
+                let a = || v.clear()
+                m = || a()
+                resume(())
+            }
+        } in {
+            let r = &v[0]
+            go(1)
+            m()
+            print(r) //~ W0301
+        }
+    }
+
+    pub fn ok() {
+        let m: fn() = || ()
+        let v: Vec<u64> = [1]
+        handle Run {
+            fn go(k) {
+                let a = || print(k)
+                m = || a()
+                resume(())
+            }
+        } in {
+            let r = &v[0]
+            go(1)
+            m()
+            print(r)
+        }
+    }
+}
+
+fn main() {
+    the_block_of_the_local_ends.ok()
+    the_clause_changes_the_local.ok()
+    the_clause_moves_the_local.ok()
+    a_later_run_has_its_own_variable.ok()
+    a_closure_runs_a_closure_of_the_clause.ok()
+}

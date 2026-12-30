@@ -5247,6 +5247,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     } else {
         t.table.instructions()
     };
+    let mut given_rows: HashMap<BodyId, GivenRows> = HashMap::new();
+    let given_index = GivenIndex::new(t, facts);
     for r in order {
         let Some((pre, post)) = regions.get(&r.clause) else {
             abort_at.insert(r.node);
@@ -5295,6 +5297,25 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             (&s, &r.ins, r.given.as_deref()),
             (r.node, cap),
         );
+        // What the first part of the clause does to its own locals that a
+        // variable outside the clause points into ([`own_rows`]).
+        if !r.post {
+            let own = given_rows.entry(r.clause).or_insert_with(|| {
+                own_rows(
+                    t,
+                    facts,
+                    hx,
+                    (&ix, &given_index),
+                    r.clause,
+                    (part, pre, post),
+                )
+            });
+            new.reads_at.extend(own.read.iter().map(|&q| (r.node, q)));
+            new.lends_mut
+                .extend(own.changed.iter().map(|&q| (r.node, q)));
+            new.releases_at
+                .extend(own.freed.iter().map(|&q| (r.node, q)));
+        }
         // A clause that moves a part of a value and then reads the whole
         // value through its parameter ([`OpenMove`], W0312).
         let open = open_moves(facts, (part, pre, post), nodes, &all_preds, &owned_roots);
@@ -8192,12 +8213,13 @@ pub fn clause_stale(
         .filter(|(k, _)| inside.contains(&k.body))
         .map(|x| *x.1)
         .collect();
+    let gx = GivenIndex::new(t, facts);
     // A change that comes again in the code of a clause is a change of that
     // clause for its own site (hole hunt round 21): one round for each level
     // of nesting.
     for _ in 0..=clauses.len() {
         let first = facts.mutates_at.len();
-        lost.extend(clause_stale_round(t, &ix, facts, (hx, holds, late)));
+        lost.extend(clause_stale_round(t, (&ix, &gx), facts, (hx, holds, late)));
         let new = facts.mutates_at.get(first..).unwrap_or_default();
         if !new.iter().any(|x| nodes.contains(&x.0)) {
             break;
@@ -8209,7 +8231,7 @@ pub fn clause_stale(
 /// One round of [`clause_stale`].
 fn clause_stale_round(
     t: &Tables<'_>,
-    ix: &Index,
+    (ix, gx): (&Index, &GivenIndex),
     facts: &mut FnFacts,
     (hx, holds, late): (&Handlers, &super::holders::SlotHolds, &LateUses),
 ) -> BTreeSet<LostRead> {
@@ -8238,6 +8260,7 @@ fn clause_stale_round(
         .copied()
         .chain(moves)
         .collect();
+    let mut frees: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
     let readers = slot_readers(t.table, hx, late);
     let aborts = abort_starts(t.table, facts, &key_of);
     let mut new: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
@@ -8275,12 +8298,7 @@ fn clause_stale_round(
         // The nodes where the code of the site goes on: each `resume` (the
         // first part), and each `Return` (the second part, or a clause with
         // no `resume`).
-        let resumes: Vec<NodeId> = facts
-            .cfg_edge
-            .iter()
-            .filter(|(a, b)| pre.contains(a) && post.contains(b) && !post.contains(a))
-            .map(|x| x.0)
-            .collect();
+        let resumes = resume_nodes(gx, hx, c, (&pre, &post));
         let ends = |part: &HashSet<NodeId>| -> Vec<NodeId> {
             let all = returns.iter().filter(|n| part.contains(n));
             all.copied().collect()
@@ -8312,9 +8330,28 @@ fn clause_stale_round(
             }
             let mut out: BTreeSet<PlaceId> = BTreeSet::new();
             for r in refs {
-                out.extend(m.places(facts, &s, r));
+                // The site can hold a reference to a local of the clause
+                // (hole hunt round 42).
+                match m.map(facts, &s, r) {
+                    Mapped::Param(_, ps) => out.extend(ps),
+                    Mapped::Same(q) => {
+                        out.insert(q);
+                    }
+                    Mapped::Own => {
+                        out.insert(r);
+                    }
+                }
             }
             out
+        };
+        // The locals of the clause that end in the part while a variable of
+        // the site points into them (hole hunt round 42).
+        let ended = |facts: &FnFacts, part: &HashSet<NodeId>, ends: &[NodeId]| {
+            let mut rows = local_ends(t, facts, hx, (ix, gx), part);
+            rows.extend(moved_cells(facts, gx, ends, part));
+            rows.sort_unstable();
+            rows.dedup();
+            holds.ended(facts, ends, &rows, &skip)
         };
         let runs = || {
             hx.runs
@@ -8326,10 +8363,20 @@ fn clause_stale_round(
         let node = |k: &NodeKey, phase| t.table.get(NodeKey { phase, ..*k });
         let same_site =
             |a: &NodeKey, b: &NodeKey| (a.body, a.block, a.at) == (b.body, b.block, b.at);
-        let mut add = |facts: &FnFacts, from: &[NodeId], end: NodeId, refs: &BTreeSet<PlaceId>| {
+        // The changes at the nodes `from`, and those of `part` that change a
+        // local of the clause: they are only in the clause.
+        let mine = ix.subtree(c);
+        let of_clause = |facts: &FnFacts, m: PlaceId| {
+            frame_body(t.roots, facts.place(m).root).is_some_and(|b| mine.contains(&b))
+        };
+        let mut add = |facts: &FnFacts,
+                       (from, part): (&[NodeId], &HashSet<NodeId>),
+                       end: NodeId,
+                       refs: &BTreeSet<PlaceId>| {
             for &(n, m) in &changes {
                 let hit = |&r: &PlaceId| crate::analysis::apply::may_invalidate(facts, m, r);
-                if n != end && from.contains(&n) && refs.iter().any(hit) {
+                let here = from.contains(&n) || (part.contains(&n) && of_clause(facts, m));
+                if n != end && here && refs.iter().any(hit) {
                     new.insert((end, m));
                 }
             }
@@ -8346,7 +8393,8 @@ fn clause_stale_round(
                 continue;
             }
             let refs = stale(facts, &pre, &resumes, again);
-            if refs.is_empty() {
+            let gone = ended(facts, &pre, &resumes);
+            if refs.is_empty() && gone.is_empty() {
                 continue;
             }
             for r in at {
@@ -8357,7 +8405,8 @@ fn clause_stale_round(
                     .into_iter()
                     .find_map(|x| node(k, x))
                     .unwrap_or(r.node);
-                add(facts, &[r.node], end, &refs);
+                add(facts, (&[r.node], &pre), end, &refs);
+                frees.extend(gone.iter().map(|&q| (end, q)));
             }
         }
         // Other code of the same call can run after the clause: the callee, a
@@ -8435,7 +8484,8 @@ fn clause_stale_round(
         for (d, ends) in abort_ends(t.table, c, b) {
             for (part, late) in [(&pre, false), (&post, true)] {
                 let refs = stale(facts, part, &ends, first.len() > 1);
-                if refs.is_empty() {
+                let gone = ended(facts, part, &ends);
+                if refs.is_empty() && gone.is_empty() {
                     continue;
                 }
                 for r in runs().filter(|r| r.post == late) {
@@ -8443,7 +8493,8 @@ fn clause_stale_round(
                         continue;
                     };
                     for end in abort_nodes_of(t, &aborts, (k, late), d) {
-                        add(facts, &[r.node], end, &refs);
+                        add(facts, (&[r.node], part), end, &refs);
+                        frees.extend(gone.iter().map(|&q| (end, q)));
                     }
                 }
             }
@@ -8455,7 +8506,7 @@ fn clause_stale_round(
                 .get(&r.node)
                 .and_then(|k| node(k, Phase::PostValue))
                 .unwrap_or(r.node);
-            add(facts, &[r.node], end, &refs);
+            add(facts, (&[r.node], &post), end, &refs);
         }
         // A clause with no `resume` ends the `handle` at its `Landing` node.
         let out = ends(&pre);
@@ -8473,7 +8524,7 @@ fn clause_stale_round(
                 |x| matches!(x.term.kind, TermKind::Handle { handler, .. } if handler == h),
             );
             if mine {
-                add(facts, &from, end, &refs);
+                add(facts, (&from, &pre), end, &refs);
             }
         }
     }
@@ -8481,6 +8532,9 @@ fn clause_stale_round(
     facts
         .mutates_at
         .extend(new.union(&after).filter(|x| !muts.contains(x)));
+    let released: HashSet<(NodeId, PlaceId)> = facts.releases_at.iter().copied().collect();
+    let more = frees.into_iter().filter(|x| !released.contains(x));
+    facts.releases_at.extend(more);
     lost
 }
 
@@ -8868,6 +8922,7 @@ pub fn continuations(
         }
         m
     };
+    let own_changes: BTreeSet<PlaceId> = changes.values().flatten().copied().collect();
     let rg = Region {
         p,
         ix: &ix,
@@ -8875,6 +8930,7 @@ pub fn continuations(
         succ: &succ,
         multi: multi_handlers(facts, hx, &multi),
     };
+    let mut given_index: Option<GivenIndex> = None;
     for &(r, h, c) in &hx.resumes {
         let Some(seen) = rg.of(h, c) else {
             continue;
@@ -8963,6 +9019,17 @@ pub fn continuations(
             );
         }
         freed.retain(|&q| !own.contains(&facts.place(q).root));
+        if rg.reruns(h, c) {
+            let gx = given_index.get_or_insert_with(|| GivenIndex::new(t, facts));
+            let given = GivenLocals::of(
+                t,
+                facts,
+                gx,
+                &ix.subtree(c),
+                (hx.waiting.held(c), hx.waiting.shared(c)),
+            );
+            changed.extend(own_changes.iter().filter(|&&q| given.has(facts, q)));
+        }
         // The places of the parameters of the clause.
         let mut params: Vec<(PlaceId, PlaceId)> = Vec::new();
         if let Some(s) = joined.get(&c) {
@@ -9041,6 +9108,466 @@ pub fn continuations(
         rests.push((r, nodes));
     }
     Ok(rests)
+}
+
+/// What a clause gives away of its frame: a variable outside the clause points
+/// into it.
+///
+/// The clause can store a closure over its local, or a reference to it, in a
+/// variable of the function (issue #78, hole hunt round 42).
+#[derive(Debug, Default)]
+struct GivenLocals {
+    /// The roots of the locals of the clause, of their cells, and of the
+    /// frames of the callees that the clause runs.
+    roots: HashSet<weft_facts::RootId>,
+    /// The variables outside the clause that reach one of them.
+    vars: HashSet<VarId>,
+    /// The locals of these variables.
+    holders: HashSet<crate::analysis::Key>,
+}
+
+/// The tables that [`GivenLocals`] and [`own_rows`] read, made one time for
+/// all the clauses of a function. The loop over the runs of the clauses adds
+/// no row to the relations that they come from.
+struct GivenIndex {
+    /// The local of each variable that a value or a part of a local has.
+    local_of: HashMap<VarId, (BodyId, Option<crate::analysis::Key>)>,
+    /// The `points_into` rows into the frame of each body ([`frame_body`]):
+    /// the variable and the root.
+    into_body: HashMap<BodyId, Vec<(VarId, weft_facts::RootId)>>,
+    /// The variables that point into each local or into its cell.
+    into_local: HashMap<crate::analysis::Key, Vec<VarId>>,
+    /// The roots of the frame of each body ([`frame_roots`]).
+    roots: HashMap<BodyId, Vec<PlaceId>>,
+    /// The roots that end with each variable.
+    ends: HashMap<VarId, Vec<PlaceId>>,
+    /// The locals with a cell: the variable of the value, the root of the
+    /// value and the cell.
+    cells: Vec<(VarId, PlaceId, PlaceId)>,
+    /// The successors of each node (`cfg_edge`).
+    succs: Preds,
+    /// The predecessors of each node (`cfg_edge`).
+    preds: Preds,
+}
+
+impl GivenIndex {
+    fn new(t: &Tables<'_>, facts: &FnFacts) -> Self {
+        let mut out = Self {
+            local_of: HashMap::new(),
+            into_body: HashMap::new(),
+            into_local: HashMap::new(),
+            roots: HashMap::new(),
+            ends: HashMap::new(),
+            cells: Vec::new(),
+            succs: HashMap::new(),
+            preds: HashMap::new(),
+        };
+        for k in t.vars.keys() {
+            if let Some(v) = t.vars.get(k) {
+                out.local_of.insert(v, (k.body(), k.local()));
+            }
+        }
+        for &(v, q) in &facts.points_into {
+            let root = facts.place(q).root;
+            if let Some(b) = frame_body(t.roots, root) {
+                out.into_body.entry(b).or_default().push((v, root));
+            }
+            if let Some(k) = root_local(t.roots, root) {
+                out.into_local.entry(k).or_default().push(v);
+            }
+        }
+        for (b, r) in frame_roots(t.roots) {
+            out.roots.entry(b).or_default().push(r);
+        }
+        let values: HashMap<_, PlaceId> = t.roots.local_roots().collect();
+        for (k, &r) in &values {
+            if let Some(v) = t.vars.get(&VarKey::S(k.0, k.1)) {
+                out.ends.entry(v).or_default().push(r);
+            }
+        }
+        for (k, r) in t.roots.cell_roots() {
+            if let Some(v) = t.vars.get(&VarKey::C(k.0, k.1)) {
+                out.ends.entry(v).or_default().push(r);
+            }
+            if let (Some(v), Some(&value)) = (t.vars.get(&VarKey::S(k.0, k.1)), values.get(&k)) {
+                out.cells.push((v, value, r));
+            }
+        }
+        // The rows of the frames (those of the locals can come later).
+        for &(r, v) in &facts.owner {
+            out.ends.entry(v).or_default().push(r);
+        }
+        for &(a, b) in &facts.cfg_edge {
+            out.succs.entry(a).or_default().push(b);
+            out.preds.entry(b).or_default().push(a);
+        }
+        out
+    }
+}
+
+/// The local whose value or cell is root `root`. The cell of a local and its
+/// value are one local.
+fn root_local(roots: &Roots, root: weft_facts::RootId) -> Option<crate::analysis::Key> {
+    match roots.role(root) {
+        Some(Role::Local(k) | Role::Cell(k)) => Some(k),
+        _ => None,
+    }
+}
+
+impl GivenLocals {
+    /// What the clause with the bodies `bodies` gives away.
+    fn of(
+        t: &Tables<'_>,
+        facts: &FnFacts,
+        ix: &GivenIndex,
+        bodies: &[BodyId],
+        (held, shared): (Option<&clause::Held>, Option<&clause::Shared>),
+    ) -> Self {
+        let outside = |v: VarId| ix.local_of.get(&v).filter(|x| !bodies.contains(&x.0));
+        let mine = |root| frame_body(t.roots, root).is_some_and(|b| bodies.contains(&b));
+        let root_of = |q: PlaceId| facts.place(q).root;
+        let mut out = Self::default();
+        let mut own: HashSet<weft_facts::RootId> = HashSet::new();
+        for &(v, root) in bodies.iter().filter_map(|b| ix.into_body.get(b)).flatten() {
+            if let Some((_, k)) = outside(v) {
+                own.insert(root);
+                out.vars.insert(v);
+                out.holders.extend(*k);
+            }
+        }
+        // The parts of a variable (`m.f`) have no rows yet: the analysis knows
+        // what their values hold.
+        for (k, ps) in held.into_iter().flatten() {
+            if !bodies.contains(&k.0) && ps.iter().any(|&q| mine(root_of(q))) {
+                own.extend(ps.iter().map(|&q| root_of(q)).filter(|&x| mine(x)));
+                out.holders.insert(*k);
+            }
+        }
+        let mut keys: HashSet<_> = own.iter().filter_map(|&r| root_local(t.roots, r)).collect();
+        for (k, vars) in shared.into_iter().flatten() {
+            let mut of_clause = vars.iter().filter(|x| bodies.contains(&x.0)).peekable();
+            if !bodies.contains(&k.0) && of_clause.peek().is_some() {
+                keys.extend(of_clause);
+                out.holders.insert(*k);
+            }
+        }
+        if own.is_empty() && keys.is_empty() {
+            return out;
+        }
+        // What a local that the clause gives away points into, or shares, goes
+        // with it.
+        let mut work: Vec<_> = keys.iter().copied().collect();
+        while let Some(k) = work.pop() {
+            let points = held.and_then(|h| h.get(&k)).into_iter().flatten();
+            let roots: Vec<_> = points.map(|&q| root_of(q)).filter(|&x| mine(x)).collect();
+            let vars = shared.and_then(|h| h.get(&k)).into_iter().flatten();
+            let more = roots
+                .iter()
+                .filter_map(|&r| root_local(t.roots, r))
+                .chain(vars.copied().filter(|x| bodies.contains(&x.0)));
+            work.extend(more.filter(|&x| keys.insert(x)));
+            own.extend(roots);
+        }
+        out.roots = bodies
+            .iter()
+            .filter_map(|b| ix.roots.get(b))
+            .flatten()
+            .map(|&q| root_of(q))
+            .filter(|r| {
+                own.contains(r) || root_local(t.roots, *r).is_some_and(|k| keys.contains(&k))
+            })
+            .collect();
+        // A variable that points into a holder reaches the locals too.
+        let mut work: Vec<_> = out.holders.iter().copied().collect();
+        while let Some(k) = work.pop() {
+            for &v in ix.into_local.get(&k).into_iter().flatten() {
+                let Some((_, of)) = outside(v) else {
+                    continue;
+                };
+                out.vars.insert(v);
+                work.extend(of.filter(|&x| out.holders.insert(x)));
+            }
+        }
+        out
+    }
+
+    /// True if place `q` is in one of the roots.
+    fn has(&self, facts: &FnFacts, q: PlaceId) -> bool {
+        self.roots.contains(&facts.place(q).root)
+    }
+}
+
+/// The body whose frame has root `root`: the body of a local or of its cell,
+/// or the body that runs the callee of a frame root.
+fn frame_body(roots: &Roots, root: weft_facts::RootId) -> Option<BodyId> {
+    match roots.role(root) {
+        Some(Role::Local(k) | Role::Cell(k)) => Some(k.0),
+        Some(Role::Frame(inst)) => Some(crate::analysis::transfer::inst_body(inst)),
+        _ => None,
+    }
+}
+
+/// The roots that [`frame_body`] knows, each with its body.
+fn frame_roots(roots: &Roots) -> impl Iterator<Item = (BodyId, PlaceId)> + '_ {
+    let locals = roots.local_roots().chain(roots.cell_roots());
+    let frames = roots.frame_roots();
+    locals
+        .map(|(k, r)| (k.0, r))
+        .chain(frames.map(|(i, r)| (crate::analysis::transfer::inst_body(i), r)))
+}
+
+/// What the first part of a clause does to its own locals that a variable
+/// outside the clause points into ([`own_rows`]).
+#[derive(Default)]
+struct GivenRows {
+    /// The places that it reads.
+    read: Vec<PlaceId>,
+    /// The places that it changes.
+    changed: Vec<PlaceId>,
+    /// The places that it frees.
+    freed: Vec<PlaceId>,
+}
+
+/// The places that clause `c` gives away ([`GivenLocals`]) and that the nodes
+/// `nodes` of the clause read or change, and those that they free: a move, the
+/// end of a scope or of a callee, or the end of a handler inside the clause.
+///
+/// The code after a perform can use the variable that has the reference, so
+/// the node that runs the clause has these rows too. A change counts only
+/// after a node that uses such a variable: a clause can change its local
+/// before it gives it away.
+fn own_rows(
+    t: &Tables<'_>,
+    facts: &FnFacts,
+    hx: &Handlers,
+    (ix, gx): (&Index, &GivenIndex),
+    c: BodyId,
+    (part, pre, post): (&FnFacts, &HashSet<NodeId>, &HashSet<NodeId>),
+) -> GivenRows {
+    let given = GivenLocals::of(
+        t,
+        facts,
+        gx,
+        &ix.subtree(c),
+        (hx.waiting.held(c), hx.waiting.shared(c)),
+    );
+    if given.roots.is_empty() {
+        return GivenRows::default();
+    }
+    let mut after = after_holders(t, facts, gx, &given, (part, pre));
+    // The code after the perform runs only from a `resume` on.
+    let resumes = resume_nodes(gx, hx, c, (pre, post));
+    let goes_on = before_resumes(gx, &resumes, |x| pre.contains(&x));
+    after.retain(|x| goes_on.contains(x));
+    let changed: BTreeSet<PlaceId> = part
+        .mutates_at
+        .iter()
+        .chain(&part.lends_mut)
+        .filter(|&&(x, q)| after.contains(&x) && given.has(facts, q))
+        .map(|x| x.1)
+        .collect();
+    let moved: HashSet<VarId> = part
+        .moved_at
+        .iter()
+        .filter(|x| after.contains(&x.1))
+        .map(|x| x.0)
+        .collect();
+    let bodies = ix.subtree(c);
+    let own_locals = bodies.iter().filter_map(|b| gx.roots.get(b)).flatten();
+    let freed: BTreeSet<PlaceId> = own_locals
+        .filter(|&&q| match t.roots.role(facts.place(q).root) {
+            Some(Role::Local(k)) => {
+                let v = t.vars.get(&VarKey::S(k.0, k.1));
+                v.is_some_and(|v| moved.contains(&v))
+            }
+            _ => false,
+        })
+        .copied()
+        .chain(
+            local_ends(t, facts, hx, (ix, gx), &after)
+                .into_iter()
+                .chain(moved_cells(facts, gx, &resumes, &after))
+                .chain(part.releases_at.iter().copied())
+                .chain(part.moved_part.iter().map(|&(q, x)| (x, q)))
+                .filter(|x| after.contains(&x.0))
+                .map(|x| x.1),
+        )
+        .filter(|&q| given.has(facts, q))
+        .collect();
+    let read: BTreeSet<PlaceId> = part
+        .reads_at
+        .iter()
+        .filter(|&&(x, q)| after.contains(&x) && given.has(facts, q))
+        .map(|x| x.1)
+        .collect();
+    GivenRows {
+        read: read.into_iter().collect(),
+        changed: changed.into_iter().collect(),
+        freed: freed.into_iter().collect(),
+    }
+}
+
+/// The roots of the locals of the component, of their cells and of the frames
+/// of callees that end at a node of `nodes`, with the node: the end of a
+/// scope, and the end of a handler (the frames of its clauses).
+fn local_ends(
+    t: &Tables<'_>,
+    facts: &FnFacts,
+    hx: &Handlers,
+    (ix, gx): (&Index, &GivenIndex),
+    nodes: &HashSet<NodeId>,
+) -> Vec<(NodeId, PlaceId)> {
+    let mut out: Vec<(NodeId, PlaceId)> = facts
+        .scope_end
+        .iter()
+        .filter(|(_, n)| nodes.contains(n))
+        .flat_map(|(v, n)| gx.ends.get(v).into_iter().flatten().map(|&r| (*n, r)))
+        .collect();
+    let posts = hx.ends.iter().map(|&(h, _, post)| (h, post));
+    for (h, post) in posts
+        .chain(hx.landings.iter().copied())
+        .filter(|x| nodes.contains(&x.1))
+    {
+        let clauses = t.p.handlers.get(h.index()).into_iter();
+        let inner = clauses.flat_map(|d| d.clauses.iter().flat_map(|x| ix.subtree(x.1)));
+        let ends = inner.filter_map(|b| gx.roots.get(&b)).flatten();
+        out.extend(ends.map(|&r| (post, r)));
+    }
+    out
+}
+
+/// The cells of the captured variables that a node of `nodes` moves, or moves
+/// a part of, each with the node, if a path from the move to a node of `ends` gives the variable
+/// (or the part) no new value.
+///
+/// The move of a part ends the whole cell: a reference to the cell does not
+/// say which parts the closure reads.
+///
+/// A closure that the clause stored in a place of the site reads the cell
+/// after the `resume` (hole hunt round 42: `m.push(|| print(v[0])); eat(v)`).
+fn moved_cells(
+    facts: &FnFacts,
+    gx: &GivenIndex,
+    ends: &[NodeId],
+    nodes: &HashSet<NodeId>,
+) -> Vec<(NodeId, PlaceId)> {
+    let mut out = Vec::new();
+    let mut moves: HashMap<VarId, Vec<NodeId>> = HashMap::new();
+    for &(v, n) in facts.moved_at.iter().filter(|x| nodes.contains(&x.1)) {
+        moves.entry(v).or_default().push(n);
+    }
+    if moves.is_empty() {
+        return out;
+    }
+    for &(v, root, cell) in &gx.cells {
+        for &n in moves.get(&v).into_iter().flatten() {
+            let top = facts.place(root).root;
+            let own = |q: PlaceId| facts.place(q).root == top;
+            let mut parts: Vec<PlaceId> = facts
+                .moved_part
+                .iter()
+                .filter(|x| x.1 == n && own(x.0))
+                .map(|x| x.0)
+                .collect();
+            if parts.is_empty() {
+                parts.push(root);
+            }
+            let rebound = facts.rebound_at.iter().filter(|x| x.0 == v);
+            let rebound: Vec<NodeId> = rebound.map(|x| x.1).filter(|&x| x != n).collect();
+            for q in parts {
+                let filled = |x: NodeId| {
+                    let mut of = facts.mutates_at.iter().filter(|m| m.0 == x && own(m.1));
+                    let whole = of.clone().next().is_none();
+                    let steps = &facts.place(q).steps;
+                    whole || of.any(|m| steps.starts_with(&facts.place(m.1).steps))
+                };
+                let closed: HashSet<NodeId> =
+                    rebound.iter().copied().filter(|&x| filled(x)).collect();
+                if before_resumes(gx, ends, |x| !closed.contains(&x)).contains(&n) {
+                    out.push((n, cell));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The nodes of clause `c` where the code after its perform goes on: each
+/// `resume`, and each last node of the part `pre` before the part `post`.
+fn resume_nodes(
+    gx: &GivenIndex,
+    hx: &Handlers,
+    c: BodyId,
+    (pre, post): (&HashSet<NodeId>, &HashSet<NodeId>),
+) -> Vec<NodeId> {
+    // A `resume` in a loop is in both parts.
+    let own = hx.resumes.iter().filter(|x| x.2 == c).map(|x| x.0);
+    let next = |a: &NodeId| gx.succs.get(a).into_iter().flatten();
+    let mut out: Vec<NodeId> = pre
+        .iter()
+        .filter(|&a| !post.contains(a) && next(a).any(|b| post.contains(b)))
+        .copied()
+        .chain(own.filter(|x| pre.contains(x)))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The nodes from which a path of nodes with `open` reaches a node of `to`,
+/// and the nodes of `to`.
+fn before_resumes(
+    gx: &GivenIndex,
+    to: &[NodeId],
+    open: impl Fn(NodeId) -> bool,
+) -> HashSet<NodeId> {
+    let mut seen: HashSet<NodeId> = to.iter().copied().collect();
+    let mut work: Vec<NodeId> = to.to_vec();
+    while let Some(x) = work.pop() {
+        if !open(x) {
+            continue;
+        }
+        for &y in gx.preds.get(&x).into_iter().flatten() {
+            if open(y) && seen.insert(y) {
+                work.push(y);
+            }
+        }
+    }
+    seen
+}
+
+/// The nodes of `nodes` that use a variable of `given` outside the clause,
+/// and each node that a path from one of them reaches.
+fn after_holders(
+    t: &Tables<'_>,
+    facts: &FnFacts,
+    gx: &GivenIndex,
+    given: &GivenLocals,
+    (part, nodes): (&FnFacts, &HashSet<NodeId>),
+) -> HashSet<NodeId> {
+    let held = |q: PlaceId| match t.roots.role(facts.place(q).root) {
+        Some(Role::Local(k) | Role::Cell(k)) => given.holders.contains(&k),
+        _ => false,
+    };
+    let of_places = [&part.reads_at, &part.mutates_at, &part.lends_mut];
+    let places = of_places.into_iter().flatten().filter(|x| held(x.1));
+    let mut work: Vec<NodeId> = part
+        .uses
+        .iter()
+        .filter(|(v, _)| given.vars.contains(v))
+        .map(|x| x.1)
+        .chain(places.map(|x| x.0))
+        .filter(|x| nodes.contains(x))
+        .collect();
+    let mut after: HashSet<NodeId> = work.iter().copied().collect();
+    while let Some(x) = work.pop() {
+        for &y in gx.succs.get(&x).into_iter().flatten() {
+            if nodes.contains(&y) && after.insert(y) {
+                work.push(y);
+            }
+        }
+    }
+    after
 }
 
 /// The handler of each node that runs a clause that can resume more than

@@ -1169,7 +1169,7 @@ pub fn emit_parts(
         // the analysis found: they get re-entry edges, and the analysis runs
         // again with their cycles (plan stage F16).
         let new = new_rows(&hx, &mut known);
-        if new.is_empty() {
+        if new.is_empty() && !hx.waiting.stale {
             real_row_cycles(&mut cycles, p, &comp, &hx);
             break st;
         }
@@ -3531,6 +3531,7 @@ fn fresh_handlers(hx: &mut crate::analysis::clause::Handlers) -> crate::analysis
     out.escapes = std::mem::take(&mut hx.escapes);
     out.seed_ok = std::mem::take(&mut hx.seed_ok);
     out.seed_given = std::mem::take(&mut hx.seed_given);
+    out.waiting = hx.waiting.carry_over();
     out
 }
 
@@ -3820,7 +3821,8 @@ fn env_value(
                 Tree::leaf(AbsVal::refs([cx.roots.capture(cx.facts, cb, k32, &name)]))
             }
             (CaptureMode::ByRef, Some(st)) => {
-                let a = crate::analysis::transfer::alpha(cx, decl.maker, st, &cap.source)?;
+                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                let a = crate::analysis::transfer::alpha(cx, decl.maker, &of, &cap.source)?;
                 Tree::leaf(AbsVal::refs(a.places))
             }
             // A value of a type parameter can be or hold a reference: the
@@ -3833,7 +3835,8 @@ fn env_value(
                 Tree::leaf(v)
             }
             (CaptureMode::ByMove, Some(st)) => {
-                crate::analysis::transfer::place_value(cx, decl.maker, st, &cap.source)?
+                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                crate::analysis::transfer::place_value(cx, decl.maker, &of, &cap.source)?
             }
             // A `Kept` reference points into the `CaptureHeld` root, as a
             // reference through the capture does (stage F12).
@@ -3998,7 +4001,7 @@ fn closure_summary(
             (env, states)
         };
         let new = new_rows(&hx, &mut known);
-        if new.is_empty() {
+        if new.is_empty() && !hx.waiting.stale {
             real_row_cycles(&mut cycles, p, &comp, &hx);
             break r;
         }
@@ -4881,7 +4884,7 @@ fn emit_closure(
         };
         let new = new_rows(&hx, &mut known);
         let rows_comp: &[weft_ir::BodyId] = if nested { unit } else { &[cb] };
-        if new.is_empty() {
+        if new.is_empty() && !hx.waiting.stale {
             real_row_cycles(&mut cycles, p, rows_comp, &hx);
             break r;
         }

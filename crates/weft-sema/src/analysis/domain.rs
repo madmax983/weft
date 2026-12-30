@@ -1147,6 +1147,13 @@ impl State {
         self.vals.iter().map(|(k, t)| (k, &**t))
     }
 
+    /// The function values that the value of each local holds.
+    #[must_use]
+    pub fn fns(&self) -> BTreeMap<Key, BTreeSet<FnVal>> {
+        let all = self.vals.iter().map(|(k, t)| (*k, t.flat().fns));
+        all.filter(|x| !x.1.is_empty()).collect()
+    }
+
     /// The places of the value of each local: the places of each part of
     /// its tree (for the widening at a loop head, `super::widen`).
     pub fn places(&self) -> BTreeMap<Key, BTreeSet<PlaceId>> {
@@ -1206,6 +1213,12 @@ impl State {
         self.holes.0.remove_bodies(of);
     }
 
+    /// True if a local of a body for which `of` is true has a value.
+    #[must_use]
+    pub fn has_bodies(&self, of: &dyn Fn(BodyId) -> bool) -> bool {
+        self.vals.chunks.keys().any(|c| of(c.0))
+    }
+
     /// A copy of `self` where each local of a body for which `of` is true has
     /// its value, its may part, its must part and its holes from `o`: the
     /// locals of a clause keep their values across a `resume`, and the
@@ -1220,6 +1233,25 @@ impl State {
         out.must.0.copy_bodies(&o.must.0, of);
         out.holes.0.copy_bodies(&o.holes.0, of);
         out.lose_tasks(o.lost.iter().copied());
+        out
+    }
+
+    /// A copy of `self` where the value of each local also has its value in
+    /// `o`. None if that changes nothing.
+    #[must_use]
+    pub fn with_values_of(&self, o: &Self) -> Option<Self> {
+        let mut out: Option<Self> = None;
+        for (k, t) in o.vals.iter() {
+            let mut j = match self.vals.get(*k) {
+                Some(mine) if Rc::ptr_eq(mine, t) || mine.includes(t) => continue,
+                Some(mine) => (**mine).clone(),
+                None => Tree::none(),
+            };
+            if j.join(t) {
+                let out = out.get_or_insert_with(|| self.clone());
+                out.vals.insert(*k, Rc::new(j));
+            }
+        }
         out
     }
 

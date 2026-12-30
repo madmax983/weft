@@ -1,0 +1,142 @@
+// Hole hunt round 42: a closure that a clause stores shares a variable of the
+// clause. Other code reads the variable, or gives it a new value, through the
+// closure (issue #78).
+effect Run { fn go(k: u64) }
+
+mod a_task_races_with_a_later_run {
+    fn bad() {
+        let read: fn() = || ()
+        let write: fn() = || ()
+        handle Run {
+            fn go(k) {
+                let n: u64 = k
+                if k == 1 {
+                    read = || print(n)
+                    write = || { n = 2 }
+                    resume(())
+                } else {
+                    read()
+                    resume(())
+                }
+            }
+        } in {
+            go(1)
+            scope { s =>
+                s.spawn(write)
+                go(2) //~ W0405
+            }
+        }
+    }
+
+    // The task ends before the later run.
+    pub fn ok() / async {
+        let read: fn() = || ()
+        let write: fn() = || ()
+        handle Run {
+            fn go(k) {
+                let n: u64 = k
+                if k == 1 {
+                    read = || print(n)
+                    write = || { n = 2 }
+                    resume(())
+                } else {
+                    read()
+                    resume(())
+                }
+            }
+        } in {
+            go(1)
+            scope { s =>
+                s.spawn(write)
+                ()
+            }
+            go(2)
+        }
+    }
+}
+
+mod the_handled_code_changes_the_variable {
+    fn bad() {
+        let clear: fn() = || ()
+        let change: fn() = || ()
+        let w: Vec<u64> = [1]
+        let z: Vec<u64> = [2]
+        handle Run {
+            fn go(k) {
+                let a = &z
+                clear = || a.clear()
+                change = || { a = &w }
+                resume(())
+            }
+        } in {
+            go(1)
+            change()
+            let r = &w[0]
+            clear()
+            print(r) //~ W0301
+        }
+    }
+
+    // The variable is a list of the clause.
+    pub fn ok() {
+        let clear: fn() = || ()
+        let w: Vec<u64> = [1]
+        handle Run {
+            fn go(k) {
+                let a: Vec<u64> = [2]
+                clear = || a.clear()
+                resume(())
+            }
+        } in {
+            go(1)
+            let r = &w[0]
+            clear()
+            print(r)
+        }
+    }
+}
+
+mod the_clause_goes_on_with_the_new_value {
+    fn bad() {
+        let change: fn() = || ()
+        let w: Vec<u64> = [1]
+        let z: Vec<u64> = [2]
+        handle Run {
+            fn go(k) {
+                let r = &w[0]
+                let a = &z
+                change = || { a = &w }
+                resume(())
+                a.clear()
+                print(r) //~ W0301
+            }
+        } in {
+            go(1)
+            change()
+        }
+    }
+}
+
+mod the_clause_changes_the_variable_after_the_resume {
+    fn bad() {
+        let clear: fn() = || ()
+        let w: Vec<u64> = [1]
+        let z: Vec<u64> = [2]
+        handle Run {
+            fn go(k) {
+                let a = &z
+                clear = || a.clear()
+                resume(())
+                a = &w
+            }
+        } in { go(1) }
+        let r = &w[0]
+        clear()
+        print(r) //~ W0301
+    }
+}
+
+fn main() / async {
+    a_task_races_with_a_later_run.ok()
+    the_handled_code_changes_the_variable.ok()
+}

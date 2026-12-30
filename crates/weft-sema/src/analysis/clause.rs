@@ -190,6 +190,177 @@ pub struct OpFirst {
     pub op_first: BTreeSet<String>,
 }
 
+/// The values of the locals of each clause that waits at a `resume`.
+///
+/// The states of the handled body have no values for these locals. But the
+/// handled body can run a closure that the clause stored in a place of the
+/// site, and the captures of the closure are locals of the clause (hole hunt
+/// round 42: `fn e(k) { let a = || v.clear(); m = || a(); resume(()) }`).
+#[derive(Clone, Debug, Default)]
+pub struct Waiting {
+    /// For each clause: the join of its locals at its resume points.
+    at: BTreeMap<BodyId, State>,
+    /// For each clause: the places that the value of each local points into
+    /// at its resume points (the locals of the site too).
+    held: BTreeMap<BodyId, Held>,
+    /// For each clause: the variables that the closures in the value of each
+    /// local share with their maker, at its resume points. A value does not
+    /// point into the cell of each such variable.
+    shared: BTreeMap<BodyId, Shared>,
+    /// The clauses whose locals a node of another body read.
+    read: BTreeSet<BodyId>,
+    /// The locals of a clause changed after a read: the analysis must run
+    /// again.
+    pub stale: bool,
+}
+
+/// The places that the value of each local points into.
+pub type Held = BTreeMap<super::domain::Key, BTreeSet<weft_facts::PlaceId>>;
+
+/// The variables that the closures in the value of each local capture by
+/// reference.
+pub type Shared = BTreeMap<super::domain::Key, BTreeSet<super::domain::Key>>;
+
+/// The variables that the closures `fns` capture by reference.
+fn shared_vars(p: &Program, fns: &BTreeSet<super::FnVal>) -> BTreeSet<super::domain::Key> {
+    let closures = fns.iter().filter_map(|f| match f {
+        super::FnVal::Closure(c) | super::FnVal::Made(c, _) => p.closures.get(c.index()),
+        _ => None,
+    });
+    closures
+        .flat_map(|d| d.captures.iter().map(|cap| (d.maker, cap)))
+        .filter(|(_, cap)| {
+            matches!(
+                cap.mode,
+                weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef
+            )
+        })
+        .filter_map(|(m, cap)| crate::factgen::alpha::owner_local(p, m, cap.source.local).ok())
+        .collect()
+}
+
+impl Waiting {
+    /// The variables that the closures in the locals share while clause `cb`
+    /// waits.
+    pub fn shared(&self, cb: BodyId) -> Option<&Shared> {
+        self.shared.get(&cb)
+    }
+
+    /// The places that the locals hold while clause `cb` waits.
+    pub fn held(&self, cb: BodyId) -> Option<&Held> {
+        self.held.get(&cb)
+    }
+
+    /// Joins the locals of clause `cb` in the state `s` at a resume point.
+    fn note(&mut self, p: &Program, cb: BodyId, s: &State) {
+        let held = self.held.entry(cb).or_default();
+        for (k, ps) in s.places() {
+            held.entry(k).or_default().extend(ps);
+        }
+        let shared = self.shared.entry(cb).or_default();
+        for (k, fns) in s.fns() {
+            let vars = shared_vars(p, &fns);
+            if !vars.is_empty() {
+                shared.entry(k).or_default().extend(vars);
+            }
+        }
+        self.note_values(p, cb, s);
+    }
+
+    /// Joins the values that the locals of clause `cb` have in the state `s`.
+    ///
+    /// The end of the clause has values that the code after a `resume` gave
+    /// them, and a state of other code has the values that a stored closure
+    /// gave them (`t = || { a = &w }`, and a run of `t` in the handled code).
+    fn note_values(&mut self, p: &Program, cb: BodyId, s: &State) {
+        if !s.has_bodies(&|b| inside(p, b, cb)) {
+            return;
+        }
+        let own = State::default().with_bodies_of(s, &|b| inside(p, b, cb));
+        if join_into(&mut self.at, cb, &own) && self.read.contains(&cb) {
+            self.stale = true;
+        }
+    }
+
+    /// The variable that capture `k` of closure `c` shares, if it is a local
+    /// of a clause.
+    pub fn source(
+        &self,
+        p: &Program,
+        c: weft_ir::ClosureId,
+        k: usize,
+    ) -> Option<(BodyId, weft_ir::Place)> {
+        if self.at.is_empty() {
+            return None;
+        }
+        let (b, src) = super::apply::capture_var(p, c, k)?;
+        let known = enclosing_clause(p, b).is_some_and(|cb| self.at.contains_key(&cb));
+        let plain = !src.has_deref() && crate::factgen::alpha::env_capture(p, b, &src).is_none();
+        (known && plain).then_some((b, src))
+    }
+
+    /// The state `st` with the locals of the clause around body `b`, if `st`
+    /// has no local of that clause and the clause waits at a `resume`.
+    pub fn with_locals<'s>(
+        &mut self,
+        p: &Program,
+        b: BodyId,
+        st: &'s State,
+    ) -> std::borrow::Cow<'s, State> {
+        use std::borrow::Cow;
+        if self.at.is_empty() {
+            return Cow::Borrowed(st);
+        }
+        let Some(cb) = enclosing_clause(p, b) else {
+            return Cow::Borrowed(st);
+        };
+        if st.has_bodies(&|x| inside_or_made(p, x, cb)) {
+            return Cow::Borrowed(st);
+        }
+        self.read.insert(cb);
+        self.at.get(&cb).map_or(Cow::Borrowed(st), |own| {
+            Cow::Owned(st.with_bodies_of(own, &|x| inside(p, x, cb)))
+        })
+    }
+
+    /// The state `st` for a read of a captured variable of body `maker`: a
+    /// closure that an earlier run of a clause stored has the variables of
+    /// that run, and `st` has those of this run. So each local of the clause
+    /// has the two values (hole hunt round 42).
+    pub fn of_maker<'s>(
+        &mut self,
+        p: &Program,
+        maker: BodyId,
+        st: &'s State,
+    ) -> std::borrow::Cow<'s, State> {
+        use std::borrow::Cow;
+        let out = self.with_locals(p, maker, st);
+        if self.at.is_empty() || matches!(out, Cow::Owned(_)) {
+            return out;
+        }
+        let Some(cb) = enclosing_clause(p, maker) else {
+            return out;
+        };
+        self.read.insert(cb);
+        let Some(own) = self.at.get(&cb) else {
+            return out;
+        };
+        match st.with_values_of(own) {
+            Some(joined) => Cow::Owned(joined),
+            None => out,
+        }
+    }
+
+    /// The table for a new run of the analysis: it keeps the locals.
+    #[must_use]
+    pub fn carry_over(&mut self) -> Self {
+        Self {
+            at: std::mem::take(&mut self.at),
+            ..Self::default()
+        }
+    }
+}
+
 /// What the analysis keeps about the handlers of one component, and the
 /// run nodes of the clauses in the facts.
 #[derive(Clone, Debug, Default)]
@@ -198,6 +369,8 @@ pub struct Handlers {
     open: Vec<Open>,
     /// What the runs of each handler found (a join over the runs).
     info: BTreeMap<HandlerId, Info>,
+    /// The locals of the clauses that wait at a `resume` ([`Waiting`]).
+    pub waiting: Waiting,
     /// The nodes where the code of a clause runs (`crate::factgen::handlers`).
     pub runs: Vec<ClauseRun>,
     /// The rows of `task_writes` that the templates add outside the node where
@@ -2812,6 +2985,11 @@ fn finish_handle(
         .get(h.index())
         .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
         .unwrap_or_default();
+    for &cb in &clauses {
+        for s in std::iter::once(&r.after).chain(&r.unwind) {
+            cx.hx.waiting.note_values(p, cb, s);
+        }
+    }
     let mut landing: Option<State> = None;
     for s in r.open.landings.values() {
         match &mut landing {
@@ -3888,6 +4066,12 @@ fn rest_exit(
     let p = cx.p;
     if let Some(ex) = exit {
         let mut after = ex.with_bodies_of(st, &|b| inside(p, b, cb));
+        // The values that a stored closure gave the locals of the clause (hole
+        // hunt round 42).
+        let given = State::default().with_bodies_of(ex, &|b| inside(p, b, cb));
+        if let Some(joined) = after.with_values_of(&given) {
+            after = joined;
+        }
         // A local of the site that the rest of the handled body gives a
         // whole value on each path has that value after the `resume` (a
         // strong update, stage R0k-d1). A `multi` continuation too (plan
@@ -4248,6 +4432,7 @@ fn run_clause(
             }
         }
     }
+    cx.hx.waiting.note_values(p, cb, &clean_all(s0));
     let mut init = s0.clone();
     for (i, &l) in cbody.params.iter().enumerate() {
         let v = vals.get(i).cloned().unwrap_or_else(Tree::none);
@@ -4306,6 +4491,7 @@ fn run_clause(
             None => after = Some(s),
         }
         let rec = clean_all(&sr);
+        cx.hx.waiting.note(p, cb, &rec);
         if let Some(o) = cx.hx.open_mut(h) {
             o.resumes.push((rbody, rb, rec));
         }
@@ -4320,6 +4506,7 @@ fn run_clause(
         None => abort = Some(s.clone()),
     };
     for sret in ends.returns.values() {
+        cx.hx.waiting.note_values(p, cb, &clean_all(sret));
         let v = sret.value((cb, cbody.ret), &[]);
         check_kont_escape(cx, (h, cb), sret, Some(&v), None);
         landing.join(&v);
