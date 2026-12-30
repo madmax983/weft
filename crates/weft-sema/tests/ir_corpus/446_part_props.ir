@@ -918,7 +918,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
   _92: Token (Temp(Operand))
   _93: fn() -> () / () (Temp(Operand))
   _94: () (Temp(Discarded))
-  _95: LGen<fn() -> () / ()> (Temp(Operand))
+  _95: LGen<fn() -> ()> (Temp(Operand))
   _96: fn() -> () / () (Temp(Operand))
   _97: () (Temp(Discarded))
   _98: Opt (Temp(Operand))
@@ -1386,7 +1386,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_95)
     Live(_96)
     _96 = const noop
-    _95 = LGen<fn() -> () / ()> { move _96 }
+    _95 = LGen<fn() -> ()> { move _96 }
     _94 = call gen_token(move _95) / e0 -> [bb76, unwind: bb86]
   bb76:
     Dead(_96)
@@ -2161,7 +2161,7 @@ body b33: fn bad; cap_env e0; unwind_exit bb63
   _27: Token (Temp(Operand))
   _28: fn() -> () / () (Temp(Operand))
   _29: () (Temp(Discarded))
-  _30: LGen<fn() -> () / ()> (Temp(Operand))
+  _30: LGen<fn() -> ()> (Temp(Operand))
   _31: fn() -> () / () (Temp(Operand))
   _32: () (Temp(Discarded))
   _33: Opt (Temp(Operand))
@@ -2265,7 +2265,7 @@ body b33: fn bad; cap_env e0; unwind_exit bb63
     Live(_30)
     Live(_31)
     _31 = const noop
-    _30 = LGen<fn() -> () / ()> { move _31 }
+    _30 = LGen<fn() -> ()> { move _31 }
     _29 = call gen_drops(move _30) / e0 -> [bb8, unwind: bb31]
   bb8:
     Dead(_31)

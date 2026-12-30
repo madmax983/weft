@@ -272,8 +272,8 @@ use weft_sema::Options;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 8856.
-const BORROWING_BODIES: usize = 8856;
+/// to 8894.
+const BORROWING_BODIES: usize = 8894;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -416,8 +416,8 @@ const BORROWING_BODIES: usize = 8856;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 9099.
-const EFFECTS_BODIES: usize = 9099;
+/// to 9126.
+const EFFECTS_BODIES: usize = 9126;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -442,8 +442,8 @@ const EFFECTS_BODIES: usize = 9099;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds 2: 300.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 300.
-const EFFECTS_BY_MODEL: usize = 300;
+/// to 349.
+const EFFECTS_BY_MODEL: usize = 349;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The bodies are
@@ -637,8 +637,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 8315.
-const PROVED_BODIES: usize = 8315;
+/// to 8342.
+const PROVED_BODIES: usize = 8342;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -794,8 +794,8 @@ const PROVED_BODIES: usize = 8315;
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
 /// Program 446 (the properties of the parts of a value) brings the count
-/// to 3910.
-const PROVED_FUNCTIONS: usize = 3910;
+/// to 3933.
+const PROVED_FUNCTIONS: usize = 3933;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
