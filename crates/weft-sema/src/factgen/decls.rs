@@ -54,6 +54,9 @@ fn is_ref(tys: &TyTable, t: weft_ir::TyId) -> bool {
 /// The places of the parameters of function body `body` with signature
 /// `sig`, and their values at the entry.
 ///
+/// `plain` are the parameters whose callers give no linear function value
+/// in a part (`crate::irbuild::Built::plain_params`).
+///
 /// A reference parameter points into its `Param` root (with the text of the
 /// parameter), or into the places of its `in` place. A by-value parameter
 /// that can hold references points into a `Param` root of its own. Each
@@ -70,6 +73,7 @@ pub fn params(
     roots: &mut Roots,
     body: BodyId,
     sig: &FnSig,
+    plain: &[(BodyId, u32)],
 ) -> Result<Params, AlphaError> {
     let Some(b) = p.bodies.get(body.index()) else {
         return Err(AlphaError::BadPlace(format!("no body b{}", body.0)));
@@ -126,14 +130,142 @@ pub fn params(
         // A function value of a caller (stage F12): a call of it is code of
         // a caller, and the summary runs it (part `runs`). A value of a type
         // parameter can be one too (V075, plan stage F20).
+        let i32 = u32::try_from(i).unwrap_or(u32::MAX);
         if !is_ref(tys, d.ty) && (crate::props::ir_has_fns(tys, d.ty) || tys.mentions_param(d.ty)) {
-            v.fns.insert(crate::analysis::FnVal::Param(
-                u32::try_from(i).unwrap_or(u32::MAX),
-            ));
+            v.fns.insert(crate::analysis::FnVal::Param(i32));
         }
-        out.entry.push((l, Tree::leaf(v)));
+        // A parameter whose callers give no linear function value in it
+        // (`plain`): each part has the linear flag of its
+        // type, and only a part that can hold a function value holds the
+        // function value of the caller.
+        let tree = if plain.binary_search(&(body, i32)).is_ok() {
+            let mut budget = PLAIN_PARTS;
+            plain_tree(tys, d.ty, &v, 0, &mut budget)
+        } else {
+            Tree::leaf(v)
+        };
+        out.entry.push((l, tree));
     }
     Ok(out)
+}
+
+/// The most parts of the value of one parameter ([`plain_tree`]).
+const PLAIN_PARTS: usize = 256;
+
+/// The value of a parameter of type `t` whose callers give no linear
+/// function value in it ([`params`]): a tuple and a struct have a part for
+/// each field, an enum a part for each variant, and each part has the
+/// linear flag of its type. `v` is the value of the whole parameter: the
+/// references and the `@ uniq` mode go to the top, and its function values
+/// to each part that can hold a function value. The top of a value of a
+/// linear struct keeps the linear flag of the struct.
+///
+/// `budget` is the number of parts that the tree can still get. A part of
+/// a type with more parts than that is one leaf with the linear flag of
+/// its type: a type with many fields at each level gives a tree of a size
+/// that grows as a power of the depth.
+fn plain_tree(
+    tys: &TyTable,
+    t: weft_ir::TyId,
+    v: &AbsVal,
+    depth: usize,
+    budget: &mut usize,
+) -> Tree {
+    use crate::analysis::PathStep;
+    let leaf = |t: weft_ir::TyId| {
+        let linear = ir_props(tys, t).linear || crate::props::ir_maybe_linear(tys, t);
+        let mut x = AbsVal::of_type(linear);
+        x.uniq = v.uniq;
+        if crate::props::ir_has_fns(tys, t) || tys.mentions_param(t) {
+            x.fns.clone_from(&v.fns);
+        }
+        Tree::leaf(x)
+    };
+    // The types of the fields of each part of `t`, by its step.
+    let parts: Option<Vec<(Option<u32>, Vec<weft_ir::TyId>)>> = match tys.try_get(t) {
+        _ if depth > 8 || *budget == 0 => None,
+        Some(Ty::Tuple(ts)) => Some(vec![(None, ts.clone())]),
+        Some(Ty::Adt(a, args)) => tys.adts().get(a.index()).and_then(|d| {
+            let field = |ft: weft_ir::TyId| match tys.try_get(ft) {
+                Some(Ty::Param(j)) => args.get(*j as usize).copied(),
+                _ if !tys.mentions_param(ft) => Some(ft),
+                _ => None,
+            };
+            match &d.kind {
+                weft_ir::ty::AdtKind::Struct(fs) => fs
+                    .iter()
+                    .map(|f| field(f.ty))
+                    .collect::<Option<Vec<_>>>()
+                    .map(|x| vec![(None, x)]),
+                weft_ir::ty::AdtKind::Enum(vs) => vs
+                    .iter()
+                    .enumerate()
+                    .map(|(k, x)| {
+                        let fs = x
+                            .fields
+                            .iter()
+                            .map(|&f| field(f))
+                            .collect::<Option<Vec<_>>>()?;
+                        Some((Some(u32::try_from(k).unwrap_or(u32::MAX)), fs))
+                    })
+                    .collect(),
+                weft_ir::ty::AdtKind::Extern { .. } => None,
+            }
+        }),
+        _ => None,
+    };
+    let count: usize = parts
+        .iter()
+        .flatten()
+        .map(|(_, fs)| fs.len().saturating_add(1))
+        .sum();
+    let Some(parts) = parts.filter(|_| count <= *budget) else {
+        // The whole parameter as one value, as for a parameter that is not
+        // plain: it keeps its references.
+        return if depth == 0 {
+            Tree::leaf(v.clone())
+        } else {
+            leaf(t)
+        };
+    };
+    *budget -= count;
+    // A value of a linear struct is linear itself, also if no part of it is
+    // linear (`analysis::transfer::aggregate` gives it the same flag).
+    let declared = match tys.try_get(t) {
+        Some(Ty::Adt(a, _)) => tys.adts().get(a.index()).is_some_and(|d| d.linear),
+        _ => false,
+    };
+    let mut top = AbsVal::of_type(declared);
+    top.refs.clone_from(&v.refs);
+    top.uniq = v.uniq;
+    let mut out = Tree::leaf(top);
+    if declared {
+        out.mark_own_linear();
+    }
+    let mut fields = |fs: &[weft_ir::TyId]| {
+        let mut node = Tree::leaf(AbsVal {
+            uniq: v.uniq,
+            ..AbsVal::of_type(false)
+        });
+        for (j, &ft) in fs.iter().enumerate() {
+            let step = PathStep::Field(u32::try_from(j).unwrap_or(u32::MAX));
+            node.kids
+                .insert(step, plain_tree(tys, ft, v, depth + 1, budget));
+        }
+        node
+    };
+    for (variant, fs) in parts {
+        match variant {
+            None => {
+                let node = fields(&fs);
+                out.kids = node.kids;
+            }
+            Some(k) => {
+                out.kids.insert(PathStep::Variant(k), fields(&fs));
+            }
+        }
+    }
+    out
 }
 
 /// The places of the parameters of closure body `body` after the

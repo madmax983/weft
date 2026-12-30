@@ -8,7 +8,7 @@
 //! The builder makes only forward edges here, so a block that it enters has
 //! all its edges in when it enters it ([`Builder::enter`]).
 
-use weft_ir::{Operand, Place, Rvalue, TempKind, TermKind};
+use weft_ir::{Operand, Place, Rvalue, StmtKind, TempKind, TermKind};
 use weft_syntax::ast::{self, Expr};
 
 use super::{Builder, ScopeKind, R, RET};
@@ -147,24 +147,71 @@ impl Builder<'_> {
             (Place::local(t), ty, true)
         };
         let join = self.new_block();
+        let mut plans = Vec::with_capacity(arms.len());
         for arm in arms {
-            let plan = self.plan(&arm.pat, s.clone(), ty)?;
+            plans.push(self.plan(&arm.pat, s.clone(), ty)?);
+        }
+        // The `match` takes the value if an arm moves a part of it, or if the
+        // value is a temporary: no code reads the value after it.
+        let takes_all = temp || plans.iter().any(|p| p.moves);
+        // The bindings that the scrutinee names. An arm whose body names one
+        // of them does not finish the value at its start (`Act::Empty`): the
+        // body can read the value or move it.
+        let roots = if temp {
+            Vec::new()
+        } else {
+            super::closure::free_bindings(self.t, scrut)
+        };
+        // The `Consume` statements of `Act::Empty` of each arm that moves no
+        // part: the block, the first statement of the bindings and the places.
+        let mut empties: Vec<(usize, usize, Vec<Place>)> = Vec::new();
+        // An arm that moves a part of the value comes to the end of the
+        // `match`.
+        let mut reached = false;
+        for (arm, mut plan) in arms.iter().zip(plans) {
+            plan.takes_all = takes_all
+                && !super::closure::free_bindings(self.t, &arm.body)
+                    .iter()
+                    .any(|b| roots.contains(b));
             let next = self.tests(&plan);
             // The arm takes the value if it moves a part of it, or if the
             // value is a temporary.
             let takes = temp || plan.moves;
             self.open(ScopeKind::Block, arm.span);
+            let before = self
+                .cur
+                .and_then(|c| Some((c, self.blocks.get(c)?.stmts.len())));
             self.binds(&plan, takes)?;
+            if let Some((c, n)) = before {
+                if self.cur == Some(c) && !plan.moves {
+                    empties.push((c, n, plan.empty_places()));
+                }
+            }
             self.open(ScopeKind::Stmt, arm.body.span);
             self.into(&arm.body, dest.clone())?;
             self.close();
             self.close();
+            reached |= plan.moves && self.cur.is_some();
             self.goto(join, origin);
             if let Some(n) = next {
                 self.enter(n);
             } else {
                 self.cur = None;
                 self.live = false;
+            }
+        }
+        // No arm that moves a part comes to the end of the `match` (each one
+        // returns, say): code after the `match` can read the value. So an arm
+        // that moves no part does not finish it.
+        if !temp && !reached {
+            for (c, n, places) in empties.into_iter().rev() {
+                if let Some(b) = self.blocks.get_mut(c) {
+                    let mut i = 0_usize;
+                    b.stmts.retain(|st| {
+                        i += 1;
+                        !(i > n && matches!(&st.kind, StmtKind::Consume(q) if places.contains(q)))
+                    });
+                }
             }
         }
         // W0120 says that the arms cover each value.
