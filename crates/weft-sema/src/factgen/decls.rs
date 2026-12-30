@@ -139,7 +139,8 @@ pub fn params(
         // type, and only a part that can hold a function value holds the
         // function value of the caller.
         let tree = if plain.binary_search(&(body, i32)).is_ok() {
-            plain_tree(tys, d.ty, &v, 0)
+            let mut budget = PLAIN_PARTS;
+            plain_tree(tys, d.ty, &v, 0, &mut budget)
         } else {
             Tree::leaf(v)
         };
@@ -148,6 +149,9 @@ pub fn params(
     Ok(out)
 }
 
+/// The most parts of the value of one parameter ([`plain_tree`]).
+const PLAIN_PARTS: usize = 256;
+
 /// The value of a parameter of type `t` whose callers give no linear
 /// function value in it ([`params`]): a tuple and a struct have a part for
 /// each field, an enum a part for each variant, and each part has the
@@ -155,7 +159,18 @@ pub fn params(
 /// references and the `@ uniq` mode go to the top, and its function values
 /// to each part that can hold a function value. The top of a value of a
 /// linear struct keeps the linear flag of the struct.
-fn plain_tree(tys: &TyTable, t: weft_ir::TyId, v: &AbsVal, depth: usize) -> Tree {
+///
+/// `budget` is the number of parts that the tree can still get. A part of
+/// a type with more parts than that is one leaf with the linear flag of
+/// its type: a type with many fields at each level gives a tree of a size
+/// that grows as a power of the depth.
+fn plain_tree(
+    tys: &TyTable,
+    t: weft_ir::TyId,
+    v: &AbsVal,
+    depth: usize,
+    budget: &mut usize,
+) -> Tree {
     use crate::analysis::PathStep;
     let leaf = |t: weft_ir::TyId| {
         let linear = ir_props(tys, t).linear || crate::props::ir_maybe_linear(tys, t);
@@ -168,7 +183,7 @@ fn plain_tree(tys: &TyTable, t: weft_ir::TyId, v: &AbsVal, depth: usize) -> Tree
     };
     // The types of the fields of each part of `t`, by its step.
     let parts: Option<Vec<(Option<u32>, Vec<weft_ir::TyId>)>> = match tys.try_get(t) {
-        _ if depth > 8 => None,
+        _ if depth > 8 || *budget == 0 => None,
         Some(Ty::Tuple(ts)) => Some(vec![(None, ts.clone())]),
         Some(Ty::Adt(a, args)) => tys.adts().get(a.index()).and_then(|d| {
             let field = |ft: weft_ir::TyId| match tys.try_get(ft) {
@@ -199,9 +214,21 @@ fn plain_tree(tys: &TyTable, t: weft_ir::TyId, v: &AbsVal, depth: usize) -> Tree
         }),
         _ => None,
     };
-    let Some(parts) = parts else {
-        return leaf(t);
+    let count: usize = parts
+        .iter()
+        .flatten()
+        .map(|(_, fs)| fs.len().saturating_add(1))
+        .sum();
+    let Some(parts) = parts.filter(|_| count <= *budget) else {
+        // The whole parameter as one value, as for a parameter that is not
+        // plain: it keeps its references.
+        return if depth == 0 {
+            Tree::leaf(v.clone())
+        } else {
+            leaf(t)
+        };
     };
+    *budget -= count;
     // A value of a linear struct is linear itself, also if no part of it is
     // linear (`analysis::transfer::aggregate` gives it the same flag).
     let declared = match tys.try_get(t) {
@@ -213,14 +240,15 @@ fn plain_tree(tys: &TyTable, t: weft_ir::TyId, v: &AbsVal, depth: usize) -> Tree
     top.uniq = v.uniq;
     let mut out = Tree::leaf(top);
     out.own_linear = declared;
-    let fields = |fs: &[weft_ir::TyId]| {
+    let mut fields = |fs: &[weft_ir::TyId]| {
         let mut node = Tree::leaf(AbsVal {
             uniq: v.uniq,
             ..AbsVal::of_type(false)
         });
         for (j, &ft) in fs.iter().enumerate() {
             let step = PathStep::Field(u32::try_from(j).unwrap_or(u32::MAX));
-            node.kids.insert(step, plain_tree(tys, ft, v, depth + 1));
+            node.kids
+                .insert(step, plain_tree(tys, ft, v, depth + 1, budget));
         }
         node
     };
