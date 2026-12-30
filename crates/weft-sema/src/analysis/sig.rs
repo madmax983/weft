@@ -66,7 +66,9 @@ pub fn byval_refs(tys: &TyTable, t: TyId) -> bool {
     !is_ref(tys, t) && !matches!(tys.try_get(t), Some(Ty::Fn(_))) && holds_refs(tys, t)
 }
 
-/// The number of reference types in type `t`.
+/// The number of reference types in type `t`. A definition with a reference
+/// in a part of its own (`enum E { A(&u64) }`) counts as one more: the type
+/// does not name that reference (hole hunt round 27).
 fn count_refs(tys: &TyTable, t: TyId, depth: usize) -> usize {
     if depth > 32 {
         return 1;
@@ -74,7 +76,14 @@ fn count_refs(tys: &TyTable, t: TyId, depth: usize) -> usize {
     let deep = |x: &TyId| count_refs(tys, *x, depth + 1);
     match tys.try_get(t) {
         Some(Ty::Ref(x)) => 1 + deep(x),
-        Some(Ty::Tuple(ts) | Ty::Adt(_, ts)) => ts.iter().map(deep).sum(),
+        Some(Ty::Tuple(ts)) => ts.iter().map(deep).sum(),
+        Some(Ty::Adt(a, ts)) => {
+            let own = tys
+                .adts()
+                .get(a.index())
+                .is_some_and(|d| d.row(weft_ir::ty::TyProp::Refs).always);
+            usize::from(own) + ts.iter().map(deep).sum::<usize>()
+        }
         Some(Ty::Slice(x) | Ty::Array(x, _)) => deep(x),
         _ => 0,
     }
@@ -238,6 +247,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                 foreign: true,
                 tasks: Vec::new(),
                 no_body: true,
+                waits: BTreeSet::new(),
             };
             // The code can run what the value gives back too: a run of the
             // result of the parameter (issue #144). A run with `result`
@@ -270,12 +280,18 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         args: args.clone(),
                         multi: fn_multi(tys, t),
                         maybe: false,
+                        late: true,
+                        caught: false,
                         then: true,
+                        before: true,
                         after: std::collections::BTreeSet::new(),
+                        follows: std::collections::BTreeSet::new(),
+                        turns: super::summary::Turns::default(),
                         during: super::summary::Wait::default(),
                         rest: super::summary::Wait::default(),
                         rest_caught: false,
                         over: Vec::new(),
+                        later: Vec::new(),
                         via_only: false,
                         via: Vec::new(),
                         self_via: false,
@@ -398,6 +414,7 @@ fn body_worst_case(
         inf.skips.clone_from(&inf.named);
         inf.under_two.clone_from(&inf.named);
         inf.unordered.clone_from(&inf.named);
+        inf.loose.clone_from(&inf.named);
         inf.late.clone_from(&inf.named);
         inf.late_two.clone_from(&inf.named);
         inf.all_performed = true;
@@ -496,13 +513,19 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 args: Vec::new(),
                 multi: false,
                 maybe: false,
+                late: false,
+                caught: false,
                 // `with_timeout` can fail after the block started (5.31).
                 then: i == weft_ir::Intrinsic::WithTimeout,
+                before: false,
                 after: std::collections::BTreeSet::new(),
+                follows: std::collections::BTreeSet::new(),
+                turns: super::summary::Turns::default(),
                 during: super::summary::Wait::default(),
                 rest: super::summary::Wait::default(),
                 rest_caught: false,
                 over: Vec::new(),
+                later: Vec::new(),
                 via_only: false,
                 via: Vec::new(),
                 self_via: true,
@@ -529,6 +552,9 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
         };
         s.performs.insert(fail.clone());
         s.aborts.insert(Abort::Perform(fail));
+        // The block runs before this `Fail`: the clause sees what the block
+        // changed.
+        s.op_places.run_first = true;
     }
     s
 }
@@ -555,7 +581,7 @@ fn effect_multi(prog: &crate::Program, e: &str) -> bool {
 /// `perform_order`, `perform_early` and `perform_twice_early` come from the
 /// effects of the row of `inf` and its parts `again`, `skips`, `under_two`,
 /// `unordered`, `late`, `late_two`,
-/// `firsts`, `leads` and `follows`. `no_return` comes from `returns`.
+/// `firsts`, `leads`, `follows`, `afters` and `loose`. `no_return` comes from `returns`.
 pub fn count_parts(s: &mut Summary, inf: &Inferred) {
     s.no_return = !inf.returns;
     s.perform_early = inf
@@ -600,6 +626,8 @@ pub fn count_parts(s: &mut Summary, inf: &Inferred) {
         }
     }
     s.perform_order = orders.into_iter().map(|(e, o)| (e.clone(), o)).collect();
+    s.perform_after.clone_from(&inf.afters);
+    s.perform_loose.clone_from(&inf.loose);
     s.perform_once = inf
         .named
         .iter()
@@ -665,6 +693,10 @@ pub struct Inferred {
     pub leads: BTreeSet<(String, u32)>,
     /// The operations (an effect and an `OpIdx`) of `OpOrder::follow`.
     pub follows: BTreeSet<(String, u32)>,
+    /// The part `Summary::perform_after`.
+    pub afters: BTreeSet<(String, String)>,
+    /// The part `Summary::perform_loose`.
+    pub loose: BTreeSet<String>,
     /// The body can raise a failure that the runtime makes.
     pub raises: bool,
     /// The body can end with a failed `assert`, also in a callee (part
@@ -679,6 +711,8 @@ pub struct Inferred {
     /// The type parameters of the values that the body holds across a node
     /// that can abort or resume more than once.
     pub holds: BTreeSet<u32>,
+    /// The type parameters of the part `Summary::lost`.
+    pub lost: BTreeSet<u32>,
     /// The type parameters of the values that a `fork` branch of the body
     /// captures (plan stage F20).
     pub forks: BTreeSet<u32>,
@@ -706,6 +740,12 @@ pub struct Inferred {
     /// `Return` (part `puts`, stage F13): into an `rc` object, and the
     /// environments of the function values that it puts there.
     pub puts: BTreeMap<IPlace, BTreeSet<IPlace>>,
+    /// The part `Summary::stale`.
+    pub stale: BTreeSet<IPlace>,
+    /// The part `Summary::stale_again`.
+    pub stale_again: BTreeSet<IPlace>,
+    /// The part `Summary::self_read`.
+    pub self_read: BTreeSet<IPlace>,
     /// The function values that the body puts into an interface place
     /// (part `put_fns`, stage F13).
     pub put_fns: BTreeMap<IPlace, BTreeSet<RetFn>>,
@@ -727,6 +767,10 @@ pub struct Inferred {
     /// What the references in the frame of the body point into
     /// (`Summary::frame_held`, issue #171).
     pub frame_held: BTreeSet<IPlace>,
+    /// The pairs of a place of a parameter and a place in an `rc` group
+    /// (`Summary::self_kept`): a caller can give a reference into the object
+    /// of a handle that it gives too.
+    pub self_kept: BTreeSet<(IPlace, IPlace, super::summary::Clash)>,
     /// The `rc` groups that the frames of the body hold a reference into
     /// across a `multi` operation of a handler of a caller
     /// (`Summary::row_refs`, plan stage R0z Z2, fix 1).
@@ -947,6 +991,12 @@ impl Inferred {
         for n in &o.follows {
             grew |= self.follows.insert(n.clone());
         }
+        for n in &o.afters {
+            grew |= self.afters.insert(n.clone());
+        }
+        for n in &o.loose {
+            grew |= self.loose.insert(n.clone());
+        }
         if o.returns && !self.returns {
             self.returns = true;
             grew = true;
@@ -960,6 +1010,9 @@ impl Inferred {
         }
         for h in &o.holds {
             grew |= self.holds.insert(*h);
+        }
+        for h in &o.lost {
+            grew |= self.lost.insert(*h);
         }
         for h in &o.forks {
             grew |= self.forks.insert(*h);
@@ -982,6 +1035,9 @@ impl Inferred {
         }
         for h in &o.frame_held {
             grew |= self.frame_held.insert(h.clone());
+        }
+        for x in &o.self_kept {
+            grew |= self.self_kept.insert(x.clone());
         }
         grew |= self.row_refs.join(&o.row_refs);
         if o.caller_muts && !self.caller_muts {
@@ -1056,6 +1112,15 @@ impl Inferred {
                 grew |= mine.insert(x.clone());
             }
         }
+        for r in &o.stale_again {
+            grew |= self.stale_again.insert(r.clone());
+        }
+        for r in &o.stale {
+            grew |= self.stale.insert(r.clone());
+        }
+        for r in &o.self_read {
+            grew |= self.self_read.insert(r.clone());
+        }
         for r in &o.reads {
             grew |= self.reads.insert(r.clone());
         }
@@ -1109,6 +1174,7 @@ impl Inferred {
         out.skips.clone_from(&e.named);
         out.under_two.clone_from(&e.named);
         out.unordered.clone_from(&e.named);
+        out.loose.clone_from(&e.named);
         out.late.clone_from(&e.named);
         out.late_two.clone_from(&e.named);
         // A row says nothing of the paths: the function can return.
@@ -1138,16 +1204,16 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
         x.task,
         x.multi,
-        x.maybe,
-        x.then,
+        (x.maybe, x.late, x.caught),
+        (x.then, x.before),
         x.args.len(),
         x.how.clone(),
-        x.after.len(),
+        x.after.len() + x.follows.len() + x.turns.len(),
         (
             x.during.clone(),
             x.rest.clone(),
             x.rest_caught,
-            x.over.clone(),
+            (x.over.clone(), x.later.clone()),
         ),
         (x.via_only, x.via.clone(), x.self_via),
         x.handled.clone(),
@@ -1175,6 +1241,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     join_via(x, r);
     x.task |= r.task;
     x.then |= r.then;
+    x.before |= r.before;
     x.rest_caught |= r.rest_caught;
     x.how.thread |= r.how.thread;
     x.how.foreign |= r.how.foreign;
@@ -1182,6 +1249,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     let more = (r.how.twice, r.how.apart.as_ref());
     super::apart::join(&mut x.how.twice, &mut x.how.apart, more);
     x.how.with.extend(r.how.with.iter().copied());
+    x.how.waits.extend(r.how.waits.iter().cloned());
     for &t in &r.how.tasks {
         if !x.how.tasks.contains(&t) {
             x.how.tasks.push(t);
@@ -1206,6 +1274,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (&mut x.rest.writes, &r.rest.writes),
         (&mut x.rest.reads, &r.rest.reads),
         (&mut x.over, &r.over),
+        (&mut x.later, &r.later),
     ] {
         for w in more {
             if !have.contains(w) {
@@ -1216,7 +1285,11 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     }
     x.multi |= r.multi;
     x.maybe |= r.maybe;
+    x.late |= r.late;
+    x.caught |= r.caught;
     x.after.extend(r.after.iter().copied());
+    x.follows.extend(r.follows.iter().copied());
+    x.turns.join(&r.turns);
     for a in &r.args {
         if !x.args.contains(a) {
             x.args.push(a.clone());
@@ -1260,16 +1333,16 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (x.many, x.seq, x.seq_loop, x.task_seq, x.direct_seq),
             x.task,
             x.multi,
-            x.maybe,
-            x.then,
+            (x.maybe, x.late, x.caught),
+            (x.then, x.before),
             x.args.len(),
             x.how.clone(),
-            x.after.len(),
+            x.after.len() + x.follows.len() + x.turns.len(),
             (
                 x.during.clone(),
                 x.rest.clone(),
                 x.rest_caught,
-                x.over.clone(),
+                (x.over.clone(), x.later.clone()),
             ),
             (x.via_only, x.via.clone(), x.self_via),
             x.handled.clone(),
@@ -1521,6 +1594,7 @@ pub fn build(
     }
     s.drops.clone_from(&inf.drops);
     s.holds.clone_from(&inf.holds);
+    s.lost.clone_from(&inf.lost);
     s.forks.clone_from(&inf.forks);
     s.runs.clone_from(&inf.runs);
     s.ret.fns = inf.ret_fns.iter().cloned().collect();
@@ -1536,6 +1610,7 @@ pub fn build(
     put_parts(&mut s, inf);
     s.gives_frame = inf.gives_frame;
     s.frame_held = inf.frame_held.iter().cloned().collect();
+    s.self_kept = inf.self_kept.iter().cloned().collect();
     s.row_refs.clone_from(&inf.row_refs);
     s.caller_muts = inf.caller_muts;
     s.unknown_runs = inf.unknown_runs;
@@ -1598,6 +1673,9 @@ pub fn put_parts(s: &mut Summary, inf: &Inferred) {
             None => s.puts.push((into.clone(), refs.iter().cloned().collect())),
         }
     }
+    s.stale.extend(inf.stale.iter().cloned());
+    s.stale_again.extend(inf.stale_again.iter().cloned());
+    s.self_read.extend(inf.self_read.iter().cloned());
     s.put_many |= inf.put_many;
     for (into, fns) in &inf.put_fns {
         s.put_fns
@@ -1692,10 +1770,35 @@ pub fn to_effect_sig(prog: &crate::Program, sum: &Summary) -> EffectSig {
     out
 }
 
+/// True if the part of the result at `path` (tuple indices), of type `t`, can
+/// hold a reference with no stated place.
+///
+/// A reference `&X in p` has all its places in the signature: the body must
+/// give a reference into `p` (W0204). The references in the value of type `X`
+/// are behind it. A caller finds them in the state of the place, as for
+/// `&v[0]`. If the result had them too, a new store of `&r.d[0]` through the
+/// result `r` would make places below them, and the number of places would
+/// grow with each call.
+fn has_unstated_part(sig: &FnSig, tys: &TyTable, t: TyId, path: &mut Vec<usize>) -> bool {
+    match tys.try_get(t) {
+        Some(Ty::Ref(_)) => !sig.ret_places.iter().any(|r| r.path == *path),
+        Some(Ty::Tuple(ts)) => ts.iter().enumerate().any(|(i, &x)| {
+            path.push(i);
+            let open = has_unstated_part(sig, tys, x, path);
+            path.pop();
+            open
+        }),
+        _ => count_refs(tys, t, 0) > 0 || tys.mentions_param(t),
+    }
+}
+
 /// The part `ret` of a signature: the stated places of the result (a part of
 /// a tuple result for a stated place inside it), and the places that flow
 /// from the arguments if a reference of the result has no stated place or
 /// the result names a type parameter (`Lower::call_flows`).
+///
+/// If each reference of the result has a stated place, nothing flows from the
+/// arguments ([`has_unstated_part`]).
 fn ret_of(sig: &FnSig, decl: &FnDecl, tys: &TyTable) -> Ret {
     let mut r = Ret::default();
     let tuple = matches!(tys.try_get(decl.ret), Some(Ty::Tuple(_)));
@@ -1719,7 +1822,9 @@ fn ret_of(sig: &FnSig, decl: &FnDecl, tys: &TyTable) -> Ret {
         }
     }
     let unstated = count_refs(tys, decl.ret, 0) > sig.ret_places.len();
-    if unstated || tys.mentions_param(decl.ret) {
+    if has_unstated_part(sig, tys, decl.ret, &mut Vec::new())
+        && (unstated || tys.mentions_param(decl.ret))
+    {
         for (i, &t) in decl.params.iter().enumerate() {
             let i = u32::try_from(i).unwrap_or(u32::MAX);
             // With no stated place, the result can point anywhere inside an

@@ -24,14 +24,14 @@ closure c1: body b15, maker b14, cap_env e0, captures [ByRef _3]
 closure c2: body b32, maker b30, cap_env e0, captures [ByRef _3]
 closure c3: body b37, maker b34, cap_env e7, captures [Kept _3, Cap _1]
 closure c4: body b38, maker b35, cap_env e0, captures [ByRef _3]
-closure c5: body b43, maker b40, cap_env e9, captures [Kept _3]
+closure c5: body b43, maker b40, cap_env e9, captures [Kept _3, Cap _1]
 closure c6: body b44, maker b41, cap_env e0, captures [ByRef _3]
 closure c7: body b46, maker b45, cap_env e0, captures [ByRef _1]
-closure c8: body b50, maker b47, cap_env e10, captures [Kept _3, Cap _1]
+closure c8: body b50, maker b47, cap_env e11, captures [Kept _3, Cap _1]
 closure c9: body b55, maker b54, cap_env e0, captures [ByRef _3]
 closure c10: body b60, maker b59, cap_env e0, captures [ByRef _3]
-closure c11: body b65, maker b62, cap_env e14, captures [ByMove _3, Kept _4, Cap _1], once
-closure c12: body b66, maker b65, cap_env e15, captures [ByMove _1.0, Cap _1.2], once
+closure c11: body b65, maker b62, cap_env e15, captures [ByMove _3, Kept _4, Cap _1], once
+closure c12: body b66, maker b65, cap_env e16, captures [ByMove _1.0, Cap _1.2], once
 handler h0 main.T: handled b7, site b6, clauses [one: b8, two: b9]
 handler h1 main.T: handled b12, site b11, clauses [one: b13, two: b14]
 handler h2 main.T: handled b17, site b16, clauses [one: b18, two: b19]
@@ -54,13 +54,14 @@ cap_env e6: parent e0, main.T _1
 cap_env e7: parent e0, main.T _1
 cap_env e8: parent e7, main.T _1.1
 cap_env e9: parent e0, main.T _1
-cap_env e10: parent e0, main.T _1
-cap_env e11: parent e10, main.T _1.1
-cap_env e12: parent e0, main.T _1
+cap_env e10: parent e9, main.T _1.1
+cap_env e11: parent e0, main.T _1
+cap_env e12: parent e11, main.T _1.1
 cap_env e13: parent e0, main.T _1
 cap_env e14: parent e0, main.T _1
-cap_env e15: parent e14, main.T _1.2
-cap_env e16: parent e15, main.T _1.1
+cap_env e15: parent e0, main.T _1
+cap_env e16: parent e15, main.T _1.2
+cap_env e17: parent e16, main.T _1.1
 
 body b0: fn rollback; cap_env e0; unwind_exit bb1
   _0: () (Return)
@@ -144,6 +145,7 @@ body b5: fn perform_then; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -154,7 +156,7 @@ body b6: fn post_runs_stored; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -220,7 +222,7 @@ body b8: clause h0 one; parent b6; cap_env e0; unwind_exit bb8
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
   _3: () (Temp(Discarded))
-  _4: fn() -> () / () (Upvar(_4) `g`)
+  _4: fn() -> () (Upvar(_4) `g`)
   _5: fn() -> () (Temp(Operand))
   _6: Vec<u64> (Upvar(_1) `v`)
   _7: &Vec<u64> (Temp(Operand))
@@ -300,7 +302,7 @@ body b11: fn landing_stores; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -365,7 +367,7 @@ body b13: clause h1 one; parent b11; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
-  _3: fn() -> () / () (Upvar(_4) `g`)
+  _3: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = resume _1(const ()) -> [bb1, unwind: bb4]
@@ -398,7 +400,7 @@ body b14: clause h1 two; parent b11; cap_env e0; unwind_exit bb1
   _2: fn() -> () (Temp(Operand))
   _3: Vec<u64> (Upvar(_1) `v`)
   _4: &Vec<u64> (Temp(Operand))
-  _5: fn() -> () / () (Upvar(_4) `g`)
+  _5: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     Live(_4)
@@ -774,7 +776,7 @@ body b28: fn next_clause_runs; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -833,7 +835,7 @@ body b30: clause h5 one; parent b28; cap_env e0; unwind_exit bb4
   _2: fn() -> () (Temp(Operand))
   _3: Vec<u64> (Upvar(_1) `v`)
   _4: &Vec<u64> (Temp(Operand))
-  _5: fn() -> () / () (Upvar(_4) `g`)
+  _5: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     Live(_4)
@@ -860,7 +862,7 @@ body b31: clause h5 two; parent b28; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
-  _3: fn() -> () / () (Upvar(_4) `g`)
+  _3: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = call (copy _3)() / e0 -> [bb1, unwind: bb4]
@@ -906,7 +908,7 @@ body b33: fn closure_runs; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -948,7 +950,7 @@ body b34: handled h6; parent b33; cap_env e7; unwind_exit bb4
   _0: () (Return)
   _1: Cap<main.T> (Cap(main.T) `T`)
   _2: fn() -> () (User `f`)
-  _3: fn() -> () / () (Upvar(_4) `g`)
+  _3: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = closure c3(copy _3, copy _1)
@@ -973,7 +975,7 @@ body b35: clause h6 one; parent b33; cap_env e0; unwind_exit bb4
   _2: fn() -> () (Temp(Operand))
   _3: Vec<u64> (Upvar(_1) `v`)
   _4: &Vec<u64> (Temp(Operand))
-  _5: fn() -> () / () (Upvar(_4) `g`)
+  _5: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     Live(_4)
@@ -1054,7 +1056,7 @@ body b39: fn callee_runs; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -1096,10 +1098,10 @@ body b40: handled h7; parent b39; cap_env e9; unwind_exit bb4
   _0: () (Return)
   _1: Cap<main.T> (Cap(main.T) `T`)
   _2: fn() -> () (Temp(Operand))
-  _3: fn() -> () / () (Upvar(_4) `g`)
+  _3: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
-    _2 = closure c5(copy _3)
+    _2 = closure c5(copy _3, copy _1)
     _0 = call perform_then(move _2) / e9 -> [bb1, unwind: bb2]
   bb1:
     Dead(_2)
@@ -1121,7 +1123,7 @@ body b41: clause h7 one; parent b39; cap_env e0; unwind_exit bb4
   _2: fn() -> () (Temp(Operand))
   _3: Vec<u64> (Upvar(_1) `v`)
   _4: &Vec<u64> (Temp(Operand))
-  _5: fn() -> () / () (Upvar(_4) `g`)
+  _5: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     Live(_4)
@@ -1162,11 +1164,11 @@ body b42: clause h7 two; parent b39; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b43: closure c5; parent b40; cap_env e9; unwind_exit bb3
+body b43: closure c5; parent b40; cap_env e10; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
-    _0 = call (copy _1.0)() / e9 -> [bb1, unwind: bb2]
+    _0 = call (copy _1.0)() / e10 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):
@@ -1258,7 +1260,7 @@ body b46: closure c7; parent b45; cap_env e0; unwind_exit bb2
   bb2 (cleanup):
     UnwindExit
 
-body b47: handled h8; parent b45; cap_env e10; unwind_exit bb4
+body b47: handled h8; parent b45; cap_env e11; unwind_exit bb4
   _0: () (Return)
   _1: Cap<main.T> (Cap(main.T) `T`)
   _2: fn() -> () (User `f`)
@@ -1266,7 +1268,7 @@ body b47: handled h8; parent b45; cap_env e10; unwind_exit bb4
   bb0:
     Live(_2)
     _2 = closure c8(copy _3, copy _1)
-    _0 = call (copy _2)() / e10 -> [bb1, unwind: bb2]
+    _0 = call (copy _2)() / e11 -> [bb1, unwind: bb2]
   bb1:
     Dead(_2)
     Dead(_1)
@@ -1310,7 +1312,7 @@ body b49: clause h8 two; parent b45; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b50: closure c8; parent b47; cap_env e11; unwind_exit bb4
+body b50: closure c8; parent b47; cap_env e12; unwind_exit bb4
   _0: () (Return)
   _1: fn() -> () (Env)
   _2: () (Temp(Discarded))
@@ -1340,7 +1342,7 @@ body b51: fn no_clause_waits; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -1378,7 +1380,7 @@ body b51: fn no_clause_waits; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b52: handled h9; parent b51; cap_env e12; unwind_exit bb3
+body b52: handled h9; parent b51; cap_env e13; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.T> (Cap(main.T) `T`)
   bb0:
@@ -1397,7 +1399,7 @@ body b53: clause h9 one; parent b51; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
-  _3: fn() -> () / () (Upvar(_4) `g`)
+  _3: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = resume _1(const ()) -> [bb1, unwind: bb4]
@@ -1430,7 +1432,7 @@ body b54: clause h9 two; parent b51; cap_env e0; unwind_exit bb1
   _2: fn() -> () (Temp(Operand))
   _3: Vec<u64> (Upvar(_1) `v`)
   _4: &Vec<u64> (Temp(Operand))
-  _5: fn() -> () / () (Upvar(_4) `g`)
+  _5: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     Live(_4)
@@ -1464,7 +1466,7 @@ body b56: fn order_of_a_call; cap_env e0; unwind_exit bb7
   _1: Vec<u64> (Param(0) `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_2)
@@ -1502,11 +1504,11 @@ body b56: fn order_of_a_call; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b57: handled h10; parent b56; cap_env e13; unwind_exit bb3
+body b57: handled h10; parent b56; cap_env e14; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.T> (Cap(main.T) `T`)
   bb0:
-    _0 = call both() / e13 -> [bb1, unwind: bb2]
+    _0 = call both() / e14 -> [bb1, unwind: bb2]
   bb1:
     Dead(_1)
     Return
@@ -1521,7 +1523,7 @@ body b58: clause h10 one; parent b56; cap_env e0; unwind_exit bb7
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: () (Temp(Discarded))
-  _3: fn() -> () / () (Upvar(_4) `g`)
+  _3: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = call (copy _3)() / e0 -> [bb1, unwind: bb4]
@@ -1554,7 +1556,7 @@ body b59: clause h10 two; parent b56; cap_env e0; unwind_exit bb4
   _2: fn() -> () (Temp(Operand))
   _3: Vec<u64> (Upvar(_1) `v`)
   _4: &Vec<u64> (Temp(Operand))
-  _5: fn() -> () / () (Upvar(_4) `g`)
+  _5: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     Live(_4)
@@ -1593,7 +1595,7 @@ body b60: closure c10; parent b59; cap_env e0; unwind_exit bb2
 
 body b61: fn linear_closure; cap_env e0; unwind_exit bb7
   _0: () (Return)
-  _1: fn() -> () / () (User `g`)
+  _1: fn() -> () (User `g`)
   _2: Tx (User `t`)
   _3: () (Temp(Discarded))
   bb0:
@@ -1626,16 +1628,16 @@ body b61: fn linear_closure; cap_env e0; unwind_exit bb7
   bb7 (cleanup):
     UnwindExit
 
-body b62: handled h11; parent b61; cap_env e14; unwind_exit bb4
+body b62: handled h11; parent b61; cap_env e15; unwind_exit bb4
   _0: () (Return)
   _1: Cap<main.T> (Cap(main.T) `T`)
   _2: fn() -> () (User `f`)
   _3: Tx (Upvar(_2) `t`)
-  _4: fn() -> () / () (Upvar(_1) `g`)
+  _4: fn() -> () (Upvar(_1) `g`)
   bb0:
     Live(_2)
     _2 = closure c11(move _3, copy _4, copy _1)
-    _0 = call (move _2)() / e14 -> [bb1, unwind: bb2]
+    _0 = call (move _2)() / e15 -> [bb1, unwind: bb2]
   bb1:
     Dead(_2)
     Dead(_1)
@@ -1687,7 +1689,7 @@ body b64: clause h11 two; parent b61; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b65: closure c11; parent b62; cap_env e15; unwind_exit bb4
+body b65: closure c11; parent b62; cap_env e16; unwind_exit bb4
   _0: () (Return)
   _1: fn() -> () (Env)
   _2: () (Temp(Discarded))
@@ -1712,11 +1714,11 @@ body b65: closure c11; parent b62; cap_env e15; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b66: closure c12; parent b65; cap_env e16; unwind_exit bb3
+body b66: closure c12; parent b65; cap_env e17; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
-    _0 = call rollback(move _1.0) / e16 -> [bb1, unwind: bb2]
+    _0 = call rollback(move _1.0) / e17 -> [bb1, unwind: bb2]
   bb1:
     Return
   bb2 (cleanup):

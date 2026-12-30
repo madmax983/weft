@@ -668,7 +668,8 @@ fn a_store_of_a_linear_closure_into_a_field_makes_the_local_linear() {
 /// one of them can). A known value, a function parameter of a helper, a
 /// local and the other order of the parameters are W0502 (a generic callee:
 /// `ir_generics`). A `once` closure that runs first, or a first value that resumes
-/// nothing, is no error.
+/// nothing, is no error. The callee holds the linear closure while the first
+/// value runs, and that value can abort: W0602 too (`Run::before`).
 #[test]
 fn a_run_after_a_value_that_resumes_two_times_runs_again() {
     check("run_after_multi.wf");

@@ -1,0 +1,1427 @@
+fn f0 mid(fn() -> (), fn() -> ()) -> () / Async: b0
+fn f1 bad() -> () / Async: b3
+fn f2 mid(fn() -> (), fn() -> ()) -> () / Async: b6
+fn f3 bad() -> () / Async: b9
+fn f4 turn(fn() -> (), fn() -> ()) -> () / Async: b12
+fn f5 mid(fn() -> (), fn() -> ()) -> () / Async: b15
+fn f6 bad() -> () / Async: b16
+fn f7 mid(fn() -> (), fn() -> ()) -> () / Async: b19
+fn f8 bad() -> () / Async: b22
+fn f9 mid(fn() -> (), fn() -> ()) -> () / Async: b25
+fn f10 bad() -> () / Async: b28
+fn f11 mid(fn() -> (), fn() -> ()) -> () / Async: b31
+fn f12 ok() -> () / Async: b34
+fn f13 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+closure c0: body b2, maker b1, cap_env e0, captures [Kept _4, Kept _5]
+closure c1: body b4, maker b3, cap_env e0, captures [ByRef _1, Kept _2]
+closure c2: body b5, maker b3, cap_env e0, captures [ByRef _1]
+closure c3: body b10, maker b9, cap_env e0, captures [ByRef _1, Kept _2]
+closure c4: body b11, maker b9, cap_env e0, captures [ByRef _1]
+closure c5: body b17, maker b16, cap_env e0, captures [ByRef _1, Kept _2]
+closure c6: body b18, maker b16, cap_env e0, captures [ByRef _1]
+closure c7: body b23, maker b22, cap_env e0, captures [ByRef _1, Kept _2]
+closure c8: body b24, maker b22, cap_env e0, captures [ByRef _1]
+closure c9: body b27, maker b26, cap_env e0, captures [ByRef _4]
+closure c10: body b29, maker b28, cap_env e0, captures [ByRef _1, Kept _2]
+closure c11: body b30, maker b28, cap_env e0, captures [ByRef _1]
+closure c12: body b35, maker b34, cap_env e0, captures [ByRef _3, ByRef _1]
+closure c13: body b36, maker b34, cap_env e0, captures [ByRef _2]
+scope s0: body b1, site b0
+scope s1: body b7, site b6
+scope s2: body b8, site b6
+scope s3: body b13, site b12
+scope s4: body b14, site b12
+scope s5: body b20, site b19
+scope s6: body b21, site b19
+scope s7: body b26, site b25
+scope s8: body b32, site b31
+scope s9: body b33, site b31
+spawn sp0: scope s0
+spawn sp1: scope s1
+spawn sp2: scope s2
+spawn sp3: scope s3
+spawn sp4: scope s4
+spawn sp5: scope s5
+spawn sp6: scope s6
+spawn sp7: scope s7
+spawn sp8: scope s8
+spawn sp9: scope s9
+cap_env e0
+
+body b0: fn mid; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  bb0:
+    _0 = scope s0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b1: scope s0; parent b0; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp0))
+  _3: fn() -> () (Temp(Operand))
+  _4: fn() -> () (Upvar(_1) `keep`)
+  _5: fn() -> () (Upvar(_2) `change`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = closure c0(copy _4, copy _5)
+    spawn sp0(copy _1, move _3) -> [bb1]
+  bb1:
+    Dead(_3)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b2: closure c0; parent b1; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call (copy _1.0)() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call (copy _1.1)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b3: fn bad; cap_env e0; unwind_exit bb17
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: Option<&u64> (User `k`)
+  _3: () (Temp(Discarded))
+  _4: fn() -> () (Temp(Operand))
+  _5: &Vec<u64> (Temp(Operand))
+  _6: fn() -> () (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: usize (Temp(Scrutinee))
+  _9: &u64 (User `x`)
+  _10: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = Option<&u64>::None()
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    _4 = closure c1(move _5, copy _2)
+    Live(_6)
+    Live(_7)
+    _7 = &_1
+    _6 = closure c2(move _7)
+    _3 = call mid(move _4, move _6) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_8)
+    _8 = Discriminant(_2)
+    switch move _8 -> [0: bb2, otherwise: bb3]
+  bb2:
+    Dead(_8)
+    Live(_9)
+    _9 = copy (_2 as #0).0
+    Print(copy _9)
+    _0 = const ()
+    Dead(_9)
+    Goto(bb6)
+  bb3:
+    Dead(_8)
+    Goto(bb4)
+  bb4:
+    Live(_10)
+    _10 = Discriminant(_2)
+    switch move _10 -> [1: bb5, otherwise: bb7]
+  bb5:
+    Dead(_10)
+    _0 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb7:
+    Dead(_10)
+    Goto(bb8)
+  bb8:
+    Unreachable
+  bb9 (cleanup):
+    Dead(_7)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_6)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_4)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_3)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b4: closure c1; parent b3; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Option<&u64> (Temp(Operand))
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1.0), copy _4)
+    _3 = &(*_1.0)[_4]
+    _2 = Option<&u64>::Some(move _3)
+    _1.1 = move _2
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b5: closure c2; parent b3; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1.0)
+    _0 = call Vec.push<u64>(move _2, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b6: fn mid; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = scope s1 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = scope s2 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b7: scope s1; parent b6; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp1))
+  _3: fn() -> () (Upvar(_1) `keep`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp1(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b8: scope s2; parent b6; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp2))
+  _3: fn() -> () (Upvar(_2) `change`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp2(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b9: fn bad; cap_env e0; unwind_exit bb17
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: Option<&u64> (User `k`)
+  _3: () (Temp(Discarded))
+  _4: fn() -> () (Temp(Operand))
+  _5: &Vec<u64> (Temp(Operand))
+  _6: fn() -> () (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: usize (Temp(Scrutinee))
+  _9: &u64 (User `x`)
+  _10: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = Option<&u64>::None()
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    _4 = closure c3(move _5, copy _2)
+    Live(_6)
+    Live(_7)
+    _7 = &_1
+    _6 = closure c4(move _7)
+    _3 = call mid(move _4, move _6) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_8)
+    _8 = Discriminant(_2)
+    switch move _8 -> [0: bb2, otherwise: bb3]
+  bb2:
+    Dead(_8)
+    Live(_9)
+    _9 = copy (_2 as #0).0
+    Print(copy _9)
+    _0 = const ()
+    Dead(_9)
+    Goto(bb6)
+  bb3:
+    Dead(_8)
+    Goto(bb4)
+  bb4:
+    Live(_10)
+    _10 = Discriminant(_2)
+    switch move _10 -> [1: bb5, otherwise: bb7]
+  bb5:
+    Dead(_10)
+    _0 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb7:
+    Dead(_10)
+    Goto(bb8)
+  bb8:
+    Unreachable
+  bb9 (cleanup):
+    Dead(_7)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_6)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_4)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_3)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b10: closure c3; parent b9; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Option<&u64> (Temp(Operand))
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1.0), copy _4)
+    _3 = &(*_1.0)[_4]
+    _2 = Option<&u64>::Some(move _3)
+    _1.1 = move _2
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b11: closure c4; parent b9; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1.0)
+    _0 = call Vec.push<u64>(move _2, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b12: fn turn; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = scope s3 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = scope s4 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b13: scope s3; parent b12; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp3))
+  _3: fn() -> () (Upvar(_1) `keep`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp3(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b14: scope s4; parent b12; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp4))
+  _3: fn() -> () (Upvar(_2) `change`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp4(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b15: fn mid; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  bb0:
+    _0 = call turn(copy _1, copy _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b16: fn bad; cap_env e0; unwind_exit bb17
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: Option<&u64> (User `k`)
+  _3: () (Temp(Discarded))
+  _4: fn() -> () (Temp(Operand))
+  _5: &Vec<u64> (Temp(Operand))
+  _6: fn() -> () (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: usize (Temp(Scrutinee))
+  _9: &u64 (User `x`)
+  _10: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = Option<&u64>::None()
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    _4 = closure c5(move _5, copy _2)
+    Live(_6)
+    Live(_7)
+    _7 = &_1
+    _6 = closure c6(move _7)
+    _3 = call mid(move _4, move _6) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_8)
+    _8 = Discriminant(_2)
+    switch move _8 -> [0: bb2, otherwise: bb3]
+  bb2:
+    Dead(_8)
+    Live(_9)
+    _9 = copy (_2 as #0).0
+    Print(copy _9)
+    _0 = const ()
+    Dead(_9)
+    Goto(bb6)
+  bb3:
+    Dead(_8)
+    Goto(bb4)
+  bb4:
+    Live(_10)
+    _10 = Discriminant(_2)
+    switch move _10 -> [1: bb5, otherwise: bb7]
+  bb5:
+    Dead(_10)
+    _0 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb7:
+    Dead(_10)
+    Goto(bb8)
+  bb8:
+    Unreachable
+  bb9 (cleanup):
+    Dead(_7)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_6)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_4)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_3)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b17: closure c5; parent b16; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Option<&u64> (Temp(Operand))
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1.0), copy _4)
+    _3 = &(*_1.0)[_4]
+    _2 = Option<&u64>::Some(move _3)
+    _1.1 = move _2
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b18: closure c6; parent b16; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1.0)
+    _0 = call Vec.push<u64>(move _2, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b19: fn mid; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = scope s5 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = scope s6 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b20: scope s5; parent b19; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp5))
+  _3: fn() -> () (Upvar(_1) `keep`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp5(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b21: scope s6; parent b19; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp6))
+  _3: fn() -> () (Upvar(_2) `change`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp6(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b22: fn bad; cap_env e0; unwind_exit bb17
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: S (User `k`)
+  _3: Option<&u64> (Temp(Operand))
+  _4: () (Temp(Discarded))
+  _5: fn() -> () (Temp(Operand))
+  _6: &Vec<u64> (Temp(Operand))
+  _7: fn() -> () (Temp(Operand))
+  _8: &Vec<u64> (Temp(Operand))
+  _9: usize (Temp(Scrutinee))
+  _10: &u64 (User `x`)
+  _11: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    Live(_3)
+    _3 = Option<&u64>::None()
+    _2 = S { move _3, const 1u64 }
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &_1
+    _5 = closure c7(move _6, copy _2)
+    Live(_7)
+    Live(_8)
+    _8 = &_1
+    _7 = closure c8(move _8)
+    _4 = call mid(move _5, move _7) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Live(_9)
+    _9 = Discriminant(_2.0)
+    switch move _9 -> [0: bb2, otherwise: bb3]
+  bb2:
+    Dead(_9)
+    Live(_10)
+    _10 = copy (_2.0 as #0).0
+    Print(copy _10)
+    _0 = const ()
+    Dead(_10)
+    Goto(bb6)
+  bb3:
+    Dead(_9)
+    Goto(bb4)
+  bb4:
+    Live(_11)
+    _11 = Discriminant(_2.0)
+    switch move _11 -> [1: bb5, otherwise: bb7]
+  bb5:
+    Dead(_11)
+    _0 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb7:
+    Dead(_11)
+    Goto(bb8)
+  bb8:
+    Unreachable
+  bb9 (cleanup):
+    Dead(_8)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_7)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_6)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_5)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_4)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b23: closure c7; parent b22; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Option<&u64> (Temp(Operand))
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1.0), copy _4)
+    _3 = &(*_1.0)[_4]
+    _2 = Option<&u64>::Some(move _3)
+    _1.1.0 = move _2
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b24: closure c8; parent b22; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1.0)
+    _0 = call Vec.push<u64>(move _2, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b25: fn mid; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  _3: Vec<fn() -> ()> (User `fs`)
+  bb0:
+    Live(_3)
+    _3 = vec[copy _1, copy _2]
+    _0 = scope s7 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b26: scope s7; parent b25; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp7))
+  _3: fn() -> () (Temp(Operand))
+  _4: Vec<fn() -> ()> (Upvar(_3) `fs`)
+  _5: &Vec<fn() -> ()> (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_5)
+    _5 = &_4
+    _3 = closure c9(move _5)
+    spawn sp7(copy _1, move _3) -> [bb1]
+  bb1:
+    Dead(_5)
+    Dead(_3)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b27: closure c9; parent b26; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Iter<usize> (Iterator)
+  _3: usize (Temp(Scrutinee))
+  _4: usize (User `i`)
+  _5: fn() -> () (User `g`)
+  _6: usize (Temp(Operand))
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = Iter(const 0usize..const 2usize)
+    Goto(bb1)
+  bb1:
+    Live(_3)
+    _3 = next _2 -> [bb2, done: bb11]
+  bb2:
+    Live(_4)
+    _4 = copy _3
+    Live(_5)
+    Live(_6)
+    _6 = copy _4
+    Bounds((*_1.0), copy _6)
+    _5 = copy (*_1.0)[_6]
+    Dead(_6)
+    Live(_7)
+    _7 = call (copy _5)() / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Goto(bb1)
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_4)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+  bb11:
+    Dead(_3)
+    Goto(bb12)
+  bb12:
+    Dead(_2)
+    _0 = const ()
+    Return
+
+body b28: fn bad; cap_env e0; unwind_exit bb17
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: Option<&u64> (User `k`)
+  _3: () (Temp(Discarded))
+  _4: fn() -> () (Temp(Operand))
+  _5: &Vec<u64> (Temp(Operand))
+  _6: fn() -> () (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: usize (Temp(Scrutinee))
+  _9: &u64 (User `x`)
+  _10: usize (Temp(Scrutinee))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = Option<&u64>::None()
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    _4 = closure c10(move _5, copy _2)
+    Live(_6)
+    Live(_7)
+    _7 = &_1
+    _6 = closure c11(move _7)
+    _3 = call mid(move _4, move _6) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_8)
+    _8 = Discriminant(_2)
+    switch move _8 -> [0: bb2, otherwise: bb3]
+  bb2:
+    Dead(_8)
+    Live(_9)
+    _9 = copy (_2 as #0).0
+    Print(copy _9)
+    _0 = const ()
+    Dead(_9)
+    Goto(bb6)
+  bb3:
+    Dead(_8)
+    Goto(bb4)
+  bb4:
+    Live(_10)
+    _10 = Discriminant(_2)
+    switch move _10 -> [1: bb5, otherwise: bb7]
+  bb5:
+    Dead(_10)
+    _0 = const ()
+    Goto(bb6)
+  bb6:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb7:
+    Dead(_10)
+    Goto(bb8)
+  bb8:
+    Unreachable
+  bb9 (cleanup):
+    Dead(_7)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_6)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_5)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_4)
+    Goto(bb13)
+  bb13 (cleanup):
+    Dead(_3)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_2)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb16)
+  bb16 (cleanup):
+    Dead(_0)
+    Goto(bb17)
+  bb17 (cleanup):
+    UnwindExit
+
+body b29: closure c10; parent b28; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: Option<&u64> (Temp(Operand))
+  _3: &u64 (Temp(Operand))
+  _4: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds((*_1.0), copy _4)
+    _3 = &(*_1.0)[_4]
+    _2 = Option<&u64>::Some(move _3)
+    _1.1 = move _2
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    _0 = const ()
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b30: closure c11; parent b28; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1.0)
+    _0 = call Vec.push<u64>(move _2, const 2u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b31: fn mid; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `keep`)
+  _2: fn() -> () (Param(1) `change`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = scope s8 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = scope s9 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b32: scope s8; parent b31; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp8))
+  _3: fn() -> () (Upvar(_1) `keep`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp8(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b33: scope s9; parent b31; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: () (TaskResult(sp9))
+  _3: fn() -> () (Upvar(_2) `change`)
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_4)
+    _4 = copy _3
+    spawn sp9(copy _1, move _4) -> [bb1]
+  bb1:
+    Dead(_4)
+    _0 = const ()
+    scope_wait _1, orphans [_2] -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b34: fn ok; cap_env e0; unwind_exit bb12
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: Vec<i64> (User `z`)
+  _3: Vec<&u64> (User `k`)
+  _4: () (Temp(Discarded))
+  _5: fn() -> () (Temp(Operand))
+  _6: &Vec<&u64> (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: fn() -> () (Temp(Operand))
+  _9: &Vec<i64> (Temp(Operand))
+  _10: usize (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = vec[const 1i64]
+    Live(_3)
+    _3 = vec[]
+    Live(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &_3
+    Live(_7)
+    _7 = &_1
+    _5 = closure c12(move _6, move _7)
+    Live(_8)
+    Live(_9)
+    _9 = &_2
+    _8 = closure c13(move _9)
+    _4 = call mid(move _5, move _8) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_9)
+    Dead(_8)
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Live(_10)
+    _10 = const 0usize
+    Bounds(_3, copy _10)
+    Print(copy _3[_10])
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Dead(_10)
+    Return
+  bb2 (cleanup):
+    Dead(_9)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_8)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_6)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_5)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_4)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_0)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindExit
+
+body b35: closure c12; parent b34; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &u64 (Temp(Operand))
+  _3: usize (Temp(Operand))
+  _4: &Vec<&u64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1.1), copy _3)
+    _2 = &(*_1.1)[_3]
+    Live(_4)
+    _4 = &(*_1.0)
+    _0 = call Vec.push<&u64>(move _4, move _2) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b36: closure c13; parent b34; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  _2: &Vec<i64> (Temp(Receiver))
+  bb0:
+    Live(_2)
+    _2 = &(*_1.0)
+    _0 = call Vec.push<i64>(move _2, const 2i64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit

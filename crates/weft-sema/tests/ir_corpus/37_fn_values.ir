@@ -278,6 +278,7 @@ body b11: fn apply; cap_env e0; unwind_exit bb3
   bb2 (cleanup):
     Dead(_0)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -328,7 +329,7 @@ body b12: fn item_arg; cap_env e0; unwind_exit bb6
 body b13: fn if_items; cap_env e0; unwind_exit bb7
   _0: u64 (Return)
   _1: bool (Param(0) `c`)
-  _2: fn(u64) -> u64 / () (User `g`)
+  _2: fn(u64) -> u64 / Async, Net (User `g`)
   bb0:
     Live(_2)
     switch copy _1 -> [1: bb1, otherwise: bb2]
@@ -698,6 +699,7 @@ body b22: fn run_cb; cap_env e0; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):

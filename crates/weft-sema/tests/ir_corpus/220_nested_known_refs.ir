@@ -46,6 +46,7 @@ body b0: fn apply; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -61,6 +62,7 @@ body b1: fn spawn_join; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):

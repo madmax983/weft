@@ -826,8 +826,40 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
         ((cellOf_code g l x).mpr (e ▸ hbc))
       have hwT : w ∈ taskFrames T := by rw [← hcmC.2.2]; exact hw'
       refine ⟨keeps_of_eq (hsh x hxb (.inr ⟨w, List.mem_append_right _ hwT, l', hx⟩) hn.1 hn.2
-        (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))), by rw [hkept], ?_⟩
-      exact linKeepAt_of_eq hli
+        (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))), by rw [hkept],
+        linKeepAt_of_eq hli, fun y hy => ?_⟩
+      -- A buffer of a cell of another task is not freed and not written.
+      have hxc : IsCell s x := .inr ⟨w, List.mem_append_right _ hw, l', hx⟩
+      have hxT : IsCell T x := .inr ⟨w, List.mem_append_right _ hwT, l', hx⟩
+      have hkB : ∀ y', y' ∈ bufsAt s.heap x → T.heap[y']? = s.heap[y']? := by
+        intro y' hy'
+        have hnc := (hinv.own.out x y' hxc hy').1
+        refine hQh' y' hnc (fun hm => hnc ?_) (fun e => hnc (e ▸ hca)) fun z hz hza hm => ?_
+        · obtain ⟨j, hj⟩ := mem_ownList hm; exact isCell_top ⟨_, hfr⟩ hj
+        · have hzc : IsCell s z := by
+            obtain ⟨j, hj⟩ := mem_ownList hz; exact isCell_top ⟨_, hfr⟩ hj
+          exact hinv.own.disj x z hxc hzc (fun e => hn.1 (e ▸ hz)) y' hy' hm
+      have hxs0 : T.heap[x]? = s.heap[x]? := hQh x (.inl hxT) hn.1 hn.2
+        (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))
+      have hBx : bufsAt T.heap x = bufsAt s.heap x := by
+        unfold bufsAt
+        rw [hxs0]
+        split
+        · rename_i u hu
+          rcases hinv.own.treeC x hxc u hu with ⟨cs, hcs'⟩ | ⟨tk, htk⟩
+          rotate_left
+          · subst htk; simp [treeBufs, treeDepth]
+          rw [hcs', treeBufs_congr _ _ _ _ _ hcs' fun y' hy' =>
+            hkB y' (bufsAt_some hu hcs' ▸ hy')]
+        · rfl
+      have hyT : y ∈ bufsAt T.heap x := hBx ▸ hy
+      have hyb : y ≠ b := fun e => (hownT.out x y hxT hyT).1 (e ▸ hcbT)
+      have hyB : y ∉ bufsAt T.heap b := hownT.disj x b hxT hcbT hxb y hyT
+      refine keeps_of_eq ?_
+      rw [hheap, storeCell_heap, hfrP.2.2 y]
+      have hne : ¬ b = y := fun h => hyb h.symm
+      simp only [hne, not_mem_dropAt hyB, ↓reduceIte]
+      exact hkB y hy
     · have hc' : contFrames s' = contFrames s := hcmD.frames
       rw [hxs, hc'] at hw
       rcases List.mem_append.mp hw with hw | hw

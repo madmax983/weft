@@ -44,7 +44,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use weft_facts::{FnFacts, NodeId, PlaceId, VarId, VarInfo, VarKind};
+use weft_facts::{FnFacts, NodeId, PlaceId, Span, StepKind, VarId, VarInfo, VarKind};
 
 use crate::analysis::{Key, PathStep, State};
 
@@ -74,6 +74,15 @@ struct Slot {
     key: PlaceId,
     /// The placeholder: the variable that the templates use.
     var: VarId,
+    /// The places that the slot can hold at each node: the value of a place
+    /// field that the caller gives ([`Holders::entry_slot`]).
+    entry: BTreeSet<PlaceId>,
+    /// The entry nodes of the bodies where a caller gives that value.
+    entry_at: Vec<NodeId>,
+    /// A slot behind a reference parameter from the entry on
+    /// ([`Holders::param_slot`]): the nodes that give the whole slot a new
+    /// value.
+    param: Option<BTreeSet<NodeId>>,
 }
 
 /// The most versions of a whole local (track P stage P1). A local with more
@@ -99,6 +108,27 @@ fn overlap(facts: &FnFacts, a: PlaceId, b: PlaceId) -> bool {
     let norm = |p: PlaceId| facts.wild_base(p).unwrap_or(p);
     let (a, b) = (norm(a), norm(b));
     at_or_below(facts, a, b) || at_or_below(facts, b, a)
+}
+
+/// What reads a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// An instruction of the body: it reads the place, and not a part of it. A
+    /// `!Move` struct has no copy, so a read of the struct (the length of a
+    /// list, a borrow) does not read its place fields.
+    Body,
+    /// A callee: its summary can name the struct for a read of a field.
+    Callee,
+}
+
+/// True if a read of `q` by `by` can read place field `f`: `q` is at or below
+/// the field, or `q` stands for more than one place and the field can be one
+/// of them.
+fn reads_field(facts: &FnFacts, f: PlaceId, q: PlaceId, by: Reader) -> bool {
+    match (by, facts.wild_base(q)) {
+        (Reader::Callee, _) | (_, Some(_)) => overlap(facts, f, q),
+        (Reader::Body, None) => at_or_below(facts, q, facts.wild_base(f).unwrap_or(f)),
+    }
 }
 
 /// A version of a part.
@@ -173,6 +203,9 @@ pub struct Holders {
     /// [`Holders::finish`] sees all places of the local. `finish` takes them
     /// out again.
     echo: Vec<(VarId, PlaceId)>,
+    /// The place fields in lists and in `Rc` objects, with their variables
+    /// ([`Holders::unset_field`]).
+    unset: Vec<(PlaceId, VarId)>,
 }
 
 /// The versions of one part, as [`Holders::finish`] makes them: what the
@@ -192,6 +225,291 @@ pub struct PartVersions {
     pub vars: Vec<VarId>,
 }
 
+/// A slot behind a reference parameter ([`Holders::param_slot`]).
+struct ParamSlot {
+    /// The place of the slot.
+    key: PlaceId,
+    /// The nodes that read the references in the slot.
+    uses: BTreeSet<NodeId>,
+    /// The nodes that give the whole slot a new value.
+    replaced: BTreeSet<NodeId>,
+}
+
+/// What the heap slots of a body hold.
+pub struct SlotHolds {
+    /// For each node: the places that the body can have put into each slot
+    /// before the node (not the value that a caller gives the slot).
+    before: BTreeMap<NodeId, Vec<BTreeSet<PlaceId>>>,
+    /// The slots behind the reference parameters.
+    param: Vec<ParamSlot>,
+    /// For each slot of `SlotHolds::before`: the nodes that give the whole
+    /// slot a new value, if the body knows them.
+    replaced: Vec<BTreeSet<NodeId>>,
+    /// The parts of locals after the heap slots of `SlotHolds::before`: the
+    /// key of the local of each ([`Holders::clause_holds`]).
+    locals: Vec<Key>,
+    /// The variable of each entry of `SlotHolds::before`, before
+    /// [`Holders::finish`] makes its versions.
+    vars: Vec<VarId>,
+}
+
+/// The nodes that a path from a node of `from` reaches with no node of `stop`
+/// before it.
+fn reach(facts: &FnFacts, from: &[NodeId], stop: &BTreeSet<NodeId>) -> BTreeSet<NodeId> {
+    let mut succs: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succs.entry(a).or_default().push(b);
+    }
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<NodeId> = from.to_vec();
+    while let Some(n) = work.pop() {
+        if stop.contains(&n) {
+            continue;
+        }
+        for &q in succs.get(&n).into_iter().flatten() {
+            if seen.insert(q) {
+                work.push(q);
+            }
+        }
+    }
+    seen
+}
+
+impl SlotHolds {
+    /// Whether the body puts a reference into a heap slot.
+    pub fn any(&self) -> bool {
+        self.before.values().flatten().any(|held| !held.is_empty())
+    }
+
+    /// The key of the local of entry `i` of `SlotHolds::before`, if it is
+    /// a part of a local.
+    fn local(&self, i: usize) -> Option<Key> {
+        self.locals
+            .get(i.checked_sub(self.replaced.len())?)
+            .copied()
+    }
+
+    /// The variable of entry `i` of `SlotHolds::before`.
+    pub fn var(&self, i: usize) -> Option<VarId> {
+        self.vars.get(i).copied()
+    }
+
+    /// The references in each slot before a node of `at`, but not in the parts
+    /// of the locals that `skip` has.
+    pub fn held(&self, at: &[NodeId], skip: &dyn Fn(Key) -> bool) -> BTreeSet<(usize, PlaceId)> {
+        at.iter()
+            .filter_map(|n| self.before.get(n))
+            .flat_map(|c| c.iter().enumerate())
+            .filter(|(i, _)| self.local(*i).is_none_or(|k| !skip(k)))
+            .flat_map(|(i, held)| held.iter().map(move |&r| (i, r)))
+            .collect()
+    }
+
+    /// Whether slot `i` can hold reference `r` before node `n`.
+    pub fn holds(&self, n: NodeId, i: usize, r: PlaceId) -> bool {
+        let c = self.before.get(&n).and_then(|c| c.get(i));
+        c.is_some_and(|held| held.contains(&r))
+    }
+
+    /// The references that the body leaves in a heap slot at a node of
+    /// `returns` and that a change of `changes` can make invalid after the
+    /// body puts them there (the part `stale` of a summary, hole hunt round
+    /// 19). The parts of the locals that `skip` has do not count.
+    pub fn stale(
+        &self,
+        facts: &FnFacts,
+        returns: &[NodeId],
+        changes: &[(NodeId, PlaceId)],
+        skip: &dyn Fn(Key) -> bool,
+    ) -> BTreeSet<PlaceId> {
+        let all = self.stale_slots(facts, returns, changes, skip);
+        all.into_iter().map(|x| x.1).collect()
+    }
+
+    /// The references of [`SlotHolds::stale`], each with its slot.
+    pub fn stale_slots(
+        &self,
+        facts: &FnFacts,
+        returns: &[NodeId],
+        changes: &[(NodeId, PlaceId)],
+        skip: &dyn Fn(Key) -> bool,
+    ) -> BTreeSet<(usize, PlaceId)> {
+        let mut out = BTreeSet::new();
+        let left = self.held(returns, skip);
+        if left.is_empty() || changes.is_empty() {
+            return out;
+        }
+        let mut succs: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for &(a, b) in &facts.cfg_edge {
+            succs.entry(a).or_default().push(b);
+        }
+        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+        for (i, r) in left {
+            // The slot holds the reference before the node. A node with no
+            // record can hold it.
+            let holds = |n: NodeId| {
+                self.before
+                    .get(&n)
+                    .is_none_or(|c| c.get(i).is_some_and(|held| held.contains(&r)))
+            };
+            seen.clear();
+            let mut work: Vec<NodeId> = changes
+                .iter()
+                .filter(|&&(_, m)| crate::analysis::apply::may_invalidate(facts, m, r))
+                .map(|c| c.0)
+                .collect();
+            while let Some(n) = work.pop() {
+                for &q in succs.get(&n).into_iter().flatten() {
+                    if holds(q) && seen.insert(q) {
+                        work.push(q);
+                    }
+                }
+            }
+            if returns.iter().any(|n| seen.contains(n)) {
+                out.insert((i, r));
+            }
+        }
+        out
+    }
+
+    /// The references that the body leaves in a heap slot at a node of
+    /// `returns` and that a change of `changes` makes invalid if the body runs
+    /// one more time (the part `stale_again` of a summary, hole hunt round
+    /// 19): no node of the second run gives the slot a new value first, and
+    /// the slot can still hold the reference at the end. `entry` has the
+    /// entry nodes.
+    pub fn stale_again(
+        &self,
+        facts: &FnFacts,
+        entry: &[NodeId],
+        returns: &[NodeId],
+        changes: &[(NodeId, PlaceId)],
+    ) -> BTreeSet<PlaceId> {
+        let mut out = BTreeSet::new();
+        if changes.is_empty() {
+            return out;
+        }
+        let none = BTreeSet::new();
+        for i in 0..self.replaced.len() {
+            let refs: BTreeSet<PlaceId> = returns
+                .iter()
+                .filter_map(|n| self.before.get(n)?.get(i))
+                .flatten()
+                .copied()
+                .collect();
+            if refs.is_empty() {
+                continue;
+            }
+            let replaced = self.replaced.get(i).unwrap_or(&none);
+            let mut old = reach(facts, entry, replaced);
+            old.extend(entry);
+            let kept: Vec<PlaceId> = changes
+                .iter()
+                .filter(|&&(n, _)| old.contains(&n) && !replaced.contains(&n))
+                .filter(|&&(n, _)| {
+                    let after = reach(facts, &[n], replaced);
+                    returns.iter().any(|r| *r == n || after.contains(r))
+                })
+                .map(|x| x.1)
+                .collect();
+            out.extend(refs.into_iter().filter(|&r| {
+                kept.iter()
+                    .any(|&m| crate::analysis::apply::may_invalidate(facts, m, r))
+            }));
+        }
+        out
+    }
+
+    /// For each node of `at`: the references that the body has in a heap slot
+    /// across the node and still leaves there at a node of `returns`. Code
+    /// that runs at the node must not make them invalid (`Run::kept`).
+    pub fn left(
+        &self,
+        facts: &FnFacts,
+        returns: &[NodeId],
+        at: &BTreeSet<NodeId>,
+    ) -> BTreeMap<NodeId, BTreeSet<PlaceId>> {
+        let mut out: BTreeMap<NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
+        let mut preds: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for &(a, b) in &facts.cfg_edge {
+            preds.entry(b).or_default().push(a);
+        }
+        let held = |n: NodeId, i: usize| self.before.get(&n).and_then(|c| c.get(i));
+        let slots = self.before.values().map(Vec::len).max().unwrap_or(0);
+        for i in 0..slots {
+            let refs: BTreeSet<PlaceId> = returns
+                .iter()
+                .filter_map(|&n| held(n, i))
+                .flatten()
+                .copied()
+                .collect();
+            for r in refs {
+                let holds = |n: NodeId| {
+                    !self.before.contains_key(&n) || held(n, i).is_some_and(|h| h.contains(&r))
+                };
+                let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+                let mut work: Vec<NodeId> = returns.iter().copied().filter(|&n| holds(n)).collect();
+                while let Some(n) = work.pop() {
+                    for &q in preds.get(&n).into_iter().flatten() {
+                        if holds(q) && seen.insert(q) {
+                            work.push(q);
+                        }
+                    }
+                }
+                for n in seen.intersection(at) {
+                    out.entry(*n).or_default().insert(r);
+                }
+            }
+        }
+        out
+    }
+
+    /// The places behind a reference parameter that the body changes before
+    /// it reads references that the caller has behind the same parameter
+    /// (the part `self_read` of a summary, hole hunt round 19): such a
+    /// reference can point into the place. `calls` has these places of the
+    /// callees, at their call nodes. `entry` is the entry node.
+    pub fn self_read(
+        &self,
+        facts: &FnFacts,
+        entry: NodeId,
+        changes: &[(NodeId, PlaceId)],
+        calls: &[(NodeId, PlaceId)],
+    ) -> BTreeSet<PlaceId> {
+        let mut out = BTreeSet::new();
+        // A clause has an entry node of its own: a node that no path from
+        // the entry of the body reaches is a node of a clause.
+        let mut all = reach(facts, &[entry], &BTreeSet::new());
+        all.insert(entry);
+        let root = |q: PlaceId| facts.places.get(q.index()).map(|i| i.root);
+        for slot in &self.param {
+            let of = |rows: &[(NodeId, PlaceId)]| -> Vec<(NodeId, PlaceId)> {
+                rows.iter()
+                    .filter(|x| root(x.1) == root(slot.key))
+                    .copied()
+                    .collect()
+            };
+            let (mine, inner) = (of(changes), of(calls));
+            if inner.is_empty() && (mine.is_empty() || slot.uses.is_empty()) {
+                continue;
+            }
+            let mut old = reach(facts, &[entry], &slot.replaced);
+            old.insert(entry);
+            let old = |n: &NodeId| old.contains(n) || !all.contains(n);
+            out.extend(inner.iter().filter(|x| old(&x.0)).map(|x| x.1));
+            for (n, m) in mine {
+                if old(&n)
+                    && !out.contains(&m)
+                    && !reach(facts, &[n], &slot.replaced).is_disjoint(&slot.uses)
+                {
+                    out.insert(m);
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The variables of a heap slot ([`Holders::finish`]): the summary oracle
 /// checks that the values that a callee puts there are in the facts of the
 /// run node (`docs/ir.md` 8.5).
@@ -201,6 +519,9 @@ pub struct SlotVersions {
     pub key: PlaceId,
     /// The variables of the versions of the slot.
     pub vars: Vec<VarId>,
+    /// The versions that a caller gives a value ([`Holders::entry_slot`]):
+    /// the entry of the body binds them, as a parameter.
+    pub entry: Vec<VarId>,
 }
 
 /// True if `a` is a prefix of `b` (or equal to it).
@@ -282,7 +603,13 @@ impl Holders {
             let span = facts.node(n).span;
             let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
             self.slot_of.insert(*q, self.slots.len());
-            self.slots.push(Slot { key: *q, var });
+            self.slots.push(Slot {
+                key: *q,
+                var,
+                entry: BTreeSet::new(),
+                entry_at: Vec::new(),
+                param: None,
+            });
         }
         let cur = self
             .slots
@@ -290,6 +617,101 @@ impl Holders {
             .map(|s| st.behind().get(&s.key).cloned().unwrap_or_default())
             .collect();
         self.slot_before.insert(n, cur);
+    }
+
+    /// Adds the heap slot of place field `q` of a struct behind a parameter
+    /// (`docs/ir.md` 6.3): it can hold `refs` at each node, from the entry
+    /// on. So a change of the struct that ends the referent makes the value
+    /// that the caller put there invalid (W0301 at a later read). Node `at`
+    /// is the entry of the body.
+    pub fn entry_slot(
+        &mut self,
+        facts: &mut FnFacts,
+        (q, refs): (PlaceId, &[PlaceId]),
+        (at, span): (NodeId, Span),
+    ) {
+        if refs.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.slot_of.get(&q).and_then(|&i| self.slots.get_mut(i)) {
+            if !slot.entry.is_empty() && !slot.entry_at.contains(&at) {
+                slot.entry_at.push(at);
+            }
+            return;
+        }
+        let name = format!("value in `{}`", facts.place(q).display);
+        let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
+        self.slot_of.insert(q, self.slots.len());
+        self.slots.push(Slot {
+            key: q,
+            var,
+            entry: refs.iter().copied().collect(),
+            entry_at: vec![at],
+            param: None,
+        });
+    }
+
+    /// Adds the heap slot of place `q` behind a reference parameter, before
+    /// the body puts a value there. The caller can have a reference there
+    /// that points into the same parameter. The body does not know it, so
+    /// the variable of the slot has no place for it: the reads of the slot
+    /// go to the part `self_read` of the summary ([`SlotHolds::self_read`]).
+    pub fn param_slot(&mut self, facts: &mut FnFacts, q: PlaceId, span: Span) {
+        if self.slot_of.contains_key(&q) {
+            return;
+        }
+        let name = format!("value in `{}`", facts.place(q).display);
+        let var = facts.add_var(VarInfo::plain(name, VarKind::Temp, span, String::new()));
+        self.slot_of.insert(q, self.slots.len());
+        self.slots.push(Slot {
+            key: q,
+            var,
+            entry: BTreeSet::new(),
+            entry_at: Vec::new(),
+            param: Some(BTreeSet::new()),
+        });
+    }
+
+    /// Node `n` gives place `q` a new value: a slot of a parameter at `q`, or
+    /// below it, loses the value of the caller. `q` is one place.
+    pub fn replaces(&mut self, facts: &FnFacts, q: PlaceId, n: NodeId) {
+        for slot in &mut self.slots {
+            if let Some(at) = &mut slot.param {
+                if at_or_below(facts, slot.key, q) {
+                    at.insert(n);
+                }
+            }
+        }
+    }
+
+    /// The variable of the slot of place field `q`, if the slot is one place
+    /// with a value from the entry on ([`Holders::entry_slot`]): a store to
+    /// `q` replaces its value.
+    pub fn entry_var(&self, facts: &FnFacts, q: PlaceId) -> Option<VarId> {
+        let slot = self.slots.get(*self.slot_of.get(&q)?)?;
+        let one = facts.wild_base(q).is_none()
+            && facts
+                .place(q)
+                .steps
+                .iter()
+                .all(|s| s.kind != StepKind::Elem);
+        (one && !slot.entry.is_empty()).then_some(slot.var)
+    }
+
+    /// Gives `var` as the variable of place field `f` in a list or in an `Rc`
+    /// object (`super::unset`).
+    pub fn unset_field(&mut self, f: PlaceId, var: VarId) {
+        self.unset.push((f, var));
+    }
+
+    /// The variables of the place fields in lists and in `Rc` objects that a
+    /// read of `q` reads ([`Holders::unset_field`]).
+    pub fn unset_vars(&self, facts: &FnFacts, q: PlaceId, by: Reader) -> Vec<VarId> {
+        self.unset
+            .iter()
+            .filter(|(f, _)| reads_field(facts, *f, q, by))
+            .map(|(_, v)| *v)
+            .collect()
     }
 
     /// The places that the placeholder `var` of a part or of a heap slot can
@@ -322,12 +744,67 @@ impl Holders {
 
     /// The placeholders of the heap slots whose places overlap fact place
     /// `q`: a read of `q` reads what the slot holds.
-    pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId) -> Vec<VarId> {
+    pub fn slot_vars(&self, facts: &FnFacts, q: PlaceId, by: Reader) -> Vec<VarId> {
         self.slots
             .iter()
-            .filter(|s| overlap(facts, s.key, q))
+            .filter(|s| {
+                if s.entry.is_empty() {
+                    overlap(facts, s.key, q)
+                } else {
+                    reads_field(facts, s.key, q, by)
+                }
+            })
             .map(|s| s.var)
             .collect()
+    }
+
+    /// What each heap slot holds before each node ([`SlotHolds`]).
+    pub fn slot_holds(&self, facts: &FnFacts) -> SlotHolds {
+        let param = self.slots.iter().filter_map(|s| {
+            let replaced = s.param.clone()?;
+            // A call uses the slots of each argument. It reads a slot only
+            // if a place that it reads, or gives to code that the body does
+            // not know, overlaps the slot.
+            let rows = facts.reads_at.iter().chain(&facts.lends_mut);
+            let reads: BTreeSet<NodeId> = rows
+                .filter(|x| overlap(facts, x.1, s.key))
+                .map(|x| x.0)
+                .collect();
+            let uses = facts.uses.iter().filter(|u| u.0 == s.var).map(|u| u.1);
+            Some(ParamSlot {
+                key: s.key,
+                uses: uses.filter(|n| reads.contains(n)).collect(),
+                replaced,
+            })
+        });
+        SlotHolds {
+            before: self.slot_before.clone(),
+            param: param.collect(),
+            replaced: self
+                .slots
+                .iter()
+                .map(|s| s.param.clone().unwrap_or_default())
+                .collect(),
+            locals: Vec::new(),
+            vars: self.slots.iter().map(|s| s.var).collect(),
+        }
+    }
+
+    /// As [`Holders::slot_holds`], with the parts of locals after the slots:
+    /// `h.r` of a local struct `h` (hole hunt round 20). A clause can put a
+    /// reference into a part of a local of the site.
+    pub fn clause_holds(&self, facts: &FnFacts) -> SlotHolds {
+        let mut out = self.slot_holds(facts);
+        for (n, parts) in &self.before {
+            let c = out.before.entry(*n).or_default();
+            c.resize(self.slots.len(), BTreeSet::new());
+            c.extend(parts.iter().cloned());
+        }
+        for p in self.partial.iter().filter_map(|&i| self.parts.get(i)) {
+            out.locals.push(p.key);
+            out.vars.push(p.var);
+        }
+        out
     }
 
     /// The part `var` gets a new value that points into `refs`. Returns
@@ -775,12 +1252,23 @@ impl Holders {
     fn finish_slots(&self, facts: &mut FnFacts) -> Vec<SlotVersions> {
         let mut out = Vec::new();
         for (i, slot) in self.slots.iter().enumerate() {
+            if slot.param.is_some()
+                && !self
+                    .slot_before
+                    .values()
+                    .any(|c| c.get(i).is_some_and(|held| !held.is_empty()))
+            {
+                // Only the caller puts references there: no fact of the body.
+                facts.uses.retain(|u| u.0 != slot.var);
+                continue;
+            }
             // Each place that the slot can hold at some node.
             let held: BTreeSet<PlaceId> = self
                 .slot_before
                 .values()
                 .filter_map(|c| c.get(i))
                 .flatten()
+                .chain(&slot.entry)
                 .copied()
                 .collect();
             // The versions: a place goes to each version that it overlaps,
@@ -813,7 +1301,10 @@ impl Holders {
                 match self.slot_before.get(&n) {
                     Some(c) => versions
                         .iter()
-                        .filter(|(all, _)| c.get(i).is_some_and(|c| !all.is_disjoint(c)))
+                        .filter(|(all, _)| {
+                            !all.is_disjoint(&slot.entry)
+                                || c.get(i).is_some_and(|c| !all.is_disjoint(c))
+                        })
                         .map(|(_, v)| *v)
                         .collect(),
                     None => versions.iter().map(|(_, v)| *v).collect(),
@@ -830,10 +1321,18 @@ impl Holders {
             facts.uses = uses;
             for (n, c) in &self.slot_before {
                 for (all, var) in &versions {
-                    if c.get(i).is_none_or(|c| all.is_disjoint(c)) {
+                    if all.is_disjoint(&slot.entry) && c.get(i).is_none_or(|c| all.is_disjoint(c)) {
                         facts.rebound_at.push((*var, *n));
                     }
                 }
+            }
+            let entry: Vec<VarId> = versions
+                .iter()
+                .filter(|(all, _)| !all.is_disjoint(&slot.entry))
+                .map(|(_, v)| *v)
+                .collect();
+            for &at in &slot.entry_at {
+                facts.rebound_at.extend(entry.iter().map(|&v| (v, at)));
             }
             let mut vars: Vec<VarId> = versions.iter().map(|(_, v)| *v).collect();
             if vars.is_empty() {
@@ -842,6 +1341,7 @@ impl Holders {
             out.push(SlotVersions {
                 key: slot.key,
                 vars,
+                entry,
             });
         }
         out

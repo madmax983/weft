@@ -145,6 +145,7 @@ body b6: fn hold_call; cap_env e0; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     UnwindValue(_1, Drop)
     Dead(_1)
@@ -213,6 +214,7 @@ body b10: fn apply_lock; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     UnwindValue(_1, Fault)
     Dead(_1)
@@ -232,6 +234,7 @@ body b11: fn apply_gen; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     UnwindValue(_1, Drop)
     Dead(_1)
@@ -265,6 +268,7 @@ body b12: fn give_lock; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb6)
   bb6 (cleanup):

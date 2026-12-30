@@ -684,6 +684,18 @@ pub fn ir_linear_params(table: &TyTable, t: TyId) -> std::collections::BTreeSet<
     out
 }
 
+/// The type parameters in the parts of the final type `t` that pass `linear` on (not
+/// behind a reference), also if `t` is linear with no type parameter.
+///
+/// For `(A, T)` with a linear `T`, this is `A`, and [`ir_linear_params`] is empty. A
+/// caller can give a linear type for `A`, so a value of `t` holds a linear part of the
+/// caller.
+pub fn ir_part_linear_params(table: &TyTable, t: TyId) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    linear_params_into(table, t, &mut out, 0);
+    out
+}
+
 /// The type parameters that give a value of the final type `t` its `on abort`: each type
 /// parameter in a part that passes the property "no `on abort`" on.
 ///

@@ -1141,6 +1141,21 @@ pub fn own_clause_handlers(
     handlers_of(reach(p, tys, sums, body, t, false))
 }
 
+/// The handlers of the maker that the capabilities that a closure captures
+/// can reach, if `body` is code of a closure: a call there can run a clause
+/// of each one.
+fn captured_handlers(p: &Program, tys: &TyTable, body: BodyId) -> Vec<HandlerId> {
+    let c = super::alpha::unit_closure(p, body).and_then(|cb| p.closure_of(cb));
+    let Some((c, decl)) = c else {
+        return Vec::new();
+    };
+    (0..)
+        .zip(&decl.captures)
+        .filter_map(|(k, _)| clause::capture_handler(p, c, k))
+        .flat_map(|h| clause::serving_all(p, tys, h).0)
+        .collect()
+}
+
 /// The handlers of the destinations `ds`, sorted, each one time.
 fn handlers_of(ds: Vec<Dest>) -> Vec<HandlerId> {
     let mut out: Vec<HandlerId> = ds
@@ -1326,7 +1341,7 @@ fn reach(
             let active = p
                 .handlers
                 .get(h.index())
-                .is_some_and(|d| clause::spliced_into(p, body, d.handled));
+                .is_some_and(|d| clause::runs_inside(p, body, d.handled));
             if active {
                 out.push(Dest::Handler {
                     handler: h,
@@ -1514,7 +1529,10 @@ pub fn call_row_ops(p: &Program, tys: &TyTable, body: BodyId, t: &TermKind) -> O
         *g,
         &mut visiting,
         Some(&mut arg_ops),
-        0,
+        Some(Hook {
+            depth: 0,
+            left: &std::cell::Cell::new(HOOK_WALKS),
+        }),
         Some((*g, &same)),
     )
 }
@@ -1553,6 +1571,38 @@ fn same_as_top(
 /// The most levels of callees that [`fn_ops_walk`] walks with the values
 /// of their parameters.
 const HOOK_DEPTH: usize = 8;
+
+/// The most callees that one walk of [`call_row_ops`] walks with the values of
+/// their parameters. Functions that call each other more than once can give
+/// `calls ^ HOOK_DEPTH` walks. Past the limit, a callee is walked without the
+/// values, as past [`HOOK_DEPTH`].
+const HOOK_WALKS: usize = 2000;
+
+/// The place of [`fn_ops_walk`] in a walk of [`call_row_ops`].
+#[derive(Clone, Copy)]
+struct Hook<'a> {
+    /// The levels of callees above ([`HOOK_DEPTH`]).
+    depth: usize,
+    /// The number of callees that the walk can still walk ([`HOOK_WALKS`]).
+    left: &'a std::cell::Cell<usize>,
+}
+
+impl Hook<'_> {
+    /// True if the walk can walk one more callee.
+    fn open(self) -> bool {
+        self.depth < HOOK_DEPTH && self.left.get() > 0
+    }
+
+    /// The hook for a callee, or `None` past a limit.
+    fn enter(self) -> Option<Self> {
+        let left = self.left.get().checked_sub(1)?;
+        self.left.set(left);
+        Some(Self {
+            depth: self.depth + 1,
+            left: self.left,
+        })
+    }
+}
 
 /// True if call `t` of body `bid` (a body of the function with root body
 /// `root`) gives a callee a parameter of that function that no code writes
@@ -1932,7 +1982,7 @@ fn item_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
-    fn_ops_walk(p, tys, f, visiting, None, 0, None)
+    fn_ops_walk(p, tys, f, visiting, None, None, None)
 }
 
 /// The row operations of the values of a parameter of the function that
@@ -1952,7 +2002,7 @@ fn fn_ops_walk(
     f: weft_ir::FnId,
     visiting: &mut std::collections::BTreeSet<weft_ir::FnId>,
     mut params: Option<ParamOps<'_>>,
-    hook_depth: usize,
+    hook: Option<Hook<'_>>,
     top: Option<TopSrc<'_>>,
 ) -> Option<BTreeMap<String, std::collections::BTreeSet<u32>>> {
     if visiting.len() >= ITEM_OPS_DEPTH {
@@ -2069,9 +2119,9 @@ fn fn_ops_walk(
                         // writes: walk it with the values of the arguments
                         // (a parameter of `f` gives the values of `params`).
                         Callee::Fn(g, _)
-                            if hook_depth < HOOK_DEPTH
-                                && params.is_some()
-                                && passes_param(p, root, bid, &blk.term.kind) =>
+                            if params.is_some()
+                                && passes_param(p, root, bid, &blk.term.kind)
+                                && hook.is_some_and(Hook::open) =>
                         {
                             let TermKind::Call { args, .. } = &blk.term.kind else {
                                 return None;
@@ -2098,7 +2148,7 @@ fn fn_ops_walk(
                                 *g,
                                 &mut fresh,
                                 Some(&mut inner),
-                                hook_depth + 1,
+                                hook.and_then(Hook::enter),
                                 top.map(|(t, _)| (t, &inner_src as &dyn Fn(u32) -> Option<u32>)),
                             )?
                         }
@@ -2323,7 +2373,8 @@ fn in_run_of(p: &Program, b: BodyId, handled: BodyId) -> bool {
 /// property, or the result of a call of a function item with an IR body
 /// through such an environment whose result can be closures that the callee
 /// makes and function items only (part `ret.fns`, not empty: a declaration
-/// such as `Vec.pop` gives no part). No write of a part, no reference to the
+/// such as `Vec.pop` gives no part), if each argument with a function part
+/// has the same property. No write of a part, no reference to the
 /// local, and no closure that shares its cell (`shares_cell`): a callee or
 /// the closure could put another value into it.
 fn made_under(
@@ -2414,7 +2465,15 @@ fn made_under(
                 }
             }
             if let Some(q) = term_dest(&blk.term.kind).filter(|q| is_owner(bid, q)) {
-                if !q.proj.is_empty() || !maker(&blk.term.kind) {
+                // A closure that the callee makes can hold the arguments, also
+                // behind a reference (`of_field(&h)`): it runs their
+                // values with the handlers where they were made (hole hunt
+                // round 26).
+                let args_ok = match &blk.term.kind {
+                    TermKind::Call { args, .. } => args.iter().all(&part_ok),
+                    _ => false,
+                };
+                if !q.proj.is_empty() || !maker(&blk.term.kind) || !args_ok {
                     return false;
                 }
                 any = true;
@@ -3905,7 +3964,12 @@ impl Frames {
                     _ => false,
                 };
                 if waits {
-                    let hs = clause_handlers(p, tys, sums, body, &blk.term.kind);
+                    let mut hs = clause_handlers(p, tys, sums, body, &blk.term.kind);
+                    // In a closure, the call can run a clause of a handler
+                    // of the maker too (`super::handlers`, `captured_calls`).
+                    hs.extend(captured_handlers(p, tys, body));
+                    hs.sort();
+                    hs.dedup();
                     if !hs.is_empty() {
                         self.waits.insert((body, block), hs);
                     }
@@ -3990,8 +4054,8 @@ impl Frames {
         }
         f.add_tasks(p, tys, sums, &order);
         f.clause_aborts(p, &order);
-        f.twice = f.twice_of(p);
         let (again, maybe) = f.call_counts(p, tys, sums);
+        f.twice = f.twice_of(p, &again);
         f.twice.extend(again);
         f.post_maybe = maybe;
         for (&(body, block), hs) in &f.runs {
@@ -4058,8 +4122,8 @@ impl Frames {
     /// The first set has each handler whose clause a node can run more than
     /// once: a call of a function whose summary can perform the effect more
     /// than once (not in `perform_once`), or a node of another kind than a
-    /// `perform` of the handler only. [`Self::twice_of`] counts each node one
-    /// time.
+    /// `perform` of the handler only. [`Self::twice_of`] counts each node of
+    /// the other handlers one time.
     ///
     /// The second set has each handler whose handled body can return with no
     /// run of a clause: a path of the handled body from its entry to a
@@ -4151,8 +4215,14 @@ impl Frames {
     /// The handlers whose clauses can run more than once in one run of the
     /// handled body: two nodes run a clause of the handler, or one node in
     /// a cycle of the handled body (also through the `handle`s on the way,
-    /// [`run_weight`]), or one node in a clause.
-    fn twice_of(&self, p: &Program) -> std::collections::BTreeSet<HandlerId> {
+    /// [`run_weight`]), or one node in a clause that itself can run more
+    /// than once. `again` has the handlers whose clause one node can run
+    /// more than once ([`Self::call_counts`]).
+    fn twice_of(
+        &self,
+        p: &Program,
+        again: &std::collections::BTreeSet<HandlerId>,
+    ) -> std::collections::BTreeSet<HandlerId> {
         let mut by: BTreeMap<HandlerId, Vec<(BodyId, BlockId)>> = BTreeMap::new();
         for (k, hs) in &self.runs {
             for &h in hs {
@@ -4166,7 +4236,7 @@ impl Frames {
             p,
             by,
             cyc: BTreeMap::new(),
-            count: BTreeMap::new(),
+            count: again.iter().map(|&h| (h, 2)).collect(),
             handles: BTreeMap::new(),
         };
         let hs: std::collections::BTreeSet<HandlerId> =
@@ -4177,9 +4247,10 @@ impl Frames {
     /// Adds the aborts of the clauses to the nodes that run them. A clause
     /// can abort past its handler: to a handler outside the clause, or past
     /// the function. The abort starts at the node of the handled body that
-    /// runs the clause (a `perform`, or a call that performs), and the
-    /// frames of the handled body unwind too. A `handle` then gets the new
-    /// destinations of its handled body. The loop stops when nothing
+    /// runs the clause (a `perform`, a call that performs, or a wait for a
+    /// task that fails), and the frames of the handled body unwind too. A
+    /// `handle` then gets the new destinations of its handled body, and a
+    /// `scope` those of its scope body. The loop stops when nothing
     /// changes (one round for each level of nesting).
     fn clause_aborts(&mut self, p: &Program, order: &[BodyId]) {
         for _ in 0..=order.len() {
@@ -4201,7 +4272,17 @@ impl Frames {
                             unwind: Some(_),
                             ..
                         } => ds.extend(self.past_handler(p, *handler)),
-                        TermKind::Perform { .. } | TermKind::Call { .. } => {
+                        TermKind::Scope {
+                            scope,
+                            unwind: Some(_),
+                            ..
+                        } => ds.extend(self.past_scope(p, *scope)),
+                        // A failure of a task runs a `fail` clause too.
+                        TermKind::Perform { .. }
+                        | TermKind::Call { .. }
+                        | TermKind::Join { .. }
+                        | TermKind::Fork { .. }
+                        | TermKind::ScopeWait { .. } => {
                             let hs = self.runs.get(&(body, block)).cloned().unwrap_or_default();
                             for h in hs {
                                 ds.extend(self.past_clauses(p, h));

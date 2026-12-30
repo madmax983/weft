@@ -158,6 +158,9 @@ pub struct Roots {
     /// The stated place of each place field of a struct (`cur: &u8 in
     /// self.buf[]`), in terms of the struct (`self`).
     fields: HashMap<(AdtId, u32), crate::program::SigPlace>,
+    /// The number of the cycle of inline parts of each definition that is on
+    /// one ([`crate::props::TypeProps::cycle`]).
+    cycles: HashMap<AdtId, u32>,
     /// The `Capture` root of each capture of a closure body.
     captures: HashMap<(BodyId, u32), PlaceId>,
     /// The `CaptureHeld` root of each capture of a closure body.
@@ -448,6 +451,12 @@ impl Roots {
     /// Gives the table the stated place of each place field of the structs
     /// of the program `prog` of the analysis.
     pub fn set_field_places(&mut self, prog: &crate::Program) {
+        for i in 0..prog.adts.len() {
+            if let Some(c) = prog.props().cycle(crate::types::AdtId(i)) {
+                self.cycles
+                    .insert(AdtId(u32::try_from(i).unwrap_or(u32::MAX)), c);
+            }
+        }
         for (i, d) in prog.adts.iter().enumerate() {
             let crate::program::AdtKind::Struct(fs) = &d.kind else {
                 continue;
@@ -460,6 +469,11 @@ impl Roots {
                 }
             }
         }
+    }
+
+    /// True if a struct of the program has a place field.
+    pub fn has_place_fields(&self) -> bool {
+        !self.fields.is_empty()
     }
 
     /// The stated place of field `f` of struct `a`, if it is a place field.
@@ -542,6 +556,11 @@ impl Roots {
         self.frames.insert(inst, r);
         self.roles.insert(facts.place(r).root, Role::Frame(inst));
         r
+    }
+
+    /// The callee frame roots that this table made, with their run nodes.
+    pub fn frame_roots(&self) -> impl Iterator<Item = (u32, PlaceId)> + '_ {
+        self.frames.iter().map(|(i, p)| (*i, *p))
     }
 
     /// The root of the variable `var` (its name is `name`) that the closures
@@ -680,6 +699,13 @@ impl Roots {
     #[must_use]
     pub fn capture_held_at(&self, body: BodyId, k: u32) -> Option<PlaceId> {
         self.capture_helds.get(&(body, k)).copied()
+    }
+
+    /// The `CaptureDeep` root of capture `k` of closure body `body`, if the
+    /// table made it.
+    #[must_use]
+    pub fn capture_deep_at(&self, body: BodyId, k: u32) -> Option<PlaceId> {
+        self.capture_deeps.get(&(body, k)).copied()
     }
 
     /// The capture of closure body `body` whose value has fact place `q`, and
@@ -908,7 +934,7 @@ impl Roots {
 }
 
 /// The type of a place on the way of α: a type, or the payload of a variant.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum At {
     /// A value of this type.
     Ty(TyId),
@@ -1230,6 +1256,626 @@ fn next(tys: &mut TyTable, at: At, pr: &Proj, last: Option<Step>) -> Result<Next
     }
 }
 
+/// A place field of a struct (`cur: &u8 in self.buf[]`): the definition and
+/// the index of the field.
+pub type PlaceField = (AdtId, u32);
+
+/// A place field of a value, and its place.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FieldSlot {
+    /// The place of the field.
+    pub at: PlaceId,
+    /// The places that a reference in the field can point into.
+    pub refs: Vec<PlaceId>,
+    /// The field. `None` for a place that holds more than one field.
+    pub field: Option<PlaceField>,
+}
+
+impl FieldSlot {
+    /// The fields somewhere at wildcard place `w`: they point into `w`.
+    fn all(w: PlaceId) -> Self {
+        Self {
+            at: w,
+            refs: vec![w],
+            field: None,
+        }
+    }
+}
+
+/// The place fields that parameter `i` of body `body` can reach through the
+/// references of its type, if the parameter has a `Param` root.
+///
+/// The type gives the places: a field, a payload, an element or the target
+/// of a `Box`. A reference below the pointee of the parameter goes to the
+/// `Held` root of the parameter, which has one place for all pointees: there,
+/// the slot is that whole place.
+pub fn param_fields(
+    p: &Program,
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    body: BodyId,
+    i: u32,
+) -> Vec<FieldSlot> {
+    if roots.fields.is_empty() {
+        return Vec::new();
+    }
+    let Some(d) = p.bodies.get(body.index()).and_then(|b| {
+        b.params
+            .get(i as usize)
+            .and_then(|l| b.locals.get(l.index()))
+    }) else {
+        return Vec::new();
+    };
+    let Some(&root) = roots.params.get(&(body, i)) else {
+        return Vec::new();
+    };
+    let (ty, name) = (d.ty, d.name.clone());
+    let targets = match tys.try_get(ty) {
+        Some(&Ty::Ref(t)) => vec![t],
+        _ => pointees(tys, ty),
+    };
+    let mut out = Vec::new();
+    let mut held = false;
+    for t in targets {
+        let mut seen = Vec::new();
+        held |= fields_at(tys, facts, roots, root, At::Ty(t), &mut seen, &mut out);
+    }
+    if held {
+        let name = name.unwrap_or_else(|| format!("parameter {i}"));
+        let h = roots.held(facts, body, i, &name);
+        let w = facts.wildcard(h);
+        out.push(FieldSlot::all(w));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The place fields of the struct elements of local `l` of body `body`: each
+/// place that has an element step.
+pub fn element_fields(
+    p: &Program,
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    body: BodyId,
+    l: LocalId,
+) -> Vec<FieldSlot> {
+    let Some(t) = p
+        .bodies
+        .get(body.index())
+        .and_then(|b| b.locals.get(l.index()))
+        .map(|d| d.ty)
+    else {
+        return Vec::new();
+    };
+    if matches!(tys.try_get(t), Some(Ty::Ref(_)))
+        || !loose_fields(tys, roots, t).iter().any(|(_, loose)| *loose)
+    {
+        return Vec::new();
+    }
+    let Ok(root) = roots.local(p, tys, facts, body, l) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    fields_at(
+        tys,
+        facts,
+        roots,
+        root,
+        At::Ty(t),
+        &mut Vec::new(),
+        &mut out,
+    );
+    out.retain(|s| {
+        facts
+            .place(s.at)
+            .steps
+            .iter()
+            .any(|x| x.kind == StepKind::Elem || weft_facts::is_wild_step(x))
+    });
+    out
+}
+
+/// The place fields of the objects of `Rc` type `inner`, in its group.
+pub fn group_fields(
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    inner: TyId,
+) -> Vec<FieldSlot> {
+    let root = roots.group(tys, facts, inner);
+    let mut out = Vec::new();
+    fields_at(
+        tys,
+        facts,
+        roots,
+        root,
+        At::Ty(inner),
+        &mut Vec::new(),
+        &mut out,
+    );
+    out
+}
+
+/// The places in the objects of `Rc` type `inner` that hold references with
+/// no stated place (hole hunt round 19).
+///
+/// Each field of a struct with such a reference, or the whole object of
+/// another type. The caller of a body can
+/// put references there, and each points into its group
+/// ([`Roots::group_targets`]).
+pub fn group_refs(
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    inner: TyId,
+) -> Vec<FieldSlot> {
+    if !holds_loose_ref(tys, roots, inner) || !can_point_inside(tys, inner) {
+        return Vec::new();
+    }
+    let top = roots.group(tys, facts, inner);
+    let fields = match tys.try_get(inner) {
+        Some(Ty::Adt(a, _)) => {
+            let a = *a;
+            let is_struct = tys
+                .adts()
+                .get(a.index())
+                .is_some_and(|d| matches!(d.kind, AdtKind::Struct(_)));
+            is_struct.then_some(a)
+        }
+        _ => None,
+    };
+    let mut at = Vec::new();
+    if let Some(a) = fields {
+        for pr in parts_of_ty(tys, At::Ty(inner)) {
+            let Proj::Field(f) = pr else { continue };
+            let Ok(Next::Step(step, text, At::Ty(t))) = next(tys, At::Ty(inner), &pr, None) else {
+                continue;
+            };
+            if roots.field_place(a, f.0).is_none() && holds_loose_ref(tys, roots, t) {
+                at.push(facts.child(top, step, &text));
+            }
+        }
+    } else {
+        at.push(top);
+    }
+    at.into_iter()
+        .map(|q| FieldSlot {
+            at: q,
+            refs: roots.group_targets(facts, top, q),
+            field: None,
+        })
+        .collect()
+}
+
+/// The places behind the reference parameter `i` of body `body` that hold
+/// references with no stated place (hole hunt round 19).
+///
+/// Each field of a
+/// struct with such a reference, also in a field that is a struct, or the
+/// whole value of another type. The caller can put a reference there that
+/// points into the same value.
+pub fn param_refs(
+    p: &Program,
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &Roots,
+    body: BodyId,
+    i: u32,
+) -> Vec<PlaceId> {
+    let ty = p.bodies.get(body.index()).and_then(|b| {
+        let l = b.params.get(i as usize)?;
+        Some(b.locals.get(l.index())?.ty)
+    });
+    let (Some(ty), Some(&root)) = (ty, roots.params.get(&(body, i))) else {
+        return Vec::new();
+    };
+    match tys.try_get(ty) {
+        Some(&Ty::Ref(inner)) => loose_places(tys, facts, roots, (root, inner)),
+        _ => Vec::new(),
+    }
+}
+
+/// The places as [`param_refs`], behind each captured reference of closure
+/// body `body`.
+pub fn capture_refs(
+    p: &Program,
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &mut Roots,
+    body: BodyId,
+) -> Vec<PlaceId> {
+    let Some((_, decl)) = p.closure_of(body) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, cap) in decl.captures.iter().enumerate() {
+        let ty = place_ty(p, tys, decl.maker, &cap.source);
+        let Some(&Ty::Ref(inner)) = ty.and_then(|t| tys.try_get(t)) else {
+            continue;
+        };
+        if holds_loose_ref(tys, roots, inner) {
+            let k = u32::try_from(k).unwrap_or(u32::MAX);
+            let root = roots.capture_held_of(p, facts, body, k);
+            out.extend(loose_places(tys, facts, roots, (root, inner)));
+        }
+    }
+    out
+}
+
+/// The places in the value of type `inner` at `top` that hold references with
+/// no stated place ([`param_refs`]).
+fn loose_places(
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &Roots,
+    (top, inner): (PlaceId, TyId),
+) -> Vec<PlaceId> {
+    let mut out = Vec::new();
+    let mut todo = vec![(top, inner, Vec::new())];
+    while let Some((at, t, mut seen)) = todo.pop() {
+        if !holds_loose_ref(tys, roots, t) {
+            continue;
+        }
+        let fields = match tys.try_get(t) {
+            Some(Ty::Adt(a, _)) if !seen.contains(a) => {
+                let a = *a;
+                let kind = tys.adts().get(a.index()).map(|d| &d.kind);
+                matches!(kind, Some(AdtKind::Struct(_))).then_some(a)
+            }
+            _ => None,
+        };
+        let Some(a) = fields else {
+            out.push(at);
+            continue;
+        };
+        seen.push(a);
+        for pr in parts_of_ty(tys, At::Ty(t)) {
+            let Proj::Field(f) = pr else { continue };
+            if roots.field_place(a, f.0).is_some() {
+                continue;
+            }
+            if let Ok(Next::Step(step, text, At::Ty(x))) = next(tys, At::Ty(t), &pr, None) {
+                if holds_loose_ref(tys, roots, x) {
+                    todo.push((facts.child(at, step, &text), x, seen.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// True if a value of type `t` owns a reference that is not in a place
+/// field.
+fn holds_loose_ref(tys: &mut TyTable, roots: &Roots, t: TyId) -> bool {
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(t) = at {
+            if matches!(tys.try_get(t), Some(Ty::Ref(_))) {
+                return true;
+            }
+        }
+        let adt = match at {
+            At::Ty(t) => match tys.try_get(t) {
+                Some(Ty::Adt(a, _)) => Some(*a),
+                _ => None,
+            },
+            At::Variant(..) => None,
+        };
+        for pr in parts_of_ty(tys, at) {
+            if let (Some(a), Proj::Field(f)) = (adt, &pr) {
+                if roots.field_place(a, f.0).is_some() {
+                    continue;
+                }
+            }
+            if let Ok(Next::Step(_, _, to) | Next::Same(to)) = next(tys, at, &pr, None) {
+                todo.push(tys, to, &way, ());
+            }
+        }
+    }
+    false
+}
+
+/// True if a reference in a value of type `t` can point into the same value:
+/// the value has a part of the type behind the reference. A type parameter
+/// can be each type, and a slice is a part of a list or of an array. So
+/// `(&Vec<u64>, &u64)` is false: the references point to places of a caller,
+/// and the caller checks them (W0312).
+fn can_point_inside(tys: &mut TyTable, t: TyId) -> bool {
+    let mut own: BTreeSet<TyId> = BTreeSet::new();
+    let mut behind: BTreeSet<TyId> = BTreeSet::new();
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(x) = at {
+            own.insert(x);
+            if let Some(&Ty::Ref(to)) = tys.try_get(x) {
+                behind.insert(to);
+                continue;
+            }
+        }
+        for pr in parts_of_ty(tys, at) {
+            if let Ok(Next::Step(_, _, to) | Next::Same(to)) = next(tys, at, &pr, None) {
+                todo.push(tys, to, &way, ());
+            }
+        }
+    }
+    let open = |x: &TyId| matches!(tys.try_get(*x), None | Some(Ty::Param(_)));
+    own.iter().any(open)
+        || behind.iter().any(|x| {
+            own.contains(x) || open(x) || matches!(tys.try_get(*x), Some(Ty::Slice(_) | Ty::Fn(_)))
+        })
+}
+
+/// The types `T` of the `Rc<T>` handles that type `t` can reach, also behind
+/// a reference or another handle.
+pub fn rc_targets(tys: &mut TyTable, t: TyId) -> Vec<TyId> {
+    let mut out = Vec::new();
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(t) = at {
+            if let Some(&Ty::Ref(x)) = tys.try_get(t) {
+                todo.push(tys, At::Ty(x), &way, ());
+                continue;
+            }
+            if let Some(x) = rc_target(tys, t) {
+                out.push(x);
+                todo.push(tys, At::Ty(x), &way, ());
+                continue;
+            }
+        }
+        todo.push_parts(tys, at, &way, |_| ());
+    }
+    out
+}
+
+/// The target of the handle type `t` (`Rc<T>`, `Weak<T>`).
+fn rc_target(tys: &TyTable, t: TyId) -> Option<TyId> {
+    match tys.lang(t) {
+        Some((Lang::Rc | Lang::Weak, [x, ..])) => Some(*x),
+        _ => None,
+    }
+}
+
+/// The parts of a type that a search did not visit yet. A part comes with the
+/// definitions on the way to it, and with what the search knows about the way.
+struct Reach<T> {
+    /// The parts that the search saw.
+    seen: HashSet<(At, T)>,
+    /// The parts that it did not visit.
+    todo: Vec<(At, Vec<AdtId>, T)>,
+    /// A type that grows at each depth (`Nest<T>` with a `Nest<Box<T>>`
+    /// inside) stopped the search.
+    grows: bool,
+}
+
+/// How many times a definition can be on the way to a part ([`Reach`]).
+const MAX_NEST: usize = 8;
+
+impl<T: Copy + Eq + std::hash::Hash + Default> Reach<T> {
+    /// The search from type `t`.
+    fn new(t: TyId) -> Self {
+        Self {
+            seen: HashSet::from([(At::Ty(t), T::default())]),
+            todo: vec![(At::Ty(t), Vec::new(), T::default())],
+            grows: false,
+        }
+    }
+
+    /// The next part.
+    fn pop(&mut self) -> Option<(At, Vec<AdtId>, T)> {
+        self.todo.pop()
+    }
+
+    /// Adds part `at` of the last part on the way `way`.
+    fn push(&mut self, tys: &TyTable, at: At, way: &[AdtId], x: T) {
+        let mut way = way.to_vec();
+        if let At::Ty(t) = at {
+            if let Some(Ty::Adt(a, _)) = tys.try_get(t) {
+                if way.iter().filter(|b| *b == a).count() >= MAX_NEST {
+                    self.grows = true;
+                    return;
+                }
+                way.push(*a);
+            }
+        }
+        if self.seen.insert((at, x)) {
+            self.todo.push((at, way, x));
+        }
+    }
+
+    /// Adds each part of `at`. `x` gives what the search knows at the part
+    /// from its projection.
+    fn push_parts(&mut self, tys: &mut TyTable, at: At, way: &[AdtId], x: impl Fn(&Proj) -> T) {
+        for pr in parts_of_ty(tys, at) {
+            if let Ok(Next::Step(_, _, to) | Next::Same(to)) = next(tys, at, &pr, None) {
+                self.push(tys, to, way, x(&pr));
+            }
+        }
+    }
+}
+
+/// The place fields that a value of type `t` owns. The flag is true if the
+/// field is in an element of a list or in an `Rc` object: no variable of a
+/// local follows it there.
+///
+/// For a type that grows at each depth, the result has each place field of
+/// the program.
+pub fn loose_fields(tys: &mut TyTable, roots: &Roots, t: TyId) -> BTreeSet<(PlaceField, bool)> {
+    let mut out = BTreeSet::new();
+    if roots.fields.is_empty() {
+        return out;
+    }
+    let mut todo = Reach::new(t);
+    while let Some((at, way, loose)) = todo.pop() {
+        if let At::Ty(t) = at {
+            if let Some(x) = rc_target(tys, t) {
+                todo.push(tys, At::Ty(x), &way, true);
+            }
+            if let Some(Ty::Adt(a, _)) = tys.try_get(t) {
+                let own = roots.fields.keys().filter(|(b, _)| b == a);
+                out.extend(own.map(|f| (*f, loose)));
+            }
+        }
+        todo.push_parts(tys, at, &way, |pr| loose || matches!(pr, Proj::Index(_)));
+    }
+    if todo.grows && !out.is_empty() {
+        out.extend(roots.fields.keys().map(|f| (*f, true)));
+    }
+    out
+}
+
+/// The projections of a type that [`next`] can follow to a part of it.
+fn parts_of_ty(tys: &TyTable, at: At) -> Vec<Proj> {
+    let count = |n: usize| 0..u32::try_from(n).unwrap_or(u32::MAX);
+    let fields = |n: usize| {
+        count(n)
+            .map(|j| Proj::Field(weft_ir::FieldIdx(j)))
+            .collect::<Vec<Proj>>()
+    };
+    let (t, variant) = match at {
+        At::Ty(t) => (t, None),
+        At::Variant(t, v) => (t, Some(v)),
+    };
+    match tys.try_get(t) {
+        Some(Ty::Tuple(ts)) => fields(ts.len()),
+        Some(Ty::Array(..) | Ty::Slice(_)) => vec![Proj::Index(LocalId(0))],
+        Some(Ty::Adt(a, _)) => {
+            let Some(d) = tys.adts().get(a.index()) else {
+                return Vec::new();
+            };
+            match (&d.kind, variant) {
+                (AdtKind::Struct(fs), _) => fields(fs.len()),
+                (AdtKind::Enum(vs), Some(v)) => {
+                    fields(vs.get(v as usize).map_or(0, |x| x.fields.len()))
+                }
+                (AdtKind::Enum(vs), None) => count(vs.len())
+                    .map(|v| Proj::Variant(weft_ir::VariantIdx(v)))
+                    .collect(),
+                (AdtKind::Extern { elem_unstable, .. }, _) => {
+                    if d.lang == Some(Lang::Box) {
+                        vec![Proj::Deref(DerefKind::Box)]
+                    } else if elem_unstable.is_some() {
+                        vec![Proj::Index(LocalId(0))]
+                    } else {
+                        Vec::new()
+                    }
+                }
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The targets of the references in type `t`, not below another reference.
+fn pointees(tys: &mut TyTable, t: TyId) -> Vec<TyId> {
+    let mut out = Vec::new();
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(t) = at {
+            if let Some(&Ty::Ref(x)) = tys.try_get(t) {
+                out.push(x);
+                continue;
+            }
+        }
+        todo.push_parts(tys, at, &way, |_| ());
+    }
+    out
+}
+
+/// Adds the place fields of the value of type `at` at place `q` to `out`.
+/// True if a reference below `q` that is not a place field can reach another
+/// place field. The walk stops at the second definition of a cycle on the way
+/// (`seen`), as the builder does for the fields with no value
+/// (`Lower::unset_fields`): that place stands for each place field below it.
+fn fields_at(
+    tys: &mut TyTable,
+    facts: &mut FnFacts,
+    roots: &Roots,
+    q: PlaceId,
+    at: At,
+    seen: &mut Vec<u32>,
+    out: &mut Vec<FieldSlot>,
+) -> bool {
+    if let At::Ty(t) = at {
+        if !reaches_field(tys, roots, t) {
+            return false;
+        }
+        if matches!(tys.try_get(t), Some(Ty::Ref(_))) {
+            return true;
+        }
+        if let Some(Ty::Adt(a, _)) = tys.try_get(t) {
+            if let Some(&c) = roots.cycles.get(a) {
+                if seen.contains(&c) {
+                    let w = facts.wildcard(q);
+                    out.push(FieldSlot::all(w));
+                    return false;
+                }
+                seen.push(c);
+            }
+        }
+    }
+    let depth = seen.len();
+    let mut held = false;
+    for pr in parts_of_ty(tys, at) {
+        let stated = match (at, &pr) {
+            (At::Ty(t), Proj::Field(f)) => match tys.try_get(t) {
+                Some(Ty::Adt(a, _)) => roots.field_place(*a, f.0).cloned(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let last = facts.place(q).steps.last().copied();
+        let Ok(step) = next(tys, at, &pr, last) else {
+            continue;
+        };
+        let (x, after) = match step {
+            Next::Step(s, text, after) => (facts.child(q, s, &text), after),
+            Next::Same(after) => (q, after),
+        };
+        if let Some(sp) = stated {
+            let refs = crate::analysis::transfer::field_places(facts, q, &sp);
+            let field = match (at, &pr) {
+                (At::Ty(t), Proj::Field(f)) => match tys.try_get(t) {
+                    Some(Ty::Adt(a, _)) => Some((*a, f.0)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            out.push(FieldSlot {
+                at: x,
+                refs: refs.unwrap_or_else(|| vec![facts.wildcard(q)]),
+                field,
+            });
+        } else {
+            held |= fields_at(tys, facts, roots, x, after, seen, out);
+            seen.truncate(depth);
+        }
+    }
+    held
+}
+
+/// True if a value of type `t` has a place field, in the value or behind a
+/// reference.
+fn reaches_field(tys: &mut TyTable, roots: &Roots, t: TyId) -> bool {
+    let mut todo = Reach::new(t);
+    while let Some((at, way, ())) = todo.pop() {
+        if let At::Ty(t) = at {
+            match tys.try_get(t) {
+                Some(&Ty::Ref(x)) => {
+                    todo.push(tys, At::Ty(x), &way, ());
+                    continue;
+                }
+                Some(Ty::Adt(a, _)) if roots.fields.keys().any(|(b, _)| b == a) => return true,
+                _ => {}
+            }
+        }
+        todo.push_parts(tys, at, &way, |_| ());
+    }
+    false
+}
+
 /// α of `place` of body `body` (`docs/ir.md` 6.3), with no state.
 ///
 /// The result is the fact places that the place can be, with its pointer
@@ -1431,6 +2077,14 @@ pub fn alpha_with(
                 for &r in &out.places {
                     out.ptrs.push(r);
                     to.extend(pointees(facts, roots, r, field)?);
+                }
+                // A reference in an `rc` object: the value of the handle
+                // knows more places (as `transfer::handles_held`).
+                for h in &out.handles {
+                    let holder = facts.places.get(h.index()).and_then(|i| i.parent);
+                    if let Some(r) = holder {
+                        to.extend(pointees(facts, roots, r, None)?);
+                    }
                 }
                 to.sort();
                 to.dedup();

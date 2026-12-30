@@ -1,0 +1,84 @@
+// Hole hunt round 28: a closure gives a callback a reference into a local of its
+// own. The callback keeps the reference, the local ends, and another callback
+// reads it. The same code with no closure was refused before.
+
+mod closure_of_a_callee {
+    fn call(a: fn()) { a() }
+
+    fn mid(keep: fn(&u64), read: fn()) {
+        call(|| {
+            {
+                let l = [7]
+                keep(&l[0])
+            }
+            read()
+        })
+    }
+
+    fn bad() {
+        let k: Option<&u64> = None
+        mid(|x| { k = Some(x) }, || { //~ W0312
+            match k { Some(y) => print(y), None => print(0) }
+        })
+    }
+}
+
+mod closure_that_runs_here {
+    fn mid(keep: fn(&u64), read: fn()) {
+        let c = || {
+            {
+                let l = [7]
+                keep(&l[0])
+            }
+            read()
+        }
+        c()
+    }
+
+    fn bad() {
+        let k: Option<&u64> = None
+        mid(|x| { k = Some(x) }, || { //~ W0312
+            match k { Some(y) => print(y), None => print(0) }
+        })
+    }
+}
+
+mod task {
+    fn mid(keep: fn(&u64), read: fn()) / async {
+        scope { s =>
+            s.spawn(|| {
+                {
+                    let l = [7]
+                    keep(&l[0])
+                }
+                read()
+            })
+            ()
+        }
+    }
+
+    fn bad() / async {
+        let k: Option<&u64> = None
+        mid(|x| { k = Some(x) }, || { //~ W0312
+            match k { Some(y) => print(y), None => print(0) }
+        })
+    }
+}
+
+// The local lives as long as the reads.
+mod local_lives {
+    fn call(a: fn()) { a() }
+
+    fn mid(keep: fn(&u64), read: fn()) {
+        call(|| {
+            let l = [7]
+            keep(&l[0])
+            read()
+        })
+    }
+
+    fn ok() {
+        let k = 0
+        mid(|x| { k += x }, || print(k))
+    }
+}

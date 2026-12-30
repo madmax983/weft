@@ -1,0 +1,242 @@
+// Two places that a function or a closure sees as separate are one place at a
+// caller (hole hunt round 13). The code changes one of them while a reference
+// into the other one is live, or while a task has it: W0312 at the call.
+
+fn empty_and_read(a: &Vec<u64>, b: &u64) / mut(a) {
+    a.clear()
+    print(b)
+}
+
+fn give(f: fn(&Vec<u64>, &u64), x: &Vec<u64>, y: &u64) { f(x, y) }
+
+fn give_all<A, B>(f: fn(A, B), x: A, y: B) { f(x, y) }
+
+fn in_turn<A, B>(f: fn(A), g: fn(B), x: A, y: B) {
+    f(x)
+    g(y)
+}
+
+fn swap(f: fn(&Vec<u64>, &Vec<u64>), x: &Vec<u64>, y: &Vec<u64>) {
+    f(x, y)
+    f(y, x)
+}
+
+fn emptier(x: &Vec<u64>) -> fn(&Vec<u64>) { |z: &Vec<u64>| { empty_and_read(z, &x[0]) } }
+
+struct List { items: Vec<u64> }
+
+fn read_in_a_task(f: fn(&Vec<u64>), x: &Vec<u64>, y: &u64) / async {
+    scope { s =>
+        s.spawn(|| { print(y) })
+        f(x)
+    }
+}
+
+// The body reads `w` through a reference while it empties `q`.
+fn empty_and_read_object(q: &Vec<u64>, w: Rc<List>) {
+    let r = &w.items[0]
+    q.clear()
+    print(r)
+}
+
+fn push_and_read_object(q: &Vec<u64>, w: &Rc<List>) / mut(q), async {
+    scope { s =>
+        s.spawn(|| { print(w.items[0]) })
+        q.push(1)
+    }
+}
+
+fn empty_then_count(q: &Vec<u64>, w: Rc<List>) {
+    q.clear()
+    print(w.items.len())
+}
+
+fn object_again(q: &Vec<u64>, w: Rc<List>) { empty_and_read_object(q, w) }
+
+// A closure gives its parameter and a captured value to one call.
+fn parameter_and_capture() {
+    let v = [1]
+    let f = |q: &Vec<u64>| { empty_and_read(q, &v[0]) }
+    f(&v) //~ W0312
+}
+
+fn parameter_and_another_capture() {
+    let v = [1]
+    let w = [2]
+    let f = |q: &Vec<u64>| { empty_and_read(q, &v[0]) }
+    f(&w)
+    print(v[0])
+}
+
+// The same, one closure deeper.
+fn closure_in_a_closure() {
+    let v = [1]
+    let f = |q: &Vec<u64>| {
+        let g = |z: &Vec<u64>| {
+            let r = &v[0]
+            z.clear()
+            print(r)
+        }
+        g(q)
+    }
+    f(&v) //~ W0312
+}
+
+fn made_closure() {
+    let v = [1]
+    let f = |q: &Vec<u64>| {
+        let g = emptier(&v)
+        g(q)
+    }
+    f(&v) //~ W0312
+}
+
+// A task has the captured value while the closure changes its parameter.
+fn task_and_parameter() / async {
+    let v = 1
+    let f = |q: &u64| {
+        scope { s =>
+            s.spawn(|| { print(v) })
+            q += 1
+        }
+    }
+    f(&v) //~ W0312
+}
+
+fn task_and_another_value() / async {
+    let v = 1
+    let w = 1
+    let f = |q: &u64| {
+        scope { s =>
+            s.spawn(|| { print(v) })
+            q += 1
+        }
+    }
+    f(&w)
+    print(w)
+}
+
+fn task_before_the_change() / async {
+    let v = 1
+    let f = |q: &u64| {
+        scope { s => s.spawn(|| { print(v) }) }
+        q += 1
+    }
+    f(&v)
+}
+
+fn task_that_changes() / async {
+    let v = 1
+    let f = |q: &u64| {
+        scope { s =>
+            s.spawn(|| { q += 1 })
+            print(v)
+        }
+    }
+    f(&v) //~ W0312
+}
+
+// A helper gets one value for two parameters and gives both to a function.
+fn two_parameters() {
+    let v = [1]
+    give(empty_and_read, &v, &v[0]) //~ W0312
+}
+
+fn two_parameters_of_two_values() {
+    let v = [1]
+    let w = [2]
+    give(empty_and_read, &v, &w[0])
+    print(w[0])
+}
+
+fn two_parameters_of_a_type_parameter() {
+    let v = [1]
+    give_all(empty_and_read, &v, &v[0]) //~ W0312
+}
+
+fn in_another_closure() {
+    let v = [1]
+    let f = |a: &Vec<u64>, b: &u64| { give(empty_and_read, a, b) }
+    f(&v, &v[0]) //~ W0312
+}
+
+// The helper keeps the second value across the first run.
+fn kept_across_a_run() {
+    let v = [1]
+    in_turn(|a: &Vec<u64>| { a.clear() }, |b: &u64| { print(b) }, &v, &v[0]) //~ W0312
+}
+
+fn kept_across_a_run_of_another_value() {
+    let v = [1]
+    let w = [2]
+    in_turn(|a: &Vec<u64>| { a.clear() }, |b: &u64| { print(b) }, &v, &w[0])
+}
+
+// The two runs get the two values at the other positions: they are separate.
+fn both_orders() {
+    let v = [1]
+    let w = [2]
+    swap(|a: &Vec<u64>, b: &Vec<u64>| {
+        let r = &a[0]
+        b.push(3)
+        print(r)
+    }, &v, &w)
+}
+
+fn only_reads() {
+    let v = [1]
+    give(|a: &Vec<u64>, b: &u64| {
+        print(a[0])
+        print(b)
+    }, &v, &v[0])
+}
+
+// The helper reads the second value in a task while it runs the function.
+fn task_of_the_helper() / async {
+    let v = [1]
+    read_in_a_task(|a: &Vec<u64>| { a.clear() }, &v, &v[0]) //~ W0312
+}
+
+fn task_of_the_helper_with_two_values() / async {
+    let v = [1]
+    let w = [2]
+    read_in_a_task(|a: &Vec<u64>| { a.clear() }, &v, &w[0])
+}
+
+// A reference into an `Rc` object, and a handle of the same object.
+fn reference_and_handle() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    empty_and_read_object(&v.items, w) //~ W0312
+}
+
+fn reference_and_handle_one_call_deeper() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    object_again(&v.items, w) //~ W0312
+}
+
+fn reference_and_handle_in_a_task() / mut(List.items), async {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    push_and_read_object(&v.items, &w) //~ W0312
+}
+
+fn reference_and_captured_handle() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    let f = |q: &Vec<u64>| { empty_and_read(q, &w.items[0]) }
+    f(&v.items) //~ W0312
+}
+
+fn reference_and_handle_of_another_object() {
+    let v = [2]
+    let w = Rc.new(List { items: [1] })
+    empty_and_read_object(&v, w)
+}
+
+fn no_live_reference() {
+    let v = Rc.new(List { items: [1] })
+    let w = Rc.clone(&v)
+    empty_then_count(&v.items, w)
+}

@@ -3077,6 +3077,28 @@ fn field_handles(c: &Component) -> BTreeSet<PlaceId> {
         .collect()
 }
 
+/// The `rc` group roots with no handle in the body: no handle local and no
+/// handle place `h.*` has the type. Only the callees have the objects: a
+/// callee makes them, or a closure value holds them. The body cannot move or
+/// drop a handle of them, and it cannot borrow from them. So for the body the
+/// objects are as the referent of a reference parameter, and one object
+/// stands for all of them: a change of one is then a change of each.
+fn hidden_groups(c: &Component) -> BTreeSet<usize> {
+    let f = &c.facts;
+    let roots = &c.emitted.roots;
+    let id = |p: PlaceId| usize::try_from(f.place(p).root.0).ok();
+    let held: BTreeSet<usize> = roots
+        .handle_groups()
+        .chain(roots.local_handles())
+        .filter_map(|(_, g)| id(g))
+        .collect();
+    roots
+        .rc_groups()
+        .filter_map(id)
+        .filter(|r| !held.contains(r))
+        .collect()
+}
+
 /// An empty `rc` table.
 const fn no_rc() -> EmbedRc {
     EmbedRc {
@@ -3122,6 +3144,17 @@ fn rc_table(c: &Component, m: &EmbedBody, borrows: &[(usize, usize)]) -> EmbedRc
                     *x = Some(r);
                 }
             }
+        }
+    }
+    // A group root with no handle in the body that a node borrows from
+    // (`hidden_groups`): the root of a place that exists from the entry.
+    for r in hidden_groups(c) {
+        let borrowed = m.nodes.iter().any(|d| match &d.instr {
+            EmbedInstr::Borrow { x, .. } | EmbedInstr::BorrowPath { x, .. } => *x == r,
+            _ => false,
+        });
+        if let Some(x) = root.get_mut(r).filter(|_| borrowed) {
+            *x = false;
         }
     }
     // A handle local with no handle place that a node borrows through
@@ -5692,7 +5725,7 @@ fn one_body_with(
         .collect();
     // The roots of the referents of the reference parameters: they exist
     // from the entry of the body.
-    let entry_roots: BTreeSet<usize> = f
+    let mut entry_roots: BTreeSet<usize> = f
         .roots
         .iter()
         .enumerate()
@@ -5791,11 +5824,19 @@ fn one_body_with(
         nest_handles(c, &mut rc_handles);
     }
     // The `rc` group roots: B1rc borrows from them only through a handle.
-    let rc_roots: BTreeSet<usize> = e
+    let mut rc_roots: BTreeSet<usize> = e
         .roots
         .rc_groups()
         .filter_map(|g| usize::try_from(f.place(g).root.0).ok())
         .collect();
+    // A group root with no handle in the body (`hidden_groups`) is as the
+    // referent of a reference parameter: it exists from the entry. The
+    // mirror must then hold (`arg_temps`).
+    if retry.handles && extra {
+        let hidden = hidden_groups(c);
+        rc_roots.retain(|r| !hidden.contains(r));
+        entry_roots.extend(hidden);
+    }
     // The new references through a handle (an index of `temps`): the handle
     // and the group of its handle place.
     let mut temp_handles: BTreeMap<usize, (usize, EmbedGroup)> = BTreeMap::new();
@@ -5974,6 +6015,12 @@ fn one_body_with(
         })
     };
     let is_clo = |i: usize| vars.get(i).is_some_and(|v| clo_vars.contains(v));
+    // A place field of a struct behind a parameter: the caller gives its
+    // value (`Holders::entry_slot`).
+    let is_slot = |i: usize| {
+        vars.get(i)
+            .is_some_and(|v| e.slots.iter().any(|s| s.entry.contains(v)))
+    };
     let mut per_local: BTreeMap<(BodyId, LocalId), usize> = BTreeMap::new();
     for i in 0..vars.len() {
         if let Some(l) = local_of(i) {
@@ -6181,7 +6228,7 @@ fn one_body_with(
                                 .and_then(|x| part_of.get(x))
                                 .is_some_and(|(pk, _)| param(*pk))
                     };
-                    if !local_of(v).is_some_and(param) && !part() {
+                    if !local_of(v).is_some_and(param) && !part() && !is_slot(v) {
                         return Err(ENTRY_KILL);
                     }
                 }
@@ -6308,7 +6355,10 @@ fn one_body_with(
             };
             let part_dsts = |b: BodyId, q: &Place| -> Vec<usize> {
                 let Ok(Some((key, path))) = crate::analysis::transfer::move_path(p, b, q) else {
-                    return Vec::new();
+                    // A store to a place field of a struct behind a parameter
+                    // (`p.r = &p.b[0]`): the node gives a new value to the one
+                    // slot that it kills (`Holders::entry_var`).
+                    return k.iter().copied().filter(|&i| is_slot(i)).collect();
                 };
                 // A write of a whole local with no variable of its own
                 // binds a version of a part of it: the value of the local
@@ -6752,6 +6802,28 @@ fn one_body_with(
                                             && moved.is_some_and(|x| x.contains(&h))
                                     });
                                     if made.is_empty() && cells.is_empty() {
+                                        // No handle of the group exists at
+                                        // the node (`let a = new()`): the
+                                        // body reaches an object of the
+                                        // group only through its reference
+                                        // variables. If the node makes each
+                                        // of them invalid, the change is a
+                                        // change of no place of the mirror.
+                                        let hidden = retry.handles
+                                            && mut_groups
+                                                .get(&m)
+                                                .and_then(|g| g.as_ref().ok())
+                                                .is_some_and(|g| {
+                                                    rc_handles.contains_key(&g.root)
+                                                        && all_gone(vars.len(), gen_here, |w| {
+                                                            group_of(w).is_some_and(|gw| {
+                                                                gw.iter().any(|q| q.root == g.root)
+                                                            })
+                                                        })
+                                                });
+                                        if hidden {
+                                            continue;
+                                        }
                                         return Err(why);
                                     }
                                     cell_temps |= !cells.is_empty();
@@ -10603,6 +10675,12 @@ fn subst_var(d: &mut EmbedNode, from: usize, to: usize) {
     }
 }
 
+/// True if each variable of `0..nv` with `below` is in `gen`: the node makes
+/// it invalid.
+fn all_gone(nv: usize, gen: &[usize], below: impl Fn(usize) -> bool) -> bool {
+    (0..nv).all(|w| !below(w) || gen.contains(&w))
+}
+
 /// The new references of a call that changes place `m` of an `rc` object
 /// with no reference to it (for example `mut(B)` of the callee): for each
 /// handle `h` of the group root of `m` (`handles`), a borrow through `h`
@@ -11055,7 +11133,11 @@ fn foreign_clo_binds(
             d.instr,
             EmbedInstr::Invoke { .. } | EmbedInstr::CallClo { .. }
         );
-        if !(runs || (ret && matches!(d.instr, EmbedInstr::Nop | EmbedInstr::Call { .. }))) {
+        let ends_call = matches!(
+            d.instr,
+            EmbedInstr::Nop | EmbedInstr::Call { .. } | EmbedInstr::Ret { .. }
+        );
+        if !(runs || (ret && ends_call)) {
             continue;
         }
         let Some(gs) = groups_of(v) else {

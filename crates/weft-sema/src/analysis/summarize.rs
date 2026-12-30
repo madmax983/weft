@@ -28,7 +28,7 @@
 //! and `forks` of a generic body come from its facts
 //! (`crate::factgen::generic`, plan stage F20).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use weft_facts::{FnFacts, PlaceId, Step, StepKind};
 use weft_ir::{BodyId, Callee, LocalId, TermKind, TyTable};
@@ -92,6 +92,32 @@ pub fn interface_place(
         _ => return None,
     };
     Some((IPlace::cut(root, steps_of(facts, p)), idx))
+}
+
+/// The pairs of `Summary::self_kept` of a function: two places that one
+/// parameter gives (`f((&v, &v[0]))`, `apply::many_refs`), or a place that a
+/// parameter gives and a place in an `Rc` object. The body sees them as
+/// separate places, but a caller can give a reference into the object and a
+/// handle of it (`f(&w.v, w)`). The call checks two places of parameters
+/// with the rule of its arguments.
+fn group_pairs(
+    pairs: &[super::apply::Pair],
+    place: &dyn Fn(PlaceId) -> Option<IPlace>,
+) -> std::collections::BTreeSet<(IPlace, IPlace, super::summary::Clash)> {
+    let group = |p: &IPlace| matches!(p.root, IRoot::Group(_));
+    let param = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    pairs
+        .iter()
+        .filter_map(|&(m, k, how)| Some((place(m)?, place(k)?, how)))
+        .filter(|(m, k, _)| match (param(m), param(k)) {
+            (Some(i), Some(j)) => i == j,
+            (None, None) => false,
+            _ => group(m) || group(k),
+        })
+        .collect()
 }
 
 /// The steps of fact place `p` from its root, each with its text: a
@@ -203,8 +229,10 @@ pub fn summarize(
             .frame_held
             .extend(r.deep.iter().filter_map(|&q| place(q)));
     }
+    changed.self_kept = group_pairs(fv.self_kept, &place);
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
+        r.before = fv.before_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface as a task (plan stage F19):
     // the places of a parameter and of an `rc` group (a caller gives the
@@ -256,6 +284,15 @@ pub fn summarize(
         changed.ret_many = ret_many(ir, fv.returns, entry);
     }
     changed.ret_given = ret_given(ir, facts, roots, fv.returns, entry);
+    changed
+        .stale
+        .extend(fv.stale.iter().filter_map(|&q| place(q)));
+    changed
+        .stale_again
+        .extend(fv.stale_again.iter().filter_map(|&q| place(q)));
+    changed
+        .self_read
+        .extend(fv.self_read.iter().filter_map(|&q| place(q)));
     // The values that the body puts into the heap slots of interface places
     // (stage F13): the closures there have their effects in the row too.
     for (into, (fns, places, caps)) in
@@ -363,6 +400,8 @@ pub fn summarize(
     out.firsts = counts.firsts;
     out.leads = counts.leads;
     out.follows = counts.follows;
+    out.afters = counts.afters;
+    out.loose = counts.loose;
     out.named.extend(made_named);
     // An effect that only a closure that the body gives performs: the body
     // does not perform it.
@@ -371,10 +410,11 @@ pub fn summarize(
     out.under_two.extend(made.iter().cloned());
     out.late.extend(made.iter().cloned());
     out.late_two.extend(made.iter().cloned());
+    out.loose.extend(made.iter().cloned());
     out.unordered.extend(made);
     out.raises |= applied.contains(&Abort::Raises);
     out.assert |= applied.contains(&Abort::Assert);
-    out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots), comp, nodes);
+    out.gives_frame |= gives_frame(ir, tys, sums, (facts, roots, fv.cap_given), comp, nodes);
     // The bodies inside a closure body run when the closure runs: the
     // summary of the closure has their aborts (stage R0d).
     for &b in comp
@@ -446,8 +486,10 @@ pub fn summarize(
     out.abort_joins.extend(fv.abort_joins.iter().copied());
     out.task_effects.extend(fv.task_effects.iter().cloned());
     // The tasks that run while the body waits at an operation of a handler
-    // of a caller (follow-up F19.5, issue #50).
-    out.waits = super::tasks::waits_of(facts, nodes, fv.waits, &place);
+    // of a caller (follow-up F19.5, issue #50). A clause of the body can start
+    // a task and wait there too: its nodes are nodes of the component (hole
+    // hunt round 23).
+    out.waits = super::tasks::waits_of(facts, usize::MAX, fv.waits, &[], &place);
     out
 }
 
@@ -502,6 +544,7 @@ fn apply_hows(
         let more = (h.twice, h.apart.as_ref());
         super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
         r.how.with.extend(h.with.iter().copied());
+        r.how.waits.extend(h.waits.iter().cloned());
         let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
         let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
         let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
@@ -536,6 +579,7 @@ fn apply_during(
                 (&mut r.rest.writes, &d.rest_writes),
                 (&mut r.rest.reads, &d.rest_reads),
                 (&mut r.over, &d.over),
+                (&mut r.later, &d.later),
             ] {
                 have.extend(more.iter().filter_map(iface));
                 have.sort();
@@ -573,6 +617,9 @@ pub fn task_pins(facts: &FnFacts, skip: &[weft_facts::TaskId]) -> bool {
         })
 }
 
+/// What a node gives to an operation, by node (`clause::Handlers::cap_given`).
+type GivenAt = std::collections::BTreeSet<(weft_facts::NodeId, Option<PlaceId>)>;
+
 /// True if a body can give a place of its own frame to an operation of a
 /// caller (`Summary::gives_frame`, plan stage F15).
 ///
@@ -586,7 +633,7 @@ fn gives_frame(
     ir: &weft_ir::Program,
     tys: &TyTable,
     sums: &Summaries,
-    (facts, roots): (&FnFacts, &Roots),
+    (facts, roots, given): (&FnFacts, &Roots, &GivenAt),
     comp: &[BodyId],
     nodes: usize,
 ) -> bool {
@@ -611,6 +658,14 @@ fn gives_frame(
         .call_arg
         .iter()
         .any(|&(n, q, _)| escapes.contains(&n) && local(q))
+    {
+        return true;
+    }
+    // A node can run a value that gives a place of its own frame, or of its
+    // environment (`run(h)`, `run(|| h())`).
+    if given
+        .iter()
+        .any(|&(n, q)| escapes.contains(&n) && q.is_none_or(local))
     {
         return true;
     }
@@ -641,18 +696,18 @@ fn gives_frame(
         })
 }
 
-/// The places below the parameters of a closure that the nodes `performs`
-/// (each one performs through a captured capability) can give to the
-/// operation (`Summary::gives`): the places that a variable of the node points
+/// The places below the parameters and the captures of a closure that `nodes`
+/// (each one performs an operation of a caller) can give to the operation (`Summary::gives`): the places that a variable of the node points
 /// into. A value that the node gives, or a closure that it gives, holds its
-/// references in such a variable.
+/// references in such a variable. `given` has what the values and callees that
+/// the nodes run give to the operation: a closure that `f` runs
+/// (`run(|| view(&y))`) gives a place of the captures of `f` too.
 fn given_params(
     facts: &FnFacts,
-    performs: &[(weft_facts::NodeId, u32, String)],
+    given: &GivenAt,
+    nodes: &std::collections::HashSet<weft_facts::NodeId>,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> Vec<IPlace> {
-    let nodes: std::collections::HashSet<weft_facts::NodeId> =
-        performs.iter().map(|&(n, _, _)| n).collect();
     if nodes.is_empty() {
         return Vec::new();
     }
@@ -672,13 +727,23 @@ fn given_params(
         .iter()
         .filter(|(n, _, _)| nodes.contains(n))
         .map(|&(_, q, _)| q);
+    let run = given
+        .iter()
+        .filter(|(n, _)| nodes.contains(n))
+        .filter_map(|&(_, q)| q);
     let mut out: Vec<IPlace> = used
         .chain(lent)
+        .chain(run)
         .filter_map(place)
         .filter(|x| {
             matches!(
                 x.root,
-                super::summary::IRoot::Param(_) | super::summary::IRoot::Held(_)
+                super::summary::IRoot::Param(_)
+                    | super::summary::IRoot::Held(_)
+                    | super::summary::IRoot::Capture(_)
+                    | super::summary::IRoot::CaptureHeld(_)
+                    | super::summary::IRoot::CaptureDeep(_)
+                    | super::summary::IRoot::CaptureCell(_)
             )
         })
         .collect();
@@ -694,10 +759,10 @@ fn given_params(
 pub struct FnParts<'a> {
     /// In a closure body: each change and each place that a live reference
     /// points into across it (`Summary::self_kept`, stage ALIASRUN).
-    pub self_kept: &'a [(PlaceId, PlaceId)],
+    pub self_kept: &'a [super::apply::Pair],
     /// The pairs of the closures that the body makes (`Summary::cap_kept`),
     /// in the places of the body.
-    pub made_kept: &'a [(PlaceId, PlaceId)],
+    pub made_kept: &'a [super::apply::Pair],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
@@ -705,6 +770,13 @@ pub struct FnParts<'a> {
     pub runs: &'a [(crate::analysis::transfer::RunOf, bool)],
     /// The state at each `Return`.
     pub returns: &'a [super::State],
+    /// The references in heap slots that can be invalid at a `Return`
+    /// (`Summary::stale`).
+    pub stale: &'a std::collections::BTreeSet<PlaceId>,
+    /// The places of the part `Summary::stale_again`.
+    pub stale_again: &'a std::collections::BTreeSet<PlaceId>,
+    /// The places of the part `Summary::self_read`.
+    pub self_read: &'a std::collections::BTreeSet<PlaceId>,
     /// A run node runs code of a caller that can resume more than once.
     pub code_multi: bool,
     /// A run node runs a function value that the body does not know (part
@@ -747,6 +819,8 @@ pub struct FnParts<'a> {
     /// The nodes of `cap_performs` where an operation can pass on to a
     /// caller (stage R0d, `clause::Handlers::cap_callers`).
     pub cap_callers: &'a [weft_facts::NodeId],
+    /// What the values and callees that a node runs give to an operation (`clause::Handlers::cap_given`).
+    pub cap_given: &'a GivenAt,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -762,11 +836,17 @@ pub struct FnParts<'a> {
     /// The values of the interface (index, capture) after whose run the
     /// body can perform or abort (`Run::then`, follow-up F19.4).
     pub then_runs: &'a [(u32, bool)],
+    /// The values of the interface (index, capture) that the body can hold
+    /// across an abort before it runs them (`Run::before`).
+    pub before_runs: &'a [(u32, bool)],
     /// How the body runs values of its interface as tasks (plan stage F19).
     pub task_hows: &'a [crate::analysis::tasks::RawHow],
     /// The places of the tasks that run while the body runs values of its
     /// interface as code that is not a task (`Run::during`, stage R0e fix).
     pub during: &'a [crate::analysis::tasks::RawDuring],
+    /// The places of the tasks of a scope of the maker of the closure (part
+    /// `task_uses`, hole hunt round 26).
+    pub maker_uses: &'a [crate::analysis::tasks::MakerUse],
     /// The tasks that are `opaque` only because they run code of a caller:
     /// they do not make the body pin.
     pub code_opaque: &'a [weft_facts::TaskId],
@@ -814,6 +894,12 @@ fn op_places(
     ops: &super::clause::OpNodes,
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
 ) -> super::summary::OpPlaces {
+    let named = |rows: &[(weft_facts::NodeId, String, PlaceId)]| {
+        rows.iter()
+            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
+            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
+            .collect()
+    };
     super::summary::OpPlaces {
         given: ops
             .at
@@ -830,12 +916,8 @@ fn op_places(
             .filter_map(|&q| place(q))
             .filter(|x| !matches!(x.root, IRoot::Caller | IRoot::Cap(_)))
             .collect(),
-        kept: ops
-            .kept
-            .iter()
-            .filter_map(|(_, e, q)| Some((e.clone(), place(*q)?)))
-            .filter(|(_, x)| !matches!(x.root, IRoot::Frame))
-            .collect(),
+        kept: named(&ops.kept),
+        read: named(&ops.read),
         run_first: ops.run_first,
         op_first: ops.op_first.clone(),
     }
@@ -943,8 +1025,13 @@ fn runs_of(
             args,
             multi: r.multi,
             maybe: body.is_none_or(|b| returns_without(b, &blocks)),
+            late: r.late,
+            caught: r.caught,
             then: false,
+            before: false,
             after: r.after.clone(),
+            follows: std::collections::BTreeSet::new(),
+            turns: super::summary::Turns::default(),
             // The tasks of a callee that run while code of a caller runs the
             // value that the body gives to it (issue #180): the places of a
             // parameter and of an `rc` group, as `apply_during`.
@@ -969,6 +1056,7 @@ fn runs_of(
             rest: super::summary::Wait::default(),
             rest_caught: false,
             over: Vec::new(),
+            later: Vec::new(),
             via_only: r.via_only,
             via,
             self_via: r.self_via || !r.task,
@@ -1075,6 +1163,108 @@ pub struct Counts {
     pub leads: std::collections::BTreeSet<(String, u32)>,
     /// The operations that can follow (`OpOrder::follow`).
     pub follows: std::collections::BTreeSet<(String, u32)>,
+    /// The part `Summary::perform_after`.
+    pub afters: std::collections::BTreeSet<(String, String)>,
+    /// The part `Summary::perform_loose`.
+    pub loose: std::collections::BTreeSet<String>,
+}
+
+/// The most effects of a body with known pairs in `Counts::afters`: the
+/// number of the pairs grows with the square of the effects.
+const MOST_AFTERS: usize = 16;
+
+/// The sites of one effect in a body ([`effect_pairs`]): the place of each
+/// site, its count and if it can run again (`cycle_nodes`), or `None` if a
+/// site is not known.
+type EffectSites<'a> = Option<Vec<EffectSite<'a>>>;
+
+/// One site of [`EffectSites`].
+struct EffectSite<'a> {
+    node: weft_facts::NodeId,
+    at: (BodyId, weft_ir::BlockId),
+    count: &'a super::clause::SiteCount,
+    again: bool,
+}
+
+/// The parts `Counts::afters` and `Counts::loose`, from the sites of each
+/// effect. Effect `f` can come after `e` if a path goes from a site of `e`
+/// to a site of `f`, or if one site can perform `f` after `e`.
+fn effect_pairs(ir: &weft_ir::Program, all: &BTreeMap<String, EffectSites<'_>>, out: &mut Counts) {
+    let many = all.len() > MOST_AFTERS;
+    let known: Vec<(&String, &Vec<_>)> = all
+        .iter()
+        .filter_map(|(e, s)| Some((e, s.as_ref().filter(|_| !many)?)))
+        .filter(|(_, s)| s.iter().all(|x| x.count.after.is_some() && !x.again))
+        .collect();
+    for e in all.keys() {
+        if !known.iter().any(|(k, _)| *k == e) {
+            out.loose.insert(e.clone());
+        }
+    }
+    for (e, xs) in &known {
+        for (f, ys) in known.iter().filter(|(f, _)| f != e) {
+            // Two nodes of one block (a call that runs again at its `Ret`)
+            // are two sites on one path.
+            let after = xs.iter().any(|x| {
+                ys.iter().any(|y| {
+                    if x.at == y.at {
+                        x.node != y.node || in_loop(ir, x.at) || x.count.can_precede(f, y.count)
+                    } else {
+                        before(ir, x.at, y.at)
+                    }
+                })
+            });
+            if after {
+                out.afters.insert(((*e).clone(), (*f).clone()));
+            }
+        }
+    }
+}
+
+/// The nodes of `escapes_at` that are on a cycle of `cfg_edge`.
+fn cycle_nodes(facts: &FnFacts) -> std::collections::HashSet<weft_facts::NodeId> {
+    let mut succ: HashMap<weft_facts::NodeId, Vec<weft_facts::NodeId>> = HashMap::new();
+    let mut pred: HashMap<weft_facts::NodeId, usize> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+        *pred.entry(b).or_default() += 1;
+    }
+    // A node that only edges from nodes on no cycle reach is on no cycle.
+    let mut work: Vec<_> = succ
+        .keys()
+        .filter(|n| !pred.contains_key(n))
+        .copied()
+        .collect();
+    let mut off: std::collections::HashSet<_> = work.iter().copied().collect();
+    while let Some(n) = work.pop() {
+        for m in succ.get(&n).into_iter().flatten() {
+            if let Some(k) = pred.get_mut(m) {
+                *k -= 1;
+                if *k == 0 && off.insert(*m) {
+                    work.push(*m);
+                }
+            }
+        }
+    }
+    let from = |n: weft_facts::NodeId| {
+        let mut seen = std::collections::HashSet::new();
+        let mut work = vec![n];
+        while let Some(q) = work.pop() {
+            for &m in succ.get(&q).into_iter().flatten() {
+                if m == n {
+                    return true;
+                }
+                if !off.contains(&m) && seen.insert(m) {
+                    work.push(m);
+                }
+            }
+        }
+        false
+    };
+    let ends: std::collections::HashSet<_> = facts.escapes_at.iter().map(|(n, _)| *n).collect();
+    ends.into_iter()
+        .filter(|&n| !off.contains(&n) && from(n))
+        .collect()
 }
 
 /// The counts of the effects of `names` in body `entry`.
@@ -1083,7 +1273,9 @@ pub struct Counts {
 /// only for the row. An effect with a site that `sites` does not have is in
 /// each set of effects. An effect is in `again` if a site can perform it
 /// more than once, if one path goes through two sites, or if a loop runs a
-/// site again. An effect is in `skips` if a path of `entry` to a `Return`
+/// site again. A second `resume` of a `multi` operation runs the code after
+/// the operation again: the facts have an edge back for it, so a site on a
+/// cycle of `cfg_edge` runs again too (issue #76). An effect is in `skips` if a path of `entry` to a `Return`
 /// goes through no site of `entry` that performs it each time. An effect
 /// that a task of the body performs (`FnParts::task_effects`) is in each set
 /// of effects.
@@ -1109,6 +1301,11 @@ pub fn perform_counts(
     names: &std::collections::BTreeSet<String>,
 ) -> Counts {
     let mut out = Counts::default();
+    if names.is_empty() {
+        return out;
+    }
+    let cycles = cycle_nodes(facts);
+    let mut all: BTreeMap<String, EffectSites<'_>> = BTreeMap::new();
     for e in names {
         let mut sites = Vec::new();
         let mut counts = Vec::new();
@@ -1116,6 +1313,8 @@ pub fn perform_counts(
             BTreeMap::new();
         let mut known = true;
         let mut many = false;
+        let mut again = Vec::new();
+        let mut site_nodes = Vec::new();
         // Two nodes of one block (a call that runs again at its `Ret`) are
         // two sites on one path.
         let at: std::collections::BTreeSet<weft_facts::NodeId> = facts
@@ -1133,6 +1332,8 @@ pub fn perform_counts(
             };
             many |= !c.once;
             sites.push((*b, *blk));
+            again.push(cycles.contains(&n));
+            site_nodes.push(n);
             counts.push(c);
             if c.sure {
                 sure.entry(*b).or_default().insert(*blk);
@@ -1140,7 +1341,24 @@ pub fn perform_counts(
         }
         // A task of the body can perform the effect too, at no site.
         known &= !fv.task_effects.contains(e);
-        if !known || many || one_path(ir, &sites) || sites.iter().any(|&x| in_loop(ir, x)) {
+        let rows = sites
+            .iter()
+            .zip(&counts)
+            .zip(again.iter().zip(&site_nodes))
+            .map(|((&at, &count), (&again, &node))| EffectSite {
+                node,
+                at,
+                count,
+                again,
+            })
+            .collect();
+        all.insert(e.clone(), known.then_some(rows));
+        if !known
+            || many
+            || one_path(ir, &sites)
+            || sites.iter().any(|&x| in_loop(ir, x))
+            || again.contains(&true)
+        {
             out.again.insert(e.clone());
         }
         // The blocks of `entry` with a site that performs the effect each
@@ -1214,7 +1432,7 @@ pub fn perform_counts(
                 continue;
             };
             let x = sites.get(i).copied();
-            let looped = x.is_none_or(|x| in_loop(ir, x));
+            let looped = again.get(i).is_none_or(|&a| a) || x.is_none_or(|x| in_loop(ir, x));
             let later = looped
                 || sites
                     .iter()
@@ -1240,6 +1458,7 @@ pub fn perform_counts(
             }
         }
     }
+    effect_pairs(ir, &all, &mut out);
     out
 }
 
@@ -1850,9 +2069,10 @@ fn fn_parts_of(
 /// for each slot place that `place` names, the places that the stored
 /// references point into, and the function values with the places of their
 /// environments ([`fn_parts_of`]). With `all`, each slot with references
-/// counts; else only a slot of an `rc` object and a slot with function
-/// values (a function has the part `stores` from its signature for the
-/// other references).
+/// counts; else only a slot of an `rc` object, a slot with function values,
+/// and a reference that comes from the parameter that gets it (`b.one =
+/// Some(&b.e[0])`, hole hunt round 19): a function has the part `stores`
+/// from its signature for the references of the other parameters.
 #[allow(clippy::too_many_arguments)]
 fn stored_parts_of(
     ir: &weft_ir::Program,
@@ -1864,6 +2084,11 @@ fn stored_parts_of(
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
     all: bool,
 ) -> Vec<(IPlace, RetParts)> {
+    let param = |q: PlaceId| match place(q)?.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    let own = |q: PlaceId, r: PlaceId| param(q).is_some_and(|i| param(r) == Some(i));
     let mut keys: std::collections::BTreeSet<PlaceId> = std::collections::BTreeSet::new();
     for st in returns {
         keys.extend(st.behind_fns().keys().copied());
@@ -1872,7 +2097,7 @@ fn stored_parts_of(
                 .places
                 .get(q.index())
                 .is_some_and(|i| matches!(roots.role(i.root), Some(Role::Group)));
-            if !refs.is_empty() && (all || group) {
+            if !refs.is_empty() && (all || group || refs.iter().any(|&r| own(*q, r))) {
                 keys.insert(*q);
             }
         }
@@ -2215,8 +2440,9 @@ fn closure_place(
             )
         }
         // A local of a handled body or a clause inside the closure body is
-        // a local of its frame too (stage R0d).
-        Role::Local((b, _))
+        // a local of its frame too (stage R0d). So is the cell of a local
+        // that a closure of the body captures.
+        Role::Local((b, _)) | Role::Cell((b, _))
             if frame && (b == body || crate::factgen::alpha::unit_root(ir, b) == body) =>
         {
             return Some((IPlace::wild(IRoot::Frame), 0))
@@ -2613,6 +2839,8 @@ pub fn closure(
         firsts: counts.firsts,
         leads: counts.leads,
         follows: counts.follows,
+        afters: counts.afters,
+        loose: counts.loose,
         ..Inferred::default()
     };
     super::sig::count_parts(&mut out, &inf);
@@ -2633,15 +2861,28 @@ pub fn closure(
     // A perform through a captured capability gives a place of the frame
     // if a place that it gives is not a place of the interface (a local of
     // the closure).
-    let cap_gives = fv.cap_performs.iter().any(|&(n, _, _)| {
-        facts
-            .call_arg
-            .iter()
-            .any(|&(m, q, _)| m == n && place(q).is_none())
-    });
-    out.gives_frame = !facts.escapes_at.is_empty() || cap_gives;
-    out.gives = given_params(facts, fv.cap_performs, &|q| place(q).map(|x| x.0));
+    // The node can run another closure, whose environment is no argument
+    // (`let f = || op(&y[0]); f()`): the run gives the places of the
+    // environment that `Summary::gives` names (`cap_given`). A closure that
+    // gives a place of its own frame gives it at the node that runs it too.
+    let escapes = facts.escapes_at.iter().map(|x| x.0);
+    // A node can also run a value of the interface, whose code is not known.
+    let runs_code = escapes.clone().any(|n| fv.run_nodes.contains(&n));
+    let performs = fv.cap_performs.iter().map(|x| x.0).chain(escapes);
+    let performs: std::collections::HashSet<weft_facts::NodeId> = performs.collect();
+    let gives = facts
+        .call_arg
+        .iter()
+        .map(|&(n, q, _)| (n, Some(q)))
+        .chain(fv.cap_given.iter().copied())
+        .any(|(n, q)| performs.contains(&n) && q.and_then(place).is_none());
+    out.gives_frame = runs_code || gives;
+    out.gives = given_params(facts, fv.cap_given, &performs, &|q| place(q).map(|x| x.0));
     out.pins = task_pins(facts, fv.code_opaque);
+    // The effects that a task of the closure performs through a handler of
+    // a caller: the node that runs the closure checks them (hole hunt round
+    // 23).
+    out.task_effects.clone_from(fv.task_effects);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
     out.op_places = op_places(fv.op_places, &|q| {
@@ -2654,7 +2895,7 @@ pub fn closure(
     out.abort_joins = fv.abort_joins.iter().copied().collect();
     // The tasks that run while the closure waits at an operation of a
     // handler of a caller (follow-up F19.5, issue #50).
-    out.waits = super::tasks::waits_of(facts, usize::MAX, fv.waits, &|q| {
+    out.waits = super::tasks::waits_of(facts, usize::MAX, fv.waits, fv.cap_performs, &|q| {
         closure_place(ir, facts, roots, body, q, false).map(|x| x.0)
     })
     .into_iter()
@@ -2765,7 +3006,8 @@ pub fn closure(
         Some(b),
     );
     // A change through a parameter and a live reference into a capture, or
-    // the reverse (stage ALIASRUN): the body sees them as separate places.
+    // the reverse (stage ALIASRUN): the body sees them as separate places. The
+    // same for one of them and a place in an `Rc` object.
     let capture = |r: &IRoot| {
         matches!(
             r,
@@ -2777,23 +3019,40 @@ pub fn closure(
         IRoot::Capture(k) | IRoot::CaptureHeld(k) | IRoot::CaptureDeep(k) => Some(k),
         _ => None,
     };
+    let param_of = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    // Two places that one parameter or one capture gives.
+    let one_value = |a: &IPlace, b: &IPlace| {
+        (param_of(a).is_some() && param_of(a) == param_of(b))
+            || (capture_of(a).is_some() && capture_of(a) == capture_of(b))
+    };
     let pairs = fv.self_kept.iter().map(|&x| (x, false));
-    for ((m, k), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
+    for ((m, k, how), made) in pairs.chain(fv.made_kept.iter().map(|&x| (x, true))) {
         let (Some((im, _)), Some((ik, _))) = (
             closure_place(ir, facts, roots, body, m, true),
             closure_place(ir, facts, roots, body, k, true),
         ) else {
             continue;
         };
-        if (capture(&im.root) && param(&ik.root)) || (param(&im.root) && capture(&ik.root)) {
-            out.self_kept.push((im, ik));
+        // A place in an `Rc` object: a caller can give a reference into it.
+        let group = |r: &IRoot| matches!(r, IRoot::Group(_));
+        let outer = |r: &IRoot| capture(r) || param(r);
+        if (capture(&im.root) && param(&ik.root))
+            || (param(&im.root) && capture(&ik.root))
+            || (group(&im.root) && outer(&ik.root))
+            || (outer(&im.root) && group(&ik.root))
+            || one_value(&im, &ik)
+        {
+            out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
             // The closure that the body makes changes one parameter and
             // reads the other one: the body itself changes nothing, so its
             // call has no check of the arguments for it.
-            out.self_kept.push((im, ik));
+            out.self_kept.push((im, ik, how));
         } else if capture(&im.root) && capture(&ik.root) && capture_of(&im) != capture_of(&ik) {
-            out.cap_kept.push((im, ik));
+            out.cap_kept.push((im, ik, how));
         }
     }
     for x in [&mut out.self_kept, &mut out.cap_kept] {
@@ -2802,6 +3061,7 @@ pub fn closure(
     }
     for r in &mut out.runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
+        r.before = fv.before_runs.contains(&(r.param, r.capture));
     }
     // How the body runs a value of its interface in a task of a scope
     // inside it, or in a branch of a `fork` (stage R0e, as in
@@ -2829,6 +3089,17 @@ pub fn closure(
         // The tasks that run while the body runs a value of its interface
         // as plain code (stage R0e fix, OR7), as in [`summarize`].
         apply_during(&mut out.runs, fv.during, &iface);
+        for u in fv.maker_uses {
+            let Some(ip) = iface(&u.place) else {
+                continue;
+            };
+            let w = out.task_uses.entry(u.site).or_default();
+            let have = if u.write { &mut w.writes } else { &mut w.reads };
+            if !have.contains(&ip) {
+                have.push(ip);
+                have.sort();
+            }
+        }
     }
     out.uses = decl
         .captures
@@ -2899,6 +3170,9 @@ pub fn closure(
     out.ret.fns = fns.into_iter().collect();
     out.ret.many = ret_many(ir, returns, body);
     out.ret.sure = ret_sure(ir, tys, returns, body, &out.ret.fns);
+    out.stale = fv.stale.iter().filter_map(|&q| iface(q)).collect();
+    out.stale_again = fv.stale_again.iter().filter_map(|&q| iface(q)).collect();
+    out.self_read = fv.self_read.iter().filter_map(|&q| iface(q)).collect();
     // The function values that the body puts into the heap slots of
     // interface places, with the places of their environments (stage F13).
     for (into, (fs, ps, _)) in

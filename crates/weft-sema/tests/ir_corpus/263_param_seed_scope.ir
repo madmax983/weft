@@ -186,6 +186,7 @@ body b5: closure c1; parent b3; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb5)
   bb5 (cleanup):
@@ -317,6 +318,7 @@ body b9: closure c3; parent b7; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb5)
   bb5 (cleanup):
@@ -443,6 +445,7 @@ body b13: closure c5; parent b11; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb5)
   bb5 (cleanup):
@@ -594,6 +597,7 @@ body b18: closure c8; parent b16; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb5)
   bb5 (cleanup):
@@ -747,6 +751,7 @@ body b23: closure c11; parent b21; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb6)
   bb6 (cleanup):
@@ -864,6 +869,7 @@ body b27: closure c14; parent b25; cap_env e0; unwind_exit bb6
     Goto(bb5)
   bb5 (cleanup):
     Dead(_0)
+    UnwindValue(_2, Drop)
     Dead(_2)
     Goto(bb6)
   bb6 (cleanup):

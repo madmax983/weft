@@ -2,6 +2,7 @@
 // the result of a task that is done. So `Task<T>` has `on abort` for W0602 only
 // if `T` has no linear part, or `T` has `on abort` (ADR 0007, review round 3,
 // F3-6). The unwinder then runs the `on abort` of the result (ADR 0010).
+// A `join` can abort too, when the task is done, so it needs the same.
 effect Stop { fn stop() }
 linear struct Tx { id: u64 }
 linear struct Lock { id: u64 }
@@ -17,7 +18,7 @@ fn handle_across_abort() / Stop, async {
     scope { s =>
         let t = s.spawn(|| begin())
         stop()   //~ W0602
-        commit(t.join())
+        commit(t.join())   //~ W0602
     }
 }
 
@@ -27,7 +28,7 @@ fn option_across_abort() / Stop, async {
         let t = Some(s.spawn(|| begin()))
         stop()   //~ W0602
         match t {
-            Some(h) => commit(h.join()),
+            Some(h) => commit(h.join()),   //~ W0602
             None => {},
         }
     }

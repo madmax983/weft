@@ -1,0 +1,91 @@
+// A parameter of a type with a linear part and a function part (a
+// companion of program 442, with no `multi` operation in the file). The
+// cleanup chain of the callee finishes the linear part with its `on abort`
+// (`UnwindValue(p.0, OnAbort(close))`, `docs/ir.md` 5.1.6) and does not drop
+// the function part. So a linear value in a closure there is W0602 at the
+// call, also with `on abort`. A function part with no linear capture is no
+// error: the linear part has its own `on abort`.
+linear struct T { id: u64 } on abort = close
+fn close(l: T) { let T(i) = l; print(i) }
+linear struct L { id: u64 }
+fn shut(l: L) { let L(i) = l; print(i) }
+fn may(k: u64) / fail { if k == 1 { fail("x") } }
+
+fn tup(p: (T, fn())) / fail { may(1); let (t, f) = p; close(t); f() }
+fn tup_rev(p: (fn(), T)) / fail { may(1); let (f, t) = p; close(t); f() }
+fn tup_nest(p: ((T, fn()), u64)) / fail { may(1); let (q, n) = p; let (t, f) = q; close(t); f() }
+fn tup_opt(p: Option<(T, fn())>) / fail {
+    may(1)
+    match p { Some(q) => { let (t, f) = q; close(t); f() }, None => {} }
+}
+struct Q { t: T, f: fn() }
+fn rec(p: Q) / fail { may(1); let Q(t, f) = p; close(t); f() }
+// A type with no linear part drops as a whole: the drop of the closure runs
+// the `on abort` of its captures.
+fn data(p: (u64, fn())) / fail { may(1); let (n, f) = p; f() }
+fn noop() { }
+
+fn bad_tup() {
+    let t = T { id: 9 }
+    let l = L { id: 9 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        tup((t, || shut(l)))        //~ W0602
+    }
+}
+fn bad_tup_abort() {
+    let t = T { id: 10 }
+    let u = T { id: 11 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        tup((t, || close(u)))       //~ W0602
+    }
+}
+fn bad_tup_nest() {
+    let t = T { id: 12 }
+    let l = L { id: 12 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        tup_nest(((t, || shut(l)), 1)) //~ W0602
+    }
+}
+fn bad_tup_opt() {
+    let t = T { id: 13 }
+    let l = L { id: 13 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        tup_opt(Some((t, || shut(l)))) //~ W0602
+    }
+}
+fn bad_tup_local() {
+    let t = T { id: 14 }
+    let l = L { id: 14 }
+    let p = (t, || shut(l))
+    handle Fail { fn fail(m) { print(0) } } in {
+        tup(p)                      //~ W0602
+    }
+}
+fn bad_rec() {
+    let t = T { id: 15 }
+    let u = T { id: 16 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        rec(Q { t: t, f: || close(u) }) //~ W0602
+    }
+}
+fn clean_tuples() {
+    let a = T { id: 20 }
+    handle Fail { fn fail(m) { print(10) } } in { tup((a, noop)) }
+    let b = T { id: 21 }
+    handle Fail { fn fail(m) { print(11) } } in { tup_rev((noop, b)) }
+    let c = T { id: 22 }
+    handle Fail { fn fail(m) { print(12) } } in { tup_nest(((c, noop), 3)) }
+    let d = T { id: 23 }
+    handle Fail { fn fail(m) { print(13) } } in { tup_opt(Some((d, noop))) }
+    let e = T { id: 24 }
+    let p = (e, noop)
+    handle Fail { fn fail(m) { print(14) } } in { tup(p) }
+    let g = T { id: 25 }
+    handle Fail { fn fail(m) { print(15) } } in { rec(Q { t: g, f: noop }) }
+    let h = T { id: 26 }
+    handle Fail { fn fail(m) { print(16) } } in { data((1, || close(h))) }
+}
+
+fn main() {
+    clean_tuples()
+}

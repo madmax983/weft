@@ -27,7 +27,7 @@ fn twice_reads_ok() / async {
 fn twice_once_bad() / async {
     let v = Vec.new()
     v.push(1)
-    mid(|x| { x(); x() }, || take(v))   //~ W0502
+    mid(|x| { x(); x() }, || take(v))   //~ W0502 W0502
 }
 
 // `main` holds a reference into `w` across the call, and the value pushes.

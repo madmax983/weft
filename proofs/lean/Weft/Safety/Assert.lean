@@ -42,7 +42,7 @@ theorem stack_assert (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hfrag := (frag_unique hP f.body bd hB hb).1
   have hbf := hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl
   have hko := assert_kind hbf hkd
-  have hS := opKindM_step (O := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a)
+  have hS := opKindM_step (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a)
     hinv o .bool hko
   -- The run of the step up to the read of the condition.
   have hstep : StateT.run (ExceptT.run (step env)) s =

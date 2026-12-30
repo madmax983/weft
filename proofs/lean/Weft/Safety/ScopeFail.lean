@@ -104,7 +104,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
       { withTop (storeCell s a .moved) { f with pending := p } with scopes := sc' } fun _ s' =>
       ((FreshInv env tys B ann s' ∨ (UnwF env s' ∧ AllAbort env tys B)) ∧ StillD s s') ∧
         OthersStep s s' := by
-  let O : Addr → Prop := fun b => ∃ a : Addr, IsCell s a ∧ b ∈ bufsAt s.heap a
+  let O : Addr → Prop := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a
   let f1 : Frame := { f with pending := p }
   let S1 : State := withTop (storeCell s a .moved) f1
   obtain ⟨hinvK, hftK⟩ := kill_inv (O := O) hinv x hx a ha hfx hkk hux
@@ -123,8 +123,8 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hc1, hd1, -⟩ := frame_keepP hfr hfr1 hinv.own hinv1.own hinv1.ksz hc hd hvw hnew
     ⟨rfl, rfl⟩ hft.p
   have hOS : OthersStep s S1 := ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
-      (fun _ _ _ => ⟨rfl, rfl⟩) rfl, cellsFrom_top hfr hfr1 hnew hcm.conts.frames,
-    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha hm) hft.p,
+      (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl), cellsFrom_top hfr hfr1 hnew hcm.conts.frames,
+    bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft.p,
     markFrom_top hfr hfr1 hcm.conts.frames hcm.p.expired⟩
   have hO1 : Others S1 := Others.step' hO hOS.1 hOS.2.1 hcm.conts.2.2
   have hst : Still s S1 := ⟨hcm.1, hcm.2.1⟩
@@ -144,10 +144,25 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨⟨h1, StillD.of_still hst h2⟩, fun w hw hw' l b hl => ?_, fun w hw l b hl => ?_, hOS.2.2.1.trans h5,
     hOS.2.2.2.trans h6 hcm.2.2.2 h5.2.2.1⟩
   · have e := hne w hw l b hl
-    obtain ⟨k1, k2, k3⟩ := h3 w (by rw [hcm.conts.2.2]; exact hw) hw' l b hl
-    refine ⟨by unfold Keeps at k1 ⊢; rw [← e]; exact k1, by rw [k2, hS1]; rfl, ?_⟩
-    intro v hv n e1 hn he1
-    exact k3 v (by rw [e]; exact hv) n e1 hn (by rw [hS1]; exact he1)
+    obtain ⟨k1, k2, k3, k4⟩ := h3 w (by rw [hcm.conts.2.2]; exact hw) hw' l b hl
+    refine ⟨by unfold Keeps at k1 ⊢; rw [← e]; exact k1, by rw [k2, hS1]; rfl, ?_, fun y hy => ?_⟩
+    · intro v hv n e1 hn he1
+      exact k3 v (by rw [e]; exact hv) n e1 hn (by rw [hS1]; exact he1)
+    · -- A buffer of the cell is no cell: the store at `a` keeps it.
+      have hab : b ≠ a := fun e => (hO w hw l b hl).2 (.code f)
+        (List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_self)) x
+        (by rw [e]; exact (cellOf_code f x a).mpr ha)
+      have hbc : IsCell s b := .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
+      have hca : IsCell s a := isCell_top ⟨_, hfr⟩ ha
+      have hyS : y ∈ bufsAt S1.heap b := by
+        rw [hS1]; show y ∈ bufsAt (storeCell s a .moved).heap b
+        rw [bufsAt_store_other hinv.own hbc hca hab]; exact hy
+      have hya : y ≠ a := fun e => (hinv.own.out b y hbc hy).1 (e ▸ hca)
+      have ey : S1.heap[y]? = s.heap[y]? := by
+        rw [hS1]; show (storeCell s a .moved).heap[y]? = _
+        rw [storeCell_heap]; simp [Ne.symm hya]
+      have k := k4 y hyS
+      unfold Keeps at k ⊢; rw [← ey]; exact k
   · rcases h4 w hw l b hl with ⟨w0, hw0, l0, hl0⟩ | h
     · rcases hOS.2.1 w0 hw0 l0 b hl0 with h | h
       · exact .inl h

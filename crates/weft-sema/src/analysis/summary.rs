@@ -243,12 +243,30 @@ pub struct Run {
     /// passes no run node (hole H5 of the review of the ABC preview). A
     /// linear closure that goes there can go away with no run.
     pub maybe: bool,
+    /// The body can abort before it runs the value: a path to an abort that
+    /// leaves the body passes no run node, or a run node gives the value to a
+    /// callee that can abort first. The unwinder then finishes the value: a
+    /// linear closure needs an `on abort` of its values (W0602 at the call,
+    /// hole hunt round 18).
+    pub late: bool,
+    /// The body can abort before it runs the value, and a handler of the body
+    /// or of a callee catches the abort: the call does not abort, but the
+    /// value is lost as with `late` (hole hunt round 18).
+    pub caught: bool,
     /// After a run of it, the body can perform an operation or abort (a
     /// node after a run node has `escapes_at` of an effect other than
     /// `Async`, `performs_at` or `may_abort`; follow-up F19.4, R2-1): a
     /// clause of a handler of a caller can run while a task that the value
     /// starts runs.
     pub then: bool,
+    /// Before a run of it, the body can abort: a path from the entry
+    /// reaches a node with `may_abort` or `escapes_at` of an effect other
+    /// than `Async` (not an operation of a local handler, which aborts only
+    /// its handled body), and passes no run node of it; or a callee at a run node can do so before its run of the
+    /// value (`before` of the callee). The body then holds the value across
+    /// an abort: a caller that gives a linear closure there needs its
+    /// `on abort` (W0602), as for a value of a type parameter in `holds`.
+    pub before: bool,
     /// The values of the interface (by parameter, or by capture, and a
     /// result of a run of one: `(param, capture, result)`, gap G3 of stage
     /// C1.5) whose run comes before this run on a path, where code of a
@@ -256,6 +274,14 @@ pub struct Run {
     /// hole C1-H1 of stage C1.1). If the caller gives such a value that can
     /// resume more than once, this run happens again (`many`).
     pub after: std::collections::BTreeSet<RunKey>,
+    /// The values of the interface (the index, true for a capture) whose run
+    /// can come before a run of this value, in the body of a closure. A task
+    /// that such a value starts in a scope of the maker runs while the body
+    /// runs this value (hole hunt round 26).
+    pub follows: std::collections::BTreeSet<(u32, bool)>,
+    /// The order of the runs of this value and of the other values of the
+    /// interface (hole hunt round 26).
+    pub turns: Turns,
     /// The interface places that the tasks of the body (and of its callees)
     /// change and read while the body runs the value as code that is not a
     /// task (stage R0e fix, OR7). A caller compares them with the places
@@ -279,6 +305,13 @@ pub struct Run {
     /// back a reference into such a place: the caller that knows the value
     /// compares them (W0312, `fn f(w, g) { let r = g(); w.push(1); r.len() }`).
     pub over: Vec<IPlace>,
+    /// The places of `rest` that the body (or a callee) itself changes after
+    /// a run of the value, not a value of the interface. A value can keep a
+    /// reference across a `multi` operation, and a later `resume` continues
+    /// a copy of its frame with the old reference: the caller that gives the
+    /// value compares them (W0312, `fn f(p, g) { g(p); p.clear() }`, hole
+    /// hunt round 25).
+    pub later: Vec<IPlace>,
     /// True if the body only gives the value to code of a caller as an
     /// argument (stage R0e fix 3, H19): the run is the worst way of that
     /// code (`task`, `TaskHow::foreign`). Then `via` names that code, if it
@@ -387,6 +420,12 @@ pub struct OpPlaces {
     /// `Run::kept` for a run. A clause that changes such a place at the run
     /// node, so that the reference is invalid, gets W0312.
     pub kept: std::collections::BTreeSet<(String, IPlace)>,
+    /// The interface places that the body (or a callee) can read after an
+    /// operation, before it gives them a new value, each with the effect of
+    /// the operation. A clause that moves a part of such a place gets W0312
+    /// if a reference of `kept` points to the value: a reference to a value
+    /// stays valid if a part of the value moves, but it cannot read the part.
+    pub read: std::collections::BTreeSet<(String, IPlace)>,
 }
 
 impl OpPlaces {
@@ -394,7 +433,7 @@ impl OpPlaces {
     pub fn join(&mut self, o: &Self) -> bool {
         let size = |x: &Self| {
             (
-                x.given.len() + x.lost.len() + x.before.len() + x.kept.len(),
+                x.given.len() + x.lost.len() + x.before.len() + x.kept.len() + x.read.len(),
                 (x.acts.len(), x.run_first, x.op_first.len()),
             )
         };
@@ -403,6 +442,7 @@ impl OpPlaces {
         self.lost.extend(o.lost.iter().cloned());
         self.before.extend(o.before.iter().cloned());
         self.kept.extend(o.kept.iter().cloned());
+        self.read.extend(o.read.iter().cloned());
         self.acts.extend(o.acts.iter().cloned());
         self.run_first |= o.run_first;
         self.op_first.extend(o.op_first.iter().cloned());
@@ -463,6 +503,50 @@ pub struct TaskHow {
     /// The body is a function with no body (`sig::foreign_fn_parts`): the
     /// worst way of `foreign` is the whole run (stage R0f).
     pub no_body: bool,
+    /// The operations that the body can perform, for a handler of a caller,
+    /// while the task runs. The clause of that operation then runs at the
+    /// same time as the value.
+    pub waits: BTreeSet<Waited>,
+}
+
+/// An operation that a body can perform: the effect, and the index of the
+/// operation (`OpIdx`). `None`: each operation of the effect.
+pub type Waited = (String, Option<u32>);
+
+/// The other values of an interface (the index, true for a capture) that a body
+/// can run before a run of one value, and between two runs of it (part `turns`
+/// of a run, hole hunt round 26).
+///
+/// `fn mid(f: fn(), h: fn()) { f(); h(); f() }`: `h` runs between two runs of
+/// `f`. A reference that the first run of `f` keeps can point into a place
+/// that `h` changes. The caller knows the places.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Turns {
+    /// The values that can run before a run of the value.
+    pub earlier: BTreeSet<(u32, bool)>,
+    /// The values that can run between two runs of the value.
+    pub between: BTreeSet<(u32, bool)>,
+}
+
+impl Turns {
+    /// Adds the values of `other`: a value that can run in one of the two
+    /// orders can run in the join.
+    pub fn join(&mut self, other: &Self) {
+        self.earlier.extend(other.earlier.iter().copied());
+        self.between.extend(other.between.iter().copied());
+    }
+
+    /// The number of values in both parts. A join never makes it smaller.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.earlier.len() + self.between.len()
+    }
+
+    /// True if no value is in the two parts.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.earlier.is_empty() && self.between.is_empty()
+    }
 }
 
 /// The places of the tasks that can run while a body waits at an operation
@@ -724,6 +808,33 @@ impl OpOrder {
     }
 }
 
+/// How the two places of a pair of [`Summary::self_kept`] can conflict. The
+/// first place of the pair is always a place that code changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Clash {
+    /// A live reference points into the second place: the change can make
+    /// the reference invalid (W0301 in one body).
+    Ref,
+    /// A task and other code have the two places at the same time: a data
+    /// race if the places overlap (W0405 in one body).
+    Task,
+    /// A call in the body gets the two places as separate arguments: the
+    /// rule of the arguments of a call (W0312 in one body).
+    Call,
+}
+
+impl Clash {
+    /// The root of the second place in `call_arg`.
+    #[must_use]
+    pub const fn root(self) -> u32 {
+        match self {
+            Self::Ref => crate::roots::KEPT,
+            Self::Task => crate::roots::KEPT_TASK,
+            Self::Call => crate::roots::KEPT_CALL,
+        }
+    }
+}
+
 /// The parts of a summary (`docs/ir.md` 6.7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -755,6 +866,14 @@ pub struct Summary {
     /// that is not here can perform each operation first, last and after
     /// another operation.
     pub perform_order: BTreeMap<String, OpOrder>,
+    /// The pairs `(e, f)` of different effects of [`Summary::performs`]
+    /// (through `CapIface::Row`): a path of the body can perform `f` after
+    /// it performs `e`. The effects of [`Summary::perform_loose`] have no
+    /// pair here.
+    pub perform_after: BTreeSet<(String, String)>,
+    /// The effects of [`Summary::performs`] (through `CapIface::Row`) that
+    /// the body can perform before and after each other effect.
+    pub perform_loose: BTreeSet<String>,
     /// The body never returns: each path performs `fail` (a clause of
     /// `Fail.fail` cannot resume, W0504) or calls a function that never
     /// returns. A call of the body has no normal successor.
@@ -794,6 +913,10 @@ pub struct Summary {
     /// each path (a `join` in the body). An abort of the body can leave the
     /// task running.
     pub tasks_ended: BTreeSet<u32>,
+    /// The interface places that each task of `tasks` changes and reads (hole
+    /// hunt round 26): a closure that runs this closure, and then a value of
+    /// its own interface, runs the value while the task runs (`Run::during`).
+    pub task_uses: std::collections::BTreeMap<u32, Wait>,
     /// The body can start a pinned task (a task that captures a
     /// nonportable value, writes through a reference that is not `@ uniq`,
     /// or runs code that the analysis does not follow), or it calls a
@@ -836,6 +959,10 @@ pub struct Summary {
     /// The type parameters of the values that the body holds across a node
     /// that can abort or resume more than once.
     pub holds: BTreeSet<u32>,
+    /// The type parameters of `holds` whose value the body can lose in an
+    /// abort that a handler of the body or of a callee catches: the call does
+    /// not abort then (hole hunt round 18).
+    pub lost: BTreeSet<u32>,
     /// The type parameters of the values that a `fork` branch of the body
     /// captures (plan stage F20, OL-NR-ptrfork): the branch runs on another
     /// thread, so a nonportable type argument is W0401 at a call.
@@ -861,6 +988,21 @@ pub struct Summary {
     /// that the references there can point into. A place of a local of the
     /// body of a closure is the `Frame` root.
     pub puts: Vec<(IPlace, Vec<IPlace>)>,
+    /// The places of references that the body leaves behind a reference
+    /// parameter, in an `rc` object or in a capture at its `Return`, and
+    /// that a change of the body after the store can make invalid
+    /// (`b.one = Some(&b.e[0]); b.e.push(1)`, hole hunt round 19).
+    pub stale: BTreeSet<IPlace>,
+    /// The places of references that the body leaves there, and that one
+    /// more run of the body makes invalid, with no new value for the place
+    /// (`b.e.push(1); b.refs.push(&b.e[0])`, hole hunt round 19).
+    pub stale_again: BTreeSet<IPlace>,
+    /// The places behind a reference parameter that the body changes before
+    /// it reads references behind the same parameter (`b.e.push(1);
+    /// print(b.refs[0])`, hole hunt round 19). The body does not know what
+    /// the caller has there: the caller must not give a value with a
+    /// reference that such a change makes invalid (W0312).
+    pub self_read: BTreeSet<IPlace>,
     /// The function values that the body puts into an interface place (a
     /// place behind a reference parameter, in an `rc` object, a capture):
     /// the function values of the heap slots of the body at its `Return`
@@ -883,7 +1025,8 @@ pub struct Summary {
     /// (plan stage F15): a local clause that a call runs can get a
     /// reference into the callee frame (`clause::given`).
     pub gives_frame: bool,
-    /// In a closure body: the places below a parameter that the body can give
+    /// In a closure body: the places below a parameter or a capture that the
+    /// body can give
     /// to an operation through a captured capability. The clause that a run
     /// of the closure runs gets them (`clause::given`).
     pub gives: Vec<IPlace>,
@@ -929,21 +1072,28 @@ pub struct Summary {
     /// bound. A path with a [`BoundStep::Any`] step stands for each function
     /// position below it.
     pub row_bounds: RowBounds,
-    /// A closure body only (stage ALIASRUN): each pair of a place that the
+    /// For a closure body (stage ALIASRUN): each pair of a place that the
     /// body changes and a place that a reference of the body points into
     /// while it is live across that change, with roots that the body sees
     /// as separate (a capture and a parameter). A caller can give the
     /// closure a parameter that aliases its capture: then the change can
     /// make the reference invalid. A node that runs the closure checks each
     /// pair with its σ (W0312).
-    pub self_kept: Vec<(IPlace, IPlace)>,
+    ///
+    /// With [`Clash::Task`], a task of the body has one place of the pair
+    /// and code that can run at the same time has the other one.
+    ///
+    /// For a function: the pairs of a place of a parameter and a place in an
+    /// `rc` group (`f(&w.v, w)`). The call checks two parameters with the
+    /// rule of its arguments.
+    pub self_kept: Vec<(IPlace, IPlace, Clash)>,
     /// As [`Summary::self_kept`], for a change through one capture and a
     /// live reference in another capture. The node that makes the closure
     /// knows the values of the captures. If one of them comes from a
     /// parameter of the maker, only the caller of the maker knows that the
     /// two places are one (`|q| || { v.push(1); print(q) }`): the pair goes
     /// to the part `self_kept` of the maker.
-    pub cap_kept: Vec<(IPlace, IPlace)>,
+    pub cap_kept: Vec<(IPlace, IPlace, Clash)>,
     /// The parameters whose function value the body can use more than one
     /// time, where one use at least is a copy that it gives back or stores:
     /// a later run of the copy is a use too (`fn f(g: fn()) -> (fn(), fn())

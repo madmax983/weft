@@ -1,0 +1,1688 @@
+fn f0 done(Lk) -> (): b0
+fn f1 close(Ok) -> (): b1
+fn f2 may(u64) -> () / Fail: b2
+fn f3 stop_first(fn() -> ()) -> () / Fail: b3
+fn f4 stop_after(fn() -> ()) -> () / Fail: b4
+fn f5 pass_on(fn() -> ()) -> () / Fail: b5
+fn f6 in_closure(fn() -> ()) -> () / Fail: b6
+fn f7 ask_first(fn() -> ()) -> () / main.Ask: b8
+fn f8 give_back(fn() -> ()) -> fn() -> () / Fail: b9
+fn f9 in_order(fn() -> (), fn() -> ()) -> (): b10
+fn f10 some_scope(fn() -> (), bool) -> (): b11
+fn f11 some_handle(fn() -> (), bool) -> (): b13
+fn f12 whole_handle(fn() -> ()) -> (): b16
+fn f13 caught(fn() -> ()) -> (): b19
+fn f14 caught_first(fn() -> ()) -> (): b22
+fn f15 caught_inside(fn() -> ()) -> (): b25
+fn f16 keep<T0>(T0) -> T0 / Fail: b28
+fn f17 generic_inside<T0>(T0, fn(T0) -> ()) -> (): b29
+fn f18 bad_stop_first() -> () / Fail: b32
+fn f19 bad_pass_on() -> () / Fail: b34
+fn f20 bad_in_closure() -> () / Fail: b36
+fn f21 bad_local_handler() -> (): b38
+fn f22 bad_given_back() -> () / Fail: b42
+fn f23 bad_in_order() -> () / Fail: b44
+fn f24 bad_local_callee() -> () / Fail: b47
+fn f25 bad_caught_inside() -> (): b50
+fn f26 bad_generic_inside() -> (): b52
+fn f27 bad_some_scope(bool) -> (): b53
+fn f28 bad_some_handle(bool) -> (): b55
+fn f29 with_on_abort() -> () / Fail: b57
+fn f30 runs_first() -> () / Fail: b59
+fn f31 caught_with_on_abort() -> (): b61
+fn f32 no_abort() -> (): b62
+fn f33 runs_in_a_handler() -> (): b65
+fn f34 main() -> (): b69
+closure c0: body b7, maker b6, cap_env e0, captures [Kept _1]
+closure c1: body b33, maker b32, cap_env e0, captures [ByMove _1], once
+closure c2: body b35, maker b34, cap_env e0, captures [ByMove _1], once
+closure c3: body b37, maker b36, cap_env e0, captures [ByMove _1], once
+closure c4: body b41, maker b39, cap_env e7, captures [ByMove _3, Cap _1], once
+closure c5: body b43, maker b42, cap_env e0, captures [ByMove _1], once
+closure c6: body b45, maker b44, cap_env e0, captures []
+closure c7: body b46, maker b44, cap_env e0, captures [ByMove _1], once
+closure c8: body b48, maker b47, cap_env e0, captures []
+closure c9: body b49, maker b47, cap_env e0, captures [ByMove _1], once
+closure c10: body b51, maker b50, cap_env e0, captures [ByMove _1], once
+closure c11: body b54, maker b53, cap_env e0, captures [ByMove _2], once
+closure c12: body b56, maker b55, cap_env e0, captures [ByMove _2], once
+closure c13: body b58, maker b57, cap_env e0, captures [ByMove _1], once
+closure c14: body b60, maker b59, cap_env e0, captures [ByMove _1], once
+closure c15: body b63, maker b62, cap_env e0, captures [ByMove _1], once
+closure c16: body b64, maker b62, cap_env e0, captures [ByMove _2], once
+closure c17: body b66, maker b65, cap_env e0, captures [ByMove _1], once
+closure c18: body b67, maker b65, cap_env e0, captures [ByMove _4], once
+closure c19: body b68, maker b65, cap_env e0, captures [ByMove _7], once
+handler h0 main.Ask: handled b14, site b13, clauses [ask: b15]
+handler h1 main.Ask: handled b17, site b16, clauses [ask: b18]
+handler h2 Fail: handled b20, site b19, clauses [fail: b21]
+handler h3 Fail: handled b23, site b22, clauses [fail: b24]
+handler h4 Fail: handled b26, site b25, clauses [fail: b27]
+handler h5 Fail: handled b30, site b29, clauses [fail: b31]
+handler h6 main.Ask: handled b39, site b38, clauses [ask: b40]
+handler h7 Fail: handled b70, site b69, clauses [fail: b71]
+scope s0: body b12, site b11
+cap_env e0
+cap_env e1: parent e0, main.Ask _1
+cap_env e2: parent e0, main.Ask _1
+cap_env e3: parent e0, Fail _1
+cap_env e4: parent e0, Fail _1
+cap_env e5: parent e0, Fail _1
+cap_env e6: parent e0, Fail _1
+cap_env e7: parent e0, main.Ask _1
+cap_env e8: parent e7, main.Ask _1.1
+cap_env e9: parent e0, Fail _1
+
+body b0: fn done; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Lk (Param(0) `l`)
+  _2: u64 (User `i`)
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b1: fn close; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: Ok (Param(0) `l`)
+  _2: u64 (User `i`)
+  bb0:
+    Live(_2)
+    _2 = copy _1.0
+    Consume(_1)
+    Print(copy _2)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b2: fn may; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: u64 (Param(0) `k`)
+  _2: bool (Temp(Operand))
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = Eq(copy _1, const 1u64)
+    switch move _2 -> [1: bb1, otherwise: bb7]
+  bb1:
+    Live(_3)
+    _3 = perform Row(Fail).fail(const "x") -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_3)
+    _0 = const ()
+    Goto(bb8)
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+  bb7:
+    _0 = const ()
+    Goto(bb8)
+  bb8:
+    Dead(_2)
+    Dead(_1)
+    Return
+
+body b3: fn stop_first; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call may(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call (copy _1)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b4: fn stop_after; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call (copy _1)() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call may(const 1u64) / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b5: fn pass_on; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  bb0:
+    _0 = call stop_first(copy _1) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b6: fn in_closure; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: fn() -> () (User `g`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = closure c0(copy _1)
+    Live(_3)
+    _3 = call may(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = call (copy _2)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b7: closure c0; parent b6; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call (copy _1.0)() / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b8: fn ask_first; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: () (Temp(Discarded))
+  _3: u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = perform Row(main.Ask).ask(const 1u64) -> [bb1, unwind: bb3]
+  bb1:
+    Print(copy _3)
+    _2 = const ()
+    Dead(_3)
+    Dead(_2)
+    _0 = call (copy _1)() / e0 -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b9: fn give_back; cap_env e0; unwind_exit bb4
+  _0: fn() -> () / Fail (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call may(const 1u64) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    _0 = copy _1
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b10: fn in_order; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: fn() -> () (Param(1) `g`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = call (copy _1)() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = call (copy _2)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b11: fn some_scope; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: bool (Param(1) `c`)
+  _3: () (Temp(Discarded))
+  bb0:
+    switch copy _2 -> [1: bb1, otherwise: bb6]
+  bb1:
+    Live(_3)
+    _3 = scope s0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_3)
+    _0 = const ()
+    Goto(bb7)
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+  bb6:
+    _0 = const ()
+    Goto(bb7)
+  bb7:
+    Dead(_2)
+    Dead(_1)
+    Return
+
+body b12: scope s0; parent b11; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: Scope (ScopeCap `s`)
+  _2: fn() -> () (Upvar(_1) `f`)
+  bb0:
+    _0 = call (copy _2)() / e0 -> [bb1, unwind: bb6]
+  bb1:
+    scope_wait _1 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_1)
+    Goto(bb8)
+  bb6 (cleanup):
+    UnwindValue(_1, Drop)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b13: fn some_handle; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: bool (Param(1) `c`)
+  _3: () (Temp(Discarded))
+  bb0:
+    switch copy _2 -> [1: bb1, otherwise: bb6]
+  bb1:
+    Live(_3)
+    _3 = handle h0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_3)
+    _0 = const ()
+    Goto(bb7)
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+  bb6:
+    _0 = const ()
+    Goto(bb7)
+  bb7:
+    Dead(_2)
+    Dead(_1)
+    Return
+
+body b14: handled h0; parent b13; cap_env e1; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<main.Ask> (Cap(main.Ask) `Ask`)
+  _2: fn() -> () (Upvar(_1) `f`)
+  bb0:
+    _0 = call (copy _2)() / e1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b15: clause h0 ask; parent b13; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: u64 (Param(0) `k`)
+  _2: resume(u64) -> () (Kont(once) `resume`)
+  bb0:
+    _0 = resume _2(const 1u64) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b16: fn whole_handle; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  bb0:
+    _0 = handle h1 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b17: handled h1; parent b16; cap_env e2; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<main.Ask> (Cap(main.Ask) `Ask`)
+  _2: () (Temp(Discarded))
+  _3: u64 (Temp(Operand))
+  _4: fn() -> () (Upvar(_1) `f`)
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = perform Local(_1).ask(const 1u64) -> [bb1, unwind: bb3]
+  bb1:
+    Print(copy _3)
+    _2 = const ()
+    Dead(_3)
+    Dead(_2)
+    _0 = call (copy _4)() / e2 -> [bb2, unwind: bb5]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b18: clause h1 ask; parent b16; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: u64 (Param(0) `k`)
+  _2: resume(u64) -> () (Kont(once) `resume`)
+  bb0:
+    _0 = resume _2(const 1u64) -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindKont(_2)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b19: fn caught; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  bb0:
+    _0 = handle h2 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b20: handled h2; parent b19; cap_env e3; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: fn() -> () (Upvar(_1) `f`)
+  bb0:
+    _0 = call (copy _2)() / e3 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b21: clause h2 fail; parent b19; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 0i64)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b22: fn caught_first; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = handle h3 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call (copy _1)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b23: handled h3; parent b22; cap_env e4; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  bb0:
+    _0 = call may(const 1u64) / e4 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b24: clause h3 fail; parent b22; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 0i64)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b25: fn caught_inside; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Param(0) `f`)
+  bb0:
+    _0 = handle h4 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b26: handled h4; parent b25; cap_env e5; unwind_exit bb3
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: fn() -> () (Upvar(_1) `f`)
+  bb0:
+    _0 = call stop_first(copy _2) / e5 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b27: clause h4 fail; parent b25; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 0i64)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b28: fn keep; cap_env e0; unwind_exit bb4
+  _0: T0 (Return)
+  _1: T0 (Param(0) `x`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call may(const 1u64) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    _0 = move _1
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b29: fn generic_inside; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: T0 (Param(0) `x`)
+  _2: fn(T0) -> () (Param(1) `f`)
+  bb0:
+    _0 = handle h5 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b30: handled h5; parent b29; cap_env e6; unwind_exit bb6
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: fn(T0) -> () (Upvar(_2) `f`)
+  _3: fn(T0) -> () (Temp(Callee))
+  _4: T0 (Temp(Operand))
+  _5: T0 (Upvar(_1) `x`)
+  bb0:
+    Live(_3)
+    _3 = copy _2
+    Live(_4)
+    _4 = call keep<T0>(move _5) / e6 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = call (copy _3)(move _4) / e6 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_4)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_3)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b31: clause h5 fail; parent b29; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 0i64)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b32: fn bad_stop_first; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c1(move _1)
+    _0 = call stop_first(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b33: closure c1; parent b32; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b34: fn bad_pass_on; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c2(move _1)
+    _0 = call pass_on(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b35: closure c2; parent b34; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b36: fn bad_in_closure; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c3(move _1)
+    _0 = call in_closure(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b37: closure c3; parent b36; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b38: fn bad_local_handler; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: Lk (User `t`)
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    _0 = handle h6 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b39: handled h6; parent b38; cap_env e7; unwind_exit bb4
+  _0: () (Return)
+  _1: Cap<main.Ask> (Cap(main.Ask) `Ask`)
+  _2: fn() -> () (Temp(Operand))
+  _3: Lk (Upvar(_1) `t`)
+  bb0:
+    Live(_2)
+    _2 = closure c4(move _3, copy _1)
+    _0 = call ask_first(move _2) / e7 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b40: clause h6 ask; parent b38; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: u64 (Param(0) `k`)
+  _2: resume(u64) -> () (Kont(once) `resume`)
+  bb0:
+    Print(copy _1)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b41: closure c4; parent b39; cap_env e8; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e8 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b42: fn bad_given_back; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () / Fail (User `g`)
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    Live(_3)
+    _3 = closure c5(move _1)
+    _2 = call give_back(move _3) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = call (copy _2)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b43: closure c5; parent b42; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b44: fn bad_in_order; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c6()
+    Live(_3)
+    _3 = closure c7(move _1)
+    _0 = call in_order(move _2, move _3) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b45: closure c6; parent b44; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call may(const 1u64) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b46: closure c7; parent b44; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b47: fn bad_local_callee; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn(fn() -> ()) -> () (User `g`)
+  _3: fn(fn() -> ()) -> () (Temp(Callee))
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c8()
+    Live(_3)
+    _3 = copy _2
+    Live(_4)
+    _4 = closure c9(move _1)
+    _0 = call (copy _3)(move _4) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Dead(_4)
+    Dead(_3)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_4, Fault)
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b48: closure c8; parent b47; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn(fn() -> ()) -> () (Env)
+  _2: fn() -> () (Param(0) `f`)
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_3)
+    _3 = call may(const 1u64) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_3)
+    _0 = call (copy _2)() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b49: closure c9; parent b47; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b50: fn bad_caught_inside; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c10(move _1)
+    _0 = call caught_inside(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b51: closure c10; parent b50; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b52: fn bad_generic_inside; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: Lk (Temp(Operand))
+  _3: fn(Lk) -> () / () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = move _1
+    Live(_3)
+    _3 = const done
+    _0 = call generic_inside<Lk>(move _2, move _3) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b53: fn bad_some_scope; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Ok (User `t`)
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Ok { const 1u64 }
+    Live(_3)
+    _3 = closure c11(move _2)
+    _0 = call some_scope(move _3, copy _1) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_2, OnAbort(close))
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b54: closure c11; parent b53; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call close(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b55: fn bad_some_handle; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: bool (Param(0) `c`)
+  _2: Ok (User `t`)
+  _3: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = Ok { const 1u64 }
+    Live(_3)
+    _3 = closure c12(move _2)
+    _0 = call some_handle(move _3, copy _1) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_3, Drop)
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_2, OnAbort(close))
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b56: closure c12; parent b55; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call close(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b57: fn with_on_abort; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Ok (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Ok { const 1u64 }
+    Live(_2)
+    _2 = closure c13(move _1)
+    _0 = call stop_first(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, OnAbort(close))
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b58: closure c13; parent b57; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call close(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b59: fn runs_first; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = closure c14(move _1)
+    _0 = call stop_after(move _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b60: closure c14; parent b59; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b61: fn caught_with_on_abort; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Ok (User `t`)
+  _2: Ok (Temp(Operand))
+  _3: fn(Ok) -> () / () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Ok { const 1u64 }
+    Live(_2)
+    _2 = move _1
+    Live(_3)
+    _3 = const close
+    _0 = call generic_inside<Ok>(move _2, move _3) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    Dead(_3)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_2, OnAbort(close))
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, OnAbort(close))
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b62: fn no_abort; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: Lk (User `u`)
+  _3: fn() -> () (Temp(Operand))
+  _4: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    _2 = Lk { const 2u64 }
+    Live(_3)
+    _3 = closure c15(move _1)
+    Live(_4)
+    _4 = closure c16(move _2)
+    _0 = call in_order(move _3, move _4) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Dead(_4)
+    Dead(_3)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_4, Fault)
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_2, Fault)
+    Dead(_2)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b63: closure c15; parent b62; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b64: closure c16; parent b62; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b65: fn runs_in_a_handler; cap_env e0; unwind_exit bb13
+  _0: () (Return)
+  _1: Lk (User `t`)
+  _2: () (Temp(Discarded))
+  _3: fn() -> () (Temp(Operand))
+  _4: Lk (User `u`)
+  _5: () (Temp(Discarded))
+  _6: fn() -> () (Temp(Operand))
+  _7: Lk (User `v`)
+  _8: fn() -> () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = Lk { const 1u64 }
+    Live(_2)
+    Live(_3)
+    _3 = closure c17(move _1)
+    _2 = call whole_handle(move _3) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Live(_4)
+    _4 = Lk { const 2u64 }
+    Live(_5)
+    Live(_6)
+    _6 = closure c18(move _4)
+    _5 = call caught(move _6) / e0 -> [bb2, unwind: bb6]
+  bb2:
+    Dead(_6)
+    Dead(_5)
+    Live(_7)
+    _7 = Lk { const 3u64 }
+    Live(_8)
+    _8 = closure c19(move _7)
+    _0 = call caught_first(move _8) / e0 -> [bb3, unwind: bb4]
+  bb3:
+    Dead(_7)
+    Dead(_4)
+    Dead(_1)
+    Dead(_8)
+    Return
+  bb4 (cleanup):
+    UnwindValue(_8, Fault)
+    Dead(_8)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_7, Fault)
+    Dead(_7)
+    Goto(bb8)
+  bb6 (cleanup):
+    UnwindValue(_6, Fault)
+    Dead(_6)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_5)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_4, Fault)
+    Dead(_4)
+    Goto(bb11)
+  bb9 (cleanup):
+    UnwindValue(_3, Fault)
+    Dead(_3)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_2)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindValue(_1, Fault)
+    Dead(_1)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_0)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindExit
+
+body b66: closure c17; parent b65; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b67: closure c18; parent b65; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b68: closure c19; parent b65; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: fn() -> () (Env)
+  bb0:
+    _0 = call done(move _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b69: fn main; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  _2: () (Temp(Discarded))
+  _3: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = handle h7 -> [bb1, unwind: bb7]
+  bb1:
+    Dead(_1)
+    Live(_2)
+    _2 = call caught_with_on_abort() / e0 -> [bb2, unwind: bb6]
+  bb2:
+    Dead(_2)
+    Live(_3)
+    _3 = call no_abort() / e0 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_3)
+    _0 = call runs_in_a_handler() / e0 -> [bb4, unwind: bb8]
+  bb4:
+    Return
+  bb5 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb6 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb7 (cleanup):
+    Dead(_1)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b70: handled h7; parent b69; cap_env e9; unwind_exit bb5
+  _0: () (Return)
+  _1: Cap<Fail> (Cap(Fail) `Fail`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call with_on_abort() / e9 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call runs_first() / e9 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b71: clause h7 fail; parent b69; cap_env e0; unwind_exit bb1
+  _0: () (Return)
+  _1: String (Param(0) `m`)
+  _2: resume(()) -> () (Kont(once) `resume`)
+  bb0:
+    Print(const 9i64)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit

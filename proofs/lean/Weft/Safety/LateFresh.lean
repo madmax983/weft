@@ -380,7 +380,7 @@ theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hnu : ∀ w ∈ r.frames, isUnwind w = false := fun w hw =>
     (vOf_framesU hv).noU w (List.mem_append_left _ (List.mem_append_left _
       (List.mem_append_right _ hw)))
-  refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl⟩,
+  refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
       templEq_inlK hk hst⟩, fun x => ⟨fun hx => ?_,

@@ -598,23 +598,6 @@ theorem run_callFn_new (env : Env) (fn : FnId) (d : FnDecl)
   dsimp only
   rw [run_setTop _ f _ (topIs_alloc s f _ ht)]
 
-/-- The frame invariant holds after an allocation, when each cell is below the heap
-size. -/
-theorem inv_alloc {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (v : Val)
-    (h : FrameInv tys bd s f c i) (hlt0 : ∀ a, IsCell s a → a < s.heap.size) :
-    FrameInv tys bd (allocState s v) f c i := by
-  have hget : ∀ b, b < s.heap.size → (allocState s v).heap[b]? = s.heap[b]? := by
-    intro b hb; simp [allocState, Array.getElem?_push, Nat.ne_of_lt hb]
-  have hkept : ∀ b, (allocState s v).kept.getD b false = s.kept.getD b false := by
-    intro b; exact getD_push_false s.kept b
-  refine inv_keep h (topIs_alloc s f v h.top) (fun l a ha => ⟨keeps_of_eq (hget a (addr_lt h ha)),
-    hkept a⟩) ?_ rfl (fun w hw l b hb => keeps_of_eq (hget b (hlt0 b (.inl ⟨w,
-      List.mem_of_mem_tail hw, l, hb⟩)))) (own_alloc_lt h.own hlt0)
-    fun a hc => ⟨keeps_of_eq (hget a (lt_of_capture h.own hc)), by
-      show (s.capture.push false).getD a false = true; rw [getD_push_false]; exact hc⟩
-  show (s.kept.push false).size ≤ (s.heap.push (some v)).size
-  simp only [Array.size_push]; exact Nat.succ_le_succ h.ksz
-
 /-- A step of a frame of the fragment at a call of `Vec.new` has no UB: the frame goes
 on at the next block, its destination local holds a new empty `Vec`, and the step
 changes only cells of the frame, their buffers (`O`) and new addresses. -/

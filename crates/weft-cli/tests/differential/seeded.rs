@@ -175,11 +175,13 @@ pub fn assert_sound(name: &str, results: &[(Case, Outcome)]) {
 /// Each program where the oracle finds a fault has a checker error, and each
 /// program has the types that it must have. Prints the false positives.
 pub fn assert_faults(name: &str, results: &[(Case, Outcome)]) {
+    // A program that the checker refuses for its places can also have a false
+    // W08 error: the worst case of a value counts each effect.
     let bad = failures(results, |o| {
-        ["error[W00", "error[W01", "error[W08"]
-            .iter()
-            .any(|c| o.text.contains(c))
-            .then_some(&o.text)
+        let errors = || o.text.lines().filter(|l| l.starts_with("error[W0"));
+        let types = |l: &str| l.starts_with("error[W00") || l.starts_with("error[W01");
+        let only = errors().all(|l| types(l) || l.starts_with("error[W08"));
+        (errors().any(types) || (only && errors().next().is_some())).then_some(&o.text)
     });
     let holes = failures(results, |o| o.fault.as_ref().filter(|_| !o.rejected));
     let mut fps: BTreeMap<String, usize> = BTreeMap::new();

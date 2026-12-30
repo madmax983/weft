@@ -61,6 +61,7 @@ body b2: fn app; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -89,6 +90,7 @@ body b3: fn app_opt; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -167,6 +169,7 @@ body b4: fn run; cap_env e0; unwind_exit bb11
     Dead(_3)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb11)
   bb11 (cleanup):
@@ -186,6 +189,7 @@ body b5: fn run1; cap_env e0; unwind_exit bb3
     Dead(_0)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -264,6 +268,7 @@ body b7: fn two; cap_env e0; unwind_exit bb3
     Dead(_3)
     UnwindValue(_2, Drop)
     Dead(_2)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -286,6 +291,7 @@ body b8: fn call_w; cap_env e0; unwind_exit bb4
     Goto(bb3)
   bb3 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb4)
   bb4 (cleanup):
@@ -444,7 +450,7 @@ body b13: handled h1; parent b12; cap_env e2; unwind_exit bb8
   _4: usize (Temp(Operand))
   _5: () (Temp(Discarded))
   _6: fn(Option<fn() -> ()>) -> () / () (Temp(Operand))
-  _7: Option<fn() -> () / main.Log> (Temp(Operand))
+  _7: Option<fn() -> ()> (Temp(Operand))
   _8: fn() -> () / main.Log (Temp(Operand))
   _9: i64 (Temp(Operand))
   bb0:
@@ -460,7 +466,7 @@ body b13: handled h1; parent b12; cap_env e2; unwind_exit bb8
     Live(_7)
     Live(_8)
     _8 = const rep_log
-    _7 = Option<fn() -> () / main.Log>::Some(move _8)
+    _7 = Option<fn() -> ()>::Some(move _8)
     _5 = call run1<Option<fn() -> ()>>(move _6, move _7) / e2 -> [bb1, unwind: bb2]
   bb1:
     Dead(_8)
@@ -840,7 +846,7 @@ body b22: handled h4; parent b21; cap_env e5; unwind_exit bb8
   _4: usize (Temp(Operand))
   _5: () (Temp(Discarded))
   _6: fn(Option<fn() -> ()>) -> () / () (Temp(Operand))
-  _7: Option<fn() -> () / ()> (Temp(Operand))
+  _7: Option<fn() -> ()> (Temp(Operand))
   _8: fn() -> () / () (Temp(Operand))
   _9: i64 (Temp(Operand))
   bb0:
@@ -856,7 +862,7 @@ body b22: handled h4; parent b21; cap_env e5; unwind_exit bb8
     Live(_7)
     Live(_8)
     _8 = const quiet
-    _7 = Option<fn() -> () / ()>::Some(move _8)
+    _7 = Option<fn() -> ()>::Some(move _8)
     _5 = call run1<Option<fn() -> ()>>(move _6, move _7) / e5 -> [bb1, unwind: bb2]
   bb1:
     Dead(_8)

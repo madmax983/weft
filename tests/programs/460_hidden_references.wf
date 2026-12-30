@@ -1,0 +1,116 @@
+// Hole hunt round 27: a type can hold a reference that its name does not
+// show (`enum E { A(&u64), B }`). A function that gives back such a value
+// gives a reference into its arguments, as for `Option<&u64>`.
+enum E { A(&u64), B }
+enum Refs { More(&u64, Refs), End }
+enum Either<T> { Own(T), Other(&u64), None }
+struct S { e: E }
+effect Log { fn log() }
+
+fn show(e: E) { match e { A(x) => print(x), B => () } }
+
+fn mk(v: &Vec<u64>) -> E { E.A(&v[0]) }
+fn bad_result() {
+    let v = [1]
+    let e = mk(&v)
+    v.clear()
+    show(e) //~ W0301
+}
+fn ok_result() {
+    let v = [1]
+    let e = mk(&v)
+    show(e)
+    v.clear()
+}
+
+fn id(e: E) -> E { e }
+fn bad_identity() {
+    let v = [1]
+    let e = id(E.A(&v[0]))
+    v.clear()
+    show(e) //~ W0301
+}
+fn ok_other_place() {
+    let v = [1]
+    let w = [2]
+    let e = id(E.A(&v[0]))
+    w.clear()
+    show(e)
+}
+
+fn in_struct(v: &Vec<u64>) -> S { S { e: E.A(&v[0]) } }
+fn bad_struct() {
+    let v = [1]
+    let s = in_struct(&v)
+    v.push(2)
+    show(s.e) //~ W0301
+}
+
+fn get(s: &S) -> E { s.e }
+fn bad_field() {
+    let v = [1]
+    let s = S { e: E.A(&v[0]) }
+    let e = get(&s)
+    v.clear()
+    show(e) //~ W0301
+}
+
+fn in_option(v: &Vec<u64>) -> Option<E> { Some(E.A(&v[0])) }
+fn bad_option() {
+    let v = [1]
+    let o = in_option(&v)
+    v.clear()
+    match o { Some(e) => show(e), None => () } //~ W0301
+}
+
+fn list(v: &Vec<u64>) -> Refs { Refs.More(&v[0], Refs.End) }
+fn bad_list() {
+    let v = [1]
+    let l = list(&v)
+    v.clear()
+    match l { More(x, t) => print(x), End => () } //~ W0301
+}
+
+fn in_tuple(v: &Vec<u64>, n: u64) -> (E, u64) { (E.A(&v[0]), n) }
+fn bad_tuple() {
+    let v = [1]
+    let t = in_tuple(&v, 1)
+    v.clear()
+    show(t.0) //~ W0301
+}
+
+fn other(v: &Vec<u64>) -> Either<u64> { Either.Other(&v[0]) }
+fn bad_generic() {
+    let v = [1]
+    let e = other(&v)
+    v.clear()
+    match e { Own(x) => print(x), Other(x) => print(x), None => () } //~ W0301
+}
+
+// A function value gives such a result too, and a clause runs in between.
+fn run(f: fn(&Vec<u64>) -> E, v: &Vec<u64>) -> E { f(v) }
+fn bad_callback() {
+    let v = [1]
+    let e = run(mk, &v)
+    v.clear()
+    show(e) //~ W0301
+}
+fn ok_callback() {
+    let v = [1]
+    show(run(mk, &v))
+    v.clear()
+}
+fn bad_clause() {
+    let v = [1]
+    handle Log { fn log() { v.clear(); resume(()) } } in {
+        let e = mk(&v)
+        log()
+        show(e) //~ W0301
+    }
+}
+
+fn main() {
+    ok_result()
+    ok_other_place()
+    ok_callback()
+}

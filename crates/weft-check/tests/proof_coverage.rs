@@ -233,26 +233,46 @@ use weft_sema::Options;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
 /// The program 383 (the frames that a callee runs) adds 8.
-/// The count of main at 848e2ff7 (with program 390, slice methods): 6874.
+/// The program 382 (a clause moves a part of a value) adds 30.
+/// The program 397 (a clause reads a local of an ended frame) adds 26.
+/// The program 408 (functions as values that give a local) adds 22.
+/// The program 409 (structs with a reference into themselves) adds 18.
+/// The program 393 (two places of a function that are one place) adds 61.
+/// The program 394 (one value with two references into one place) adds 33.
+/// The program 395 (a clause runs a function after its `resume`) adds 40.
+/// The programs 390 (slice methods) and 396 (kept callbacks) add 55.
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 14.
 /// The program 384 (the arguments of a re-entered call) adds 9.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
-/// 5: 6902.
+/// 5.
+/// The programs 398 and 399 (handlers around runs of functions) add 75.
+/// The programs 391 and 392 (parallel iterators) and the other programs of main
+/// at f1713a97 add 223.
+/// The program 400 (linear values in callbacks) adds 63.
 /// The program 387 (the versions of the time of the operation in a copy of
-/// the frames) adds 10: 6912.
-/// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
-/// iterators): 7124.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7156.
+/// the frames) adds 10.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 493.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
 /// The program 410 (a reference in a part of a local that a call gives
-/// to a `multi` callee) adds 23: 7179.
+/// to a `multi` callee) adds 23.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
-/// handle) adds 16: 7195.
+/// handle) adds 16.
 /// Program 411 (the handle of a task of a function value, and a call that
-/// changes an object and moves its handle) adds 16: 7211.
-/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
-/// frames in more shapes) bring the count to 7269.
-const BORROWING_BODIES: usize = 7269;
+/// changes an object and moves its handle) adds 16.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 7526.
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) (main) brought the count to 7619.
+/// The program 451 (results with stated places) adds 43.
+/// The program 452 (tasks in clauses) adds 49.
+/// The program 453 (generic functions with tasks) adds 51.
+/// The program 454 (calls that move into other code) adds 81.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 16.
+const BORROWING_BODIES: usize = 8872;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -355,27 +375,47 @@ const BORROWING_BODIES: usize = 7269;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 44.
 /// The program 383 (the frames that a callee runs) adds 9.
-/// The count of main at 848e2ff7 (with program 390, slice methods): 7056.
+/// The program 382 (a clause moves a part of a value) adds 30.
+/// The program 397 (a clause reads a local of an ended frame) adds 31.
+/// The program 408 (functions as values that give a local) adds 29.
+/// The program 409 (structs with a reference into themselves) adds 29.
+/// The program 393 (two places of a function that are one place) adds 61.
+/// The program 394 (one value with two references into one place) adds 35.
+/// The program 395 (a clause runs a function after its `resume`) adds 50.
+/// The programs 390 (slice methods) and 396 (kept callbacks) add 67.
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 17.
 /// The program 384 (the arguments of a re-entered call) adds 10.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
-/// 7: 7090.
+/// 7.
+/// The programs 398 and 399 (handlers around runs of functions) add 85.
+/// The programs 391 and 392 (parallel iterators) and the other programs of main
+/// at f1713a97 add 222.
+/// The program 400 (linear values in callbacks) adds 41.
 /// The program 387 (the versions of the time of the operation in a copy of
-/// the frames) adds 11: 7101.
-/// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
-/// iterators): 7313.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 7345.
+/// the frames) adds 11.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 483.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
 /// The program 410 (a reference in a part of a local that a call gives
-/// to a `multi` callee) adds 32: 7377.
+/// to a `multi` callee) adds 32.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
-/// handle) adds 17: 7394.
+/// handle) adds 17.
 /// A `Task<T>` handle whose `on abort` comes from a type argument, checked
 /// with no `on abort` (`proof::strict_abort`), brings in 5 bodies of program
-/// 160, and program 411 adds 17: 7416.
-/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
-/// frames in more shapes) bring the count to 7477.
-const EFFECTS_BODIES: usize = 7477;
+/// 160, and program 411 adds 17.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 7774.
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) (main) brought the count to 7830.
+/// The program 451 (results with stated places) adds 52.
+/// The program 452 (tasks in clauses) adds 49.
+/// The program 453 (generic functions with tasks) adds 51.
+/// The program 454 (calls that move into other code) adds 81.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 18.
+const EFFECTS_BODIES: usize = 9117;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -397,14 +437,18 @@ const EFFECTS_BODIES: usize = 7477;
 /// glue (`carrier_values`) is 296.
 /// Program 368 adds one: 297.
 /// The exact count on main before program 411 is 298.
-const EFFECTS_BY_MODEL: usize = 298;
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds 2: 300.
+const EFFECTS_BY_MODEL: usize = 300;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
-/// at the last count. The model does not prove these rejections. The body is
-/// `landing_moves` of program 302: a clause moves a value at a node of the
-/// handled body, and the site uses it later. The mirror has no token for a
-/// value with a fact at a node of a handled body.
-const EFFECTS_ON_FACTS: usize = 1;
+/// at the last count. The model does not prove these rejections. The bodies are
+/// `landing_moves` of program 302 and `bad_move` of program 450: a clause moves
+/// a value at a node of the handled body, and the site uses it later. In
+/// `once_before_abort` of program 455, a callee moves the value and then fails
+/// into the clause. The
+/// mirror has no token for a value with a fact at a node of a handled body.
+const EFFECTS_ON_FACTS: usize = 3;
 
 /// The bodies of the corpus with the two proofs, at the last count.
 /// Borrows through an `Rc` handle brought in more. The check of the held
@@ -550,26 +594,46 @@ const EFFECTS_ON_FACTS: usize = 1;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 42.
 /// The program 383 (the frames that a callee runs) adds 8.
-/// The count of main at 848e2ff7 (with program 390, slice methods): 6458.
+/// The program 382 (a clause moves a part of a value) adds 30.
+/// The program 397 (a clause reads a local of an ended frame) adds 26.
+/// The program 408 (functions as values that give a local) adds 22.
+/// The program 409 (structs with a reference into themselves) adds 18.
+/// The program 393 (two places of a function that are one place) adds 61.
+/// The program 394 (one value with two references into one place) adds 33.
+/// The program 395 (a clause runs a function after its `resume`) adds 40.
+/// The programs 390 (slice methods) and 396 (kept callbacks) add 55.
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 14.
 /// The program 384 (the arguments of a re-entered call) adds 9.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
-/// 5: 6486.
+/// 5.
+/// The programs 398 and 399 (handlers around runs of functions) add 75.
+/// The programs 391 and 392 (parallel iterators) and the other programs of main
+/// at f1713a97 add 222.
+/// The program 400 (linear values in callbacks) adds 41.
 /// The program 387 (the versions of the time of the operation in a copy of
-/// the frames) adds 10: 6496.
-/// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
-/// iterators): 6707.
-/// The program 386 (the cancel first in the chain of a scope body) adds 32: 6739.
+/// the frames) adds 10.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 443.
+/// The program 386 (the cancel first in the chain of a scope body) adds 32.
 /// The program 410 (a reference in a part of a local that a call gives
-/// to a `multi` callee) adds 23: 6762.
+/// to a `multi` callee) adds 23.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
-/// handle) adds 16: 6778.
+/// handle) adds 16.
 /// The 5 bodies of program 160 with an effects proof now
-/// (`proof::strict_abort`) and program 411 (16) bring in 21: 6799.
-/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
-/// frames in more shapes) bring the count to 6857.
-const PROVED_BODIES: usize = 6857;
+/// (`proof::strict_abort`) and program 411 (16) bring in 21.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 7114.
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) (main) brought the count to 7170.
+/// The program 451 (results with stated places) adds 43.
+/// The program 452 (tasks in clauses) adds 49.
+/// The program 453 (generic functions with tasks) adds 51.
+/// The program 454 (calls that move into other code) adds 77.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 16.
+const PROVED_BODIES: usize = 8331;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -687,25 +751,45 @@ const PROVED_BODIES: usize = 6857;
 /// The programs 380 and 381 (references into an `Rc` object that code of a
 /// caller changes) add 25.
 /// The program 383 (the frames that a callee runs) adds 6.
-/// The count of main at 848e2ff7 (with program 390, slice methods): 3144.
+/// The program 382 (a clause moves a part of a value) adds 19.
+/// The program 397 (a clause reads a local of an ended frame) adds 5.
+/// The program 408 (functions as values that give a local) adds 9.
+/// The program 409 (structs with a reference into themselves) adds 15.
+/// The program 393 (two places of a function that are one place) adds 35.
+/// The program 394 (one value with two references into one place) adds 26.
+/// The program 395 (a clause runs a function after its `resume`) adds 8.
+/// The programs 390 (slice methods) and 396 (kept callbacks) add 21.
 /// The program 376 (a closure that gives a captured reference to an
 /// operation) adds 4.
 /// The program 384 (the arguments of a re-entered call) adds 6.
 /// The program 385 (place fields of list elements and `Rc` objects) adds
-/// 5: 3159.
+/// 5.
+/// The programs 398 and 399 (handlers around runs of functions) add 22.
+/// The programs 391 and 392 (parallel iterators) and the other programs of main
+/// at f1713a97 add 35.
+/// The program 400 (linear values in callbacks) adds 24.
 /// The program 387 (the versions of the time of the operation in a copy of
-/// the frames) adds 6: 3165.
-/// The count of main at 7f76c5aa (with the programs 391 and 392, parallel
-/// iterators): 3197.
-/// The program 386 (the cancel first in the chain of a scope body) adds 12: 3209.
+/// the frames) adds 6.
+/// The programs 401 to 407 (old known holes), 440 (parts across a second
+/// `resume`) and 441 (two handlers at a call) add 224.
+/// The program 386 (the cancel first in the chain of a scope body) adds 12.
 /// The program 410 (a reference in a part of a local that a call gives
-/// to a `multi` callee) adds 8: 3217.
+/// to a `multi` callee) adds 8.
 /// The program 388 (the copy of the frame of a callee through an `Rc`
-/// handle) adds 8: 3225.
-/// The 5 functions of program 160 and program 411 (15) bring in 20: 3245.
-/// The merge of main (#438, #439 and #440) and program 444 (the copies of the
-/// frames in more shapes) bring the count to 3266.
-const PROVED_FUNCTIONS: usize = 3266;
+/// handle) adds 8.
+/// The 5 functions of program 160 and program 411 (15) bring in 20.
+/// Program 420 (parallel iterators with steps that are parameters) and the
+/// programs of main at 7ba384f1 bring the count to 3386.
+/// The programs 442 and 442b (a closure in a parameter of a function type,
+/// and the function parts of a parameter) (main) brought the count to 3412.
+/// The program 451 (results with stated places) adds 11.
+/// The program 452 (tasks in clauses) adds 23.
+/// The program 453 (generic functions with tasks) adds 22.
+/// The program 454 (calls that move into other code) adds 29.
+/// The program 445 (the parts of a type parameter in a linear parameter)
+/// adds some.
+/// The program 444 (the copies of the frames in more shapes) adds 8.
+const PROVED_FUNCTIONS: usize = 3918;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

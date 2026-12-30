@@ -7,6 +7,6 @@ fn run_one(g: fn(), f: fn()) { f(); g() }
 fn main() {
     handle Pick { fn pick() { resume(true); resume(false) } } in {
         let t = Tx { id: 7 }
-        run_one(|| commit(t), || { if pick() { print(1) } })   //~ W0502 W0503
+        run_one(|| commit(t), || { if pick() { print(1) } })   //~ W0502 W0503 W0602
     }
 }

@@ -192,6 +192,7 @@ fn stated(
     out.multi = body.multi;
     out.drops.clone_from(&body.drops);
     out.holds.clone_from(&body.holds);
+    out.lost.clone_from(&body.lost);
     out.forks.clone_from(&body.forks);
     out.runs.clone_from(&body.runs);
     out.ret_fns.clone_from(&body.ret_fns);
@@ -201,12 +202,16 @@ fn stated(
     out.ret_many = body.ret_many;
     out.ret_given = body.ret_given;
     out.puts.clone_from(&body.puts);
+    out.stale.clone_from(&body.stale);
+    out.stale_again.clone_from(&body.stale_again);
+    out.self_read.clone_from(&body.self_read);
     out.reads.clone_from(&body.reads);
     out.put_fns.clone_from(&body.put_fns);
     out.put_many = body.put_many;
     out.lends.clone_from(&body.lends);
     out.gives_frame = body.gives_frame;
     out.frame_held.clone_from(&body.frame_held);
+    out.self_kept.clone_from(&body.self_kept);
     out.row_refs.clone_from(&body.row_refs);
     out.caller_muts = body.caller_muts;
     out.unknown_runs = body.unknown_runs;
@@ -230,6 +235,8 @@ fn stated(
     out.firsts.clone_from(&body.firsts);
     out.leads.clone_from(&body.leads);
     out.follows.clone_from(&body.follows);
+    out.afters.clone_from(&body.afters);
+    out.loose.clone_from(&body.loose);
     out
 }
 
@@ -265,6 +272,7 @@ fn summary_of(
             }
             // The function values: the body gives them (stage F12).
             sum.runs.clone_from(&inf.runs);
+            sum.lost.clone_from(&inf.lost);
             sum.ret.fns = inf.ret_fns.iter().cloned().collect();
             sum.ret.linear = inf.ret_linear;
             sum.ret.many = inf.ret_many;
@@ -279,6 +287,7 @@ fn summary_of(
             sig::count_parts(&mut sum, inf);
             sum.gives_frame = inf.gives_frame;
             sum.frame_held = inf.frame_held.iter().cloned().collect();
+            sum.self_kept = inf.self_kept.iter().cloned().collect();
             sum.row_refs.clone_from(&inf.row_refs);
             sum.caller_muts = inf.caller_muts;
             sum.unknown_runs = inf.unknown_runs;
@@ -574,10 +583,13 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                             e.entry_nodes,
                             &e.aborts,
                             &super::summarize::FnParts {
-                                self_kept: &[],
+                                self_kept: &e.self_kept,
                                 made_kept: &[],
                                 runs: &e.runs,
                                 returns: &e.returns,
+                                stale: &e.stale,
+                                stale_again: &e.stale_again,
+                                self_read: &e.self_read,
                                 code_multi: e.code_multi,
                                 code_unknown: e.code_unknown,
                                 dup_args: &e.dup_args,
@@ -590,13 +602,16 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 lends: &e.own_lends,
                                 cap_performs: &[],
                                 cap_callers: &[],
+                                cap_given: &e.cap_given,
                                 row_only_at: &e.row_only_at,
                                 perform_sites: &e.perform_sites,
                                 joins: &e.joins,
                                 abort_joins: &e.abort_joins,
                                 then_runs: &e.then_runs,
+                                before_runs: &e.before_runs,
                                 task_hows: &e.task_hows,
                                 during: &e.run_during,
+                                maker_uses: &[],
                                 code_opaque: &e.code_opaque,
                                 task_effects: &e.task_effects,
                                 waits: &e.waits,
@@ -617,7 +632,9 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         );
                         let mut body = body;
                         body.drops.clone_from(&e.drops);
+                        super::tasks::set_turns(&mut body.runs, &e.turns);
                         body.holds.clone_from(&e.holds);
+                        body.lost.clone_from(&e.lost);
                         body.forks.clone_from(&e.forks);
                         body.row_refs.clone_from(&e.row_refs);
                         // The re-entrant parameters that the self forms of

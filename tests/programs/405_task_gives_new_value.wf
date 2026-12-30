@@ -1,0 +1,78 @@
+// A task gives a captured variable a new closure, and then runs another
+// closure that captures the variable (issue #78, hole hunt round 19). The task
+// runs the new closure, so the task changes and reads what the new closure
+// does. The code after the spawn conflicts with it (W0405).
+struct Stats { count: u64 }
+fn call(f: fn()) { f() }
+
+fn bad_new_value_writes() / async {
+    let x = Stats { count: 0 }
+    let f = || print(1)
+    let run = || f()
+    scope { s =>
+        s.spawn(|| { f = || x.count += 1; run() })
+        print(x.count)   //~ W0405
+    }
+}
+fn bad_new_value_reads() / async {
+    let x = Stats { count: 0 }
+    let f = || print(1)
+    let run = || f()
+    scope { s =>
+        s.spawn(|| { f = || print(x.count); run() })
+        x.count += 1   //~ W0405
+    }
+}
+fn bad_through_callee() / async {
+    let x = Stats { count: 0 }
+    let f = || print(1)
+    let run = || f()
+    scope { s =>
+        s.spawn(|| { f = || x.count += 1; call(run) })
+        print(x.count)   //~ W0405
+    }
+}
+fn bad_setter() / async {
+    let x = Stats { count: 0 }
+    let f = || print(1)
+    let run = || f()
+    let set = || f = || x.count += 1
+    scope { s =>
+        s.spawn(|| { set(); run() })
+        print(x.count)   //~ W0405
+    }
+}
+fn bad_in_list() / async {
+    let x = Stats { count: 0 }
+    let fs = [|| print(1)]
+    let run = || { let q = fs[0]; q() }
+    scope { s =>
+        s.spawn(|| { fs[0] = || x.count += 1; run() })
+        print(x.count)   //~ W0405
+    }
+}
+fn bad_new_reference() / async {
+    let v = [1]
+    let w = [2]
+    let r = &w[0]
+    let run = || print(r)
+    scope { s =>
+        s.spawn(|| { r = &v[0]; run() })
+        v.push(3)   //~ W0405
+    }
+}
+
+// Clean: the code after the scope, and another place.
+fn ok_after_scope() / async {
+    let x = Stats { count: 0 }
+    let y = Stats { count: 4 }
+    let f = || print(1)
+    let run = || f()
+    scope { s =>
+        s.spawn(|| { f = || x.count += 1; run() })
+        print(y.count)
+    }
+    print(x.count)
+}
+
+test "ok_after_scope" { ok_after_scope() }

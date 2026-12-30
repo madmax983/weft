@@ -108,7 +108,6 @@ fn store_param_ref(c: Rc<Calls>, x: &u64) / mut(Calls) {
     c.fs.push(|| print(x + 0))
 }
 fn closure_param_group(c: Rc<Calls>) / mut(Calls) {
-    c.data.push(2)
     let put = |x: &u64| c.refs.push(x)
     put(&c.data[0])
 }
@@ -157,19 +156,20 @@ fn hook_harmless(world: &World) / mut(Hook) {
 
 // The clean cases run. The `rc` object keeps what a callee put there: after
 // `fill_value` changes `c.data`, the reference in `c.refs` that `fill_self`
-// put there points into the old buffer, so a use of `c.refs` is W0301, as for
-// a `Vec<&u64>` local (stricter than the old pipeline, which accepts it).
+// put there points into the old buffer. `c.refs.len()` does not read through
+// it, so it is no error.
 fn main() {
     let c = Rc.new(Cache { refs: Vec.new(), data: Vec.new() })
     fill_self(c.clone())
     fill_value(c.clone())
-    print(c.refs.len(), c.data.len())   //~ W0301
+    print(c.refs.len(), c.data.len())
     let k = Rc.new(Calls { fs: Vec.new(), refs: Vec.new(), data: Vec.new() })
+    k.data.push(2)
     closure_param_group(k.clone())
     store_closure_value(k.clone())
     let f = k.fs[0]
     f()
-    print(k.refs.len())   //~ W0301
+    print(k.refs.len())
     let w = World { entities: Vec.new() }
     w.entities.push(Entity { hp: 1 })
     hook_harmless(&w)

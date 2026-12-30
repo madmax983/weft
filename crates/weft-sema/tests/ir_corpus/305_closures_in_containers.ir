@@ -323,6 +323,7 @@ body b13: fn apply; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -393,6 +394,7 @@ body b16: fn run_left; cap_env e0; unwind_exit bb5
     Goto(bb4)
   bb4 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb5)
   bb5 (cleanup):
@@ -1434,11 +1436,11 @@ body b41: fn callee_runs_the_left_one; cap_env e0; unwind_exit bb8
 body b42: fn closure_runs_one_of_two; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Tx (User `t`)
-  _2: Vec<fn() -> () / ()> (User `w`)
+  _2: Vec<fn() -> ()> (User `w`)
   _3: fn() -> () / () (Temp(Operand))
   _4: fn() -> () (Temp(Operand))
   _5: fn() -> () (Temp(Operand))
-  _6: &Vec<fn() -> () / ()> (Temp(Operand))
+  _6: &Vec<fn() -> ()> (Temp(Operand))
   bb0:
     Live(_1)
     _1 = call begin(const 1u64) / e0 -> [bb1, unwind: bb6]
@@ -1498,7 +1500,7 @@ body b43: closure c6; parent b42; cap_env e0; unwind_exit bb3
 body b44: closure c7; parent b42; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: fn() -> () (Env)
-  _2: fn() -> () / () (User `q`)
+  _2: fn() -> () (User `q`)
   _3: usize (Temp(Operand))
   bb0:
     Live(_2)

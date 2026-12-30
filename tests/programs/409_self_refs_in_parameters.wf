@@ -1,0 +1,140 @@
+// A struct with a reference into itself (`r: &u64 in self.b[]`), behind a
+// parameter, in a list and in an `Rc` object.
+//
+// A caller gives such a struct with a reference that has a target. So the
+// field of a parameter has a value from the entry of the body on: a change of
+// the buffer ends the target, and a later read of the field is W0301. A store
+// to the field gives it a new value.
+//
+// A struct literal gives the field no value (W0304). The struct can then go
+// into a list or an `Rc` object: it still has no value there. A store gives it
+// one only if the body puts one struct there, one time. Else the store can go
+// to another struct.
+struct P: !Move { b: Vec<u64>, r: &u64 in self.b[] }
+struct W: !Move { i: P, k: u64 }
+effect G { fn give(x: &P) }
+
+impl P {
+    fn reset(self: &P) / mut(self.b) {
+        self.b.clear()
+        print(self.r)   //~ W0301
+    }
+}
+fn mk() -> P { P { b: [1, 2] } }
+fn run(g: fn()) { g() }
+fn pass(g: fn(&P), p: &P) { g(p) }
+fn set(p: &P) / mut(p) { p.r = &p.b[0] }
+
+// A change of the buffer, then a read.
+fn read_after_clear(p: &P) / mut(p.b) {
+    p.b.clear()
+    print(p.r)   //~ W0301
+}
+fn read_in_loop(p: &P) / mut(p.b) {
+    for i in 0..2 {
+        print(p.r)   //~ W0301
+        p.b.push(i)
+    }
+}
+fn inner_struct(w: &W) / mut(w) {
+    w.i.b.clear()
+    print(w.i.r)   //~ W0301
+}
+fn in_option(o: Option<&P>) / mut(o) {
+    match o {
+        Some(p) => {
+            p.b.clear()
+            print(p.r)   //~ W0301
+        }
+        None => ()
+    }
+}
+fn in_list(l: &Vec<P>) / mut(l) {
+    l[0].b.clear()
+    print(l[0].r)   //~ W0301
+}
+fn closure_changes(p: &P) / mut(p.b) {
+    run(|| p.b.clear())
+    print(p.r)   //~ W0301
+}
+fn one_branch(p: &P, c: bool) / mut(p) {
+    p.b.push(1)
+    if c { p.r = &p.b[0] }
+    print(p.r)   //~ W0301
+}
+fn in_closure(p: &P) {
+    pass(|q: &P| {
+        q.b.clear()
+        print(q.r)   //~ W0301
+    }, p)
+}
+
+// Clean: the store comes after the change, or the target stays.
+fn set_again(p: &P) / mut(p) {
+    p.b.push(1)
+    p.r = &p.b[0]
+    print(p.r)
+}
+fn write_element(p: &P) / mut(p.b) {
+    p.b[0] = 6
+    print(p.r)
+}
+fn no_read(l: &Vec<P>) / mut(l) {
+    l[0].b.push(1)
+    print(l[0].b[0])
+    print(l.len())
+}
+
+// No value in a list or in an `Rc` object.
+fn list_element() {
+    let l = [mk()]
+    print(l[0].r)   //~ W0304
+}
+fn set_by_callee() {
+    let l = [mk()]
+    set(&l[0])   //~ W0304
+    l[0].b.clear()   //~ W0301
+    print(l[0].r)
+}
+fn other_element() {
+    let l = [mk(), mk()]
+    l[0].r = &l[0].b[0]
+    print(l[1].r)   //~ W0304
+}
+fn boxed_element() {
+    let l = Vec.new()
+    l.push(Box.new(mk()))
+    print(l[0].r)   //~ W0304
+}
+fn object() {
+    let q = Rc.new(mk())
+    print(q.r)   //~ W0304
+}
+fn other_object() {
+    let q = Rc.new(mk())
+    let z = Rc.new(mk())
+    q.r = &q.b[0]
+    print(z.r)   //~ W0304
+}
+fn object_given() -> Rc<P> {
+    Rc.new(mk())   //~ W0304
+}
+fn read_in_closure() {
+    let q = Rc.new(mk())
+    run(|| print(q.r))   //~ W0304
+}
+
+// Clean: the read is of another field. `crates/weft-check/tests/place_fields.rs`
+// has clean stores, which have no proof yet.
+fn other_fields() {
+    let l = [mk(), mk()]
+    print(l[0].b[0])
+    print(l.len())
+}
+
+fn main() {
+    let p = mk()
+    p.r = &p.b[0]
+    write_element(&p)
+    other_fields()
+}

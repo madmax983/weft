@@ -64,6 +64,7 @@ body b2: fn apply; cap_env e0; unwind_exit bb3
     Return
   bb2 (cleanup):
     Dead(_0)
+    UnwindValue(_1, Drop)
     Dead(_1)
     Goto(bb3)
   bb3 (cleanup):
@@ -74,7 +75,7 @@ body b3: fn closure_stores; cap_env e0; unwind_exit bb9
   _1: Vec<u64> (User `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: fn() -> () (User `f`)
   _6: () (Temp(Discarded))
   bb0:
@@ -155,7 +156,7 @@ body b6: fn closure_stores_cleared; cap_env e0; unwind_exit bb10
   _1: Vec<u64> (User `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: fn() -> () (User `f`)
   _6: () (Temp(Discarded))
   _7: () (Temp(Discarded))
@@ -245,7 +246,7 @@ body b9: fn clause_stores; cap_env e0; unwind_exit bb8
   _1: Vec<u64> (User `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   bb0:
     Live(_1)
@@ -307,7 +308,7 @@ body b11: clause h0 ta; parent b9; cap_env e0; unwind_exit bb1
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: fn() -> () (Temp(Operand))
   _3: &u64 (Upvar(_2) `r`)
-  _4: fn() -> () / () (Upvar(_4) `g`)
+  _4: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = closure c4(copy _3)
@@ -355,7 +356,7 @@ body b14: fn clause_stores_cleared; cap_env e0; unwind_exit bb9
   _1: Vec<u64> (User `v`)
   _2: &u64 (User `r`)
   _3: usize (Temp(Operand))
-  _4: fn() -> () / () (User `g`)
+  _4: fn() -> () (User `g`)
   _5: () (Temp(Discarded))
   _6: () (Temp(Discarded))
   _7: &Vec<u64> (Temp(Receiver))
@@ -426,7 +427,7 @@ body b16: clause h1 ta; parent b14; cap_env e0; unwind_exit bb1
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: fn() -> () (Temp(Operand))
   _3: &u64 (Upvar(_2) `r`)
-  _4: fn() -> () / () (Upvar(_4) `g`)
+  _4: fn() -> () (Upvar(_4) `g`)
   bb0:
     Live(_2)
     _2 = closure c5(copy _3)
@@ -839,7 +840,7 @@ body b31: fn copy_stores; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: Vec<u64> (User `v`)
   _2: Vec<u64> (User `w`)
-  _3: fn() -> () / () (User `g`)
+  _3: fn() -> () (User `g`)
   _4: J (User `j`)
   _5: fn() -> () / () (Temp(Operand))
   _6: &u64 (User `z`)
@@ -926,7 +927,7 @@ body b33: clause h4 ta; parent b31; cap_env e0; unwind_exit bb5
   _5: &Vec<u64> (Temp(Operand))
   _6: J (Upvar(_4) `j`)
   _7: fn() -> () (Temp(Operand))
-  _8: fn() -> () / () (Upvar(_3) `g`)
+  _8: fn() -> () (Upvar(_3) `g`)
   bb0:
     Live(_2)
     _2 = resume _1(const ()) -> [bb1, unwind: bb2]

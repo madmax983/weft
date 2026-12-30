@@ -1,0 +1,81 @@
+// The part `holds` through a parameter whose type is linear by its own type
+// (`T`) and has a part of a type parameter (`A`): `(A, T)`, `(T, A)`, a
+// struct, `Option<(A, T)>`, a nested tuple. The callee holds the value
+// across `may`, so it holds the part `A` of the caller. The cleanup chain
+// of the callee finishes only the linear part (`UnwindValue(p.1,
+// OnAbort(close))`) and does not drop the part `A`: a linear closure there
+// is W0602 at the call, also if its captures have `on abort`. A type
+// argument with no linear value is no error. (The effects proof refuses
+// these callees: the `on abort` of `p` comes from a type argument. So the
+// cases are not in the corpus, see program 445.)
+linear struct T { id: u64 } on abort = close
+fn close(l: T) { let T(i) = l; print(i) }
+fn may(k: u64) / fail { if k == 1 { fail("x") } }
+
+fn held<A>(p: (A, T)) -> A / fail { may(1); let (a, t) = p; close(t); a }
+fn held_rev<A>(p: (T, A)) -> A / fail { may(1); let (t, a) = p; close(t); a }
+struct S<A> { a: A, t: T }
+fn held_rec<A>(p: S<A>) -> A / fail { may(1); let S(a, t) = p; close(t); a }
+fn held_opt<A>(p: Option<(A, T)>) -> Option<A> / fail {
+    may(1)
+    match p { Some(q) => { let (a, t) = q; close(t); Some(a) }, None => None }
+}
+fn held_nest<A>(p: ((A, T), u64)) -> A / fail { may(1); let (q, n) = p; let (a, t) = q; close(t); a }
+
+fn bad_held() {
+    let t = T { id: 1 }
+    let u = T { id: 2 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        let f = held((|| close(u), t)) //~ W0602
+        f()
+    }
+}
+fn bad_held_rev() {
+    let t = T { id: 3 }
+    let u = T { id: 4 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        let f = held_rev((t, || close(u))) //~ W0602
+        f()
+    }
+}
+fn bad_held_rec() {
+    let t = T { id: 5 }
+    let u = T { id: 6 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        let f = held_rec(S { a: || close(u), t: t }) //~ W0602
+        f()
+    }
+}
+fn bad_held_opt() {
+    let t = T { id: 7 }
+    let u = T { id: 8 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        match held_opt(Some((|| close(u), t))) { //~ W0602
+            Some(f) => f(),
+            None => {}
+        }
+    }
+}
+fn bad_held_nest() {
+    let t = T { id: 9 }
+    let u = T { id: 10 }
+    handle Fail { fn fail(m) { print(0) } } in {
+        let f = held_nest(((|| close(u), t), 1)) //~ W0602
+        f()
+    }
+}
+
+fn clean() {
+    let a = T { id: 20 }
+    handle Fail { fn fail(m) { print(20) } } in { let n = held((4, a)); print(n) }
+    let b = T { id: 21 }
+    handle Fail { fn fail(m) { print(21) } } in { let n = held_rev((b, 5)); print(n) }
+    let c = T { id: 22 }
+    handle Fail { fn fail(m) { print(22) } } in { let n = held_rec(S { a: 6, t: c }); print(n) }
+    let d = T { id: 23 }
+    handle Fail { fn fail(m) { print(23) } } in { let n = held_nest(((7, d), 1)); print(n) }
+}
+
+fn main() {
+    clean()
+}
