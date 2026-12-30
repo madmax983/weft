@@ -835,8 +835,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨hl, -, hos, hhe⟩ := hko
       subst hhe
       obtain rfl := hos hvz
-      exact ⟨c, cs, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, ⟨hra.1, .root hB hb hblk (hkd ▸ .inr (.inr
-        ⟨_, _, _, _, _, _, rfl, hm, d, hd, hdb⟩))⟩, hra.2, hl, hcsS, rfl⟩
+      exact ⟨c, cs, cb_id, cb, d, hd, hdb, hBc, he, hlen, hck, hz, hvz, ⟨hra.1, .root hB hb hblk (hkd ▸ .inr (.inr (.inl
+        ⟨_, _, _, _, _, _, rfl, hm, d, hd, hdb⟩)))⟩, hra.2, hl, hcsS, rfl⟩
   subst hdb
   let O : Addr → Prop := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a
   have hpx := plain_of_inv hinv hax

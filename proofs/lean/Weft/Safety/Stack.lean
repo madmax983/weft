@@ -230,14 +230,16 @@ def TermEdge (env : Env) (tys : Tys) (bd : Body) (gb : BodyId) (k : TermKind) (b
 
 /-- A terminator of the kind `k` in a body with text `bd` runs body `b` above a mark that an
 interrupt can end, or in a new task (stage X): the body of a `Scope`, the body that a
-`with_timeout` gets, or the body that a `spawn` starts. -/
+`with_timeout` gets, or the body that a `spawn` or a branch of a `fork` (stage FK) starts. -/
 def RootTerm (env : Env) (tys : Tys) (bd : Body) (k : TermKind) (b : BodyId) : Prop :=
   (∃ sc sd dest n u, k = .Scope sc dest n u ∧ env.prog.scopes[sc]? = some sd ∧ sd.body = b) ∨
   (∃ fn ty args dest caps n u d x src, k = .Call (.Fn fn ty) args dest caps n u ∧
     env.prog.fns[fn]? = some d ∧ d.body = none ∧ d.intrinsic = some .WithTimeout ∧
     .Move ⟨x, #[]⟩ ∈ args.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
-  ∃ site y x dest n src, k = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n ∧
-    src ∈ srcsOf tys bd x ∧ SrcBody env src b
+  (∃ site y x dest n src, k = .Spawn site (.Copy ⟨y, #[]⟩) (.Move ⟨x, #[]⟩) dest n ∧
+    src ∈ srcsOf tys bd x ∧ SrcBody env src b) ∨
+  ∃ sites branches dest n u x src, k = .Fork sites branches dest n u ∧
+    .Move ⟨x, #[]⟩ ∈ branches.toList ∧ src ∈ srcsOf tys bd x ∧ SrcBody env src b
 
 /-- The bodies whose frames can have an interrupt from below (stage X): the bodies of
 `RootTerm` and each body whose frame a frame of such a body can wait for (`TermEdge`). -/
@@ -811,6 +813,22 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
       vecEnv tys c = false ∧ RetAll env tys B cb ∧
       ∀ l, dest = some ⟨l, #[]⟩ → tskShape tys bd l = kindOf tys cb cb.ret) ∧
     freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧ upvarL bd x = false
+  /-- Each `Fork` of a body of `B` (stage FK) has no fan. Its destination is a whole local of
+  a tuple shape with one part for each branch. Each branch moves a function local whose
+  sources are closures as for a `spawn`, and the result of the closure body has the shape
+  of its part of the tuple. -/
+  fork : ∀ b bd, B b → env.prog.bodies[b]? = some bd →
+    ∀ (k : BlockId) (blk : Block) (c0 i0 : Cells), bd.blocks[k]? = some blk →
+    (ann b).1[k]? = some (some c0) → (ann b).2[k]? = some (some i0) →
+    ∀ sites branches dest n u, blk.term.kind = .Fork sites branches dest n u →
+    (sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan) = none ∧
+    ∃ ks : List VTy, kindOf tys bd dest.local = some (.tuple ks) ∧ ks.length = branches.size ∧
+      ∀ (j : Nat) (o : Operand), branches.toList[j]? = some o → ∃ x, o = .Move ⟨x, #[]⟩ ∧
+        (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ B cb_id ∧
+          EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
+          vecEnv tys c = false ∧ RetAll env tys B cb ∧ ks[j]? = kindOf tys cb cb.ret) ∧
+        freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧
+        upvarL bd x = false
   /-- The annotations of a body of `B` give no cell and no value to an environment local
   (M7 part 1). -/
   envFree : ∀ b bd, B b → env.prog.bodies[b]? = some bd → ∀ (k : BlockId) (t : Cells),

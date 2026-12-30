@@ -1813,16 +1813,20 @@ def rootsB (env : Env) (srcs : Array (List FnSrc)) : TermKind → List BodyId
     | none => []
   | .Spawn _ _ (.Move ⟨x, _⟩) _ _ => (srcs.getD x []).filterMap (srcBodyB env)
   | .Scope sc _ _ _ => (env.prog.scopes[sc]?.map (·.body)).toList
+  | .Fork _ branches _ _ _ => branches.toList.flatMap fun o => match o with
+    | .Move ⟨x, _⟩ => (srcs.getD x []).filterMap (srcBodyB env)
+    | _ => []
   | _ => []
 
 theorem rootsB_mem {env : Env} {tys : Tys} {bd : Body} {b : BodyId} {k : TermKind}
     (h : RootTerm env tys bd k b) : b ∈ rootsB env (fnSrcs tys bd) k := by
   rcases h with ⟨sc, sd, dest, n, u, rfl, hs, rfl⟩ |
     ⟨fn, ty, args, dest, caps, n, u, d, x, src, rfl, hd, -, hi, hx, hs, hb⟩ |
-    ⟨site, y, x, dest, n, src, rfl, hs, hb⟩
+    ⟨site, y, x, dest, n, src, rfl, hs, hb⟩ | ⟨sites, branches, dest, n, u, x, src, rfl, hx, hs, hb⟩
   · simp [rootsB, hs]
   · simp only [rootsB, hd, hi, ↓reduceIte]; exact argBodies_mem hx hs hb
   · exact List.mem_filterMap.mpr ⟨src, hs, srcBodyB_of hb⟩
+  · exact List.mem_flatMap.mpr ⟨_, hx, List.mem_filterMap.mpr ⟨src, hs, srcBodyB_of hb⟩⟩
 
 /-- The bodies of `f` for the blocks of the body `b`. -/
 def bodyTermsB (env : Env) (tys : Tys) (f : Array (List FnSrc) → TermKind → List BodyId)
@@ -2358,6 +2362,109 @@ theorem spawnSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body}
       · cases h
     · cases h
 
+/-- The check of a source of the function local of a branch of a `fork` (stage FK): as
+`spawnSrcB`, and the result of the closure body has the shape `k` of the part of the
+tuple. -/
+def forkSrcB (env : Env) (tys : Tys) (bs : List BodyId) (k : VTy) : FnSrc → Bool
+  | .clo c => match env.prog.closures[c]? with
+    | some d => match env.prog.bodies[d.body]? with
+      | some cb =>
+        bs.contains d.body && entryOkB env d.body cb && (parsOf cb).isEmpty &&
+          (match cb.kind with
+           | .Closure c' => c' == c
+           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb &&
+          kindOf tys cb cb.ret == some k
+      | none => false
+    | none => false
+  | .item _ => false
+
+theorem forkSrcB_sound {env : Env} {tys : Tys} {bs : List BodyId} {k : VTy} {src : FnSrc}
+    (h : forkSrcB env tys bs k src = true) :
+    ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ cb_id ∈ bs ∧
+      EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
+      vecEnv tys c = false ∧ RetAll env tys (· ∈ bs) cb ∧ kindOf tys cb cb.ret = some k := by
+  cases src with
+  | item _ => simp [forkSrcB] at h
+  | clo c =>
+    simp only [forkSrcB] at h
+    split at h
+    · rename_i d hd
+      split at h
+      · rename_i cb hcb
+        simp only [Bool.and_eq_true, List.contains_iff_mem, List.isEmpty_iff,
+          Bool.not_eq_true', beq_iff_eq] at h
+        obtain ⟨⟨⟨⟨⟨⟨⟨hm, he⟩, hp⟩, hk⟩, hz⟩, hv⟩, hr⟩, hdst⟩ := h
+        refine ⟨c, d.body, cb, rfl, ⟨d, hd, rfl⟩, hm, entryOkB_sound env _ cb hcb he, hp, ?_, hz,
+          hv, retAllB_sound hr, hdst⟩
+        revert hk
+        cases cb.kind <;> simp
+      · cases h
+    · cases h
+
+/-- The check of branch `j` of a `fork` (stage FK): a move of a whole function local whose
+sources pass `forkSrcB` with part `j` of the tuple shape `ks`, which no reference holds and
+which is not an upvar local. -/
+def forkBrB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (ks : List VTy)
+    (j : Nat) : Operand → Bool
+  | .Move ⟨x, px⟩ => match ks[j]? with
+    | some k => px.isEmpty && (srcsOf tys bd x).all (forkSrcB env tys bs k) &&
+        freeOf (targets tys bd) i x && !upvarL bd x
+    | none => false
+  | _ => false
+
+/-- The check of a `fork` (stage FK): no fan, and a destination of a tuple shape with one
+part for each branch, and each branch passes `forkBrB`. -/
+def forkB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
+    (sites : Array SpawnId) (branches : Array Operand) (dest : Place) : Bool :=
+  ((sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan)).isNone &&
+  match kindOf tys bd dest.local with
+  | some (.tuple ks) => ks.length == branches.size &&
+      (List.range branches.size).all fun j => match branches.toList[j]? with
+        | some o => forkBrB env tys bs bd i ks j o
+        | none => false
+  | _ => false
+
+theorem forkB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : Cells}
+    {sites : Array SpawnId} {branches : Array Operand} {dest : Place}
+    (h : forkB env tys bs bd i sites branches dest = true) :
+    (sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan) = none ∧
+    ∃ ks : List VTy, kindOf tys bd dest.local = some (.tuple ks) ∧ ks.length = branches.size ∧
+      ∀ (j : Nat) (o : Operand), branches.toList[j]? = some o → ∃ x, o = .Move ⟨x, #[]⟩ ∧
+        (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ cb_id ∈ bs ∧
+          EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
+          vecEnv tys c = false ∧ RetAll env tys (· ∈ bs) cb ∧ ks[j]? = kindOf tys cb cb.ret) ∧
+        freeOf (targets tys bd) i x = true ∧ upvarL bd x = false := by
+  simp only [forkB, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
+  obtain ⟨hfan, h⟩ := h
+  refine ⟨hfan, ?_⟩
+  split at h
+  · rename_i ks hks
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
+    obtain ⟨hlen, hall⟩ := h
+    refine ⟨ks, hks, hlen, fun j o ho => ?_⟩
+    have hj : j < branches.size := by
+      have := (List.getElem?_eq_some_iff.mp ho).1; simpa using this
+    have hb := hall j hj
+    rw [ho] at hb
+    simp only at hb
+    cases o with
+    | Move p =>
+      obtain ⟨x, px⟩ := p
+      simp only [forkBrB] at hb
+      split at hb
+      · rename_i k hk
+        simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hb
+        obtain ⟨⟨⟨hpx, hsrc⟩, hfree⟩, hux⟩ := hb
+        have hpx' : px = #[] := by simpa using hpx
+        subst hpx'
+        refine ⟨x, rfl, fun src hs => ?_, hfree, hux⟩
+        obtain ⟨c, cb_id, cb, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10⟩ := forkSrcB_sound (hsrc src hs)
+        exact ⟨c, cb_id, cb, e1, e2, e3, e4, e5, e6, e7, e8, e9, by rw [hk, e10]⟩
+      · cases hb
+    | Copy _ => simp [forkBrB] at hb
+    | Const _ => simp [forkBrB] at hb
+  · cases h
+
 /-- The check of a source of the body local of a `with_timeout` call (U5d): a closure
 with no parameter whose body is in `bs` and whose result fits local `l`. -/
 def tmoSrcB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (l : LocalId) : FnSrc → Bool
@@ -2597,6 +2704,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
   | .Spawn _ (.Copy ⟨_, py⟩) (.Move ⟨x, px⟩) dest _ =>
     py.isEmpty && px.isEmpty && ((srcsOf tys bd x).all (spawnSrcB env tys bs bd dest)) &&
       freeOf (targets tys bd) i x && !upvarL bd x
+  | .Fork sites branches dest _ _ => forkB env tys bs bd i sites branches dest
   | .Assert _ _ _ => allAbortB env tys bs
   | _ => true
 
@@ -2845,7 +2953,7 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
       intro this
       simp only [Bool.and_eq_true] at this
       exact ⟨bd, rfl, this.1.1.1.1.1, this.1.1.1.1.2, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, htys, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, htys, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -, -, -⟩ := hb b hB
     refine ⟨bd, hbd, ?_, noRegionB_sound env b hr⟩
@@ -2914,6 +3022,14 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     simp only [hblk, hc0, hi0, hk, callB, Bool.and_eq_true, List.all_eq_true] at this
     obtain ⟨⟨⟨-, hall⟩, hfree⟩, hux⟩ := this
     exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree, by simpa using hux⟩
+  · intro b bd hB hbd k blk c0 i0 hblk hc0 hi0 sites branches dest n u hk
+    obtain ⟨bd', hbd', -, -, -, -, -, hcall⟩ := hb b hB
+    rw [hbd] at hbd'; cases hbd'
+    simp only [anno, hbd] at hc0 hi0
+    have hkl : k < bd.blocks.size := lt_of_getElem? hblk
+    have := List.all_eq_true.mp hcall k (List.mem_range.mpr hkl)
+    simp only [hblk, hc0, hi0, hk, callB] at this
+    exact forkB_sound this
   · intro b bd hB hbd k t ht l hl
     simp only [anno, hbd] at ht
     rcases ht with ht | ht
