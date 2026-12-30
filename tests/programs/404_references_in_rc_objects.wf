@@ -1,0 +1,70 @@
+// The references that a caller put into an `rc` object (issue #41, hole hunt
+// round 19). A body that gets a handle of the object does not see these
+// stores. So the object can hold a reference into its own group from the entry
+// of the body on. A change that ends the referent makes a later read of the
+// reference W0301. A callee that runs a closure with a reference into its own
+// local lets the closure put it into the object: that is W0204.
+struct Cache { refs: Vec<&u64>, data: Vec<u64> }
+struct H { c: Rc<Cache> }
+
+fn new() -> Rc<Cache> {
+    let c = Rc.new(Cache { refs: Vec.new(), data: Vec.new() })
+    c.data.push(7)
+    c.refs.push(&c.data[0])
+    c
+}
+fn grow(c: Rc<Cache>) / mut(Cache) { c.data.push(1) }
+fn first(c: Rc<Cache>) { print(c.refs[0]) }
+fn apply(f: fn(&u64)) { let x = 5; f(&x) }
+
+fn bad_push_and_read(c: Rc<Cache>) / mut(Cache) {
+    c.data.push(1)
+    print(c.refs[0])   //~ W0301
+}
+fn bad_callees(c: Rc<Cache>) / mut(Cache) {
+    grow(c.clone())
+    first(c)   //~ W0301
+}
+fn bad_push_and_callee(c: Rc<Cache>) / mut(Cache) {
+    c.data.push(1)
+    first(c)   //~ W0301
+}
+fn bad_two_handles(c: Rc<Cache>, d: Rc<Cache>) / mut(Cache) {
+    d.data.push(1)
+    print(c.refs[0])   //~ W0301
+}
+fn bad_handle_reference(h: &Rc<Cache>) / mut(Cache) {
+    h.data.clear()
+    print(h.refs[0])   //~ W0301
+}
+fn bad_handle_in_struct(h: &H) / mut(Cache) {
+    h.c.data.push(1)
+    print(h.c.refs[0])   //~ W0301
+}
+fn bad_in_loop(c: Rc<Cache>) / mut(Cache) {
+    for i in 0..2 {
+        print(c.refs[0])   //~ W0301
+        c.data.push(i)
+    }
+}
+fn bad_local_of_callee(c: Rc<Cache>) / mut(Cache) { apply(|r| c.refs.push(r)) }   //~ W0204
+
+// Clean: the body reads the reference before the change, or it does not read
+// it.
+fn read_and_push(c: Rc<Cache>) / mut(Cache) { print(c.refs[0]); c.data.push(1) }
+fn push_and_read_data(c: Rc<Cache>) / mut(Cache) { c.data.push(1); print(c.data[0]) }
+fn copy_value(c: Rc<Cache>) / mut(Cache) { apply(|r| c.data.push(r + 0)) }
+
+test "ok_read_first" {
+    let c = new()
+    read_and_push(c.clone())
+}
+test "ok_data" {
+    let c = new()
+    push_and_read_data(c.clone())
+}
+test "ok_copy" {
+    let c = new()
+    copy_value(c.clone())
+    print(c.data[0])
+}

@@ -1,0 +1,122 @@
+// A part of a local gets the result of a call that has the old part as its
+// argument (`h.r = f(h.r)`), and the callee waits at a `multi` operation (hole
+// hunt round 20). The second `resume` runs a copy of the frame of the callee,
+// and that copy has the argument of the first run. So a change of the
+// referent after the call in the first run makes the copy invalid: W0301 at
+// the call.
+effect Pick { multi fn pick() -> bool }
+struct H<T> { r: T, n: u64 }
+struct Outer { h: H<&u64>, m: u64 }
+
+fn ask<T>(x: T) -> T / Pick { if pick() { x } else { x } }
+fn choose(x: &u64, y: &u64) -> &u64 in x.. / Pick { if pick() { x } else { print(y); x } }
+fn quick<T>(x: T) -> T { x }
+
+fn bad_field() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let h = H { r: &u[0], n: 1 }
+        h.r = ask(h.r)   //~ W0301
+        print(h.r)
+        u.clear()
+    }
+}
+fn bad_field_through_a_local() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let h = H { r: &u[0], n: 1 }
+        let w = ask(h.r)   //~ W0301
+        h.r = w
+        print(h.r)
+        u.clear()
+    }
+}
+fn bad_tuple() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let h = (&u[0], 1)
+        h.0 = ask(h.0)   //~ W0301
+        print(h.0)
+        u = [9]
+    }
+}
+fn bad_nested_field() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let o = Outer { h: H { r: &u[0], n: 1 }, m: 2 }
+        o.h.r = choose(o.h.r, o.h.r)   //~ W0301
+        print(o.h.r)
+        u.pop()
+    }
+}
+fn bad_change_in_clause() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); u.clear(); resume(false) } } in {
+        let h = H { r: &u[0], n: 1 }
+        h.r = ask(h.r)   //~ W0301
+        print(h.r)
+    }
+}
+// The function does not know its handler: a handler of a caller can resume two
+// times.
+fn bad_work(u: &Vec<u64>) / Pick, mut(u) {
+    let h = H { r: &u[0], n: 1 }
+    h.r = ask(h.r)   //~ W0301
+    print(h.r)
+    u.clear()
+}
+fn use_bad_work() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in { bad_work(&u) }
+}
+
+// Clean: no change of the referent, one `resume`, a change of another list, or
+// a callee that does not wait.
+fn ok_no_change() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let h = H { r: &u[0], n: 1 }
+        h.r = ask(h.r)
+        print(h.r)
+    }
+    u.clear()
+}
+fn ok_other_list() {
+    let u = [8]
+    let v = [7]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let h = H { r: &u[0], n: 1 }
+        h.r = ask(h.r)
+        print(h.r)
+        v.push(1)
+    }
+    print(v.len())
+}
+fn ok_one_resume() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true) } } in {
+        let h = H { r: &u[0], n: 1 }
+        h.r = ask(h.r)
+        print(h.r)
+        u.clear()
+    }
+}
+fn ok_callee_does_not_wait() {
+    let u = [8]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        let h = H { r: &u[0], n: 1 }
+        if pick() { print(1) }
+        let w = [5]
+        let k = H { r: &w[0], n: 1 }
+        k.r = quick(k.r)
+        print(k.r)
+        w.clear()
+        print(h.n)
+    }
+}
+
+test "no change" { ok_no_change() }
+test "other list" { ok_other_list() }
+test "one resume" { ok_one_resume() }
+test "callee does not wait" { ok_callee_does_not_wait() }
+fn main() { ok_no_change() }

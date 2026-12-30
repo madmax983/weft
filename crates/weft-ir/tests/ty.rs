@@ -171,3 +171,44 @@ fn integer_types() {
     assert_eq!(IntTy::U8.range(), (0, 255));
     assert_eq!(IntTy::I8.range(), (-128, 127));
 }
+
+#[test]
+fn types_that_differ_in_the_rows_only() {
+    let mut t = TyTable::new();
+    let unit = t.unit();
+    let int = t.intern(Ty::Int(IntTy::I64));
+    let mut func = |ret: TyId, row: Option<Vec<EffectId>>| {
+        t.intern(Ty::Fn(FnTy {
+            params: vec![int],
+            ret,
+            row,
+        }))
+    };
+    let one = func(unit, Some(vec![EffectId(0)]));
+    let two = func(unit, Some(vec![EffectId(0), EffectId(1)]));
+    let open = func(unit, None);
+    let other = func(int, Some(vec![EffectId(0)]));
+    let nested_one = func(one, None);
+    let nested_two = func(two, None);
+    assert!(t.same_but_rows(one, one));
+    assert!(t.same_but_rows(one, two));
+    assert!(t.same_but_rows(one, open));
+    assert!(!t.same_but_rows(one, other));
+    assert!(t.same_but_rows(nested_one, nested_two));
+    assert!(!t.same_but_rows(nested_one, one));
+    // Types with a function type in them.
+    let pairs = [one, two, other].map(|f| t.intern(Ty::Tuple(vec![f, int])));
+    assert!(t.same_but_rows(pairs[0], pairs[1]));
+    assert!(!t.same_but_rows(pairs[0], pairs[2]));
+    let short = t.intern(Ty::Tuple(vec![one]));
+    assert!(!t.same_but_rows(pairs[0], short));
+    let refs = [one, two, other].map(|f| t.intern(Ty::Ref(f)));
+    assert!(t.same_but_rows(refs[0], refs[1]));
+    assert!(!t.same_but_rows(refs[0], refs[2]));
+    let arrays = [(one, 2), (two, 2), (two, 3)].map(|(f, n)| t.intern(Ty::Array(f, n)));
+    assert!(t.same_but_rows(arrays[0], arrays[1]));
+    assert!(!t.same_but_rows(arrays[0], arrays[2]));
+    let adts = [(0, one), (0, two), (1, one)].map(|(a, f)| t.intern(Ty::Adt(AdtId(a), vec![f])));
+    assert!(t.same_but_rows(adts[0], adts[1]));
+    assert!(!t.same_but_rows(adts[0], adts[2]));
+}

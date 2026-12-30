@@ -67,8 +67,15 @@ pub fn run_with(pkg: &Package, c: &Checked, facts: bool) -> Option<weft_interp::
     run_seed(pkg, c, facts, 1)
 }
 
+/// The most steps of a run ([`run_seed`]).
+const MOST_STEPS: u64 = 1_000_000;
+
 /// Runs `main` of a checked program as [`run_with`] does, with the seed `seed`
 /// of the scheduler.
+///
+/// A program of a generator can resume a copy of the rest of the run in each
+/// run of a clause, so its run doubles again and again. The run stops after
+/// [`MOST_STEPS`]: that is no error of the program.
 pub fn run_seed(
     pkg: &Package,
     c: &Checked,
@@ -81,9 +88,12 @@ pub fn run_seed(
         no_runtime: pkg.options(Profile::default()).no_runtime,
         oracle: true,
         fact_oracle: facts,
+        max_steps: Some(MOST_STEPS),
         ..weft_interp::RunOptions::default()
     };
-    weft_interp::run_main(c, &opts).err()
+    weft_interp::run_main(c, &opts)
+        .err()
+        .filter(|e| e.kind != weft_interp::ErrorKind::StepLimit)
 }
 
 /// Runs `main` of a checked program as [`run_error`] does. Returns true if

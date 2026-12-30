@@ -66,7 +66,7 @@ Status: accepted. Date: 2026-10-18.
   `Task` (`props.rs`, review round 3, F3-6). A live handle of a `Task<Tx>` across an
   abort is W0602 if `Tx` has no `on abort`, as a `Tx` is. The unwinder runs the
   `on abort` of the result of a task that is done (ADR 0010). A `join` that can
-  abort is not covered yet (see the open items below).
+  abort is W0602 in the same way (see below).
 - A task closure or a fork branch that takes a linear value by value needs `on abort`
   for it: a scope can cancel the task before it runs (W0602 at the spawn or the
   `fork`, ADR 0006, F3-8). The rule asks that the closure of the task captures the
@@ -310,58 +310,32 @@ Status: accepted. Date: 2026-10-18.
     gets W0602 also where it runs. A block that takes a linear value and starts a
     task that reads another linear value through a reference gets W0602 where it
     runs too (ADR 0006, `tests/programs/163_task_starts.wf`).
-- What stays open (not checked), until the core IR replaces the fact generation:
+- The result of a task or a fork branch (F3-6, O3-4, I3-1, issue #73,
+  `tests/programs/401_task_results_that_end.wf`). The checker enforces these rules:
   - A spawn whose handle is not kept (a spawn in statement position, or `let _ =`)
     gives its handle to the scope. The scope joins the task and drops the result.
-    W0601 does not see it. The rule: such a spawn drops `T`. That is W0601 at the
-    spawn when `T` is linear, as for `detach`. The handle can also go away as the
-    value of an `if`, a block, a loop body, a closure call or the body of the scope,
-    in statement position. Then W0601 is on the line where it is for a plain linear
-    value in the same position. A handle that a `let` binds is linear (ADR 0006).
-    So a block in statement position that binds it and gives it as its value,
-    `{ let h = s.spawn(..); h }`, drops it as `{ h }` does (corpus 150): W0601
-    also when `T` is not linear. The checker does not see the binding inside the
-    block yet. In a generic body, `T` goes into `drops`, so the caller gets W0601
-    at the call. The handle that the scope gets is live across the end of the
-    scope, which can abort. So a linear `T` with no `on abort` is also W0602 at the
-    scope, as for a handle that the body keeps and does not use. The checker gives
-    both today for a handle that a pattern `_` drops (F3-6, O3-4, I3-1,
-    `tests/ir_targets/f3_6_task_results.wf`).
+    So such a spawn drops `T`. That is W0601 at the spawn when `T` is linear, as for
+    `detach`. The handle can also go away as the value of an `if`, a block, a loop
+    body, a closure call or the body of the scope, in statement position. Then W0601
+    is on the line where it is for a plain linear value in the same position. A
+    handle that a `let` binds is linear (ADR 0006). So a block in statement position
+    that binds it and gives it as its value, `{ let h = s.spawn(..); h }`, drops it
+    as `{ h }` does (corpus 150): W0601 also when `T` is not linear. In a generic
+    body, `T` goes into `drops`, so the caller gets W0601 at the call. The scope can
+    abort while it has the result. So a linear `T` with no `on abort` is also W0602
+    at the scope, as for a handle that the body keeps and does not use.
   - A `fork` can abort while the value of one branch is done: the other branch
     fails, or a deadline or a cancel unwinds the owner. A cancel can cut a `fork`
     whose branches cannot fail too, for example when a sibling task of an outer
-    scope fails. The rule: a `fork` that can abort needs `on abort` for each linear
-    type of a branch value (W0602 at the `fork`). W0602 does not ask for it yet.
-    The unwinder cannot finish such a value, and the run stops with a fault (F3-6,
-    `tests/ir_targets/f3_6_task_results.wf`).
+    scope fails. The unwinder finishes the values of the branches that are done, and
+    a value with no `on abort` is a fault (ADR 0010). So a `fork` that can abort
+    needs `on abort` for each linear type of a branch value (W0602 at the `fork`).
   - A `join` can abort too. A cancel of the owner, for example when a sibling task
     of an outer scope fails, can cut the `join` after the task is done. The
-    unwinder then gets the result of the task, and it cannot finish a linear value
-    with no `on abort`. The checker does not see it: the handle ends at the `join`,
-    so `abort_unhandled` skips the node, and the result becomes a value of the
-    body only after the node. The rule: a `join` that can abort needs `on abort`
-    for a linear `T` (W0602 at the `join`). So a `Task<Lk>` for a linear `Lk` with
-    no `on abort` is W0602 at each `join` that can abort; a `Task<Tx>` whose `Tx`
-    has `on abort` is clean (review of R3t, `bad_join_cancel` in
-    `tests/ir_targets/f3_6_task_results.wf`).
-  - A generic body that holds a handle of a `Task<T>` across a node that can abort
-    does not put `T` in `holds`. So a caller that gives `T` a linear type with no
-    `on abort` gets no W0602, and the unwinder stops with a fault where it finds the
-    result of the task. Example: `fn run_bg<T>(mk: fn() -> T, k: fn(T))` spawns `mk`,
-    performs an operation whose clause does not resume, and then joins; the caller
-    `run_bg(begin, commit)` needs W0602.
-  - A generic body whose task closure or fork branch takes a value of a type
-    parameter by value does not put the type parameter in `holds`, and the spawn or
-    the `fork` gets no W0602: the value is not `linear` in the body (review of R3x).
-    So a caller that gives the type parameter a linear type with no `on abort` gets
-    no W0602. If a sibling fails before the task runs, the unwinder stops with a
-    fault. Examples: `fn relay<T>(make: fn() -> T, sink: fn(T))` with
-    `let y = make(); s.spawn(|| sink(y))` next to a failing sibling, and
-    `fn relay<T>(x: T, sink: fn(T))` with `fork(|| sink(x), || boom())`. Their
-    callers with `Tx` for `T` need W0602. The core IR puts the type parameters of the
-    values that move into a task at a spawn or a `fork` into `holds`.
-  - The `fork` shape of this list (a branch value of a linear type with no
-    `on abort`) stops the stock interpreter with a fault too, not only the oracle:
-    the unwinder finishes the values of the branches that are done, and a value with
-    no `on abort` is a fault (ADR 0010). Before review round 3 these programs ran to
-    the end and leaked the value.
+    unwinder then gets the result of the task. So a `join` that can abort needs
+    `on abort` for a linear `T` (W0602 at the `join`): a `Task<Lk>` for a linear
+    `Lk` with no `on abort` is W0602 at each `join` that can abort; a `Task<Tx>`
+    whose `Tx` has `on abort` is clean.
+  - A generic body that holds the handle or the result of a `Task<T>`, or a value of
+    a type parameter that a task or a fork branch takes, puts `T` in `holds`. So a
+    caller that gives `T` a linear type with no `on abort` gets W0602.

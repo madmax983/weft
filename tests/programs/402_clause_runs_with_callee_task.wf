@@ -1,0 +1,140 @@
+// A clause of a local handler runs while a task of a callee runs (hole hunt
+// round 19). The callee `sp` runs its parameter as a task and performs `note`
+// while the task runs. The clause of `note` in the caller then runs at the same
+// time as the task. The summary of the callee says which effects it performs
+// while the task runs (`TaskHow::waits`). So the caller of `par` gets W0405 if
+// the two values access one place, and one of them changes it.
+effect Note { fn note(x: u64) }
+effect Other { fn other() }
+effect Two { fn one(), fn two() }
+struct C { k: u64 }
+
+fn sp(h: fn()) / async, Note { scope { s => s.spawn(h); note(1); () } }
+fn sp_through(h: fn()) / async, Note { sp(h) }
+fn sp_with(h: fn(), g: fn()) / async { scope { s => s.spawn(h); g(); () } }
+fn sp_other(h: fn()) / async, Note, Other {
+    note(1)
+    scope { s => s.spawn(h); other(); () }
+}
+fn after(h: fn()) / async, Note { scope { s => s.spawn(h); () }; note(1) }
+fn before(h: fn()) / async, Note { note(1); scope { s => s.spawn(h); () } }
+fn call(f: fn()) { f() }
+
+fn par(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { k(); resume(()) } } in { sp(h); () }
+}
+fn par_through(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { call(k); resume(()) } } in { sp_through(h); () }
+}
+fn par_value(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { k(); resume(()) } } in { sp_with(h, || note(1)); () }
+}
+fn par_other(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { resume(()) } } in {
+        handle Other { fn other() { k(); resume(()) } } in { sp_other(h); () }
+    }
+}
+// The clause of `other` performs `note`, and the clause of `note` runs `k`.
+fn par_nested(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { k(); resume(()) } } in {
+        handle Other { fn other() { note(2); resume(()) } } in { sp_nested(h); () }
+    }
+}
+fn sp_nested(h: fn()) / async, Other { scope { s => s.spawn(h); other(); () } }
+// The clause changes a place of the caller.
+fn par_place(h: fn(), c: &C) / async, mut(c.k) {
+    handle Note { fn note(x) { c.k += 1; resume(()) } } in { sp(h); () }
+}
+
+fn bad_write_in_clause() / async {
+    let c = C { k: 0 }
+    par(|| print(c.k), || c.k += 1)   //~ W0405
+}
+fn bad_write_in_task() / async {
+    let c = C { k: 0 }
+    par(|| c.k += 1, || print(c.k))   //~ W0405
+}
+fn bad_through_callees() / async {
+    let c = C { k: 0 }
+    par_through(|| print(c.k), || c.k += 1)   //~ W0405
+}
+fn bad_value_performs() / async {
+    let c = C { k: 0 }
+    par_value(|| print(c.k), || c.k += 1)   //~ W0405
+}
+fn bad_other_effect() / async {
+    let c = C { k: 0 }
+    par_other(|| print(c.k), || c.k += 1)   //~ W0405
+}
+fn bad_nested_clauses() / async {
+    let c = C { k: 0 }
+    par_nested(|| print(c.k), || c.k += 1)   //~ W0405
+}
+fn bad_place() / async {
+    let c = C { k: 0 }
+    par_place(|| print(c.k), &c)   //~ W0405
+}
+
+// Clean: both values read.
+fn ok_reads() / async {
+    let c = C { k: 3 }
+    par(|| print(c.k), || print(c.k))
+}
+// Clean: the values access other places.
+fn ok_places() / async {
+    let c = C { k: 0 }
+    let d = C { k: 5 }
+    par(|| c.k += 1, || d.k += 1)
+    par_place(|| print(d.k), &c)
+    print(c.k + d.k)
+}
+// Clean: the callee performs the operation before the task or after it.
+fn par_apart(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { k(); resume(()) } } in { after(h); before(h); () }
+}
+fn ok_apart() / async {
+    let c = C { k: 0 }
+    par_apart(|| print(c.k), || c.k += 1)
+}
+// Clean: the callee performs the operation of the clause before the task.
+fn par_note(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { k(); resume(()) } } in {
+        handle Other { fn other() { resume(()) } } in { sp_other(h); () }
+    }
+}
+fn ok_other_effect() / async {
+    let c = C { k: 0 }
+    par_note(|| print(c.k), || c.k += 1)
+}
+// Clean: the callee performs another operation of the same effect while the task
+// runs.
+fn sp_two(h: fn()) / async, Two { one(); scope { s => s.spawn(h); two(); () } }
+fn par_two(h: fn(), k: fn()) / async {
+    handle Two { fn one() { k(); resume(()) } fn two() { resume(()) } } in { sp_two(h); () }
+}
+fn ok_other_operation() / async {
+    let c = C { k: 0 }
+    par_two(|| print(c.k), || c.k += 1)
+}
+fn par_two_b(h: fn(), k: fn()) / async {
+    handle Two { fn one() { resume(()) } fn two() { k(); resume(()) } } in { sp_two(h); () }
+}
+fn bad_operation() / async {
+    let c = C { k: 0 }
+    par_two_b(|| print(c.k), || c.k += 1)   //~ W0405
+}
+// Clean: the clause runs the value after its `resume`, when the task ended.
+fn par_late(h: fn(), k: fn()) / async {
+    handle Note { fn note(x) { resume(()); k() } } in { sp(h); () }
+}
+fn ok_after_resume() / async {
+    let c = C { k: 0 }
+    par_late(|| print(c.k), || c.k += 1)
+}
+
+test "ok_reads" { ok_reads() }
+test "ok_places" { ok_places() }
+test "ok_apart" { ok_apart() }
+test "ok_other_effect" { ok_other_effect() }
+test "ok_other_operation" { ok_other_operation() }
+test "ok_after_resume" { ok_after_resume() }

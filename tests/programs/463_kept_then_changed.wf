@@ -1,0 +1,106 @@
+// Hole hunt round 28: a function runs a callback that keeps a reference, and
+// then a callback that changes the list. At least one of them runs in a task. The
+// caller reads the reference after the call.
+
+mod one_task {
+    fn mid(keep: fn(), change: fn()) / async {
+        scope { s =>
+            s.spawn(|| {
+                keep()
+                change()
+            })
+            ()
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let k: Option<&u64> = None
+        mid(|| { k = Some(&w[0]) }, || w.push(2))
+        match k { Some(x) => print(x), None => () } //~ W0301
+    }
+}
+
+mod two_tasks {
+    fn mid(keep: fn(), change: fn()) / async {
+        scope { s => s.spawn(keep); () }
+        scope { s => s.spawn(change); () }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let k: Option<&u64> = None
+        mid(|| { k = Some(&w[0]) }, || w.push(2))
+        match k { Some(x) => print(x), None => () } //~ W0301
+    }
+}
+
+mod through_a_callee {
+    fn turn(keep: fn(), change: fn()) / async {
+        scope { s => s.spawn(keep); () }
+        scope { s => s.spawn(change); () }
+    }
+
+    fn mid(keep: fn(), change: fn()) / async { turn(keep, change) }
+
+    fn bad() / async {
+        let w = [1]
+        let k: Option<&u64> = None
+        mid(|| { k = Some(&w[0]) }, || w.push(2))
+        match k { Some(x) => print(x), None => () } //~ W0301
+    }
+}
+
+mod field {
+    struct S { r: Option<&u64>, n: u64 }
+
+    fn mid(keep: fn(), change: fn()) / async {
+        scope { s => s.spawn(keep); () }
+        scope { s => s.spawn(change); () }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let k = S { r: None, n: 1 }
+        mid(|| { k.r = Some(&w[0]) }, || w.push(2))
+        match k.r { Some(x) => print(x), None => () } //~ W0301
+    }
+}
+
+mod list {
+    fn mid(keep: fn(), change: fn()) / async {
+        let fs: Vec<fn()> = [keep, change]
+        scope { s =>
+            s.spawn(|| {
+                for i in 0..2 {
+                    let g = fs[i]
+                    g()
+                }
+            })
+            ()
+        }
+    }
+
+    fn bad() / async {
+        let w = [1]
+        let k: Option<&u64> = None
+        mid(|| { k = Some(&w[0]) }, || w.push(2)) //~ W0301
+        match k { Some(x) => print(x), None => () }
+    }
+}
+
+// The change goes to another list.
+mod other_list {
+    fn mid(keep: fn(), change: fn()) / async {
+        scope { s => s.spawn(keep); () }
+        scope { s => s.spawn(change); () }
+    }
+
+    fn ok() / async {
+        let w = [1]
+        let z = [1]
+        let k: Vec<&u64> = []
+        mid(|| k.push(&w[0]), || z.push(2))
+        print(k[0])
+    }
+}

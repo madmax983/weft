@@ -10,7 +10,7 @@ fn closure_local(out: &Vec<&u64>) / mut(out) {
         v.push(1)
         out.push(&v[0])   //~ W0204
     }
-    k()
+    k()   //~ W0204
 }
 // A closure that captures a local goes behind a reference parameter.
 fn closure_behind(cb: &Cb) / mut(cb.f) {

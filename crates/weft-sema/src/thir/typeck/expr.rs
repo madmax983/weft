@@ -820,6 +820,7 @@ impl Tc<'_> {
     }
 
     fn match_pattern(&mut self, pat: &Pattern, ty: &Ty, by_ref: bool, sval: &Val) {
+        let ty = &self.open_fns(ty);
         self.rec.pat_ty(pat.id, ty);
         let refs = self.ref_depth(ty);
         self.rec
@@ -843,7 +844,7 @@ impl Tc<'_> {
                         ..sval.clone()
                     }
                 };
-                let l = self.new_local(&id.name, v.ty.clone());
+                let l = self.new_local(&id.name, &v.ty);
                 self.rec_bind(Binder::Pat(pat.id), l);
                 self.assign_local(l, &v);
             }
@@ -1054,7 +1055,7 @@ impl Tc<'_> {
                 (None, None) => self.inf.fresh(),
             };
             ptys.push(ty.clone());
-            let l = self.new_local(&p.name.name, ty.clone());
+            let l = self.new_local(&p.name.name, &ty);
             self.rec_bind(Binder::ClosureParam(ce, idx(i)), l);
             let fn_param = matches!(self.inf.shallow(&ty), Ty::Fn(_)).then_some((si, i));
             self.assign_local(
@@ -1209,7 +1210,7 @@ impl Tc<'_> {
         self.live = true;
         let h = self.rec.top();
         for (i, (p, pt)) in c.params.iter().zip(&op.params).enumerate() {
-            let l = self.new_local(&p.name.name, pt.clone());
+            let l = self.new_local(&p.name.name, pt);
             if let Some(h) = h {
                 self.rec_bind(Binder::ClauseParam(h, self.rec.clause, idx(i)), l);
             }
@@ -1224,7 +1225,7 @@ impl Tc<'_> {
             );
         }
         let kty = Ty::Cont(Box::new(op.ret.clone()), Box::new(ty.clone()));
-        let k = self.new_local("resume", kty);
+        let k = self.new_local("resume", &kty);
         if let Some(h) = h {
             self.rec_bind(Binder::Resume(h, self.rec.clause), k);
         }
@@ -1259,7 +1260,7 @@ impl Tc<'_> {
 
     fn scope(&mut self, binder: &ast::Ident, body: &ast::Block) -> Val {
         self.push_frame();
-        let l = self.new_local(&binder.name, Ty::Scope);
+        let l = self.new_local(&binder.name, &Ty::Scope);
         if let Some(e) = self.rec.top() {
             self.rec_bind(Binder::Scope(e), l);
         }

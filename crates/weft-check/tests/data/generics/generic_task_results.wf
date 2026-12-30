@@ -1,0 +1,42 @@
+// A generic body that starts a task with the result type `T` (issue #73, hole
+// hunt round 19): the caller gives the linear type, so the error is at the
+// call. The proof does not cover these generic bodies: the flags of the task
+// handle depend on `T`. So they are not in the corpus of `tests/programs`.
+linear struct Lk { id: u64 }
+linear struct Tx { id: u64 }
+    on abort = tx_abort
+
+fn tx_abort(t: Tx) { let Tx(id) = t; print("abort", id) }
+fn unlock(l: Lk) { let Lk(id) = l; print("unlock", id) }
+fn commit(t: Tx) { let Tx(id) = t; print("commit", id) }
+fn mk_tx() -> Tx { Tx { id: 3 } }
+fn mk_n() -> u64 { 3 }
+fn begin() -> Lk { Lk { id: 1 } }
+
+fn detach_drop<T>(f: fn() -> T) {
+    scope { s =>
+        let t = s.spawn(f)
+        t.detach()
+    }
+}
+fn bad_control_generic() {
+    detach_drop(mk_tx)   //~ W0601
+}
+
+// The generic body holds the result while its owner can abort.
+fn joined_by<T>(mk: fn() -> T, k: fn(T)) / async {
+    scope { s =>
+        let t = s.spawn(mk)
+        k(t.join())
+    }
+}
+fn bad_join_generic() / async {
+    joined_by(begin, unlock)   //~ W0602
+}
+
+// Clean: `T` is not linear, or the caller gives `on abort` and `commit`.
+fn main() / async {
+    detach_drop(mk_n)
+    joined_by(mk_tx, commit)
+    joined_by(mk_n, |n| print(n))
+}

@@ -520,6 +520,7 @@ fn the_committed_tier1_manifest_is_current() {
     let sets = |s: &str| fresh.entries.iter().filter(|e| e.set == s).count();
     // Plan stage C3 moved the targets O3-5, O3-6, R3RT2 and R3RT3 to the
     // corpus: the `ir` pipeline (the default) reports each marker.
-    assert_eq!(sets("ir_targets"), 2);
+    // Round 19 of the hole hunt moved F3-6 and F3-2, so no target is open.
+    assert_eq!(sets("ir_targets"), 0);
     assert!(sets("probes") > 3000, "{} probes", sets("probes"));
 }

@@ -22,13 +22,14 @@ fn f20 count(Rc<Cache>, &u64) -> () / (): b29
 fn f21 fill_value(Rc<Cache>) -> () / (): b30
 fn f22 store_param_ref(Rc<Calls>, &u64) -> () / (): b31
 fn f23 closure_param_group(Rc<Calls>) -> () / (): b33
-fn f24 store_closure_value(Rc<Calls>) -> () / (): b35
-fn f25 main() -> (): b37
-fn f26 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
-fn f27 Vec.new<T0>() -> Vec<T0> / (): extern
-fn f28 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
-fn f29 Rc.new<T0>(T0) -> Rc<T0> / (): extern
-fn f30 Rc.clone<T0>(&Rc<T0>) -> Rc<T0> / (): extern
+fn f24 closure_param_group_late(Rc<Calls>) -> () / (): b35
+fn f25 store_closure_value(Rc<Calls>) -> () / (): b37
+fn f26 main() -> (): b39
+fn f27 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f28 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f29 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
+fn f30 Rc.new<T0>(T0) -> Rc<T0> / (): extern
+fn f31 Rc.clone<T0>(&Rc<T0>) -> Rc<T0> / (): extern
 closure c0: body b11, maker b10, cap_env e0, captures [ByRef _2]
 closure c1: body b13, maker b12, cap_env e0, captures [Kept _5]
 closure c2: body b15, maker b14, cap_env e0, captures [ByRef _2]
@@ -38,7 +39,8 @@ closure c5: body b21, maker b20, cap_env e0, captures [ByRef _1]
 closure c6: body b27, maker b26, cap_env e0, captures [ByRef _2]
 closure c7: body b32, maker b31, cap_env e0, captures [Kept _2]
 closure c8: body b34, maker b33, cap_env e0, captures [ByRef _1]
-closure c9: body b36, maker b35, cap_env e0, captures [Kept _2]
+closure c9: body b36, maker b35, cap_env e0, captures [ByRef _1]
+closure c10: body b38, maker b37, cap_env e0, captures [Kept _2]
 handler h0 main.Keep: handled b23, site b22, clauses [keep: b24]
 cap_env e0
 cap_env e1: parent e0, main.Keep _1
@@ -1094,7 +1096,76 @@ body b32: closure c7; parent b31; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b33: fn closure_param_group; cap_env e0; unwind_exit bb8
+body b33: fn closure_param_group; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: Rc<Calls> (Param(0) `c`)
+  _2: fn(&u64) -> () (User `put`)
+  _3: &Rc<Calls> (Temp(Operand))
+  _4: fn(&u64) -> () (Temp(Callee))
+  _5: &u64 (Temp(Operand))
+  _6: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    _2 = closure c8(move _3)
+    Dead(_3)
+    Live(_4)
+    _4 = copy _2
+    Live(_5)
+    Live(_6)
+    _6 = const 0usize
+    Bounds((*_1).2, copy _6)
+    _5 = &(*_1).2[_6]
+    _0 = call (copy _4)(move _5) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
+
+body b34: closure c8; parent b33; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: fn(&u64) -> () (Env)
+  _2: &u64 (Param(0) `x`)
+  _3: &u64 (Temp(Operand))
+  _4: &Vec<&u64> (Temp(Receiver))
+  bb0:
+    Live(_3)
+    _3 = copy _2
+    Live(_4)
+    _4 = &(*(*_1.0)).1
+    _0 = call Vec.push<&u64>(move _4, move _3) / e0 -> [bb1]
+  bb1:
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b35: fn closure_param_group_late; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Rc<Calls> (Param(0) `c`)
   _2: () (Temp(Discarded))
@@ -1115,7 +1186,7 @@ body b33: fn closure_param_group; cap_env e0; unwind_exit bb8
     Live(_4)
     Live(_5)
     _5 = &_1
-    _4 = closure c8(move _5)
+    _4 = closure c9(move _5)
     Dead(_5)
     Live(_6)
     _6 = copy _4
@@ -1152,7 +1223,7 @@ body b33: fn closure_param_group; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b34: closure c8; parent b33; cap_env e0; unwind_exit bb2
+body b36: closure c9; parent b35; cap_env e0; unwind_exit bb2
   _0: () (Return)
   _1: fn(&u64) -> () (Env)
   _2: &u64 (Param(0) `x`)
@@ -1172,7 +1243,7 @@ body b34: closure c8; parent b33; cap_env e0; unwind_exit bb2
   bb2 (cleanup):
     UnwindExit
 
-body b35: fn store_closure_value; cap_env e0; unwind_exit bb2
+body b37: fn store_closure_value; cap_env e0; unwind_exit bb2
   _0: () (Return)
   _1: Rc<Calls> (Param(0) `c`)
   _2: u64 (User `n`)
@@ -1182,7 +1253,7 @@ body b35: fn store_closure_value; cap_env e0; unwind_exit bb2
     Live(_2)
     _2 = const 3u64
     Live(_3)
-    _3 = closure c9(copy _2)
+    _3 = closure c10(copy _2)
     Live(_4)
     _4 = &(*_1).0
     _0 = call Vec.push<fn() -> ()>(move _4, move _3) / e0 -> [bb1]
@@ -1195,7 +1266,7 @@ body b35: fn store_closure_value; cap_env e0; unwind_exit bb2
   bb2 (cleanup):
     UnwindExit
 
-body b36: closure c9; parent b35; cap_env e0; unwind_exit bb1
+body b38: closure c10; parent b37; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -1205,7 +1276,7 @@ body b36: closure c9; parent b35; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b37: fn main; cap_env e0; unwind_exit bb37
+body b39: fn main; cap_env e0; unwind_exit bb38
   _0: () (Return)
   _1: Rc<Cache> (User `c`)
   _2: Cache (Temp(Operand))
@@ -1228,16 +1299,18 @@ body b37: fn main; cap_env e0; unwind_exit bb37
   _19: Vec<&u64> (Temp(Operand))
   _20: Vec<u64> (Temp(Operand))
   _21: () (Temp(Discarded))
-  _22: Rc<Calls> (Temp(Operand))
-  _23: &Rc<Calls> (Temp(Receiver))
-  _24: () (Temp(Discarded))
-  _25: Rc<Calls> (Temp(Operand))
-  _26: &Rc<Calls> (Temp(Receiver))
-  _27: fn() -> () (User `f`)
-  _28: usize (Temp(Operand))
-  _29: () (Temp(Discarded))
+  _22: &Vec<u64> (Temp(Receiver))
+  _23: () (Temp(Discarded))
+  _24: Rc<Calls> (Temp(Operand))
+  _25: &Rc<Calls> (Temp(Receiver))
+  _26: () (Temp(Discarded))
+  _27: Rc<Calls> (Temp(Operand))
+  _28: &Rc<Calls> (Temp(Receiver))
+  _29: fn() -> () (User `f`)
   _30: usize (Temp(Operand))
-  _31: &Vec<&u64> (Temp(Receiver))
+  _31: () (Temp(Discarded))
+  _32: usize (Temp(Operand))
+  _33: &Vec<&u64> (Temp(Receiver))
   bb0:
     Live(_1)
     Live(_2)
@@ -1259,7 +1332,7 @@ body b37: fn main; cap_env e0; unwind_exit bb37
     _7 = &_1
     _6 = call Rc.clone<Cache>(move _7) / e0 -> [bb4]
   bb4:
-    _5 = call fill_self(move _6) / e0 -> [bb5, unwind: bb32]
+    _5 = call fill_self(move _6) / e0 -> [bb5, unwind: bb33]
   bb5:
     Dead(_7)
     Dead(_6)
@@ -1270,7 +1343,7 @@ body b37: fn main; cap_env e0; unwind_exit bb37
     _10 = &_1
     _9 = call Rc.clone<Cache>(move _10) / e0 -> [bb6]
   bb6:
-    _8 = call fill_value(move _9) / e0 -> [bb7, unwind: bb29]
+    _8 = call fill_value(move _9) / e0 -> [bb7, unwind: bb30]
   bb7:
     Dead(_10)
     Dead(_9)
@@ -1313,105 +1386,112 @@ body b37: fn main; cap_env e0; unwind_exit bb37
     Dead(_17)
     Live(_21)
     Live(_22)
-    Live(_23)
-    _23 = &_16
-    _22 = call Rc.clone<Calls>(move _23) / e0 -> [bb14]
+    _22 = &(*_16).2
+    _21 = call Vec.push<u64>(move _22, const 2u64) / e0 -> [bb14]
   bb14:
-    _21 = call closure_param_group(move _22) / e0 -> [bb15, unwind: bb25]
-  bb15:
-    Dead(_23)
     Dead(_22)
     Dead(_21)
+    Live(_23)
     Live(_24)
     Live(_25)
-    Live(_26)
-    _26 = &_16
-    _25 = call Rc.clone<Calls>(move _26) / e0 -> [bb16]
+    _25 = &_16
+    _24 = call Rc.clone<Calls>(move _25) / e0 -> [bb15]
+  bb15:
+    _23 = call closure_param_group(move _24) / e0 -> [bb16, unwind: bb26]
   bb16:
-    _24 = call store_closure_value(move _25) / e0 -> [bb17, unwind: bb22]
-  bb17:
-    Dead(_26)
     Dead(_25)
     Dead(_24)
+    Dead(_23)
+    Live(_26)
     Live(_27)
     Live(_28)
-    _28 = const 0usize
-    Bounds((*_16).0, copy _28)
-    _27 = copy (*_16).0[_28]
-    Dead(_28)
-    Live(_29)
-    _29 = call (copy _27)() / e0 -> [bb18, unwind: bb20]
+    _28 = &_16
+    _27 = call Rc.clone<Calls>(move _28) / e0 -> [bb17]
+  bb17:
+    _26 = call store_closure_value(move _27) / e0 -> [bb18, unwind: bb23]
   bb18:
-    Dead(_29)
-    Live(_30)
-    Live(_31)
-    _31 = &(*_16).1
-    _30 = call Vec.len<&u64>(move _31) / e0 -> [bb19]
-  bb19:
-    Print(copy _30)
-    _0 = const ()
+    Dead(_28)
     Dead(_27)
+    Dead(_26)
+    Live(_29)
+    Live(_30)
+    _30 = const 0usize
+    Bounds((*_16).0, copy _30)
+    _29 = copy (*_16).0[_30]
+    Dead(_30)
+    Live(_31)
+    _31 = call (copy _29)() / e0 -> [bb19, unwind: bb21]
+  bb19:
+    Dead(_31)
+    Live(_32)
+    Live(_33)
+    _33 = &(*_16).1
+    _32 = call Vec.len<&u64>(move _33) / e0 -> [bb20]
+  bb20:
+    Print(copy _32)
+    _0 = const ()
+    Dead(_29)
     Dead(_16)
     Dead(_1)
-    Dead(_31)
-    Dead(_30)
+    Dead(_33)
+    Dead(_32)
     Return
-  bb20 (cleanup):
-    Dead(_29)
-    Goto(bb21)
   bb21 (cleanup):
-    Dead(_27)
-    Goto(bb28)
+    Dead(_31)
+    Goto(bb22)
   bb22 (cleanup):
-    Dead(_26)
-    Goto(bb23)
+    Dead(_29)
+    Goto(bb29)
   bb23 (cleanup):
-    UnwindValue(_25, Drop)
-    Dead(_25)
+    Dead(_28)
     Goto(bb24)
   bb24 (cleanup):
-    Dead(_24)
-    Goto(bb28)
+    UnwindValue(_27, Drop)
+    Dead(_27)
+    Goto(bb25)
   bb25 (cleanup):
-    Dead(_23)
-    Goto(bb26)
+    Dead(_26)
+    Goto(bb29)
   bb26 (cleanup):
-    UnwindValue(_22, Drop)
-    Dead(_22)
+    Dead(_25)
     Goto(bb27)
   bb27 (cleanup):
-    Dead(_21)
+    UnwindValue(_24, Drop)
+    Dead(_24)
     Goto(bb28)
   bb28 (cleanup):
+    Dead(_23)
+    Goto(bb29)
+  bb29 (cleanup):
     UnwindValue(_16, Drop)
     Dead(_16)
-    Goto(bb35)
-  bb29 (cleanup):
-    Dead(_10)
-    Goto(bb30)
+    Goto(bb36)
   bb30 (cleanup):
-    UnwindValue(_9, Drop)
-    Dead(_9)
+    Dead(_10)
     Goto(bb31)
   bb31 (cleanup):
-    Dead(_8)
-    Goto(bb35)
+    UnwindValue(_9, Drop)
+    Dead(_9)
+    Goto(bb32)
   bb32 (cleanup):
-    Dead(_7)
-    Goto(bb33)
+    Dead(_8)
+    Goto(bb36)
   bb33 (cleanup):
-    UnwindValue(_6, Drop)
-    Dead(_6)
+    Dead(_7)
     Goto(bb34)
   bb34 (cleanup):
-    Dead(_5)
+    UnwindValue(_6, Drop)
+    Dead(_6)
     Goto(bb35)
   bb35 (cleanup):
-    UnwindValue(_1, Drop)
-    Dead(_1)
+    Dead(_5)
     Goto(bb36)
   bb36 (cleanup):
-    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
     Goto(bb37)
   bb37 (cleanup):
+    Dead(_0)
+    Goto(bb38)
+  bb38 (cleanup):
     UnwindExit

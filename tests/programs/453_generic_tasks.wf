@@ -1,0 +1,90 @@
+// A generic function gives a value of a type parameter to a task (hole hunt
+// round 24). The type argument can hold an `Rc`:
+//
+// - a task of a `scope` that captures the value stays on its worker;
+// - a branch of a `fork` runs on another thread, so an argument with an `Rc`
+//   is W0401 at the call. The type of a closure does not say what it
+//   captures, so the check reads the closures in the argument.
+struct R { k: u64 }
+struct Held { f: fn() }
+struct Pair<T> { x: T, n: u64 }
+fn look<T>(x: &T) { () }
+fn of_ref(z: &Rc<R>) -> fn() { || print(z.k) }
+fn around(f: fn()) -> fn() { || f() }
+
+fn in_scope<T>(x: T) {
+    scope { s => let t = s.spawn(|| look(&x)); t.join(); () }
+}
+fn in_scope_of_closure<T>(x: T) {
+    let p = Pair { x: x, n: 1 }
+    let c = || { scope { s => let t = s.spawn(|| look(&p.x)); t.join(); () } }
+    c()
+}
+fn forks<T>(x: T) {
+    fork(|| look(&x), || print(1))
+    ()
+}
+fn forks_ref<T>(x: &T) {
+    fork(|| look(x), || print(1))
+    ()
+}
+fn in_callee<T>(x: T) { forks_ref(&x) }
+fn each<T>(xs: Vec<T>) { xs.par_iter().for_each(|x| look(x)) }
+fn gives(f: fn()) { forks(f) }
+
+fn good_tasks() {
+    let z = Rc.new(R { k: 1 })
+    in_scope(Rc.new(R { k: 1 }))
+    in_scope_of_closure(|| print(z.k))
+    in_scope([1, 2])
+}
+fn good_forks() {
+    let m = 7
+    forks(m)
+    forks(|| print(m))
+    forks(Held { f: || print(m) })
+    forks(around(|| print(m)))
+    in_callee([|| print(m), || print(2)])
+    each([|| print(m)])
+    gives(|| print(m))
+}
+fn bad_type() {
+    forks(Rc.new(R { k: 1 }))   //~ W0401
+}
+fn bad_closure() {
+    let z = Rc.new(R { k: 1 })
+    forks(|| print(z.k))   //~ W0401
+}
+fn bad_in_struct() {
+    let z = Rc.new(R { k: 1 })
+    forks(Held { f: || print(z.k) })   //~ W0401
+}
+fn bad_in_list() {
+    let z = Rc.new(R { k: 1 })
+    in_callee([|| print(2), || print(z.k)])   //~ W0401
+}
+fn bad_parallel_chain() {
+    let z = Rc.new(R { k: 1 })
+    each([|| print(z.k)])   //~ W0401
+}
+fn bad_behind_ref() {
+    let z = Rc.new(R { k: 1 })
+    let c = || print(z.k)
+    forks_ref(&c)   //~ W0401
+}
+fn bad_result() {
+    let z = Rc.new(R { k: 1 })
+    forks(of_ref(&z))   //~ W0401
+}
+fn bad_result_around() {
+    let z = Rc.new(R { k: 1 })
+    forks(around(|| print(z.k)))   //~ W0401
+}
+fn bad_parameter() {
+    let z = Rc.new(R { k: 1 })
+    gives(|| print(z.k))   //~ W0401
+}
+fn main() {
+    good_tasks()
+    good_forks()
+}

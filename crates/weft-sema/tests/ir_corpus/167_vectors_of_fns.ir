@@ -134,7 +134,7 @@ body b5: fn items_in_option_and_field; cap_env e0; unwind_exit bb11
   _4: &Vec<fn() -> () / ()> (Temp(Receiver))
   _5: Option<Vec<fn() -> () / ()>> (User `o`)
   _6: usize (Temp(Scrutinee))
-  _7: Vec<fn() -> () / ()> (User `v`)
+  _7: Vec<fn() -> ()> (User `v`)
   _8: Fns (User `k`)
   _9: fn() -> () (User `g`)
   _10: usize (Temp(Operand))
