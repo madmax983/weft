@@ -154,13 +154,14 @@ theorem simIn_code (n : Nat) (fs : List SFrame) (h : AllCode fs)
       have ih' := ih n (fun w hw => h w (List.mem_cons_of_mem _ hw))
         (fun w hw => hn w (List.mem_cons_of_mem _ hw))
       rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ |
-          ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩
+          ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ | ⟨sid, ts, h0, rfl⟩
       · exact ih'
       · exact ih'
       · exact ih'
       · exact ih'
       · exact ih'
       · exact absurd rfl (hn _ (List.mem_cons_self ..) si so)
+      · exact ih'
 
 theorem stack_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
@@ -191,8 +192,8 @@ theorem simIn_code_mem (m : Nat) (fs : List SFrame) (h : AllCode fs) (si : Nat)
     | succ m =>
       have ih' := ih m (fun w hw => h w (List.mem_cons_of_mem _ hw))
       rcases h w (List.mem_cons_self ..) with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ |
-          ⟨id, th, rfl⟩ | ⟨si', so, rfl⟩
-      rotate_right
+          ⟨id, th, rfl⟩ | ⟨si', so, rfl⟩ | ⟨sid, ts, h0, rfl⟩
+      rotate_right 2
       · simp only [simIn.go] at hs; cases hs; exact ⟨so, List.mem_cons_self ..⟩
       all_goals
         simp only [simIn.go] at hs

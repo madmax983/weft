@@ -3195,7 +3195,7 @@ theorem failTell_run {env : Env} {tys : Tys} {B : BodyId → Prop}
       · rw [hw] at h; cases h
     rw [taskView_frames] at hcode
     obtain ⟨w, hwm, hwf⟩ := List.any_eq_true.mp hany
-    have hwe : w = .scope sid := by
+    have hwe : w = .scope sid ∨ ∃ ts h, w = .fork sid ts h := by
       have hwc : AllCode [w] := by
         intro w' hw'
         cases List.mem_singleton.mp hw'
@@ -3206,12 +3206,17 @@ theorem failTell_run {env : Env} {tys : Tys} {B : BodyId → Prop}
             Bool.false_eq_true, List.mem_singleton] at hwm
           exact .inl ⟨f, hwm⟩
       rcases hwc w (List.mem_singleton_self _) with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨x, rfl⟩ |
-        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨x, ts, h, rfl⟩
       rotate_left 3
-      · simp only [beq_iff_eq] at hwf; rw [hwf]
+      · simp only [beq_iff_eq] at hwf; rw [hwf]; exact .inl rfl
+      rotate_left 2
+      · simp only [beq_iff_eq] at hwf; rw [hwf]; exact .inr ⟨ts, h, rfl⟩
       all_goals cases hwf
     refine ⟨sid, sc, ?_, by rw [tv_scopes]; exact hsc1, hfl, hpr, (tv_cur ..).symm⟩
-    rw [taskView_frames, ← hwe]; exact hwm
+    rw [taskView_frames]
+    rcases hwe with rfl | ⟨ts, h, rfl⟩
+    · exact .inl hwm
+    · exact .inr ⟨ts, h, hwm⟩
   obtain ⟨e, hQ2, hsim⟩ := wake_core hQ1 sc.owner trivial t ht hb' hsl
   have hC2 := canc_wakeN ht hb' e
   exact ⟨_, run_wakeN s1 sc.owner t ht hb' hsim, hS1.ofCore hQ2 e, sc.children ++ [sc.owner],
@@ -4108,7 +4113,7 @@ theorem kids_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       (SchedN env tys B ann s' ∧ s'.flow = .block) := by
   obtain ⟨_, _, W, hA, hFU⟩ := hU.unw
   obtain ⟨fs, ab, af, p, Y, hfr, hn⟩ : ∃ fs ab af p Y, s.frames = .unwind fs ab af p [] :: Y ∧
-      ¬ ((p = false → NoPend s fs) ∧ (ab = [] → ∀ sid more, fs ≠ .scope sid :: more) ∧
+      ¬ ((p = false → NoPend s fs) ∧ (ab = [] → ∀ w more, fs = w :: more → NoScopeW w) ∧
         ∀ k more, ab ≠ .task k :: more) := by
     refine Classical.byContradiction fun h => hnw fun fs ab af p Y hfr => ?_
     exact Classical.byContradiction fun h' => h ⟨fs, ab, af, p, Y, hfr, h'⟩
@@ -4153,33 +4158,41 @@ theorem kids_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     · cases h
       exact safe_mono _ s _ _ (abort_task_step hR hfl hU hfr hp hk) fun _ _ h => .inl h
   -- The next frame is the mark of a scope.
-  obtain ⟨rfl, sid, more, rfl⟩ : ab = [] ∧ ∃ sid more, fs = .scope sid :: more := by
-    refine Classical.byContradiction fun h => hn ⟨hp, fun hab sid more hfs => h ⟨hab, sid, more, hfs⟩,
-      fun k more e => htk ⟨k, more, e⟩⟩
-  obtain ⟨sc, hsc, how⟩ : ∃ sc, s.scopes[sid]? = some sc ∧ sc.owner = s.cur := by
-    rcases hcode _ (List.mem_cons_self ..) with ⟨f, h⟩ | ⟨i, c, o, h⟩ | ⟨j, r', h, -⟩ | ⟨id, th, h⟩ |
-      ⟨si, h, -⟩ | ⟨sid', sc, h, hsc, how⟩ <;> cases h
-    exact ⟨sc, hsc, how⟩
+  obtain ⟨rfl, mk, more, rfl, hmk⟩ : ab = [] ∧ ∃ mk more, fs = mk :: more ∧ ¬ NoScopeW mk := by
+    refine Classical.byContradiction fun h => hn ⟨hp, fun hab w more hfs =>
+      Classical.byContradiction fun hw => h ⟨hab, w, more, hfs, hw⟩, fun k more e => htk ⟨k, more, e⟩⟩
+  obtain ⟨sid, sc, hsc, how, hmkE⟩ : ∃ sid sc, s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧
+      (mk = .scope sid ∨ ∃ ts h, mk = .fork sid ts h) := by
+    rcases hcode _ (List.mem_cons_self ..) with ⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, -⟩ |
+      ⟨id, th, rfl⟩ | ⟨si, rfl, -⟩ | ⟨sid', sc, rfl, hsc, how⟩ | ⟨sid', ts, h, sc, rfl, hsc, how⟩
+    · exact (hmk (noScopeW_code _)).elim
+    · exact (hmk (by simp [NoScopeW])).elim
+    · exact (hmk (by simp [NoScopeW])).elim
+    · exact (hmk (by simp [NoScopeW])).elim
+    · exact (hmk (by simp [NoScopeW])).elim
+    · exact ⟨sid', sc, hsc, how, .inl rfl⟩
+    · exact ⟨sid', sc, hsc, how, .inr ⟨ts, h, rfl⟩⟩
   let s1 : State := { s with frames := .unwind more [] af true [] :: Y }
-  have hR1 : RunInv env tys B ann s1 := runInv_tail (P := [.scope sid]) (ab' := []) hR hfl hU hfr
-  have hU1 : UnwI env tys B ann s1 := hU.tail (P := [.scope sid]) (ab' := []) hfr
+  have hR1 : RunInv env tys B ann s1 := runInv_tail (P := [mk]) (ab' := []) hR hfl hU hfr
+  have hU1 : UnwI env tys B ann s1 := hU.tail (P := [mk]) (ab' := []) hfr
   refine (safe_congr2 _ _ s s1 _ (run_unwindStep_frame env s _ more af p Y hfr hp)).mpr ?_
   have hsc1 : s1.scopes[sid]? = some sc := hsc
   by_cases hne : (sc.children.filter fun c => !DoneB s1 c) = []
   rotate_left
   · -- A child is not done: the mark goes back, and the task waits.
-    let s2 : State := { s with frames := .unwind (.scope sid :: more) [] af false [] :: Y }
+    let s2 : State := { s with frames := .unwind (mk :: more) [] af false [] :: Y }
     have hR2 : RunInv env tys B ann s2 := runInv_tail (P := []) (ab' := []) hR hfl hU hfr
     have hU2 : UnwI env tys B ann s2 := hU.tail (P := []) (ab' := []) hfr
     have hne' : (!(sc.children.filter fun c => !DoneB s1 c).isEmpty) = true := by
       cases h : sc.children.filter fun c => !DoneB s1 c with
       | nil => exact absurd h hne
       | cons _ _ => rfl
-    have e : StateT.run (ExceptT.run (unwindFrame env (.scope sid))) s1 =
+    have e : StateT.run (ExceptT.run (unwindFrame env mk)) s1 =
         StateT.run (ExceptT.run (waitChildren (sc.children.filter fun c => !DoneB s1 c))) s2 := by
-      unfold unwindFrame
-      simp only [run_bind, run_get, run_notDone, hsc1, Option.map_some, Option.getD_some, hne', ↓reduceIte]
-      rfl
+      rcases hmkE with rfl | ⟨ts, h, rfl⟩ <;>
+      · unfold unwindFrame
+        simp only [run_bind, run_get, run_notDone, hsc1, Option.map_some, Option.getD_some, hne', ↓reduceIte]
+        rfl
     refine (safe_congr2 _ _ s1 s2 _ e).mpr ?_
     exact safe_mono _ s2 _ _ (wait_children hR2.toRunBase hU2 ⟨_, _, _, _, _, _, rfl⟩ _ hne
       fun k hk => ⟨⟨sid, sc, hsc, how, (hdn _ _ k hk).1⟩, (hdn _ _ k hk).2⟩) fun _ _ h => .inr h
@@ -4210,13 +4223,14 @@ theorem kids_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       · rw [h] at e; cases e
     have hR2 := runInv_clr hR1.toRunBase hfl hU1 hC hall
     have hf2 : s2.frames = .unwind more [] af true [] :: Y := by rw [hC.rest]
-    have e : StateT.run (ExceptT.run (unwindFrame env (.scope sid))) s1 = (.ok (), s2) := by
-      unfold unwindFrame
-      simp only [run_bind, run_get, run_notDone, hsc1, Option.map_some, Option.getD_some, hne,
-        List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, h2]
-      unfold addToUnwind
-      simp only [run_bind, run_get, hf2, run_modify, List.nil_append]
-      rw [← hf2]
+    have e : StateT.run (ExceptT.run (unwindFrame env mk)) s1 = (.ok (), s2) := by
+      rcases hmkE with rfl | ⟨ts, h, rfl⟩ <;>
+      · unfold unwindFrame
+        simp only [run_bind, run_get, run_notDone, hsc1, Option.map_some, Option.getD_some, hne,
+          List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ↓reduceIte, h2]
+        unfold addToUnwind
+        simp only [run_bind, run_get, hf2, run_modify, List.nil_append]
+        rw [← hf2]
     unfold Safe
     rw [e]
     exact .inl ⟨hR2, by rw [hC.rest]⟩
@@ -4241,9 +4255,9 @@ theorem noWait_or {env : Env} {tys : Tys} {B : BodyId → Prop}
     simp only [List.cons.injEq, SFrame.unwind.injEq] at e
     obtain ⟨⟨rfl, rfl, -, rfl, -⟩, -⟩ := e
     rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, -⟩
-    · exact ⟨(fun e => by cases e), (fun _ _ _ e => by cases e), (fun _ _ e => by cases e)⟩
+    · exact ⟨(fun e => by cases e), (fun _ _ _ e => by cases e; exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩), (fun _ _ e => by cases e)⟩
     · exact ⟨fun _ => noPend_of_nil (childrenIn_fresh hk (vOf_framesU hv) hTd hnk hnw hnc),
-        (fun _ _ _ e => by cases e), (fun _ _ e => by cases e)⟩
+        (fun _ _ _ e => by cases e; exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩), (fun _ _ e => by cases e)⟩
   · obtain ⟨_, _, _, _, _, _, hf, -⟩ := h
     exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
 

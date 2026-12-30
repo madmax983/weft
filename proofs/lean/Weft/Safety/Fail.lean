@@ -96,7 +96,7 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .scope sid :: .code g :: ws, b, _, ⟨hw0, ⟨_, sc, hsc, how, _⟩, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inr (.inr (.inr (.inr (.inr ⟨sid, sc, rfl, hsc, how⟩))))
+    · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨sid, sc, rfl, hsc, how⟩)))))
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
@@ -161,11 +161,11 @@ theorem chain_noScope {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyI
     {s : State} (hn : NoScopes env B) :
     (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
       Chain env tys B ann s b he ws → (∀ w ∈ ws, isUnwind w = false) →
-      ∀ w ∈ ws, ∀ sid, w ≠ .scope sid
+      ∀ w ∈ ws, NoScopeW w
   | [], _, _, _, _, _, hw => absurd hw (by simp)
   | .code g :: ws, _, _, ⟨_, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ hw)) w hw
   | .scope _ :: .code g :: ws, b, _, ⟨hw0, ⟨hsc, _⟩, _, _⟩, _, w, hw => by
     exfalso
@@ -173,28 +173,113 @@ theorem chain_noScope {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyI
     exact (hn _ _ hw0.inB hbd).1 _ blk sc d n u hblk hk
   | .handle _ _ _ :: .code g :: ws, _, _, ⟨_, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .clause _ :: .code g :: ws, _, _, ⟨_, _, _, hc, _⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .timeout _ _ :: .code g :: ws, _, _, ⟨_, _, _, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .sim _ _ :: .code g :: ws, _, _, ⟨_, _, _, _, _, hc⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩
     · exact chain_noScope hn ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .handle _ _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .handle _ _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .clause _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .unwind .. :: _, _, _, _, hac, _, _ => absurd (hac _ (List.mem_cons_self ..)) (by simp [isUnwind])
+  | .scope _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .scope _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .timeout _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .unwind .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .scope _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .timeout .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .sim .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .sim _ _ :: .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+  | .fork .. :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
+
+/-- A chain with no unwinding has no `fork` mark (stage FK): a `fork` mark is only on top
+of a stack. -/
+theorem chain_noFork {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s : State} :
+    (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
+      Chain env tys B ann s b he ws → (∀ w ∈ ws, isUnwind w = false) →
+      ∀ w ∈ ws, ∀ sid ts h, w ≠ .fork sid ts h
+  | [], _, _, _, _, _, hw => absurd hw (by simp)
+  | .code g :: ws, _, _, ⟨_, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    · exact chain_noFork ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ hw)) w hw
+  | .scope _ :: .code g :: ws, _, _, ⟨_, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    · exact chain_noFork ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .handle _ _ _ :: .code g :: ws, _, _, ⟨_, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    · exact chain_noFork ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .clause _ :: .code g :: ws, _, _, ⟨_, _, _, hc, _⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    · exact chain_noFork ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .timeout _ _ :: .code g :: ws, _, _, ⟨_, _, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    · exact chain_noFork ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
+  | .sim _ _ :: .code g :: ws, _, _, ⟨_, _, _, _, _, hc⟩, hac, w, hw => by
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    rcases List.mem_cons.mp hw with rfl | hw
+    · intro _ _ _ e; cases e
+    · exact chain_noFork ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .handle _ _ _ :: [], _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .handle _ _ _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
   | .handle _ _ _ :: .clause _ :: _, _, _, h, _, _, _ => absurd h (by simp [Chain])
@@ -376,20 +461,21 @@ theorem FramesU.simLt {env : Env} {s : State} {W : List SFrame} (h : FramesU env
   intro w hw si o e
   subst e
   rcases h.each _ hw with ⟨_, e, -⟩ | ⟨_, _, _, e⟩ | ⟨_, _, e, -⟩ | ⟨_, _, e⟩ | ⟨_, e, h⟩ |
-    ⟨_, _, e, -⟩ <;> cases e
+    ⟨_, _, e, -⟩ | ⟨_, _, _, _, e, -⟩ <;> cases e
   exact h
 
 /-- The frames of an unwinding are code frames and marks. -/
 theorem FramesU.code {env : Env} {s : State} {W : List SFrame} (h : FramesU env s W) :
     AllCode W := fun w hw => by
   rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩ |
-    ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
+    ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩ | ⟨sid, ts, h, sc, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
   · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
-  · exact .inr (.inr (.inr (.inr (.inr ⟨si, 0, rfl⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨si, 0, rfl⟩)))))
   · exact .inr (.inr (.inr (.inl ⟨sid, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨sid, ts, h, rfl⟩)))))
 
 /-- The state after `abortTask r`: one unwinding of all the frames, that ends the task
 with `r`. -/
@@ -496,8 +582,8 @@ theorem abort_inv0 {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem allCode_noUnwind {fs : List SFrame} (hc : AllCode fs) : fs.any isUnwind = false := by
   rw [List.any_eq_false]
   intro x hx
-  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ <;>
-    simp [isUnwind]
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ |
+    ⟨sid, ts, h, rfl⟩ <;> simp [isUnwind]
 
 /-- `checkInterrupt` in a cancelled task with no unwinding aborts the task (U4a). -/
 theorem run_checkInterrupt_cancel (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)

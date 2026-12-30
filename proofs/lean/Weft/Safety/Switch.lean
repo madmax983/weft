@@ -198,7 +198,8 @@ def UnwFlat (fs : List SFrame) : Prop :=
 
 theorem AllCode.flat {fs : List SFrame} (h : AllCode fs) : UnwFlat fs := by
   intro W ab af p k hw
-  rcases h _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  rcases h _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ |
+    ⟨_, _, _, h⟩ <;> cases h
 
 theorem OnAbShape.flat {env : Env} {fs : List SFrame} (h : OnAbShape env fs) : UnwFlat fs := by
   obtain ⟨f, W, ab, af, p, k, rest, rfl, hW, hr, -⟩ := h
@@ -231,7 +232,7 @@ theorem IsCellF.of_flat {s : State} {a : Addr} (h : IsCellF s a) (hn : UnwFlat s
   · rcases mem_flatU.mp hw with hw | ⟨W, ab, af, p, k, hu, hwW⟩
     · exact .inl ⟨w, hw, l, ha⟩
     · rcases hn W ab af p k hu w hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
-        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
       · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW ha
         exact .inl ⟨_, hu, l', hl'⟩
       all_goals simp [SFrame.cellOf] at ha
@@ -262,8 +263,8 @@ theorem OwnInvF.of_own' {s : State} (h : OwnInv s) (hn : UnwFlat s.frames) : Own
 /-- Code frames and marks have no unwinding. -/
 theorem allCode_noU {fs : List SFrame} (hc : AllCode fs) : ∀ w ∈ fs, isUnwind w = false := by
   intro x hx
-  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ <;>
-    rfl
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ |
+    ⟨sid, ts, h, rfl⟩ <;> rfl
 
 /-- The frames of the stack of task `i ≠ s.cur` are frames of the other tasks. -/
 theorem sw_mem_task {s : State} {i : Nat} (hi : i ≠ s.cur) {w : SFrame}
@@ -624,7 +625,7 @@ theorem Others.toF' {s : State} (h : Others s) (hn : UnwFlat s.frames) : OthersF
   · rcases mem_flatU.mp hw' with hw' | ⟨W, ab, af, p, k, hu, hwW⟩
     · exact hno w' (List.mem_append_left _ hw') l' hl'
     · rcases hn W ab af p k hu w' hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
-        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+        ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
       · obtain ⟨l2, hl2⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW hl'
         exact hno _ (List.mem_append_left _ hu) l2 hl2
       all_goals simp [SFrame.cellOf] at hl'
@@ -723,7 +724,7 @@ theorem UnwFlat.cell {fs : List SFrame} (hn : UnwFlat fs) {w : SFrame} {l : Loca
   rcases mem_flatU.mp hw with hw | ⟨W, ab, af, p, k, hu, hwW⟩
   · exact ⟨w, hw, l, ha⟩
   · rcases hn W ab af p k hu w hwW with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ |
-      ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+      ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩
     · obtain ⟨l', hl'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := k) hwW ha
       exact ⟨_, hu, l', hl'⟩
     all_goals simp [SFrame.cellOf] at ha

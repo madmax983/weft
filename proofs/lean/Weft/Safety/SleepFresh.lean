@@ -759,15 +759,15 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
         · simp [hw])
   -- No body of the program makes a scope.
   have hnS : ∀ w ∈ Q ++ .handle i c o :: .code g :: (P ++ .timeout id h :: rest),
-      ∀ sid, w ≠ .scope sid := chain_noScope hnkE.noScopes _ _ _ hcq hacQ
-  have hnSl : ∀ w ∈ Wl, ∀ sid, w ≠ .scope sid := by
+      NoScopeW w := chain_noScope hnkE.noScopes _ _ _ hcq hacQ
+  have hnSl : ∀ w ∈ Wl, NoScopeW w := by
     intro w hw
     simp only [Wl, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | hw | hw
-    · intro _ e; cases e
+    · exact noScopeW_code _
     · rw [hrf] at hw
       rcases List.mem_cons.mp hw with rfl | hw
-      · intro _ e; cases e
+      · exact noScopeW_code _
       · refine hnS w ?_
         rcases List.mem_append.mp hw with hw | hw
         · exact List.mem_append_left _ hw
@@ -799,10 +799,12 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
           (fun _ _ _ => linKeepAt_of_eq hV0l)
           fun t ht => by show ResT S' t; rw [hS']; exact ht⟩
       · refine .inr ?_
-        rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm | ⟨si, rfl, hsi⟩ | ⟨sid, sc, rfl, hsc, how⟩
+        rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm | ⟨si, rfl, hsi⟩ | ⟨sid, sc, rfl, hsc, how⟩ |
+          ⟨sid, ts, h0, sc, rfl, hsc, how⟩
         rotate_left 3
         · exact .inr (.inr (.inr (.inl ⟨si, rfl, by rw [hVsm]; exact hsi⟩)))
-        · exact absurd rfl (hnSl _ hw sid)
+        · exact absurd rfl ((hnSl _ hw).1 sid)
+        · exact absurd rfl ((hnSl _ hw).2 sid ts h0)
         · exact .inl hm
         · by_cases e : j = k
           · subst e; exact .inr (.inl ⟨j, _, rfl, hV0k'⟩)
@@ -872,8 +874,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun hm => by
       obtain ⟨_, r', hr', h1, -⟩ := chain_clauseDone _ _ f0.body f0.henv (Nat.le_refl _) hcq hacQ k hm
       rw [hk] at hr'; cases hr'; exact h1 hrst
-  have hnsc : ∀ w ∈ r.frames ++ (SFrame.code g :: (P ++ [.timeout id h])), ∀ sid,
-      w ≠ .scope sid := by
+  have hnsc : ∀ w ∈ r.frames ++ (SFrame.code g :: (P ++ [.timeout id h])), NoScopeW w := by
     intro w hw
     refine hnSl w ?_
     simp only [Wl, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hw ⊢

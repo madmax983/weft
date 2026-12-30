@@ -305,7 +305,7 @@ def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   ∃ (X W1 rest : List SFrame) (h : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
     s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ SFrame.clause k ∉ r.frames ∧ SFrame.clause k ∉ W1 ∧
-    (∀ w ∈ r.frames ++ W1, ∀ sid, w ≠ .scope sid) ∧
+    (∀ w ∈ r.frames ++ W1, NoScopeW w) ∧
     ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ (DropG env s G ∨ PadG env s G k r)) ∧
     (UnwT env tys B (vOf s X W1 rest h pre k r) ∨ UnwTH env tys B ann (vOf s X W1 rest h pre k r))
 
@@ -420,9 +420,9 @@ theorem abortPop_inlK (s : State) (bd : Body) (G : Frame) (k : Nat) (r : ContRec
 frame of `NoKids` in the state. -/
 theorem noKids_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List SFrame}
     (hU : FramesU env (inlK s k r fr) W) (hTd : TemplDrop env s) {w : SFrame} (hw : w ∈ W)
-    (hne : w ≠ .clause k) (hns : ∀ sid, w ≠ .scope sid) : NoKids s w := by
+    (hne : w ≠ .clause k) (hns : NoScopeW w) : NoKids s w := by
   rcases hU.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj⟩ | ⟨id, th, rfl⟩ |
-    ⟨si, rfl, -⟩ | ⟨sid, _, rfl, -⟩
+    ⟨si, rfl, -⟩ | ⟨sid, _, rfl, -⟩ | ⟨sid, ts, h, _, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · have e : j ≠ k := fun e => hne (by rw [e])
@@ -430,7 +430,8 @@ theorem noKids_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List
     exact .inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.rec_of hj' (hU.nf j r' hj).1).1.ch⟩))
   · exact .inr (.inr (.inr (.inl ⟨id, th, rfl⟩)))
   · exact .inr (.inr (.inr (.inr ⟨si, 0, rfl⟩)))
-  · exact absurd rfl (hns sid)
+  · exact absurd rfl (hns.1 sid)
+  · exact absurd rfl (hns.2 sid ts h)
 
 /-- The unwinding of `UnwTF` with the frame `G` of the clause has no child to wait for. -/
 theorem childrenIn_fresh {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W1 rest : List SFrame}
@@ -438,7 +439,7 @@ theorem childrenIn_fresh {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W1 
     (hU : FramesU env (inlK s k r fr) (([.code G] ++ r.frames ++ W1) ++ rest))
     (hTd : TemplDrop env s)
     (hnk : SFrame.clause k ∉ r.frames) (hnw : SFrame.clause k ∉ W1)
-    (hnc : ∀ w ∈ r.frames ++ W1, ∀ sid, w ≠ .scope sid) :
+    (hnc : ∀ w ∈ r.frames ++ W1, NoScopeW w) :
     StateT.run (ExceptT.run (childrenIn (.code G :: .clause k :: W1))) s = (.ok [], s) := by
   unfold childrenIn
   rw [show deepFuel = 99997 + 1 + 1 + 1 from rfl]
@@ -459,7 +460,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     (pre : Bool) (k : Nat) (r : ContRec) (G : Frame)
     (hfr : s.frames = .unwind (.code G :: .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hnk : SFrame.clause k ∉ r.frames)
-    (hnw : SFrame.clause k ∉ W1) (hnc : ∀ w ∈ r.frames ++ W1, ∀ sid, w ≠ .scope sid)
+    (hnw : SFrame.clause k ∉ W1) (hnc : ∀ w ∈ r.frames ++ W1, NoScopeW w)
     (hG : DropG env s G)
     (hv : UnwT env tys B (vOf s [.code G] W1 rest h pre k r) ∨
       UnwTH env tys B ann (vOf s [.code G] W1 rest h pre k r))
@@ -516,11 +517,11 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
       obtain ⟨out, h1, -, h3⟩ := run_childrenIn (.code G :: (r.frames ++ W1)) _
         (fun x hx => hU.coh x (List.cons_subset_cons _ (List.subset_append_left _ _) hx)) hU.nf
         (hTd.inlK hk hst)
-      rw [h3 fun w hw sid => ?_] at h1
+      rw [h3 fun w hw => ?_] at h1
       · exact noPend_of_nil h1
       · rcases List.mem_cons.mp hw with rfl | hw
-        · intro e; cases e
-        · exact hnc w hw sid
+        · exact noScopeW_code _
+        · exact hnc w hw
   have hvirt : StateT.run (ExceptT.run (step env)) (vOf s [.code G] W1 rest h pre k r) =
       (.ok (), inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) := by
     rw [run_unwindStep_frame env _ (.code G) (r.frames ++ W1) _ pre rest hfr0 fun _ => hvnp]
@@ -533,7 +534,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     rfl
   have hkw : NoWait (vOf s [.code G] W1 rest h pre k r) := by
     intro fs ab af p Y e
-    rw [hfr0] at e; cases e; exact ⟨fun _ => hvnp, (fun _ sid more e => by cases e), (fun _ _ e => by cases e)⟩
+    rw [hfr0] at e; cases e; exact ⟨fun _ => hvnp, (fun _ w more e => by cases e; exact noScopeW_code _), (fun _ _ e => by cases e)⟩
   have hne : ¬ UnwTEnd (vOf s [.code G] W1 rest h pre k r) := by
     rintro ⟨_, _, _, e⟩; rw [hfr0] at e; simp at e
   have hab : ¬ UnwAb (vOf s [.code G] W1 rest h pre k r) := by
@@ -692,13 +693,13 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hGne : ∀ w ∈ (SFrame.code gT :: fsL), ∀ (l l' : LocalId) (a : Addr),
       G.cells[l]? = some (some a) → w.cellOf l' = some a → False := fun w hw l l' a h1 h2 =>
     absurd (hlt w hw l' a h2) (Nat.not_lt.mpr (hGc l a h1))
-  have hnS : ∀ w ∈ (SFrame.code gT :: fsL), ∀ sid, w ≠ .scope sid := by
+  have hnS : ∀ w ∈ (SFrame.code gT :: fsL), NoScopeW w := by
     intro w hw
     rcases List.mem_cons.mp hw with rfl | hw
-    · intro _ e; cases e
+    · exact noScopeW_code _
     · exact chain_noScope hns _ _ _ hC
         (fun w hw => hFU.noU w (List.mem_cons_of_mem _ hw)) w hw
-  have hnsc : ∀ w ∈ rec.frames ++ (.code g :: (P ++ [.timeout id h])), ∀ sid, w ≠ .scope sid := by
+  have hnsc : ∀ w ∈ rec.frames ++ (.code g :: (P ++ [.timeout id h])), NoScopeW w := by
     intro w hw
     rw [hrf] at hw
     rcases List.mem_append.mp hw with hw | hw
@@ -741,7 +742,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
         exact (hold a (hlt _ hw l a ((cellOf_code f l a).mpr ha))).1
       · refine .inr ?_
         rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm | ⟨si, rfl, hsi⟩ |
-          ⟨sid, sc, rfl, hsc, how⟩
+          ⟨sid, sc, rfl, hsc, how⟩ | ⟨sid, ts, h0, sc, rfl, hsc, how⟩
         · exact .inl hm
         · have e : j ≠ s.conts.size := Nat.ne_of_lt (lt_of_getElem? hj)
           exact .inr (.inl ⟨j, r', rfl, by rw [hV0c j e]; exact hj⟩)
@@ -750,7 +751,8 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
             show si < S'.sims.size
             rw [hS']; show si < R.sims.size
             rw [sims_of_view hRv]; exact hsi⟩)))
-        · exact absurd rfl (hnS _ hw sid)
+        · exact absurd rfl ((hnS _ hw).1 sid)
+        · exact absurd rfl ((hnS _ hw).2 sid ts h0)
     · intro j r' hj
       by_cases e : j = s.conts.size
       · subst e
@@ -796,9 +798,10 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     rcases hFU.each _ hw with ⟨f, e, -⟩ | hm
     · cases e
     · rcases hm with ⟨_, _, _, e⟩ | ⟨j, r', e, hj⟩ | ⟨_, _, e⟩ | ⟨_, e, _⟩ |
-        ⟨_, _, e, _⟩
+        ⟨_, _, e, _⟩ | ⟨_, _, _, _, e, _⟩
       · cases e
       · cases e; exact Nat.lt_irrefl _ (lt_of_getElem? hj)
+      · cases e
       · cases e
       · cases e
       · cases e
@@ -983,7 +986,8 @@ theorem clW_unwind {A : List SFrame} {ab : List Val} {af : After} {p : Bool} {ks
     subst hw
     exact cellOf_unwind_mem hl
   · rintro ⟨w, hw, l, hl⟩
-    rcases hac w hw with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
+    rcases hac w hw with ⟨g, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ |
+      ⟨_, _, _, rfl⟩
     · obtain ⟨l', h'⟩ := cellOf_unwind_of_mem (ab := ab) (af := af) (p := p) (k := ks) hw hl
       exact ⟨_, List.mem_singleton_self _, l', h'⟩
     all_goals simp [SFrame.cellOf] at hl

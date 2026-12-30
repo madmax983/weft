@@ -307,10 +307,12 @@ theorem chain_markT {env : Env} {tys : Tys} {B : BodyId → Prop}
   · cases e
 
 theorem IntAt.mark {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Nat}
-    {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') : IntMark mk := by
-  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
+    {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc')
+    (hnf : ∀ sid ts h, mk ≠ .fork sid ts h) : IntMark mk := by
+  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl | ⟨ts, h', rfl⟩, -⟩
   · exact .inr ⟨_, _, rfl⟩
   · exact .inl ⟨_, rfl⟩
+  · exact absurd rfl (hnf sid ts h')
 
 /-- The invariant of an unwinding after a timeout (U5b): an unwinding on the frames `rest`
 below the mark, with `fail("timeout")` with the handlers `h` of the mark after it. Each
@@ -349,7 +351,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hLn := hL.nextId
   obtain ⟨mk, m, h, xs, sc', pre, rest, hSf, hpre, hi, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
-  · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp at hSf
+  · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl | ⟨_, _, rfl⟩, -⟩ <;> simp at hSf
   simp only [List.cons_append, List.cons.injEq] at hSf
   obtain ⟨hx, hws⟩ := hSf
   have hpre' : ∀ y ∈ pre, isUnwind y = false := fun y hy => hpre y (List.mem_cons_of_mem _ hy)
@@ -366,7 +368,9 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
         obtain ⟨rfl, -⟩ := hws
         exact absurd (hpre' _ (List.mem_cons_self ..)) (by simp [isUnwind])
   obtain ⟨g, fs, hrest, hcf, ⟨b', hwg⟩, hmk⟩ :=
-    chain_mark ws.length ws f.body f.henv (Nat.le_refl _) hc pre mk rest hi.mark hws hpre'
+    chain_mark ws.length ws f.body f.henv (Nat.le_refl _) hc pre mk rest
+      (hi.mark fun sid ts h' e => chain_noFork ws f.body f.henv hc hac mk
+        (by rw [hws]; exact List.mem_append_right _ (List.mem_cons_self ..)) sid ts h' e) hws hpre'
   have hcm0 : Calm s s1 := hft.2.2.2.1
   have hs1sc : s1.scopes = s.scopes := by
     have hv := hcm0.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.2.2.2.2.1
@@ -375,16 +379,18 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hup : ScopesUp s.cur s.scopes sc' := hs1sc ▸ hs1cur ▸ hi.up
   obtain ⟨hhg, htm, hat⟩ : h = g.henv ∧ TmOk env tys B ∧ AtMark env g := by
     rcases hmk with ⟨id, rfl, h1, h2⟩ | ⟨sid, rfl, h1, sc0, h2, -, h3⟩
-    · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e, -⟩
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e | ⟨_, _, e⟩, -⟩
       · cases e; exact ⟨rfl, h2, .inl h1⟩
       · cases e
-    · rcases hi with ⟨_, e, -⟩ | ⟨_, sc, e, h4, h5, -, -, h6, -⟩
+      · cases e
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, sc, e | ⟨_, _, e⟩, h4, h5, -, -, h6, -⟩
       · cases e
       · cases e
         have h4 : s.scopes[sid]? = some sc := hs1sc ▸ h4
         rw [h2] at h4; cases h4
         obtain ⟨h7, h8, -⟩ := (hso sid _ h2).1 (by rw [h5]; simp)
         exact ⟨h6.symm.trans h3, h7.tmOk h8, .inr h1⟩
+      · cases e
   obtain ⟨⟨⟨r', ⟨W0, hA, hFU⟩, hks, -⟩, hst⟩, hos⟩ :=
     abort_ok hP htm.1 hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft p .cancelled hac
   have hW0 : W0 = (SFrame.code { f with pending := p } :: ws) ++ [] := by

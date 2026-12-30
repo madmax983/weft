@@ -1592,6 +1592,8 @@ theorem unwTH_end (env : Env) (tys : Tys) (B : BodyId → Prop)
         have hL := hI.late fun sid sc hm hs => by
           rw [hRf] at hm
           simp only [List.mem_cons, reduceCtorEq, false_or] at hm
+          replace hm : SFrame.scope sid ∈ fs' := hm.resolve_right fun ⟨ts, h', hm⟩ =>
+            chain_noFork fs' _ _ hcg hnu _ hm sid ts h' rfl
           by_cases hf : sc.failure = none
           · exact hf
           obtain ⟨haa, hns, -⟩ := (hRso sid sc hs).1 hf

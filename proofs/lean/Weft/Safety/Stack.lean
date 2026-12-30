@@ -1655,7 +1655,8 @@ theorem cellOf_unwList {L : List SFrame} {f : Frame} (hw : SFrame.code f ∈ unw
 /-- A mark of an unwinding has no cell. -/
 theorem MarkU.cellOf_none {s : State} {w : SFrame} (h : MarkU s w) (l : LocalId) :
     w.cellOf l = none := by
-  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> rfl
+  rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, rfl, -⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl, -⟩ | ⟨_, _, rfl, -⟩ |
+    ⟨_, _, _, _, rfl, -⟩ <;> rfl
 
 /-- An unwinding on the frames `rest` with `FramesUS` (stage UL): a cell of it that it does
 not own is a cell of a frame of `rest`. -/
@@ -2793,14 +2794,17 @@ theorem frameU_keep {env : Env} {s s' : State} {g : Frame} (h : FrameU env s g)
 
 theorem MarkU.keepSz {s s' : State} {w : SFrame} (h : MarkU s w)
     (hc : s.conts.size ≤ s'.conts.size) (hz : MarksLe s s') : MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩
+  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩ |
+    ⟨sid, ts, h, sc, hw, hs, ho⟩
   · exact .inl hm
   · have hk : k < s'.conts.size := Nat.lt_of_lt_of_le (lt_of_getElem? hr) hc
     exact .inr (.inl ⟨k, _, hw, Array.getElem?_eq_getElem hk⟩)
   · exact .inr (.inr (.inl hm))
   · exact .inr (.inr (.inr (.inl ⟨si, hw, Nat.lt_of_lt_of_le hs hz.sims⟩)))
   · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
-    exact .inr (.inr (.inr (.inr ⟨sid, sc', hw, h1, h2⟩)))
+    exact .inr (.inr (.inr (.inr (.inl ⟨sid, sc', hw, h1, h2⟩))))
+  · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho
+    exact .inr (.inr (.inr (.inr (.inr ⟨sid, ts, h, sc', hw, h1, h2⟩))))
 
 /-- The frame rule for `FramesUS`: the cells of the frames keep their values. -/
 theorem FramesUS.keep {env : Env} {s s' : State} {W : List SFrame} (h : FramesUS env s W)
@@ -3415,21 +3419,21 @@ theorem onAbBase_mem {env : Env} {tys : Tys} {B : BodyId → Prop}
       (∃ g fs b', w = .code g ∧ Waits env tys B ann s g fs b') ∨ (∃ i c o, w = .handle i c o) ∨
         (∃ k, w = .clause k) ∨ (∃ sid, w = .scope sid) ∨ (∃ id th, w = .timeout id th) ∨
         (∃ si o, w = .sim si o) ∨ ∃ U, FramesUS env s U ∧ ((∃ g, w = .code g ∧ w ∈ U) ∨
-          ∃ W ab af p k, w = .unwind W ab af p k ∧ ∀ x ∈ W, x ∈ U) := by
+          (∃ W ab af p k, w = .unwind W ab af p k ∧ ∀ x ∈ W, x ∈ U) ∨ ∃ sid ts h, w = .fork sid ts h) := by
   obtain ⟨-, -, -, -, -, hU, -⟩ := h
   intro w hw
   rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, hU, .inr ⟨W, ab, af, p, k, rfl,
-      fun x hx => List.mem_append_left _ hx⟩⟩)))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, hU, .inr (.inl ⟨W, ab, af, p, k, rfl,
+      fun x hx => List.mem_append_left _ hx⟩)⟩)))))
   cases w with
   | unwind W0 ab0 af0 p0 k0 =>
-    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, hU, .inr ⟨W0, ab0, af0, p0, k0, rfl,
-      fun x hx => List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, hw, hx⟩)⟩⟩)))))
+    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, hU, .inr (.inl ⟨W0, ab0, af0, p0, k0, rfl,
+      fun x hx => List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, hw, hx⟩)⟩)⟩)))))
   | _ =>
     have hw' := List.mem_append_right W
       (List.mem_flatMap.mpr ⟨_, hw, List.mem_singleton_self _⟩ : _ ∈ rest.flatMap stripW)
     rcases hU.each _ hw' with ⟨g, e, -⟩ | ⟨i, c, o, e⟩ | ⟨k', r, e, -⟩ | ⟨id, th, e⟩ |
-      ⟨si, e, -⟩ | ⟨sid, sc, e, -⟩ <;> cases e
+      ⟨si, e, -⟩ | ⟨sid, sc, e, -⟩ | ⟨sid, ts, h, sc, e, -⟩ <;> cases e
     all_goals first
       | exact .inr (.inr (.inr (.inl ⟨_, rfl⟩)))
       | exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, hU, .inl ⟨_, rfl, hw'⟩⟩)))))
@@ -3437,6 +3441,7 @@ theorem onAbBase_mem {env : Env} {tys : Tys} {B : BodyId → Prop}
       | exact .inr (.inr (.inl ⟨_, rfl⟩))
       | exact .inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
       | exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))))
+      | exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, hU, .inr (.inr ⟨_, _, _, rfl⟩)⟩)))))
 
 /-- The record of the clause mark at the head of a chain is not fresh (stage N). -/
 theorem chain_clause_nf {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -3468,7 +3473,7 @@ theorem chain_mem {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       (∃ g fs b', w = .code g ∧ Waits env tys B ann s g fs b') ∨ (∃ i c o, w = .handle i c o) ∨
         (∃ k, w = .clause k) ∨ (∃ sid, w = .scope sid) ∨ (∃ id th, w = .timeout id th) ∨
         (∃ si o, w = .sim si o) ∨ ∃ U, FramesUS env s U ∧ ((∃ g, w = .code g ∧ w ∈ U) ∨
-          ∃ W ab af p k, w = .unwind W ab af p k ∧ ∀ x ∈ W, x ∈ U)
+          (∃ W ab af p k, w = .unwind W ab af p k ∧ ∀ x ∈ W, x ∈ U) ∨ ∃ sid ts h, w = .fork sid ts h)
   | [], _, _, _, _, hw => absurd hw (by simp)
   | .code g :: ws, b, _, ⟨hw0, _, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
@@ -3571,7 +3576,8 @@ theorem chain_lt {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId →
     ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
   intro w hw l a ha
   rcases chain_mem ws b he h w hw with ⟨g, fs, b', rfl, hw0⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨k, rfl⟩ |
-    ⟨k, th, rfl⟩ | ⟨si, o, rfl⟩ | ⟨U, hU, ⟨g, rfl, hgU⟩ | ⟨W, ab, af, p, k, rfl, hWU⟩⟩
+    ⟨k, th, rfl⟩ | ⟨si, o, rfl⟩ | ⟨U, hU, ⟨g, rfl, hgU⟩ | ⟨W, ab, af, p, k, rfl, hWU⟩ |
+      ⟨_, _, _, rfl⟩⟩
   · obtain ⟨-, -, -, -, -, bd, blk, c0, i0, args, l', n, cb, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hw0
     exact addr_lt hinv ((cellOf_code g l a).mp ha)
   rotate_left 5
@@ -7328,13 +7334,14 @@ macro "scope_none " h:term : tactic =>
 /-- Each frame is a code frame, a `handle` or `clause` mark, or a `scope` mark. -/
 def AllCode (fs : List SFrame) : Prop :=
   ∀ w ∈ fs, (∃ g, w = .code g) ∨ (∃ i c o, w = .handle i c o) ∨ (∃ k, w = .clause k) ∨
-    (∃ sid, w = .scope sid) ∨ (∃ id th, w = .timeout id th) ∨ ∃ si o, w = .sim si o
+    (∃ sid, w = .scope sid) ∨ (∃ id th, w = .timeout id th) ∨ (∃ si o, w = .sim si o) ∨
+    ∃ sid ts h, w = .fork sid ts h
 
 /-- Code frames and marks have no unwinding. -/
 theorem AllCode.noU {fs : List SFrame} (hc : AllCode fs) : ∀ w ∈ fs, isUnwind w = false := by
   intro x hx
-  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ <;>
-    rfl
+  rcases hc x hx with ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨sid, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ |
+    ⟨sid, ts, h, rfl⟩ <;> rfl
 
 /-- The frames below the top frame of a chain are marks and code frames, or the base
 unwinding of an `on abort` function, right below the top frame (U5f.2b): the body of
@@ -7375,7 +7382,8 @@ theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
         | exact .inr (.inr (.inl ⟨_, rfl⟩))
         | exact .inr (.inr (.inr (.inl ⟨_, rfl⟩)))
         | exact .inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
-        | exact .inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))
+        | exact .inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))))
+        | exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
         | exact hfs w hw'
         | (rcases hw' with rfl | hw'
            · exact .inl ⟨_, rfl⟩
@@ -7385,13 +7393,14 @@ theorem chain_code {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem FramesUS.code {env : Env} {s : State} {W : List SFrame} (h : FramesUS env s W) :
     AllCode W := fun w hw => by
   rcases h.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨k, r, rfl, -⟩ | ⟨id, th, rfl⟩ |
-    ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
+    ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, -⟩ | ⟨sid, ts, h, sc, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · exact .inr (.inr (.inl ⟨k, rfl⟩))
   · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
-  · exact .inr (.inr (.inr (.inr (.inr ⟨si, 0, rfl⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨si, 0, rfl⟩)))))
   · exact .inr (.inr (.inr (.inl ⟨sid, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨sid, ts, h, rfl⟩)))))
 
 /-- The frames below an unwinding (U5g.6a): code frames and marks, or a code frame on an
 inner unwinding (of code frames and marks) on such frames again. -/
@@ -7407,7 +7416,8 @@ theorem CodeNest.unw {fs : List SFrame} (h : CodeNest fs) :
   induction h with
   | flat hc =>
     intro W ab af p k hw
-    rcases hc _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+    rcases hc _ hw with ⟨_, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ |
+      ⟨_, _, _, h⟩ <;> cases h
   | nest hW0 _ ih =>
     intro W ab af p k hw
     rcases List.mem_cons.mp hw with h | hw
@@ -7497,7 +7507,7 @@ theorem FramesUS.simLt {env : Env} {s : State} {W : List SFrame} (h : FramesUS e
   intro w hw si o e
   subst e
   rcases h.each _ hw with ⟨_, e, -⟩ | ⟨_, _, _, e⟩ | ⟨_, _, e, -⟩ | ⟨_, _, e⟩ | ⟨_, e, h⟩ |
-    ⟨_, _, e, -⟩ <;> cases e
+    ⟨_, _, e, -⟩ | ⟨_, _, _, _, e, -⟩ <;> cases e
   exact h
 
 /-- A frame of `rest`, or of an unwinding in `rest`, that is no unwinding is a frame of
@@ -7854,7 +7864,8 @@ def NoLate (s : State) : Prop :=
 /-- A scope of the task of `s` has a failure that the task did not see, and its mark is live
 (stage X4): `checkInterrupt` starts an unwinding up to the mark. -/
 def LiveFail (s : State) : Prop :=
-  ∃ sid sc, SFrame.scope sid ∈ s.frames.takeWhile (fun w => !isUnwind w) ∧
+  ∃ sid sc, (SFrame.scope sid ∈ s.frames.takeWhile (fun w => !isUnwind w) ∨
+      ∃ ts h, SFrame.fork sid ts h ∈ s.frames.takeWhile (fun w => !isUnwind w)) ∧
     s.scopes[sid]? = some sc ∧ sc.failure ≠ none ∧ sc.propagated = false ∧ sc.owner = s.cur
 
 /-- `LiveFail` in a state with the same frames whose scopes of the task stay. -/
@@ -7925,7 +7936,8 @@ unwinding ends with `fail m` with the handlers `h`; the ids `xs` go from `expire
 def IntAt (s : State) (mk : SFrame) (m : String) (h : HEnv) (xs : List Nat)
     (sc' : Array Weft.Sem.ScopeRec) : Prop :=
   (∃ id, mk = .timeout id h ∧ m = "timeout" ∧ id ∈ s.expired ∧ xs = [id] ∧ sc' = s.scopes) ∨
-  ∃ sid sc, mk = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.failure = some m ∧
+  ∃ sid sc, (mk = .scope sid ∨ ∃ ts h', mk = .fork sid ts h') ∧ s.scopes[sid]? = some sc ∧
+    sc.failure = some m ∧
     sc.propagated = false ∧ sc.owner = s.cur ∧ sc.henv = h ∧ xs = [] ∧
     sc' = s.scopes.set! sid { sc with propagated := true }
 
@@ -7953,21 +7965,27 @@ theorem IntAt.up {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Na
 
 theorem IntAt.noU {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Nat}
     {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') : isUnwind mk = false := by
-  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl, -⟩ <;> rfl
+  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl | ⟨_, _, rfl⟩, -⟩ <;> rfl
 
 theorem IntAt.noCell {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Nat}
     {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') (l : LocalId) :
     mk.cellOf l = none := by
-  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl, -⟩ <;> rfl
+  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl | ⟨_, _, rfl⟩, -⟩ <;> rfl
 
 /-- With no scope that has a failure, an interrupt is a timeout (stage X4). -/
 theorem IntFire.late {s s' : State} (h : IntFire s s')
-    (hn : ∀ (sid : Nat) (sc : Weft.Sem.ScopeRec), SFrame.scope sid ∈ s.frames →
+    (hn : ∀ (sid : Nat) (sc : Weft.Sem.ScopeRec),
+      (SFrame.scope sid ∈ s.frames ∨ ∃ ts h, SFrame.fork sid ts h ∈ s.frames) →
       s.scopes[sid]? = some sc → sc.failure = none) : LateFire s s' := by
   obtain ⟨mk, m, h, xs, sc', pre, rest, hfr, hpre, hi, rfl⟩ := h
-  rcases hi with ⟨id, rfl, rfl, hid, rfl, rfl⟩ | ⟨sid, sc, rfl, hsc, hf, -⟩
+  rcases hi with ⟨id, rfl, rfl, hid, rfl, rfl⟩ | ⟨sid, sc, hmk, hsc, hf, -⟩
   · exact ⟨id, h, pre, rest, hfr, hpre, hid, by rw [filter_bne_eq]⟩
-  · rw [hn sid sc (by rw [hfr]; exact List.mem_append_right _ (List.mem_cons_self ..)) hsc] at hf
+  · have hin : mk ∈ s.frames := by rw [hfr]; exact List.mem_append_right _ (List.mem_cons_self ..)
+    have hmem : SFrame.scope sid ∈ s.frames ∨ ∃ ts h, SFrame.fork sid ts h ∈ s.frames := by
+      rcases hmk with rfl | ⟨ts, h', rfl⟩
+      · exact .inl hin
+      · exact .inr ⟨ts, h', hin⟩
+    rw [hn sid sc hmem hsc] at hf
     cases hf
 
 /-- A fire of an interrupt keeps the timeout marks: the mark and the frames above it go into
@@ -8026,33 +8044,42 @@ theorem markFrom_late {s s' : State} (h : LateFire s s') : MarkFrom s s' := mark
 
 /-- `scopeFailUnwind` of a live scope mark fires (stage X4). -/
 theorem safe_scopeFailUnwind (s : State) (sid : Nat) (sc : Weft.Sem.ScopeRec)
-    (hm : SFrame.scope sid ∈ s.frames.takeWhile (fun w => !isUnwind w))
+    (hm : SFrame.scope sid ∈ s.frames.takeWhile (fun w => !isUnwind w) ∨
+      ∃ ts h, SFrame.fork sid ts h ∈ s.frames.takeWhile (fun w => !isUnwind w))
     (hc : AllCode (s.frames.takeWhile (fun w => !isUnwind w)))
     (hsc : s.scopes[sid]? = some sc) (hf : sc.failure.isSome = true) (hp : sc.propagated = false)
     (ho : sc.owner = s.cur) :
     Safe (scopeFailUnwind sid) s fun r s' => r = true ∧ IntFire s s' := by
   obtain ⟨m, hm'⟩ := Option.isSome_iff_exists.mp hf
+  obtain ⟨mk0, hm0, hp0⟩ : ∃ mk0, mk0 ∈ s.frames.takeWhile (fun w => !isUnwind w) ∧
+      (match mk0 with
+        | .scope x | .fork x _ _ => x == sid
+        | _ => false) = true := by
+    rcases hm with hm | ⟨ts, h, hm⟩
+    · exact ⟨_, hm, by simp⟩
+    · exact ⟨_, hm, by simp⟩
   obtain ⟨pre, w, post, hfr, hw, hpre, hs⟩ := splitAt_take
     (fun f : SFrame => match f with
       | .scope x | .fork x _ _ => x == sid
-      | _ => false) (fun w => !isUnwind w) s.frames (.scope sid) hm (by simp)
+      | _ => false) (fun w => !isUnwind w) s.frames mk0 hm0 hp0
   have hwl : w ∈ s.frames.takeWhile (fun w => !isUnwind w) := by
     have hnw : isUnwind w = false := by
       cases w <;> first | rfl | simp at hw
     rw [hfr, List.takeWhile_append_of_pos hpre, List.takeWhile_cons_of_pos (by simp [hnw])]
     simp
-  have hwe : w = .scope sid := by
+  have hwe : w = .scope sid ∨ ∃ ts h, w = .fork sid ts h := by
     rcases hc w hwl with
-      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ <;> simp at hw
-    rw [hw]
-  subst hwe
+      ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ |
+      ⟨x, ts, h, rfl⟩ <;> simp at hw
+    · exact .inl (by rw [hw])
+    · exact .inr ⟨ts, h, by rw [hw]⟩
   unfold scopeFailUnwind Safe
   simp only [run_bind, run_get]
   rw [show splitAt _ s.frames = _ from
     (splitAt_congr _ (fun f => by cases f <;> rfl) _).trans hs]
   simp only [hsc, hm', run_bind, run_get, run_modify, run_pure]
-  refine ⟨trivial, .scope sid, m, sc.henv, [], _, pre, post, hfr, fun x hx => by simpa using hpre x hx,
-    .inr ⟨sid, sc, rfl, hsc, hm', hp, ho, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨trivial, w, m, sc.henv, [], _, pre, post, hfr, fun x hx => by simpa using hpre x hx,
+    .inr ⟨sid, sc, hwe, hsc, hm', hp, ho, rfl, rfl, rfl⟩, ?_⟩
   simp [hm', filter_all_true]
 
 /-- `checkInterrupt` of a task that is not cancelled, when the frames above the first
@@ -8092,15 +8119,21 @@ theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur
             | _ => none) (s1.frames.takeWhile (fun w => !isUnwind w)).reverse with
         | none =>
           refine .inl ⟨rfl, rfl, hnl, fun ⟨sid, sc, h1, h2, h3, h4, h5⟩ => ?_⟩
-          have h := List.findSome?_eq_none_iff.mp hfd _ (List.mem_reverse.mpr h1)
-          simp only [h2, h4, h5, Bool.not_false, Option.isSome_iff_ne_none.mpr h3, beq_self_eq_true,
-            Bool.and_self, ↓reduceIte] at h
-          cases h
+          rcases h1 with h1 | ⟨ts, h, h1⟩
+          · have h := List.findSome?_eq_none_iff.mp hfd _ (List.mem_reverse.mpr h1)
+            simp only [h2, h4, h5, Bool.not_false, Option.isSome_iff_ne_none.mpr h3, beq_self_eq_true,
+              Bool.and_self, ↓reduceIte] at h
+            cases h
+          · have h := List.findSome?_eq_none_iff.mp hfd _ (List.mem_reverse.mpr h1)
+            simp only [h2, h4, h5, Bool.not_false, Option.isSome_iff_ne_none.mpr h3, beq_self_eq_true,
+              Bool.and_self, ↓reduceIte] at h
+            cases h
         | some sid =>
           obtain ⟨w, hw, hws⟩ := List.exists_of_findSome?_eq_some hfd
           have hw := List.mem_reverse.mp hw
           rcases hc w hw with
-            ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩
+            ⟨g, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨id, th, rfl⟩ | ⟨si, so, rfl⟩ |
+            ⟨x, ts, h, rfl⟩
           case inr.inr.inr.inl =>
             dsimp only at hws
             split at hws
@@ -8109,7 +8142,20 @@ theorem safe_checkInterruptL (s : State) (t : Weft.Sem.Task) (ht : s.tasks[s.cur
               · rename_i hcnd
                 cases hws
                 simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hcnd
-                have hs := safe_scopeFailUnwind s1 sid sc hw hc hsc hcnd.1.2 hcnd.1.1 hcnd.2
+                have hs := safe_scopeFailUnwind s1 sid sc (.inl hw) hc hsc hcnd.1.2 hcnd.1.1 hcnd.2
+                refine safe_mono _ s1 _ _ hs fun _ _ h => .inr h
+              · cases hws
+            · cases hws
+          case inr.inr.inr.inr.inr.inr =>
+            dsimp only at hws
+            split at hws
+            · rename_i sc hsc
+              split at hws
+              · rename_i hcnd
+                cases hws
+                simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hcnd
+                have hs := safe_scopeFailUnwind s1 sid sc (.inr ⟨ts, h, hw⟩) hc hsc hcnd.1.2
+                  hcnd.1.1 hcnd.2
                 refine safe_mono _ s1 _ _ hs fun _ _ h => .inr h
               · cases hws
             · cases hws

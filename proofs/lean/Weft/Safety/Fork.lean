@@ -243,4 +243,36 @@ theorem forkTop_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
     (by simpa [swState] using hbg.2.2.2.2.2.1)
 
+/-- The stores of `.moved` to the cells `as`, in order (the moves of the branch locals of a
+`Fork`, stage FK). -/
+def storeMoved (s : State) : List Addr → State
+  | [] => s
+  | a :: as => storeMoved (storeCell s a .moved) as
+
+theorem storeMoved_frames (s : State) : ∀ as : List Addr, (storeMoved s as).frames = s.frames
+  | [] => rfl
+  | a :: as => (storeMoved_frames (storeCell s a .moved) as).trans rfl
+
+/-- The reads of the branch operands of a `Fork`, each a move of a plain local of the top
+frame, at distinct cells (stage FK): the values of the cells, and each cell has `.moved`. -/
+theorem run_readMoves (f : Frame) :
+    ∀ (xs : List (LocalId × Addr × Val)) (s : State), TopIs s f →
+      (∀ e ∈ xs, PlainLocal f e.1 e.2.1) → (∀ e ∈ xs, s.heap[e.2.1]? = some (some e.2.2)) →
+      (xs.map (·.2.1)).Nodup →
+      StateT.run (ExceptT.run ((xs.map fun e => Operand.Move ⟨e.1, #[]⟩).mapM readOperand)) s =
+        (.ok (xs.map (·.2.2)), storeMoved s (xs.map (·.2.1)))
+  | [], s, _, _, _, _ => by simp [storeMoved]; rfl
+  | e :: xs, s, ht, hp, hv, hnd => by
+    rw [List.map_cons, List.mapM_cons]
+    simp only [run_bind, run_readOperand_move s f e.1 e.2.1 e.2.2 ht (hp e (List.mem_cons_self ..))
+      (hv e (List.mem_cons_self ..))]
+    have hnd' := List.nodup_cons.mp hnd
+    have ht' : TopIs (storeCell s e.2.1 .moved) f := by
+      obtain ⟨fs, hfs⟩ := ht; exact ⟨fs, hfs⟩
+    rw [run_readMoves f xs (storeCell s e.2.1 .moved) ht'
+      (fun e' he' => hp e' (List.mem_cons_of_mem _ he')) (fun e' he' => ?_) hnd'.2]
+    · simp [storeMoved]; rfl
+    · rw [storeCell_heap, if_neg (fun (h : e.2.1 = e'.2.1 ∧ _) => hnd'.1 (by show e.2.1 ∈ _; rw [show e.2.1 = e'.2.1 from h.1]; exact List.mem_map_of_mem (f := fun x => x.2.1) he'))]
+      exact hv e' (List.mem_cons_of_mem _ he')
+
 end Weft.Safety
