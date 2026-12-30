@@ -5805,59 +5805,15 @@ pub fn back_places(
             .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
             .unwrap_or_default();
         for cb in clauses {
-            for (bi, b) in p.bodies.iter().enumerate() {
-                let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
-                if !inside(p, bid, cb) {
-                    continue;
+            for k in outer_locals(p, cb)? {
+                if crate::factgen::alpha::unit_root(p, k.0) != unit {
+                    return Ok(None);
                 }
-                for (li, d) in b.locals.iter().enumerate() {
-                    if !matches!(d.kind, weft_ir::LocalKind::Upvar(_)) {
-                        continue;
-                    }
-                    let l = weft_ir::LocalId(u32::try_from(li).unwrap_or(u32::MAX));
-                    let k = transfer::key(p, bid, l)?;
-                    if inside(p, k.0, cb) {
-                        continue;
-                    }
-                    if crate::factgen::alpha::unit_root(p, k.0) != unit {
-                        return Ok(None);
-                    }
-                    keys.insert(k);
-                }
+                keys.insert(k);
             }
         }
     }
-    for (ob, ol) in keys {
-        let place = Place {
-            local: ol,
-            proj: Vec::new(),
-        };
-        for q in transfer::alpha(cx, ob, st, &place)?.places {
-            out.push(cx.facts.wildcard(q));
-        }
-        let refs: Vec<weft_facts::PlaceId> = transfer::place_value(cx, ob, st, &place)?
-            .flat()
-            .refs
-            .into_iter()
-            .collect();
-        for &q in &refs {
-            out.push(cx.facts.wildcard(q));
-            for d in transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)? {
-                out.push(cx.facts.wildcard(d));
-            }
-        }
-        if let Some(ty) = p
-            .bodies
-            .get(ob.index())
-            .and_then(|b| b.locals.get(ol.index()))
-            .map(|d| d.ty)
-        {
-            for inner in transfer::rc_inners(cx.tys, ty) {
-                let g = cx.roots.group(cx.tys, cx.facts, inner);
-                out.push(cx.facts.wildcard(g));
-            }
-        }
-    }
+    named_places(cx, st, &keys, None, &mut out)?;
     // What the values of the clauses at `resume` point into (the runs of
     // the call so far): a local of a clause too.
     let recorded: Vec<weft_facts::PlaceId> = cx
@@ -5880,6 +5836,189 @@ pub fn back_places(
     out.sort();
     out.dedup();
     Ok(Some(BackPlaces { places: out, named }))
+}
+
+/// Adds the places that code which names the locals `keys` can reach, in state
+/// `st`, to `out`: the wildcard place of each local, of what its references
+/// point into (also behind them), and of the `rc` groups of its type.
+///
+/// With `whole`, the code gives back a reference to a whole value of that type
+/// ([`whole_result`]): a local of the type, and a local that is a reference to
+/// the type, give that place itself and no place below it.
+fn named_places(
+    cx: &mut Cx<'_>,
+    st: &State,
+    keys: &BTreeSet<super::Key>,
+    whole: Option<weft_ir::TyId>,
+    out: &mut Vec<weft_facts::PlaceId>,
+) -> Result<(), AlphaError> {
+    let p = cx.p;
+    for &(ob, ol) in keys {
+        let place = Place {
+            local: ol,
+            proj: Vec::new(),
+        };
+        let ty = p
+            .bodies
+            .get(ob.index())
+            .and_then(|b| b.locals.get(ol.index()))
+            .map(|d| d.ty);
+        let own = whole.is_some() && ty == whole;
+        let behind = whole.is_some()
+            && matches!(ty.and_then(|t| cx.tys.try_get(t)), Some(weft_ir::Ty::Ref(x)) if Some(*x) == whole);
+        for q in transfer::alpha(cx, ob, st, &place)?.places {
+            out.push(if own { q } else { cx.facts.wildcard(q) });
+        }
+        let refs: Vec<weft_facts::PlaceId> = transfer::place_value(cx, ob, st, &place)?
+            .flat()
+            .refs
+            .into_iter()
+            .collect();
+        for &q in &refs {
+            out.push(if behind { q } else { cx.facts.wildcard(q) });
+            for d in transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)? {
+                out.push(cx.facts.wildcard(d));
+            }
+        }
+        if let Some(ty) = ty {
+            for inner in transfer::rc_inners(cx.tys, ty) {
+                let g = cx.roots.group(cx.tys, cx.facts, inner);
+                out.push(cx.facts.wildcard(g));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The type `T` of a result of type `&T` that can only be a reference to a
+/// whole variable or element: no value of the type has a value of the type
+/// below it. A nested value of the same `struct` or `enum` counts as one, and
+/// so does a type parameter.
+fn whole_result(tys: &weft_ir::TyTable, ret: weft_ir::TyId) -> Option<weft_ir::TyId> {
+    let Some(weft_ir::Ty::Ref(t)) = tys.try_get(ret) else {
+        return None;
+    };
+    let adt = |x: weft_ir::TyId| match tys.try_get(x) {
+        Some(weft_ir::Ty::Adt(a, _)) => Some(*a),
+        _ => None,
+    };
+    let mut work = transfer::parts_of(tys, *t);
+    let mut seen = BTreeSet::new();
+    while let Some(x) = work.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let same = x == *t || (adt(x).is_some() && adt(x) == adt(*t));
+        if same || matches!(tys.try_get(x), Some(weft_ir::Ty::Param(_))) {
+            return None;
+        }
+        work.extend(transfer::parts_of(tys, x));
+    }
+    Some(*t)
+}
+
+/// The locals outside clause `cb` that the clause and the bodies inside it
+/// name.
+fn outer_locals(p: &Program, cb: BodyId) -> Result<BTreeSet<super::Key>, AlphaError> {
+    let mut keys = BTreeSet::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        if !inside(p, bid, cb) {
+            continue;
+        }
+        for (li, d) in b.locals.iter().enumerate() {
+            if !matches!(d.kind, weft_ir::LocalKind::Upvar(_)) {
+                continue;
+            }
+            let k = transfer::key(
+                p,
+                bid,
+                weft_ir::LocalId(u32::try_from(li).unwrap_or(u32::MAX)),
+            )?;
+            if !inside(p, k.0, cb) {
+                keys.insert(k);
+            }
+        }
+    }
+    Ok(keys)
+}
+
+/// The places that a perform of operation `op` in a closure body can get in
+/// its reference result from a clause of a handler outside the closure (hole
+/// hunt round 39).
+///
+/// `cap` is the captured capability. The body of the closure sees the
+/// variables of its maker, so `{ let q = get(); v.clear(); print(q) }` with a
+/// clause `resume(&v[0])` must know that `q` can point into `v`. The places
+/// are those that the clause can name. If a reference can stay in one of
+/// them, they are also the places that the closure captures: an operation
+/// before this one can put a reference to them there.
+///
+/// Only the instantiated facts have the state of the maker: the result is
+/// empty in the generic facts of a closure.
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn captured_back(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    cap: &Place,
+    op: weft_ir::OpIdx,
+) -> Result<Vec<weft_facts::PlaceId>, AlphaError> {
+    let p = cx.p;
+    let Some(cb) = crate::factgen::alpha::unit_closure(p, body) else {
+        return Ok(Vec::new());
+    };
+    if !cx.roots.is_instantiated(cb) {
+        return Ok(Vec::new());
+    }
+    let k = captured_cap(p, cx.tys, body, cap)
+        .map(|x| x.0)
+        .or_else(|| passes_to_capture(p, body, cap, op).map(|x| x.0));
+    let (Some(k), Some((c, decl))) = (k, p.closure_of(cb)) else {
+        return Ok(Vec::new());
+    };
+    let Some(h) = capture_handler(p, c, k).and_then(|h| serving(p, h, op)) else {
+        return Ok(Vec::new());
+    };
+    if !op_gives_refs(p, cx.tys, h, op) {
+        return Ok(Vec::new());
+    }
+    let mut keys = BTreeSet::new();
+    let clauses = p.handlers.get(h.index()).map(|d| d.clauses.clone());
+    for (o, body) in clauses.unwrap_or_default() {
+        if o == op {
+            keys.extend(outer_locals(p, body)?);
+        }
+    }
+    let keeps = keys.iter().any(|k| {
+        p.body(k.0)
+            .and_then(|b| b.locals.get(k.1.index()))
+            .is_some_and(|d| {
+                crate::props::ir_props(cx.tys, d.ty).holds_refs
+                    || crate::props::ir_has_fns(cx.tys, d.ty)
+            })
+    });
+    if keeps {
+        for cap in &decl.captures {
+            if cap.mode != weft_ir::CaptureMode::Cap {
+                keys.insert(transfer::key(p, decl.maker, cap.source.local)?);
+            }
+        }
+    }
+    let whole = p
+        .handlers
+        .get(h.index())
+        .and_then(|d| cx.tys.effects().get(d.effect.index()))
+        .and_then(|e| e.ops.get(op.index()))
+        .and_then(|o| whole_result(cx.tys, o.ret));
+    let mut out = Vec::new();
+    named_places(cx, st, &keys, whole, &mut out)?;
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// What [`back_places`] gives: the places that the clauses can give back,

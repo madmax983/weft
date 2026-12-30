@@ -19827,6 +19827,22 @@ Program 469. Before the fixes, 7 of 700 programs of the test had a fault that th
 Limits: a callback that changes a place and goes to code of the caller, also behind its result, is often a W0403
 or a W0405, although no task runs it (the worst way of `Run::how`).
 
+### The results of operations in closures as built (hole hunt round 39)
+
+`|| { let q = get(); v.clear(); print(q) }` with a clause `fn get() { resume(&v[0]) }` had no error. In a closure body, a
+perform through a captured capability is an operation of a caller (`unknown::op_of_caller`): its result pointed into the
+parameters and into `Caller..`, but not into the variables of the maker. The body of the closure names these
+variables itself. Program 480 and `operation_results.rs`: 8 ways to hold the reference, 7 changes and 12 places of
+the code. Before the fix, about 1 of 7 of the combinations was a hole.
+
+- The instantiated facts of a closure start from the state of the maker, so they know what the clause can name. The
+  result points into these places (`clause::captured_back`): the variables that the clause names, what their
+  references point into, and the `rc` groups of their types.
+- If a reference or a function value can stay in one of these variables, the result can also point into each
+  variable that the closure captures: an operation before this one can put a reference there.
+- An operation with a result `&T` can give back a whole variable of type `T`, and no place below it, if no part
+  of `T` is a `T` (`clause::whole_result`). So `let q = list(); v.push(1); print(q.len())` stays clean.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

@@ -6387,7 +6387,8 @@ function argument (`Many`, as a task in the worst way); it performs its row (a s
 or the pass-through of ADR 0005); it can abort; it is `multi` if `may_be_multi` holds.
 
 **An operation of a caller.** It lends and reads the places of the reference arguments
-and `Caller..`; its result points into their wildcard places and into `Caller` (map N1);
+and `Caller..`; its result points into their wildcard places and into `Caller` (map N1), and in
+the instantiated facts of a closure also into what the clause can name (`clause::captured_back`);
 it can abort; it is `multi` if the operation is.
 
 **Soundness of a summary** is a hypothesis, not a theorem: each part must contain each

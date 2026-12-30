@@ -1,0 +1,125 @@
+// Hole hunt round 39: an operation gives a reference back to a closure. The
+// clause can give a variable that the closure names too, so a change of the
+// variable by its name ends the reference.
+effect Get { fn list() -> &Vec<u64>, fn item() -> &u64 }
+effect Keep { fn put(a: &u64), fn last() -> &u64 }
+
+// The closure changes the variable while it holds the result.
+mod changes_the_variable {
+    fn bad() {
+        let v = [4]
+        handle Get { fn list() { resume(&v) } fn item() { resume(&v[0]) } } in {
+            let c = || {
+                let q = item()
+                v.clear()
+                print(q) //~ W0301
+            }
+            c()
+        }
+    }
+
+    fn ok() {
+        let v = [4]
+        let w = [5]
+        handle Get { fn list() { resume(&v) } fn item() { resume(&v[0]) } } in {
+            let c = || {
+                let q = item()
+                w.clear()
+                print(q)
+            }
+            c()
+        }
+    }
+}
+
+// The closure captures a reference to the variable.
+mod changes_through_a_reference {
+    fn bad() {
+        let v = [4]
+        let y = &v
+        handle Get { fn list() { resume(&v) } fn item() { resume(&v[0]) } } in {
+            let c = || {
+                let q = item()
+                y.clear()
+                print(q) //~ W0301
+            }
+            c()
+        }
+    }
+
+    // A reference to the whole list lives across a change of the list.
+    fn ok() {
+        let v = [4]
+        let y = &v
+        handle Get { fn list() { resume(&v) } fn item() { resume(&v[0]) } } in {
+            let c = || {
+                let q = list()
+                y.push(5)
+                print(q.len())
+            }
+            c()
+        }
+    }
+}
+
+// Another function runs the closure.
+mod runs_in_a_function {
+    fn wrap(k: fn()) -> fn() { || k() }
+
+    fn bad() {
+        let v = [4]
+        handle Get { fn list() { resume(&v) } fn item() { resume(&v[0]) } } in {
+            let c = wrap(|| {
+                let q = list()
+                let e = &q[0]
+                v.clear()
+                print(e) //~ W0301
+            })
+            c()
+        }
+    }
+
+    fn ok() {
+        let v = [4]
+        handle Get { fn list() { resume(&v) } fn item() { resume(&v[0]) } } in {
+            let c = wrap(|| {
+                let q = list()
+                let e = &q[0]
+                print(e)
+                v.clear()
+            })
+            c()
+        }
+    }
+}
+
+// The clause keeps a reference that an operation before gave it.
+mod keeps_an_argument {
+    fn bad() {
+        let w = [1]
+        let v = [4]
+        let l = [&w[0]]
+        handle Keep { fn put(a) { l[0] = a; resume(()) } fn last() { resume(l[0]) } } in {
+            let c = || {
+                put(&v[0])
+                let q = last()
+                v.clear()
+                print(q) //~ W0301
+            }
+            c() //~ W0301
+        }
+    }
+
+    fn ok() {
+        let w = [1]
+        let v = [4]
+        let l = [&w[0]]
+        handle Keep { fn put(a) { l[0] = a; resume(()) } fn last() { resume(l[0]) } } in {
+            let c = |x: &u64| {
+                put(x)
+                print(last())
+            }
+            c(&v[0])
+        }
+    }
+}

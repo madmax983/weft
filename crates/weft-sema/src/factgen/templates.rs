@@ -8494,7 +8494,12 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
             transfer::note_weak(k, &id);
         }
     }
-    let out = crate::analysis::unknown::op_of_caller(&mut em.cx(), body, st, e, *op, args)?;
+    let through = match cap {
+        weft_ir::CapOperand::Row(_) => None,
+        weft_ir::CapOperand::Local(c) => Some(c),
+    };
+    let out =
+        crate::analysis::unknown::op_of_caller(&mut em.cx(), body, st, (through, e, *op), args)?;
     let n = nodes.main;
     // The perform reads the capability: a field of the environment for a
     // captured capability (stage R0d), or a capability local.

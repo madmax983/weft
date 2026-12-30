@@ -1602,7 +1602,7 @@ pub fn term(
             args,
             dest,
             ..
-        } => perform_row(cx, (body, block), st, *e, *op, args, dest),
+        } => perform_row(cx, (body, block), st, (None, *e, *op), args, dest),
         TermKind::Perform {
             cap: weft_ir::CapOperand::Local(cap),
             op,
@@ -1613,7 +1613,7 @@ pub fn term(
             // A perform through a capability that the closure captures: an
             // operation of a handler outside the closure; the node that runs
             // the closure runs the clause (plan stage F16).
-            Some((_, e)) => perform_row(cx, (body, block), st, e, *op, args, dest),
+            Some((_, e)) => perform_row(cx, (body, block), st, (Some(cap), e, *op), args, dest),
             None => match super::clause::passes_to_caller(cx.p, body, cap, *op)
                 .or_else(|| super::clause::passes_to_capture(cx.p, body, cap, *op).map(|x| x.1))
             {
@@ -1621,7 +1621,7 @@ pub fn term(
                 // and no local handler of the body serves it: an operation of
                 // a handler of a caller, or of the handler of a capability
                 // that the closure captures (stage R0d).
-                Some(e) => perform_row(cx, (body, block), st, e, *op, args, dest),
+                Some(e) => perform_row(cx, (body, block), st, (Some(cap), e, *op), args, dest),
                 None => super::clause::perform_local(cx, body, st, (cap, *op, args), dest),
             },
         },
@@ -10954,7 +10954,7 @@ fn results_in(tys: &TyTable, t: TyId, nested: bool) -> Vec<TyId> {
 
 /// The types of the parts of a value of type `t`: of its fields, elements and
 /// type arguments, and the type behind a reference.
-fn parts_of(tys: &TyTable, t: TyId) -> Vec<TyId> {
+pub(super) fn parts_of(tys: &TyTable, t: TyId) -> Vec<TyId> {
     use weft_ir::ty::AdtKind;
     match tys.try_get(t) {
         Some(Ty::Tuple(ts)) => ts.clone(),
@@ -13301,12 +13301,11 @@ fn perform_row(
     cx: &mut Cx<'_>,
     (body, block): (BodyId, weft_ir::BlockId),
     st: &mut State,
-    e: weft_ir::EffectId,
-    op: weft_ir::OpIdx,
+    (cap, e, op): (Option<&Place>, weft_ir::EffectId, weft_ir::OpIdx),
     args: &[Operand],
     dest: &Place,
 ) -> Result<(), AlphaError> {
-    let out = super::unknown::op_of_caller(cx, body, st, e, op, args)?;
+    let out = super::unknown::op_of_caller(cx, body, st, (cap, e, op), args)?;
     // The clause runs the function values of the arguments as code of a
     // caller (stage R0h, C2): their summaries apply as at a call of a
     // function value.

@@ -50,7 +50,7 @@ pub struct OpOut {
 
 /// The run node of a perform of operation `op` of effect `e` through the
 /// capability of a caller, with the arguments `args`, in state `st` of body
-/// `body` (map N1).
+/// `body` (map N1). `cap` is the capability, if a local of the body holds it.
 ///
 /// # Errors
 ///
@@ -60,8 +60,7 @@ pub fn op_of_caller(
     cx: &mut Cx<'_>,
     body: BodyId,
     st: &State,
-    e: EffectId,
-    op: OpIdx,
+    (cap, e, op): (Option<&weft_ir::Place>, EffectId, OpIdx),
     args: &[Operand],
 ) -> Result<OpOut, AlphaError> {
     let decl = cx
@@ -105,6 +104,12 @@ pub fn op_of_caller(
         top.refs.extend(wild);
         top.refs.extend(param_places(cx, body)?);
         top.refs.insert(out.caller);
+        // The clause of a handler outside a closure can give back a place of
+        // the maker that the closure names too (hole hunt round 39).
+        if let Some(cap) = cap {
+            top.refs
+                .extend(super::clause::captured_back(cx, body, st, cap, op)?);
+        }
     }
     out.ret = Tree::leaf(top);
     Ok(out)
