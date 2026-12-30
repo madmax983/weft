@@ -1,0 +1,176 @@
+// Hole hunt round 32: a function gives back a closure that captures
+// references. The closure changes a place through one of them, or through the
+// result of a captured callback, and it uses another one after the change.
+
+// The closure changes the place of a reference in a pair, and it reads
+// another parameter.
+mod through_a_pair {
+    fn mk(a: &(&Vec<u64>, u64), r: &u64) -> fn() { || { a.0.clear(); print(r) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&(&w, 1), &w[0]) //~ W0312
+        z()
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(&(&w, 1), &x[0])
+        z()
+    }
+}
+
+// The same with a list of references.
+mod through_a_list {
+    fn mk(a: &Vec<&Vec<u64>>, r: &Vec<&u64>) -> fn() { || { a[0].clear(); print(r[0]) } }
+
+    fn bad() {
+        let w = [1]
+        let l = [&w]
+        let k = [&w[0]]
+        let z = mk(&l, &k) //~ W0312
+        z() //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let l = [&w]
+        let k = [&x[0]]
+        let z = mk(&l, &k)
+        z()
+    }
+}
+
+// The closure changes the result of a callback, then it reads a captured
+// reference.
+mod reads_a_capture {
+    fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() { || { m().clear(); print(a) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&w[0], || &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(&w[0], || &x)
+        z()
+    }
+}
+
+// A read before the change is correct. The second read is not.
+mod reads_before {
+    fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() { || { print(a); m().clear(); print(a) } }
+    fn once(a: &u64, m: fn() -> &Vec<u64>) -> fn() { || { print(a); m().clear() } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&w[0], || &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let z = once(&w[0], || &w)
+        z()
+    }
+}
+
+// A function that the closure calls reads the captured reference.
+mod reads_in_a_function {
+    fn show(a: &u64) { print(a) }
+    fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() { || { m().clear(); show(a) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&w[0], || &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(&w[0], || &x)
+        z()
+    }
+}
+
+// The captured value is a pair with a reference.
+mod reads_a_pair {
+    fn mk(a: (&u64, u64), m: fn() -> &Vec<u64>) -> fn() { || { m().clear(); print(a.0) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk((&w[0], 1), || &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk((&w[0], 1), || &x)
+        z()
+    }
+}
+
+// The closure gives the captured reference back after the change.
+mod gives_a_capture {
+    fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() -> &u64 { || { m().clear(); a } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&w[0], || &w)
+        print(z()) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(&w[0], || &x)
+        print(z())
+    }
+}
+
+// The closure gives a closure back that reads the captured reference.
+mod gives_a_closure {
+    fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() -> fn() { || { m().clear(); || print(a) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&w[0], || &w)
+        let y = z() //~ W0312
+        y()
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(&w[0], || &x)
+        let y = z()
+        y()
+    }
+}
+
+// A task of the closure reads the captured reference after the change.
+mod reads_in_a_task {
+    fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() {
+        || { m().clear(); scope { s => s.spawn(|| print(a)); () } }
+    }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(&w[0], || &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(&w[0], || &x)
+        z()
+    }
+}

@@ -19739,6 +19739,24 @@ Limits: a made closure whose callback gives back `(fn(), &T)` gets a false W0312
 to a value of the same type. `call(|| n(r))` with a callback `n` that does not read `r` counts as a read of `r`,
 as it did for a reference to a known place.
 
+### References that a made closure captures as built (hole hunt round 32)
+
+`reference_holders.rs` makes random values that hold references (pairs, lists, options, enums, closures) and
+gives two of them to a function, a made closure or a closure of `main`. The body changes a place through one
+and reads the other. Program 467.
+
+- **A change two references deep in a made closure.** `fn mk(a: &(&N, u64), r: &N) -> fn() { || { a.0.kids.clear();
+  print(r.n) } }`: the row of the maker had the change of what the argument points to, but not of what a
+  reference inside it points to. `summarize::made_effects` now adds the places that the parameter holds.
+- **A changed result and a captured reference.** `fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() { || { m().clear();
+  print(a) } }`: a capture is no variable, so the check of the live variables did not see that the closure
+  uses `a` after the change. `gret::held_over` now counts each read behind a capture after the change, and
+  each variable that gets the reference and is live after it (the closure gives `a` back, or gives a
+  closure back that captures `a`).
+
+Limits: as for a function, `|| { m().push(1); print(a.len()) }` with `a` and the result at one place is a W0312,
+although the push does not make `a` invalid.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

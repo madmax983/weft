@@ -550,6 +550,43 @@ pub fn held_over(
     for &(v, q) in &facts.points_into {
         points.entry(v).or_default().push(q);
     }
+    // A capture is no variable: the closure reads through it, or copies it into
+    // a variable, also after the change (hole hunt round 32:
+    // `|| { m().clear(); print(a) }` and `|| { m().clear(); a }` with a
+    // captured `a: &u64`).
+    let captured: Vec<(NodeId, PlaceId)> = facts
+        .reads_at
+        .iter()
+        .copied()
+        .filter(|&(_, q)| behind_capture(roots, facts, q))
+        .collect();
+    let copies: Vec<(HashSet<usize>, Vec<PlaceId>)> = points
+        .iter()
+        .filter(|_| !through.is_empty())
+        .filter_map(|(&v, ps)| {
+            let held: Vec<PlaceId> = ps
+                .iter()
+                .copied()
+                .filter(|&q| behind_capture(roots, facts, q))
+                .collect();
+            (!held.is_empty()).then(|| (live_out(facts, &succ, v).into_iter().collect(), held))
+        })
+        .collect();
+    if !captured.is_empty() || !copies.is_empty() {
+        for (n, ks) in &through {
+            let after = reach(&succ, &[*n]);
+            for &(_, q) in captured.iter().filter(|r| after.contains(&r.0.index())) {
+                add(ks, q);
+            }
+            for (live, held) in &copies {
+                if live.iter().any(|x| after.contains(x)) {
+                    for &q in held {
+                        add(ks, q);
+                    }
+                }
+            }
+        }
+    }
     for (&v, ps) in &points {
         let ks = own.of_places(ps);
         let outer_ps: Vec<PlaceId> = ps.iter().copied().filter(|&q| is_outer(q)).collect();
@@ -876,6 +913,16 @@ pub fn outer(roots: &Roots, facts: &FnFacts, q: PlaceId) -> bool {
                     | Role::Group
             )
         })
+}
+
+/// True if fact place `q` is behind a reference that a capture holds.
+fn behind_capture(roots: &Roots, facts: &FnFacts, q: PlaceId) -> bool {
+    use super::alpha::Role;
+    facts
+        .places
+        .get(q.index())
+        .and_then(|i| roots.role(i.root))
+        .is_some_and(|r| matches!(r, Role::CaptureHeld(..) | Role::CaptureDeep(..)))
 }
 
 /// Gives each node `x` of a pair `(x, main)` of `like` the changes of its

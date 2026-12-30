@@ -1850,7 +1850,7 @@ pub struct CallOut {
     /// `Applied::task_run` is the index of the run.
     pub caps_only: Vec<Applied>,
     /// The apps that the runs of each parameter reach, for a callee with the
-    /// part `held_results` ([`ran_by`]).
+    /// part `held_results` (`ran_by`).
     pub ran: BTreeMap<(u32, bool), Ran>,
 }
 
@@ -9679,7 +9679,7 @@ fn caller_reads(cx: &mut Cx<'_>, body: BodyId) -> Result<Vec<PlaceId>, AlphaErro
     Ok(out)
 }
 
-/// The apps that the runs of one key of a callee reach ([`ran_by`]).
+/// The apps that the runs of one key of a callee reach (`ran_by`).
 #[derive(Clone, Debug, Default)]
 pub struct Ran {
     /// The apps of the values that the callee runs itself.
@@ -10059,7 +10059,7 @@ impl RunOrder {
 }
 
 /// A result that a closure holds across the values that it runs, in the terms
-/// of the run node ([`held_of`], hole hunt round 30).
+/// of the run node (`held_of`, hole hunt round 30).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeldRun {
     /// The places that the result points into, for the values that the node

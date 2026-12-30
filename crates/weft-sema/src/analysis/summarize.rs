@@ -2185,6 +2185,14 @@ fn made_effects(
                         } else {
                             steps.extend(m.steps.iter().cloned());
                         }
+                        // The places that the references behind the
+                        // parameter point into have a root of their own
+                        // (hole hunt round 32: `fn mk(a: &(&N, u64), b: &N) ->
+                        // fn() { || { a.0.kids.clear(); print(b.n) } }`).
+                        let deep = match base.root {
+                            IRoot::Param(i) if wild => Some(IRoot::Held(i)),
+                            _ => None,
+                        };
                         let ip = IPlace::cut(base.root.clone(), steps);
                         let idx = match base.root {
                             IRoot::Param(i) | IRoot::Held(i) => {
@@ -2193,6 +2201,9 @@ fn made_effects(
                             _ => continue,
                         };
                         changed.muts.push((ip, idx));
+                        if let Some(root) = deep {
+                            changed.muts.push((IPlace::wild(root), idx));
+                        }
                     }
                 }
             }
