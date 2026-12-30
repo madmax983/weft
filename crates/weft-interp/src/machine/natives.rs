@@ -70,7 +70,12 @@ impl super::Machine<'_, '_> {
             return Ok(());
         }
         let p = match recv {
-            Value::Ref(p) | Value::Loc(p, _) => self.follow_refs(p.clone())?,
+            Value::Ref(p) | Value::Loc(p, _) => {
+                if let Value::Ref(p) = recv {
+                    self.heap.check_ref(p);
+                }
+                self.follow_refs(p.clone())?
+            }
             _ => return Ok(()),
         };
         let (p, _) = self.resolve(p, false)?;
@@ -86,6 +91,7 @@ impl super::Machine<'_, '_> {
         if let Ok(s) = self.heap.slot_mut(old) {
             s.kind = SlotKind::Free;
         }
+        self.heap.log_free(old);
         Ok(())
     }
 
@@ -113,6 +119,9 @@ impl super::Machine<'_, '_> {
     fn recv_value(&self, recv: &Value) -> R<Value> {
         match recv {
             Value::Ref(p) | Value::Loc(p, _) => {
+                if let Value::Ref(p) = recv {
+                    self.heap.check_ref(p);
+                }
                 let p = self.follow_refs(p.clone())?;
                 Ok(self.hget(&p)?.clone())
             }

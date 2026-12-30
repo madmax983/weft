@@ -1,5 +1,5 @@
 hash	verdict	detail	path
-interp	f1eae6502e713652a5f1243342f4031bf5f383e79fdc0cf6ce69c66e839d3ef6
+interp	3a04846b70e4c55037455dd5b02e8d7d9bc181adba1d66d7457c065803ea4b12
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	clean		crates/weft-interp/tests/programs/abort_block_cells.wf
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	clean		crates/weft-interp/tests/programs/abort_cancelled_start.wf
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	clean		crates/weft-interp/tests/programs/abort_closure_cells.wf
@@ -3628,7 +3628,7 @@ d0d2b4c8fc0d2ccf6a560db9a2644ad33e227dabe3104d07dcd47a6f3e2e1321	clean		tests/ga
 230f482b69d7c94bec2497991d3695708cebe181be64af484fcb6074c4b8d3fd	clean		tests/gate/probes/fixes/r0z4c/s01_vec_byref_ok.wf
 9d78a74d83fc1e37634f16bb64fae6387feced1a758993865fa7b62e447764f9	clean		tests/gate/probes/fixes/r0z4c/s02_vec_loop_push_ok.wf
 fb758c54c3d4ff628d898fe95d175af3635197c2cbd0f650c21bcac7866bb7ab	clean		tests/gate/probes/fixes/r0z4c/s03_vec_two_origins_ok.wf
-13611dd4ce5a1a4ec1da8fd739e5360aa9e02fe35dfbcb3e6feec3c1be9a8b56	timeout	seed 1, workers 1: the run takes more than 10000 ms	tests/gate/probes/fixes/r0z4c/s04_vec_outer_bad.wf
+13611dd4ce5a1a4ec1da8fd739e5360aa9e02fe35dfbcb3e6feec3c1be9a8b56	timeout	seed 1, workers 1: the run uses more than 2048 MB of memory	tests/gate/probes/fixes/r0z4c/s04_vec_outer_bad.wf
 006cb5c1898a018d28b150b3196ab636255d4daf0dfaef258212ebd1f0dd2f0a	clean		tests/gate/probes/fixes/r0z4c/s05_vec_callee_ok.wf
 3ece050958f063eed2d571475d1ca7c9d86e147e0313489fbef99743fbe8b3f3	clean		tests/gate/probes/fixes/r0z4c/s06_slot_write_ok.wf
 f640cfbe44a0763c344ed2567efa9450dd240476e7431ba66c83bd9b424ba53c	clean		tests/gate/probes/fixes/r0z4c/s07_callee_push_ok.wf
@@ -6125,7 +6125,7 @@ d7990ee1c971357af8287978e92ea01d8efd8b14906ee7817f1b975b5b6d4b61	fault	seed 1, w
 55a80e93debabb0118e907677c227e28ab42f45943415127d8f00f4ec08dacf5	fault	seed 1, workers 1: runtime error: a linear value of type `Tx` has no `on abort`, so the unwinder cannot finish it at tests/gate/probes/r3/fidelity/p/fk4.wf:13:9	tests/gate/probes/r3/fidelity/p/fk4.wf
 155ee29103aa2a03c3272c94afad8500a8ad3f49f076e18803f0d87dcc05cf06	clean		tests/gate/probes/r3/fidelity/p/fr1.wf
 133433d542dcc1bf1ac6c177c52585a08670ac8bc541c80e1fd926a17ce4a004	not-runnable	no `main` and no test block	tests/gate/probes/r3/fidelity/p/gk1.wf
-a699e0df615029eaf839ecc4708621d20c3e23f7ba0a0aa26ef6511c8a0d68c7	timeout	seed 1, workers 1: the run takes more than 10000 ms	tests/gate/probes/r3/fidelity/p/hs1.wf
+a699e0df615029eaf839ecc4708621d20c3e23f7ba0a0aa26ef6511c8a0d68c7	benign	seed 1, workers 1: runtime error: cannot listen on 127.0.0.1:8080: Address already in use (os error 98) at tests/gate/probes/r3/fidelity/p/hs1.wf:3:5	tests/gate/probes/r3/fidelity/p/hs1.wf
 237ca01c1c66e454f1ea21e7d55d8c0cd5a8d21c9274ec39776ca4fa505ecec1	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/gate/probes/r3/fidelity/p/lx1.wf:15:9	tests/gate/probes/r3/fidelity/p/lx1.wf
 83225a2d1fd94a53eb3f67f0bbe39444d3508cf9f5034770b779cf0ffe91f0ec	clean		tests/gate/probes/r3/fidelity/p/mc1.wf
 4cb6913757c0eba70e5d02d64edf5a7f870d01ea50de81a877f27822bd8a1ebd	clean		tests/gate/probes/r3/fidelity/p/mk1.wf
@@ -8376,6 +8376,7 @@ f2568bf9bb19cecb331902ea1326b5077f0565701805111969ccf8100795451c	not-runnable	no
 9ae1e4bf21c619854a2b0b1f63b5d90a51f2f2ee3f682569b75aa748bdfc0055	not-runnable	no `main` and no test block	tests/programs/469_callbacks_of_callbacks.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
+653d640b8d15e556f7772f50991ecafaf7d7841d89ca97cacc3302487f3a8685	not-runnable	no `main` and no test block	tests/programs/480_results_of_operations.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf

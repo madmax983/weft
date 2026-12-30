@@ -1,0 +1,12 @@
+// clean: the run reads no freed cell.
+effect A { fn a(k: u64) -> u64 }
+effect B { fn b(k: u64) -> u64 }
+struct Held<T> { r: T, n: u64 }
+fn b_then_a() { print(b(1)); print(a(1)) }
+fn store_then_read() {
+    let u = [1]; let w = [2]; let h = Held { r: &w[0], n: 1 }
+    handle A { fn a(k) { print(h.r); resume(1) } } in {
+        handle B { fn b(k) { h.r = &u[0]; resume(1) } } in { b_then_a() }
+    }
+}
+fn main() { store_then_read() }

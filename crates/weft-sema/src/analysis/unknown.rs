@@ -50,7 +50,9 @@ pub struct OpOut {
 
 /// The run node of a perform of operation `op` of effect `e` through the
 /// capability of a caller, with the arguments `args`, in state `st` of body
-/// `body` (map N1). `cap` is the capability, if a local of the body holds it.
+/// `body` (map N1).
+///
+/// `cap` is the capability, if a local of the body holds it.
 ///
 /// # Errors
 ///
