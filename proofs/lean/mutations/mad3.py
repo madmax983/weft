@@ -4,7 +4,7 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 p = root / "Weft/Safety/Stack.lean"
 s = p.read_text()
-old = "def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s ∨ AtAdvance env s\n"
+old = "  AtSpawn env s ∨ AtJoin env s ∨ AtAdvance env s ∨ AtFork env s\n"
 assert s.count(old) == 1
-s = s.replace(old, "def AtTask (env : Env) (s : State) : Prop := AtSpawn env s ∨ AtJoin env s ∨ False\n")
+s = s.replace(old, "  AtSpawn env s ∨ AtJoin env s ∨ False ∨ AtFork env s\n")
 p.write_text(s)

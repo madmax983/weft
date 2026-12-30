@@ -7,8 +7,8 @@ for rel, old, new in [
      "    shape := (env.prog.bodies[fr.body]?).bind (Weft.Safety.retShape env.tys) } }\n",
      "    shape := none } }\n"),
     ("Weft/Safety/Spawn.lean",
-     "    sim := so, shape := (env.prog.bodies[fr.body]?).bind (retShape env.tys) }\n",
-     "    sim := so, shape := none }\n"),
+     "    sim := so, shape := (env.prog.bodies[fr.body]?).bind (retShape env.tys), handle := hd }\n",
+     "    sim := so, shape := none, handle := hd }\n"),
 ]:
     p = root / rel
     s = p.read_text()

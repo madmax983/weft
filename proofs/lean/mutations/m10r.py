@@ -10,8 +10,8 @@ for rel, old, new in [
      "    obtain ⟨⟨⟨-, hall⟩, hfree⟩, hux⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), hfree, by simpa using hux⟩\n",
      "    obtain ⟨⟨-, hall⟩, hux⟩ := this\n    exact ⟨fun src hs => spawnSrcB_sound (hall src hs), trivial, by simpa using hux⟩\n"),
     ("Weft/Safety/Stack.lean",
-     "    freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧ upvarL bd x = false\n  /-- The annotations",
-     "    True ∧ upvarL bd x = false\n  /-- The annotations"),
+     "    freeOf (targets tys bd) (i0.run (stmtsInit blk blk.stmts.size)) x = true ∧ upvarL bd x = false\n  /-- Each `Fork` of a body",
+     "    True ∧ upvarL bd x = false\n  /-- Each `Fork` of a body"),
 ]:
     p = root / rel
     s = p.read_text()
