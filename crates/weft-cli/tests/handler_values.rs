@@ -430,7 +430,9 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// Three programs pass the checker now (seeds 1179 and 4393: a clause that
 /// gives a closure to a callee, corpus program 459; seed 3639 had a false
 /// W0502), and their body `case` has no effects proof for the reason above: 78.
-const GAP_BODIES: usize = 78;
+/// The copies of the frames and the versions of a part in more shapes
+/// (program 444) close 3 more: 75.
+const GAP_BODIES: usize = 75;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

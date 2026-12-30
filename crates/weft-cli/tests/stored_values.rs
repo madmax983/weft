@@ -349,8 +349,10 @@ fn each_fault_of_a_stored_value_is_an_error() {
 /// (`embed::frame_copy_binds`, program 377), close 33 more: 303.
 /// A store of a plain closure in a place that a closure changes makes no
 /// linear value (hole hunt round 16): the checker accepts 6 programs more
-/// (it gave a false W0601), each with a body in the gap: 309.
-const GAP_BODIES: usize = 307;
+/// (it gave a false W0601), each with a body in the gap: 307.
+/// The copies of the frames and the versions of a part in more shapes
+/// (program 444) close 46 more: 261.
+const GAP_BODIES: usize = 261;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.
