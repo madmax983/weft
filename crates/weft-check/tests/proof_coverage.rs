@@ -276,7 +276,7 @@ use weft_sema::Options;
 /// The program 468 (hole hunt, round 35) adds 74.
 /// The program 469 (hole hunt, round 38) adds 92.
 /// The program 444 (the copies of the frames in more shapes) adds 16.
-const BORROWING_BODIES: usize = 9421;
+const BORROWING_BODIES: usize = 9433;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -423,7 +423,7 @@ const BORROWING_BODIES: usize = 9421;
 /// The program 468 (hole hunt, round 35) adds 84.
 /// The program 469 (hole hunt, round 38) adds 101.
 /// The program 444 (the copies of the frames in more shapes) adds 18.
-const EFFECTS_BODIES: usize = 9704;
+const EFFECTS_BODIES: usize = 9716;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -645,7 +645,7 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 468 (hole hunt, round 35) adds 74.
 /// The program 469 (hole hunt, round 38) adds 92.
 /// The program 444 (the copies of the frames in more shapes) adds 16.
-const PROVED_BODIES: usize = 8876;
+const PROVED_BODIES: usize = 8888;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -805,7 +805,7 @@ const PROVED_BODIES: usize = 8876;
 /// The program 468 (hole hunt, round 35) adds 35.
 /// The program 469 (hole hunt, round 38) adds 47.
 /// The program 444 (the copies of the frames in more shapes) adds 8.
-const PROVED_FUNCTIONS: usize = 4146;
+const PROVED_FUNCTIONS: usize = 4151;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

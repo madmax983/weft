@@ -19871,6 +19871,27 @@ is there, each variable that the clause names counts, as before.
 Limit: a callee that gets a reference can change its referent. So a store through such a callee and a later read of
 the list is W0301, also for a correct program, as for `two(|x| put(x), &v[0])`.
 
+### Stores of a clause behind a parameter as built (hole hunt round 41)
+
+Program 482 and `escaping_locals.rs` (1,944 programs). Systematic programs about shared handles, `multi` operations,
+tasks, `linear` values and references that leave their scope (about 80,000) found one hole, from the notes of issue #78:
+
+- `fn g(h: &Vec<&u64>) { handle E { fn e() { let x = [5]; h.push(&x[0]); resume(()) } } in { e() } }`. The clause puts a
+  reference to its own local behind a parameter of the function. The local ends with the clause. The store check (W0204)
+  got only the places that the function knows, so it did not see the local. Now it gets the locals of the clause too
+  (`handlers::map_stored`).
+
+The check of some of these programs did not end. The environment of a closure has one set of places for all captures. So
+a path of one capture (`h.l`) went below a place of another one, and then below itself (`h.l.l.l`). Two changes stop it:
+
+- A path that starts at more than one place leaves out a place that cannot have the part, if the types of the place are
+  known (`Roots::fits`).
+- The handle place of a handle place is the same place (`Roots::handle_place`). Before, `h.*.*` had no end.
+
+Limits: `fn(l, a) { l.push(a); resume(()) }` as a clause that gets two arguments of a clause of another handler gives a
+false W0312. The type of a local that is a function value says nothing about its captures, so paths below it can still
+grow to the widening limit; such a check takes some seconds.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

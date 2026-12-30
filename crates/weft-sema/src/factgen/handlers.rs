@@ -7874,8 +7874,16 @@ pub fn map_stored(
             owned: &HashMap::new(),
         };
         let mut refs = Vec::new();
+        // The places of the locals of the clause. They end with the clause, so
+        // a place of a caller must not get a reference into them (hole hunt
+        // round 41).
+        let mut own = Vec::new();
         for &r in &st.refs {
-            refs.extend(m.places(facts, &s, r));
+            match m.map(facts, &s, r) {
+                Mapped::Param(_, ps) => refs.extend(ps),
+                Mapped::Same(q) => refs.push(q),
+                Mapped::Own => own.push(r),
+            }
         }
         refs.sort();
         refs.dedup();
@@ -7916,6 +7924,7 @@ pub fn map_stored(
             }
             let mut x = st.clone();
             x.into = i;
+            x.refs.extend(own.iter().copied());
             out.push(x);
         }
     }

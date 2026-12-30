@@ -1518,3 +1518,34 @@ fn types_that_share_parts_check_quickly() {
         assert!(took.as_secs() < 10, "{first}: the check took {took:?}");
     }
 }
+
+/// A closure that a function makes has a handler, and the code there gives a
+/// closure to an operation that stores it. The places of two captures were
+/// mixed, so a path of one capture went below the other one
+/// (`h.l.l.l`), and the check did not end (hole hunt round 41). Bound 10 s,
+/// in a release build.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn stores_through_two_captures_check_quickly() {
+    let head = "struct B { l: Vec<fn()>, n: u64 }
+effect E { fn put(l: &Vec<fn()>, a: fn()) }
+fn wrap(f: fn()) -> fn() { || f() }
+";
+    for made in [
+        "{ let q = &x[0]; || print(q) }",
+        "wrap(|| print(x[0]))",
+        "|| ()",
+    ] {
+        let src = format!(
+            "{head}fn mg(h: &B) -> fn() {{ || {{ handle E {{ fn put(l, a) {{ l.push(a); resume(()) }} }} in {{
+        let c = wrap(|| {{ let x: Vec<u64> = [5]; put(&h.l, {made}) }}); c()
+    }} }} }}
+fn main() {{ let h = B {{ l: [|| ()], n: 1 }}; let g = mg(&h); g(); let j = h.l[0]; j() }}
+"
+        );
+        let start = Instant::now();
+        let _ = check_source("captures.wf", &src, Options::default());
+        let took = start.elapsed();
+        assert!(took.as_secs() < 10, "{made}: the check took {took:?}");
+    }
+}

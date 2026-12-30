@@ -2187,10 +2187,22 @@ fn places(
     };
     let one = matches!(base, Base::Values(true));
     let mut out = Vec::new();
-    for b in start {
+    // The set of one place is precise: its place has the path.
+    let mixed = start.len() > 1;
+    'bases: for b in start {
         let mut q = b;
         for step in &place.steps {
+            if let (true, IStep::Step(st, _)) = (mixed, step) {
+                if !cx.roots.fits(cx.p, cx.tys, cx.facts, q, *st) {
+                    continue 'bases;
+                }
+            }
             q = match step {
+                // The table knows each handle place, so a handle of a handle
+                // is the same place (hole hunt round 41).
+                IStep::Step(st, text) if st.kind == StepKind::Deref && text == ".*" => {
+                    cx.roots.handle_place(cx.facts, q)
+                }
                 IStep::Step(st, text) => cx.facts.child(q, *st, text),
                 IStep::Wild if one => cx.facts.wildcard_one(q, s.inst),
                 IStep::Wild => cx.facts.wildcard(q),
