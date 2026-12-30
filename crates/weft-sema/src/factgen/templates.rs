@@ -7858,8 +7858,7 @@ fn once_vars(
     let mut out = Vec::new();
     // A value that holds references (old holes b14-agg of the third review
     // of the ABC preview: `ro(Some(&fs))`, `rt((&fs, 1))`): the value itself,
-    // and the owners of each referent behind which a `once` closure can be
-    // (two levels).
+    // and the owners of each referent behind which a `once` closure can be.
     if holds && v.fns.iter().any(|f| transfer::once_value(em.p, f)) {
         out.extend(em.base_var(mb, q)?);
     }
@@ -7873,7 +7872,7 @@ fn once_vars(
     // (`let v = [&fs]; rvr(&v)`): the owner of its place moves (hole hunt
     // round 25).
     let mut level: Vec<PlaceId> = v.refs.into_iter().collect();
-    for _ in 0..3 {
+    for _ in 0..transfer::FN_LEVELS {
         let mut next: BTreeSet<PlaceId> = BTreeSet::new();
         for &q in &level {
             if let Ok(h) = transfer::held_at(em.p, st, em.facts, em.roots, q, None) {
@@ -7896,10 +7895,10 @@ fn once_vars(
 }
 
 /// True if a `once` closure can be at place `r` or behind a reference
-/// there (two levels, as `transfer::reach_fns`).
+/// there (as `transfer::reach_fns`).
 fn once_behind(em: &mut Em<'_>, st: &State, r: PlaceId) -> bool {
     let mut level = vec![r];
-    for _ in 0..3 {
+    for _ in 0..transfer::FN_LEVELS {
         let mut next = Vec::new();
         for &q in &level {
             let cx = em.cx();
@@ -7913,6 +7912,8 @@ fn once_behind(em: &mut Em<'_>, st: &State, r: PlaceId) -> bool {
                 next.extend(h);
             }
         }
+        next.sort();
+        next.dedup();
         level = next;
     }
     false

@@ -539,10 +539,22 @@ pub fn held_over(
                     .map(|x| (x.2.index(), Keys::from([u.1])))
             })
     };
+    // The nodes where a task starts that changes a result: the body can use a
+    // reference after the end of the task (hole hunt round 35: `scope { s =>
+    // s.spawn(|| m().clear()); () }; print(l[0])`).
+    let in_tasks = facts.spawned_at.iter().map(|&(t, n)| {
+        let writes = facts.task_writes.iter().filter(|r| r.0 == t);
+        let mut ks: Keys = writes.flat_map(|r| own.of_place(r.1)).collect();
+        let inner = inner_uses.iter().filter(|u| u.0 == Some(t) && u.2);
+        ks.extend(inner.map(|u| u.1));
+        (n, ks)
+    });
     // The nodes where the body changes a result, with the values.
     let through: Vec<(usize, Keys)> = changes
         .iter()
-        .map(|&(n, q)| (n.index(), own.of_place(q)))
+        .map(|&(n, q)| (n, own.of_place(q)))
+        .chain(in_tasks)
+        .map(|(n, ks)| (n.index(), ks))
         .filter(|(_, ks)| !ks.is_empty())
         .chain(in_closures(true))
         .collect();
@@ -553,12 +565,13 @@ pub fn held_over(
     // A capture is no variable: the closure reads through it, or copies it into
     // a variable, also after the change (hole hunt round 32:
     // `|| { m().clear(); print(a) }` and `|| { m().clear(); a }` with a
-    // captured `a: &u64`).
+    // captured `a: &u64`). The same is true for a reference behind a parameter
+    // (round 35: `m().clear(); print(l[0])` with `l: &Vec<&u64>`).
     let captured: Vec<(NodeId, PlaceId)> = facts
         .reads_at
         .iter()
         .copied()
-        .filter(|&(_, q)| behind_capture(roots, facts, q))
+        .filter(|&(_, q)| behind_reference(roots, facts, q))
         .collect();
     let copies: Vec<(HashSet<usize>, Vec<PlaceId>)> = points
         .iter()
@@ -567,7 +580,7 @@ pub fn held_over(
             let held: Vec<PlaceId> = ps
                 .iter()
                 .copied()
-                .filter(|&q| behind_capture(roots, facts, q))
+                .filter(|&q| behind_reference(roots, facts, q))
                 .collect();
             (!held.is_empty()).then(|| (live_out(facts, &succ, v).into_iter().collect(), held))
         })
@@ -915,14 +928,20 @@ pub fn outer(roots: &Roots, facts: &FnFacts, q: PlaceId) -> bool {
         })
 }
 
-/// True if fact place `q` is behind a reference that a capture holds.
-fn behind_capture(roots: &Roots, facts: &FnFacts, q: PlaceId) -> bool {
+/// True if fact place `q` is behind a reference that a capture holds, or behind
+/// a reference in a place that a parameter points into.
+fn behind_reference(roots: &Roots, facts: &FnFacts, q: PlaceId) -> bool {
     use super::alpha::Role;
     facts
         .places
         .get(q.index())
         .and_then(|i| roots.role(i.root))
-        .is_some_and(|r| matches!(r, Role::CaptureHeld(..) | Role::CaptureDeep(..)))
+        .is_some_and(|r| {
+            matches!(
+                r,
+                Role::Held(..) | Role::CaptureHeld(..) | Role::CaptureDeep(..)
+            )
+        })
 }
 
 /// Gives each node `x` of a pair `(x, main)` of `like` the changes of its

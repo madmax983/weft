@@ -69,6 +69,13 @@ pub enum RunKind {
     RunShared,
 }
 
+/// Function values that the callee puts into what the results of a value point
+/// into.
+///
+/// The parts are the key of the value (the parameter, or the capture with `true`), the
+/// function values, and what their environments point into.
+pub type ResultFns = ((u32, bool), BTreeSet<super::FnVal>, Vec<PlaceId>);
+
 /// σ of a run node: the places of the caller for the interface roots of the
 /// callee.
 #[derive(Clone, Debug, Default)]
@@ -90,7 +97,9 @@ pub struct Sigma {
     /// argument: a reference through a handle depends on it (ADR 0003).
     pub deps: Vec<Vec<PlaceId>>,
     /// σ(`Held(i)`): the places that the references behind a reference
-    /// argument point into, if its pointee can hold a reference.
+    /// argument point into, if its pointee can hold a reference. For a
+    /// by-value argument, what the references behind its references point
+    /// into ([`refs_behind`]).
     pub helds: Vec<Vec<PlaceId>>,
     /// The places that two references in one argument can point into
     /// (`shared_places`), for a call.
@@ -166,6 +175,11 @@ pub struct Sigma {
     /// (`IRoot::Caller`): a closure `|| f()` gives back what `f` gives back
     /// ([`with_gives`]).
     pub gives: Vec<Give>,
+    /// The function values that the callee puts into what the results of its
+    /// runs point into (part `put_fns` with the root `IRoot::Result`, hole
+    /// hunt round 35): the key of the value, the function values, and the
+    /// places that their environments point into.
+    pub result_fns: Vec<ResultFns>,
     /// The type of the result of the run, if the node knows it.
     pub ret_ty: Option<TyId>,
     /// For code of a caller that a callee runs, with a result of a type
@@ -214,6 +228,9 @@ pub struct Give {
     /// The result does not reach the result of the callee
     /// (`Run::ret_local`).
     pub local: bool,
+    /// The value that gives it: the parameter of the callee, or its capture
+    /// (`true`).
+    pub from: (u32, bool),
 }
 
 /// True if fact place `p` is place `e` or a place below it. A wildcard
@@ -560,10 +577,51 @@ pub fn pointee_refs(tys: &TyTable, t: TyId) -> bool {
     }
 }
 
+/// True if a value of type `t` can hold a reference to a value that holds
+/// references.
+///
+/// This is `&Vec<&u64>` ([`pointee_refs`]), and also a value such as
+/// `Vec<&Vec<&u64>>` or `(&Vec<&u64>, u64)` (hole hunt round 35). The
+/// interface has these places with the root `IRoot::Held`.
+pub fn refs_behind(tys: &TyTable, t: TyId) -> bool {
+    fn walk(tys: &TyTable, t: TyId, filled: bool, seen: &mut BTreeSet<(TyId, bool)>) -> bool {
+        if !(holds_refs(tys, t) || filled && tys.mentions_param(t)) || !seen.insert((t, filled)) {
+            return false;
+        }
+        match tys.try_get(t) {
+            Some(Ty::Ref(x)) => match tys.try_get(*x) {
+                Some(Ty::Slice(y)) => holds_refs(tys, *y) || (filled && tys.mentions_param(*y)),
+                _ => holds_refs(tys, *x) || (filled && tys.mentions_param(*x)),
+            },
+            Some(Ty::Tuple(ts)) => ts.iter().any(|&x| walk(tys, x, filled, seen)),
+            Some(Ty::Array(x, _) | Ty::Slice(x) | Ty::Iter(x)) => walk(tys, *x, filled, seen),
+            Some(Ty::Adt(a, args)) => {
+                if args.iter().any(|&x| walk(tys, x, filled, seen)) {
+                    return true;
+                }
+                // The fields have no type arguments here: `inner` is true if a
+                // type parameter there can be a type that holds a reference.
+                let holds = |&x: &TyId| holds_refs(tys, x) || (filled && tys.mentions_param(x));
+                let inner = args.iter().any(holds);
+                match tys.adts().get(a.index()).map(|d| &d.kind) {
+                    Some(AdtKind::Struct(fs)) => fs.iter().any(|f| walk(tys, f.ty, inner, seen)),
+                    Some(AdtKind::Enum(vs)) => vs
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .any(|&f| walk(tys, f, inner, seen)),
+                    Some(AdtKind::Extern { .. }) | None => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    walk(tys, t, false, &mut BTreeSet::new())
+}
+
 /// The types of the parts of a value of type `t` that it holds inline: the
 /// type itself, its fields, its tuple parts, its elements and its payloads.
 /// A reference ends the walk.
-fn parts(tys: &mut TyTable, t: TyId, out: &mut BTreeSet<TyId>) {
+pub(super) fn parts(tys: &mut TyTable, t: TyId, out: &mut BTreeSet<TyId>) {
     if !out.insert(t) || out.len() > 256 {
         return;
     }
@@ -1250,7 +1308,7 @@ fn sigma_of(
             && may_hold_refs(cx, body, op);
         let placed = is_ref(cx.tys, ty) || byval_refs(cx.tys, declared) || generic;
         let mut helds = Vec::new();
-        if is_ref(cx.tys, ty) && pointee_refs(cx.tys, ty) {
+        if placed && refs_behind(cx.tys, ty) {
             // A handle place on the way gives what the `rc` object holds,
             // as far as its handle knows it (`transfer::handles_held`).
             let all: Vec<PlaceId> = v.refs.iter().copied().collect();
@@ -1308,7 +1366,7 @@ pub fn generic_given(tys: &TyTable, s: &Sigma, run: u32) -> Vec<PlaceId> {
 
 /// Adds the type parameters that type `t` names to `out`. If `all` is false,
 /// only those in the parameters of the function types of `t`.
-fn type_params(tys: &TyTable, t: TyId, all: bool, out: &mut BTreeSet<u32>) {
+pub(super) fn type_params(tys: &TyTable, t: TyId, all: bool, out: &mut BTreeSet<u32>) {
     let Some(ty) = tys.try_get(t) else {
         return;
     };
@@ -2107,7 +2165,8 @@ fn places(
             v.extend(cx.hx.back.get(&s.inst).into_iter().flatten().copied());
             v
         }
-        IRoot::Given => Vec::new(),
+        // `result_puts` has the places of a result.
+        IRoot::Given | IRoot::Result(..) => Vec::new(),
         IRoot::Capture(k) => get(&s.captures, k),
         IRoot::CaptureHeld(k) => get(&s.cap_helds, k),
         IRoot::CaptureDeep(k) => get(&s.cap_deeps, k),
@@ -2230,6 +2289,15 @@ fn one_result(tys: &TyTable, t: TyId) -> bool {
 /// The errors of σ.
 fn stated_places(cx: &mut Cx<'_>, s: &Sigma, p: &IPlace) -> Result<Vec<PlaceId>, AlphaError> {
     let mut out = places(cx, s, p, Base::Args)?;
+    // `args` has no place for a parameter such as `a: (T, u64)`: the callee
+    // does not see that `T` can hold a reference. A closure that the callee
+    // gives back can hold it (hole hunt round 35).
+    if let IRoot::Param(i) = p.root {
+        let declared = s.declared.get(i as usize);
+        if out.is_empty() && declared.is_some_and(|&t| cx.tys.mentions_param(t)) {
+            out = places(cx, s, p, Base::Values(false))?;
+        }
+    }
     match p.root {
         IRoot::Param(i) => out.extend(s.deps.get(i as usize).into_iter().flatten().copied()),
         IRoot::Group(_) => out.extend(group_deps(cx, s)),
@@ -2391,6 +2459,74 @@ pub fn with_gives(cx: &mut Cx<'_>, s: &Sigma, holder: Option<TyId>, ret: bool) -
         });
     }
     out
+}
+
+/// The references that the callee puts into what the results of its runs point
+/// into.
+///
+/// This is the part `puts` with the root [`IRoot::Result`] (hole hunt round 35):
+/// `fn f(m: fn() -> &Vec<&u64>, a: &u64) { m().push(a) }`. The callee does not
+/// know these places: they are the places of [`Sigma::gives`].
+///
+/// # Errors
+///
+/// The errors of σ.
+pub fn result_puts(
+    cx: &mut Cx<'_>,
+    sum: &Summary,
+    s: &Sigma,
+) -> Result<Vec<(PlaceId, Vec<PlaceId>)>, AlphaError> {
+    let mut out = Vec::new();
+    for (into, refs) in &sum.puts {
+        let IRoot::Result(i, capture) = into.root else {
+            continue;
+        };
+        for (place, holder) in result_targets(cx, s, (i, capture)) {
+            let mut rs: Vec<PlaceId> = Vec::new();
+            for x in refs {
+                match x.root {
+                    IRoot::Result(j, c) => {
+                        let one = Sigma {
+                            gives: s
+                                .gives
+                                .iter()
+                                .copied()
+                                .filter(|g| g.from == (j, c))
+                                .collect(),
+                            ..Sigma::default()
+                        };
+                        rs.extend(with_gives(cx, &one, holder, false));
+                    }
+                    IRoot::Given => rs.extend(with_gives(cx, s, holder, false)),
+                    _ => rs.extend(vplaces(cx, s, x)?),
+                }
+            }
+            rs.sort();
+            rs.dedup();
+            if !rs.is_empty() {
+                out.push((place, rs));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The places that the results of the runs of the value with key `key` point
+/// into, with the type of the result: only a place that can hold a reference
+/// or a function value.
+pub fn result_targets(cx: &Cx<'_>, s: &Sigma, key: (u32, bool)) -> Vec<(PlaceId, Option<TyId>)> {
+    s.gives
+        .iter()
+        .filter(|g| g.from == key)
+        .filter(|g| {
+            root_ty(cx, g.place).is_none_or(|t| {
+                holds_refs(cx.tys, t)
+                    || cx.tys.mentions_param(t)
+                    || crate::props::ir_has_fns(cx.tys, t)
+            })
+        })
+        .map(|g| (g.place, g.ty))
+        .collect()
 }
 
 /// Adds the places of [`with_gives`] to the result `ret` of the run node of
@@ -2557,17 +2693,21 @@ pub fn stores(
             }
         }
         // The referents of the references that the argument holds.
-        let (held, holder) = if is_ref(cx.tys, tj) {
-            (s.helds.get(j), pointee(cx.tys, tj))
+        let mut held: Vec<PlaceId> = s.helds.get(j).cloned().unwrap_or_default();
+        let holder = if is_ref(cx.tys, tj) {
+            pointee(cx.tys, tj)
         } else if byval_refs(cx.tys, tj) {
-            (s.args.get(j), Some(tj))
+            held.extend(s.args.get(j).into_iter().flatten());
+            held.sort();
+            held.dedup();
+            Some(tj)
         } else {
             continue;
         };
-        let (Some(held), Some(holder)) = (held, holder) else {
+        let Some(holder) = holder else {
             continue;
         };
-        let into = in_changed(cx, held);
+        let into = in_changed(cx, &held);
         if into.is_empty() {
             continue;
         }
@@ -2726,7 +2866,7 @@ pub fn copied_alias(
             continue;
         }
         let root = match l.root {
-            IRoot::Param(i) => sum.params.get(i as usize).map_or(0, |p| p.root),
+            IRoot::Param(i) | IRoot::Held(i) => sum.params.get(i as usize).map_or(0, |p| p.root),
             // A place of a caller is no argument of the call.
             IRoot::Caller => continue,
             IRoot::Capture(_) | IRoot::CaptureHeld(_) | IRoot::CaptureDeep(_) => {
@@ -2950,7 +3090,9 @@ pub fn main(
             continue;
         }
         let root = match l.root {
-            IRoot::Param(i) => Some(sum.params.get(i as usize).map_or(0, |p| p.root)),
+            IRoot::Param(i) | IRoot::Held(i) => {
+                Some(sum.params.get(i as usize).map_or(0, |p| p.root))
+            }
             IRoot::Caller => None,
             // A capture is no argument: the value that the call runs.
             IRoot::Capture(_) | IRoot::CaptureHeld(_) | IRoot::CaptureDeep(_) => {

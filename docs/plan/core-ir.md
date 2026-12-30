@@ -19757,6 +19757,43 @@ and reads the other. Program 467.
 Limits: as for a function, `|| { m().push(1); print(a.len()) }` with `a` and the result at one place is a W0312,
 although the push does not make `a` invalid.
 
+### Places of callback results and deep references as built (hole hunt round 35)
+
+`callback_stores.rs` gives a function callbacks that give references back, and the function stores a value
+there or runs a function value from there. `nested_arguments.rs` gives a function references and callbacks in up
+to three shapes, one in the other (`Vec<&Vec<&u64>>`, `(fn() -> &Vec<&u64>, u64)`). Program 468.
+
+- **A store through the result of a callback.** `fn put(m: fn() -> &Vec<&u64>, a: &u64) { m().push(a) }`: the
+  summary had no place for the store. The new interface root `IRoot::Result(i, capture)` is what the results of
+  value `i` point into. The parts `puts` and `put_fns` can name it, and the caller stores into the places that
+  the runs of its value give back (`apply::result_puts`, `Give::from`, `Sigma::result_fns`).
+- **The callback is in a list, a struct or a captured variable.** `fn up(c: &Vec<fn() -> &Vec<&u64>>, b: &u64) {
+  put(c, b) }`: the type of the operand is not the function type. The result root now comes from the type of
+  the parameter or of the capture (`transfer::interface_ty`, `results_in`).
+- **A generic body.** `fn mk<T>(a: T, m: fn() -> &Vec<T>) -> fn() { || m().push(a) }`: a value of type `T` has no
+  references in the body. The summary now names each parameter and capture whose type has the same type
+  parameter (`summarize::generic_puts`, `generic_captures`).
+- **A closure out of a place that a callback gives back.** `exec(m())` with `m: fn() -> &Vec<fn()>` runs a closure
+  of the list. A function value behind a result root is `ParamResult` or `CaptureResult`
+  (`transfer::fns_of_role`).
+- **A reference behind a parameter after a change of a result.** `m().clear(); print(l[0])` with `l: &Vec<&u64>`,
+  also when a task does the change: `gret::held_over` counts the reads behind the root `Held`, and the nodes
+  that start such a task.
+- **References two levels deep in an argument by value.** `Vec<&Vec<&u64>>`: the interface has the root `Held`
+  for such a parameter too, for arguments, stores, tasks and closures (`apply::refs_behind`).
+- **A function value behind three or more references.** The walks stop at the depth of the type, at most
+  `transfer::FN_LEVELS` (8), not at 3.
+
+One false W0312 is gone: a callee that lends a parameter to a callback no longer lends what the references
+behind the parameter point into at the same root.
+
+The summary oracle (A3) of the interpreter had false alarms for an old reference behind a parameter
+(`c[0].push(b)` with `c: &Vec<&Vec<&u64>>`): it needs no new version, because the interface has one root for all the
+references behind the parameter.
+
+Limits: `m().clear(); print(a.len())` with the result and `a` at one place is a W0312, although the read is
+correct (as in round 32).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

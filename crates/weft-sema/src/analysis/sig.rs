@@ -209,7 +209,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
         if is_ref(tys, t) || byval_refs(tys, t) {
             args.push(IPlace::wild(IRoot::Param(u(i))));
         }
-        if super::apply::pointee_refs(tys, t) {
+        if super::apply::refs_behind(tys, t) {
             args.push(IPlace::wild(IRoot::Held(u(i))));
         }
     }

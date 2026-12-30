@@ -1664,7 +1664,7 @@ pub fn emit_parts(
         .filter_map(|x| x.vars.first().map(|&v| (v, x.vars.clone())))
         .collect();
     let handled_entries = handled_entries(p, &comp, &table);
-    let mut diags = stored_behind(p, &tys, facts, &roots, body, &stored);
+    let mut diags = stored_behind(p, &tys, facts, &roots, (entry, body), &stored);
     let own_bodies: Vec<weft_ir::BodyId> = std::iter::once(entry)
         .chain(comp.iter().copied().filter(|&b| {
             b != entry && p.closure_of(b).is_none() && alpha::unit_closure(p, b).is_none()
@@ -3330,9 +3330,9 @@ fn capture_reads(
         .collect()
 }
 
-/// The reads through the references behind each reference parameter of body
-/// `b`, if it can have two of them (`fn f(a: &(&T, &U)) { change(a.0);
-/// read(a.1) }`): the value behind the parameter has them, not a variable.
+/// The reads through the references behind each parameter of body `b`, if it
+/// can have two of them (`fn f(a: &(&T, &U)) { change(a.0); read(a.1) }`):
+/// the value behind the parameter has them, not a variable.
 fn param_reads(
     p: &weft_ir::Program,
     tys: &mut weft_ir::TyTable,
@@ -3347,8 +3347,12 @@ fn param_reads(
             continue;
         };
         let ty = body.locals.get(l.index()).map(|x| x.ty);
-        let Some(&weft_ir::Ty::Ref(inner)) = ty.and_then(|t| tys.try_get(t)) else {
+        let Some(ty) = ty else {
             continue;
+        };
+        let inner = match tys.try_get(ty) {
+            Some(&weft_ir::Ty::Ref(inner)) => inner,
+            _ => ty,
         };
         if !crate::analysis::apply::many_refs(tys, inner, false) {
             continue;
@@ -6169,7 +6173,7 @@ fn stored_behind(
     tys: &weft_ir::TyTable,
     facts: &FnFacts,
     roots: &alpha::Roots,
-    body: &weft_ir::Body,
+    (entry, body): (weft_ir::BodyId, &weft_ir::Body),
     stored: &[templates::Stored],
 ) -> Vec<Diagnostic> {
     use weft_syntax::diag::Code;
@@ -6190,6 +6194,15 @@ fn stored_behind(
                     .get(into_root.index())
                     .map_or_else(String::new, |r| r.name.clone());
                 format!("into an `rc` object of type `{name}`")
+            }
+            // `fn f(m: fn() -> &Vec<&u64>) { let w = [1]; m().push(&w[0]) }`
+            // (hole hunt round 35).
+            Some(alpha::Role::Gret(i, capture)) => {
+                let name = p.closure_of(entry).filter(|_| capture).map_or_else(
+                    || crate::analysis::transfer::param_name(p, entry, i),
+                    |(c, _)| alpha::capture_name(p, c, i),
+                );
+                format!("behind the result of `{name}`")
             }
             _ => continue,
         };
@@ -6370,6 +6383,7 @@ fn kept_escapes(
                         | alpha::Role::Held(..)
                         | alpha::Role::Group
                         | alpha::Role::Caller
+                        | alpha::Role::Gret(..)
                 )
             ) || matches!(roots.role(i.root), Some(alpha::Role::Local(k)) if of_maker(k.0))
         })

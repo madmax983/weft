@@ -6562,7 +6562,9 @@ As built (plan stage F11, `analysis::transfer::value_out`, `apply::closure_sigma
   as a whole (a forward must analysis on the IR); `puts` the references of each heap slot
   of an interface place at each `Return` (a store into a capture, into a part of it, or
   behind a reference), and the new references of each `ByMove` capture, with a reference
-  into a local of the body as the `Frame` root; `ret` the interface places of `_0`;
+  into a local of the body as the `Frame` root, and the references that the body puts into
+  the place that a result of an interface value points into (the root `Result`; the caller
+  uses the places that its value gives back); `ret` the interface places of `_0`;
   `runs` each capture that the body calls (`Many` for two calls or a call in a cycle).
 - At the run node: `Main` has the operands, a move of a callee whose local is `once`
   (`props.once`; a copy of the local moves it too, B12-fn-once, W0502), the parts that

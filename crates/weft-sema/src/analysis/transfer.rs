@@ -1969,10 +1969,14 @@ pub fn call_out(
         holds: super::apply::Holds::default(),
     };
     // The values that the callee puts into places of the caller (stage F13).
-    let (put_refs, put_fns) =
-        put_values(cx, r, &summary, &sigma, Given::Args(args), &mut |_, _| {
-            Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new()))
-        })?;
+    let (put_refs, mut put_fns) = put_values(
+        cx,
+        r,
+        &summary,
+        &mut sigma,
+        Given::Args(args),
+        &mut |_, _| Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new())),
+    )?;
     stores.extend(put_refs);
     let mut apps = Apps {
         nest_ok: true,
@@ -2001,7 +2005,9 @@ pub fn call_out(
     super::apply::add_gives(cx, &summary, &sigma, &mut ret);
     if !sigma.gives.is_empty() {
         stores.extend(super::apply::stores(cx, &summary, &sigma, &muts)?);
-        stores.extend(put_gives(cx, &summary, &sigma, &[])?.stores);
+        let more = put_gives(cx, &summary, &sigma, &[])?;
+        stores.extend(more.stores);
+        put_fns.extend(more.put_fns);
     }
     apps.settle();
     add_served(cx, (body, block), &mut apps.out);
@@ -3603,6 +3609,32 @@ pub fn fns_at(cx: &Cx<'_>, st: &State, at: PlaceId) -> BTreeSet<FnVal> {
     out
 }
 
+/// True if a value of type `t` (with `result`: a result of a run) can give a
+/// reference to a place that holds a function value: `fn() -> &Vec<fn()>`,
+/// or `&Vec<fn()>` for a result (round 35 of the hole hunt).
+fn runs_give_refs_to_fns(tys: &TyTable, t: TyId, result: bool) -> bool {
+    /// The most types that the walk looks at.
+    const TYPES: usize = 256;
+    let mut seen = BTreeSet::new();
+    let mut work = vec![(t, result)];
+    while let Some((x, result)) = work.pop() {
+        if !crate::props::ir_has_fns(tys, x) || !seen.insert((x, result)) {
+            continue;
+        }
+        if seen.len() > TYPES {
+            return true;
+        }
+        match tys.try_get(x) {
+            Some(Ty::Fn(f)) => work.push((f.ret, true)),
+            Some(Ty::Ref(_)) if result => return true,
+            // An argument can be behind a reference of the definition.
+            Some(Ty::Adt(..)) if result && crate::props::ir_has_refs(tys, x) => return true,
+            _ => work.extend(parts_of(tys, x).into_iter().map(|y| (y, result))),
+        }
+    }
+    false
+}
+
 /// The function values at fact place `at` by the role of its root
 /// ([`fns_at`], with no heap slot).
 fn fns_of_role(cx: &Cx<'_>, st: &State, at: PlaceId) -> BTreeSet<FnVal> {
@@ -3632,7 +3664,13 @@ fn fns_of_role(cx: &Cx<'_>, st: &State, at: PlaceId) -> BTreeSet<FnVal> {
             let may_hold =
                 ty.is_none_or(|t| crate::props::ir_has_fns(cx.tys, t) || cx.tys.mentions_param(t));
             if may_hold && !(closure && i == 0) {
-                out.insert(FnVal::Param(if closure { i - 1 } else { i }));
+                let i = if closure { i - 1 } else { i };
+                out.insert(FnVal::Param(i));
+                // The place can be one that a run of the value gives a
+                // reference to (`m()[0]` with `m: fn() -> &Vec<fn()>`).
+                if ty.is_some_and(|t| runs_give_refs_to_fns(cx.tys, t, false)) {
+                    out.insert(FnVal::ParamResult(i));
+                }
             }
         }
         // The references that a value of a type parameter can hold say
@@ -3640,8 +3678,23 @@ fn fns_of_role(cx: &Cx<'_>, st: &State, at: PlaceId) -> BTreeSet<FnVal> {
         // and it finds the functions of the value (`env_value`).
         Some(Role::CaptureHeld(b, k) | Role::CaptureDeep(b, k))
             if cx.roots.is_generic_held(b, k) => {}
-        Some(Role::Capture(_, k) | Role::CaptureHeld(_, k) | Role::CaptureDeep(_, k)) => {
+        Some(Role::Capture(b, k) | Role::CaptureHeld(b, k) | Role::CaptureDeep(b, k)) => {
             out.insert(FnVal::Capture(k));
+            let ty = cx.p.closure_of(b).and_then(|(_, d)| {
+                // The type of the whole local holds the type of a part.
+                capture_local_ty(cx.p, d.maker, d.captures.get(k as usize)?)
+            });
+            if ty.is_some_and(|t| runs_give_refs_to_fns(cx.tys, t, false)) {
+                out.insert(FnVal::CaptureResult(k));
+            }
+        }
+        // A place of a result of a value of the interface: a result again.
+        Some(Role::Gret(i, capture)) => {
+            out.insert(if capture {
+                FnVal::CaptureResult(i)
+            } else {
+                FnVal::ParamResult(i)
+            });
         }
         Some(Role::Cell(k)) => out.extend(st.value(k, &[]).flat().fns),
         // A place of the `rc` objects of a definition that no instance of
@@ -3814,7 +3867,8 @@ fn args_inner(
 }
 
 /// The value of operand `op`, and the values that its references lead to, as
-/// [`reach_fns`] visits them (`levels` levels).
+/// [`reach_fns`] visits them: `levels` levels, and `fn_levels` for more than
+/// one.
 fn reach_values(
     cx: &mut Cx<'_>,
     body: BodyId,
@@ -3824,6 +3878,13 @@ fn reach_values(
 ) -> Result<Vec<AbsVal>, AlphaError> {
     let mut seen = vec![operand(cx, body, st, op)?.flat()];
     let mut level: Vec<PlaceId> = seen.iter().flat_map(|v| v.refs.iter().copied()).collect();
+    let levels = match op {
+        Operand::Copy(q) | Operand::Move(q) if levels > 1 => {
+            let t = place_ty(cx, body, q)?;
+            fn_levels(cx.tys, t)
+        }
+        _ => levels,
+    };
     for _ in 0..levels {
         let mut next = Vec::new();
         for &r in &level {
@@ -3869,9 +3930,45 @@ fn local_at(cx: &Cx<'_>, st: &State, at: PlaceId) -> Option<AbsVal> {
     }
 }
 
+/// The most levels of `fn_levels`.
+pub const FN_LEVELS: usize = 8;
+
+/// The number of references on the way from a value of type `t` to a function
+/// value in it, at most: 3 for `&(&Vec<&fn()>, u64)`. It is at least 2, and not
+/// more than [`FN_LEVELS`] (a type can have itself as a part).
+///
+/// The walk of [`reach_fns`] stops there: a function value that is behind a
+/// reference in the environment of a closure is no value that the callee runs.
+/// With two levels for each type, `g(&(&(&(|| w.clear(), 1), 1), 1))` had no run
+/// of the closure (hole hunt round 35).
+fn fn_levels(tys: &mut TyTable, t: TyId) -> usize {
+    let mut out = 2;
+    let mut level = BTreeSet::from([t]);
+    for n in 0..=FN_LEVELS {
+        let mut inline = BTreeSet::new();
+        for &x in &level {
+            super::apply::parts(tys, x, &mut inline);
+        }
+        level.clear();
+        for x in inline {
+            match tys.try_get(x) {
+                Some(Ty::Fn(_) | Ty::Param(_)) => out = out.max(n),
+                Some(Ty::Ref(y)) => {
+                    level.insert(*y);
+                }
+                _ => {}
+            }
+        }
+        if level.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
 /// The function values that a callee can run through the value of operand
 /// `op` of body `body` in state `st`: the values that it is, and the values
-/// behind its references (two levels).
+/// behind its references (`fn_levels`).
 ///
 /// # Errors
 ///
@@ -3898,7 +3995,7 @@ pub fn reach_fns(
     // value reaches (stage F13).
     out.extend(rc_stored(cx, st, t).0);
     let mut level: Vec<PlaceId> = v.refs.into_iter().collect();
-    for _ in 0..2 {
+    for _ in 0..fn_levels(cx.tys, t) {
         let mut next = Vec::new();
         for &r in &level {
             out.extend(fns_at(cx, st, r));
@@ -5855,7 +5952,7 @@ fn put_values(
     cx: &mut Cx<'_>,
     r: Run0<'_>,
     sum: &super::summary::Summary,
-    sigma: &super::apply::Sigma,
+    sigma: &mut super::apply::Sigma,
     given: Given<'_>,
     capture: &mut CaptureValues<'_>,
 ) -> Result<PutValues, AlphaError> {
@@ -5886,6 +5983,10 @@ fn put_values(
         rs.extend(opaque_env(cx, sigma, rets, given));
         rs.sort();
         rs.dedup();
+        if let super::summary::IRoot::Result(i, capture) = into.root {
+            sigma.result_fns.push(((i, capture), fns, rs));
+            continue;
+        }
         for q in super::apply::iplaces(cx, sigma, into)? {
             if !rs.is_empty() {
                 stores.push((q, rs.clone()));
@@ -6054,7 +6155,7 @@ fn has_unknown(fns: &BTreeSet<FnVal>) -> bool {
 /// Operand `op` is of body `body` in state `st` ([`reach_fns`]): the
 /// references of a value of a type with a function part, and the
 /// references at each place behind its references that holds a function
-/// value (two levels). A function value that goes through a call (`id(f)`)
+/// value (`fn_levels`). A function value that goes through a call (`id(f)`)
 /// keeps them (hole H2 of the review of the ABC preview).
 ///
 /// # Errors
@@ -6082,7 +6183,7 @@ pub fn reach_refs(
     // reaches (stage F13).
     out.extend(rc_stored(cx, st, ty).1);
     let mut level: Vec<PlaceId> = v.refs.into_iter().collect();
-    for _ in 0..2 {
+    for _ in 0..fn_levels(cx.tys, ty) {
         let mut next = Vec::new();
         for &r in &level {
             let held = held_at(cx.p, st, cx.facts, cx.roots, r, None).unwrap_or_default();
@@ -9096,6 +9197,7 @@ fn apply_runs(
                         ty: sg.ret_ty,
                         held,
                         local: run.ret_local,
+                        from: (run.param, run.capture),
                     }));
                 }
             }
@@ -9848,6 +9950,7 @@ fn ret_changed_into(
             }
         }
         a.stores.extend(more.stores);
+        a.put_fns.extend(more.put_fns);
     }
     Ok(())
 }
@@ -9858,8 +9961,12 @@ fn ret_changed_into(
 struct PutGives {
     /// The whole locals that get them as a new value.
     rebinds: Vec<(Key, Vec<PlaceId>)>,
-    /// The other places that get them.
+    /// The other places that get them, and the places of the results that get
+    /// a reference (`apply::result_puts`).
     stores: Vec<(PlaceId, Vec<PlaceId>)>,
+    /// The places of the results that get function values
+    /// (`Sigma::result_fns`).
+    put_fns: Vec<(PlaceId, BTreeSet<FnVal>)>,
 }
 
 /// The results of the values that the callee runs (`Sigma::gives`) at the
@@ -9880,6 +9987,15 @@ fn put_gives(
     let mut out = PutGives::default();
     if sigma.gives.is_empty() {
         return Ok(out);
+    }
+    out.stores = super::apply::result_puts(cx, sum, sigma)?;
+    for (key, fns, refs) in &sigma.result_fns {
+        for (q, _) in super::apply::result_targets(cx, sigma, *key) {
+            if !refs.is_empty() {
+                out.stores.push((q, refs.clone()));
+            }
+            out.put_fns.push((q, fns.clone()));
+        }
     }
     let more = super::apply::with_gives(cx, sigma, None, false);
     for (into, refs) in &sum.puts {
@@ -10335,6 +10451,19 @@ fn apply_value(
     out
 }
 
+/// The type of the last result of a value of type `t`: `&u64` for `fn() -> fn()
+/// -> &u64`, also in a tuple.
+fn last_result(tys: &TyTable, t: TyId) -> TyId {
+    match tys.try_get(t) {
+        Some(Ty::Fn(f)) => last_result(tys, f.ret),
+        Some(Ty::Tuple(ts)) => ts
+            .iter()
+            .find(|&&x| crate::props::ir_has_fns(tys, x))
+            .map_or(t, |&x| last_result(tys, x)),
+        _ => t,
+    }
+}
+
 /// The key of the [`Role::Gret`] root of a result of type `t` of a run of
 /// value `fv` (plan stage R0z GENERIC, gret): the parameter (or the capture,
 /// with `true`), if `t` holds a reference (also next to a function value, hole
@@ -10351,6 +10480,75 @@ pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)
         FnVal::Param(i) | FnVal::ParamResult(i) => Some((*i, false)),
         FnVal::Capture(i) | FnVal::CaptureResult(i) => Some((*i, true)),
         _ => None,
+    }
+}
+
+/// The type of the parameter or of the capture of body `body` that `fv` names.
+fn interface_ty(cx: &Cx<'_>, body: BodyId, fv: &FnVal) -> Option<TyId> {
+    let closure = cx.p.closure_of(body);
+    match fv {
+        FnVal::Param(i) | FnVal::ParamResult(i) => {
+            let b = cx.p.body(body)?;
+            // Parameter 0 of a closure body is the environment.
+            let i = *i as usize + usize::from(closure.is_some());
+            b.local(*b.params.get(i)?).map(|d| d.ty)
+        }
+        FnVal::Capture(k) | FnVal::CaptureResult(k) => {
+            let (_, d) = closure?;
+            capture_local_ty(cx.p, d.maker, d.captures.get(*k as usize)?)
+        }
+        _ => None,
+    }
+}
+
+/// The types of the results of the function values in a value of type `t`,
+/// each type one time. With `nested`: the results of the runs of these
+/// results.
+fn results_in(tys: &TyTable, t: TyId, nested: bool) -> Vec<TyId> {
+    /// The most types that the walk looks at.
+    const TYPES: usize = 256;
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut work = vec![(t, nested)];
+    while let Some((x, nested)) = work.pop() {
+        if seen.len() > TYPES || !crate::props::ir_has_fns(tys, x) || !seen.insert((x, nested)) {
+            continue;
+        }
+        if let Some(Ty::Fn(f)) = tys.try_get(x) {
+            if nested {
+                work.push((f.ret, false));
+                work.push((f.ret, true));
+            } else {
+                out.push(f.ret);
+            }
+        } else {
+            work.extend(parts_of(tys, x).into_iter().map(|y| (y, nested)));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The types of the parts of a value of type `t`: of its fields, elements and
+/// type arguments, and the type behind a reference.
+fn parts_of(tys: &TyTable, t: TyId) -> Vec<TyId> {
+    use weft_ir::ty::AdtKind;
+    match tys.try_get(t) {
+        Some(Ty::Tuple(ts)) => ts.clone(),
+        Some(Ty::Array(y, _) | Ty::Slice(y) | Ty::Ref(y)) => vec![*y],
+        Some(Ty::Adt(a, args)) => {
+            let mut out = args.clone();
+            match tys.adts().get(a.index()).map(|d| &d.kind) {
+                Some(AdtKind::Struct(fs)) => out.extend(fs.iter().map(|f| f.ty)),
+                Some(AdtKind::Enum(vs)) => {
+                    out.extend(vs.iter().flat_map(|v| v.fields.iter().copied()));
+                }
+                Some(AdtKind::Extern { .. }) | None => {}
+            }
+            out
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -10550,8 +10748,27 @@ fn apply_value_at(
             // (`call0(f)`). A value of a type parameter has no other place
             // there.
             if ret_ty.is_none() {
-                if let Some(g) = gret_key(cx.tys, fv, fn_ret) {
-                    sigma.result = Some(result_place(cx, r.body, fv, g, fn_ret));
+                // `callee` has the type of the first value for a run of a
+                // result (`fn up(m: fn() -> fn() -> &Vec<u64>) { g(m) }`, where
+                // `g` runs `m()()`).
+                let of_result = matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_));
+                let t = if of_result {
+                    last_result(cx.tys, fn_ret)
+                } else {
+                    fn_ret
+                };
+                // The callee can also run a function value inside a list or a
+                // struct of the interface (`fn up(c: &Vec<fn() -> &Vec<u64>>)
+                // { g(c) }`), or inside a closure of this body that captures
+                // it. The type of `callee` does not have the result then.
+                let mut ts = vec![t];
+                if let Some(whole) = interface_ty(cx, r.body, fv) {
+                    ts.extend(results_in(cx.tys, whole, of_result));
+                }
+                for t in ts {
+                    if let Some(g) = gret_key(cx.tys, fv, t) {
+                        sigma.result = Some(result_place(cx, r.body, fv, g, t));
+                    }
                 }
             }
             let mut ret = match ret_ty {
@@ -11036,9 +11253,10 @@ fn apply_value_at(
             };
             let muts = super::apply::muts(cx, &summary, &sigma)?;
             let mut stores = super::apply::stores(cx, &summary, &sigma, &muts)?;
-            let (put_refs, put_fns) = put_values(cx, r, &summary, &sigma, given, &mut |_, _| {
-                Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new()))
-            })?;
+            let (put_refs, put_fns) =
+                put_values(cx, r, &summary, &mut sigma, given, &mut |_, _| {
+                    Ok((BTreeSet::from([FnVal::Unknown]), BTreeSet::new()))
+                })?;
             stores.extend(put_refs);
             let name = decl
                 .name
@@ -11418,6 +11636,10 @@ fn apply_value_at(
                     rs.extend(opaque_env(cx, &sigma, rets, given));
                     rs.sort();
                     rs.dedup();
+                    if let IRoot::Result(i, capture) = into.root {
+                        sigma.result_fns.push(((i, capture), fns, rs));
+                        continue;
+                    }
                     for q in super::apply::iplaces(cx, &sigma, into)? {
                         if !rs.is_empty() {
                             stores.push((q, rs.clone()));
@@ -11979,6 +12201,39 @@ fn by_move(p: &Program, c: weft_ir::ClosureId, k: u32) -> bool {
         .is_some_and(|cap| cap.mode == weft_ir::CaptureMode::ByMove)
 }
 
+/// The captures that a result of closure value `f` points into, if a value
+/// of its result type can reach a function value. The part `ret.fns` has the
+/// values in the result, not the ones behind a reference in it. A callee
+/// can run those too (round 35 of the hole hunt: `m()[0]()` with
+/// `m = || &l` runs a closure that the list `l` holds).
+fn behind_result(cx: &Cx<'_>, f: &FnVal, ret: &super::summary::Ret) -> Vec<super::summary::RetFn> {
+    use super::summary::{IRoot, RetFn};
+    let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
+        return Vec::new();
+    };
+    let ty = (cx.p.closures.get(c.index()))
+        .and_then(|d| cx.p.body(d.body))
+        .and_then(|b| b.local(b.ret))
+        .map(|d| d.ty);
+    if !ty.is_none_or(|t| runs_give_refs_to_fns(cx.tys, t, true) || cx.tys.mentions_param(t)) {
+        return Vec::new();
+    }
+    let mut out: Vec<RetFn> = (ret.places.iter())
+        .chain(ret.parts.iter().flat_map(|(_, ps, _)| ps))
+        .chain(&ret.flows)
+        .filter_map(|q| match q.root {
+            IRoot::Capture(k) | IRoot::CaptureHeld(k) | IRoot::CaptureDeep(k) => {
+                Some(RetFn::Capture(k))
+            }
+            _ => None,
+        })
+        .filter(|rf| !ret.fns.contains(rf))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The values that one run of each value of `level` gives back (part
 /// `ret`), at run node `r`. `held` is the set of values that the operand
 /// holds: a closure that a callee made holds the values of its captures
@@ -12021,7 +12276,9 @@ fn gives_back(
         let Some(sum) = sum else {
             continue;
         };
-        for rf in &sum.ret.fns {
+        let mut ret_fns = sum.ret.fns.clone();
+        ret_fns.extend(behind_result(cx, f, &sum.ret));
+        for rf in &ret_fns {
             match (rf, f) {
                 (RetFn::Item(g, t), _) => {
                     next.insert(FnVal::Item(*g, t.clone()));

@@ -4733,7 +4733,28 @@ impl FactOracle {
                         .then(|| comp.facts.place(c).root)
                 })
             };
+            // A reference that was behind a parameter at the entry: what the
+            // references behind the parameter point into has one root (`Held`),
+            // also for a place that has such a reference itself (`c: &Vec<&Vec<&u64>>`
+            // with a callee that does `c[0].push(b)`: the old elements). It
+            // needs no version of the heap slot (hole hunt round 35). `Param` is
+            // the place that the references in a by-value parameter point into.
+            let role = |q: PlaceId| comp.roots.role(comp.facts.places.get(q.index())?.root);
+            let entry = |q: PlaceId| {
+                let Some(alpha::Role::Held(b, i)) = role(q) else {
+                    return false;
+                };
+                dest.iter().any(|&d| match role(d) {
+                    Some(alpha::Role::Param(b2, i2) | alpha::Role::Held(b2, i2)) => {
+                        (b, i) == (b2, i2)
+                    }
+                    _ => false,
+                })
+            };
             let ok = names.iter().any(|&q| {
+                if entry(q) {
+                    return true;
+                }
                 let cell = cell_of(q);
                 vars.iter().any(|v| {
                     comp.points.get(v).is_some_and(|ps| {

@@ -19,9 +19,9 @@
 //! after a perform and its facts agree.
 
 use weft_facts::PlaceId;
-use weft_ir::{BodyId, EffectId, OpIdx, Operand, Ty, TyId, TyTable};
+use weft_ir::{BodyId, EffectId, OpIdx, Operand, TyId, TyTable};
 
-use super::apply::pointee_refs;
+use super::apply::refs_behind;
 use super::domain::{AbsVal, State, Tree};
 use super::sig::{byval_refs, holds_refs, is_ref};
 use super::summary::{Abort, IPlace, IRoot, ParamIface, Summary};
@@ -165,7 +165,7 @@ pub(super) fn own_param_places(
             let r = cx.roots.param(cx.facts, body, i, &name);
             out.push(cx.facts.wildcard(r));
         }
-        if matches!(cx.tys.try_get(t), Some(Ty::Ref(_))) && pointee_refs(cx.tys, t) {
+        if refs_behind(cx.tys, t) {
             let r = cx.roots.held(cx.facts, body, i, &name);
             out.push(cx.facts.wildcard(r));
         }
@@ -212,7 +212,7 @@ pub fn code_of_caller(
         if is_ref(tys, t) || byval_refs(tys, t) {
             given.push(IRoot::Param(k));
         }
-        if matches!(tys.try_get(t), Some(Ty::Ref(_))) && pointee_refs(tys, t) {
+        if refs_behind(tys, t) {
             given.push(IRoot::Held(k));
         }
         s.reads

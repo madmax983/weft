@@ -68,6 +68,10 @@ pub enum IRoot {
     /// with `f: fn() -> T`). It names no place: the run node knows what the
     /// value gives back (`apply::Sigma::gives`).
     Given,
+    /// What the results of the runs of value `i` of the interface point into
+    /// (true: capture `i`): only the target of the part `puts` (`m().push(a)`,
+    /// hole hunt round 35). The run node knows it (`apply::Sigma::gives`).
+    Result(u32, bool),
     /// The `rc` group of a type definition.
     Group(AdtId),
 }
