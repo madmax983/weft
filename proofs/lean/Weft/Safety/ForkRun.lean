@@ -114,14 +114,14 @@ theorem ForkBr.clo {env : Env} {tys : Tys} {B : BodyId → Prop} {Q : State} {v 
 /-- A good branch closure stays good when the old cells keep their values and capture
 flags, and the ids do not go down. -/
 theorem ForkBr.keep {env : Env} {tys : Tys} {B : BodyId → Prop} {Q Q' : State} {v : Val}
-    (h : ForkBr env tys B Q v) (hh : ∀ a, a < Q.heap.size → Q'.heap[a]? = Q.heap[a]?)
+    (h : ForkBr env tys B Q v) (hh : ∀ a, Q.capture.getD a false = true → Q'.heap[a]? = Q.heap[a]?)
     (hc : ∀ a, Q.capture.getD a false = true → Q'.capture.getD a false = true)
     (hn : Q.nextId ≤ Q'.nextId) : ForkBr env tys B Q' v := by
   obtain ⟨c, cs, h, d, cb, rfl, hd, hcb, hB, he, hl, hsz, hcap, hid, hra, hin⟩ := h
   refine ⟨c, cs, h, d, cb, rfl, hd, hcb, hB, he, hl, hsz, fun j hj => ?_,
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hra, hin⟩
   obtain ⟨h1, e, he', w, hw, hwk⟩ := hcap j hj
-  exact ⟨hc _ h1, e, he', w, by rw [hh _ (lt_of_getElem? hw)]; exact hw, hwk⟩
+  exact ⟨hc _ h1, e, he', w, by rw [hh _ h1]; exact hw, hwk⟩
 
 /-- Each cell of the first frame of a new task is the new cell at the end of the heap. -/
 theorem spawnFrame_cells (b : BodyId) (cb : Body) (h : HEnv) (Q : State) (caps : Array Addr)
@@ -198,7 +198,7 @@ theorem runBase_forkSpawns {env : Env} {tys : Tys} {B : BodyId → Prop}
       (by rw [ek, eh, hAh, hAk]; omega) ?_
       ⟨addChild Q.tasks.size sc, by rw [esc, Array.getElem?_modify, if_pos rfl, show A.scopes[sid]? = some sc from hsc]; rfl, by
         rw [ecur]; exact how⟩ (by rw [esm]; exact hso)
-      (fun w hw => (hvs w (List.mem_cons_of_mem _ hw)).keep hhS
+      (fun w hw => (hvs w (List.mem_cons_of_mem _ hw)).keep (fun a ha => hhS a (lt_of_capture hown ha))
         (fun a hca => by
           rw [ecp]; show (Q.capture.push false).getD a false = true
           rw [Array.getD_eq_getD_getElem?] at hca ⊢
