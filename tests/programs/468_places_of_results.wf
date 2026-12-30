@@ -260,3 +260,24 @@ mod a_task_changes_the_place {
         ok_use(|| &w, &w[0])
     }
 }
+
+// A clause stores into the place that a parameter of the operation gives back.
+mod a_clause_stores {
+    effect Put { fn put(m: fn() -> &Vec<&u64>, a: &u64) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        handle Put { fn put(m, a) { m().push(a); resume(()) } } in { put(|| &l, &w[0]) }
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        handle Put { fn put(m, a) { m().push(a); resume(()) } } in { put(|| &l, &w[0]) }
+        print(l[0])
+        w.clear()
+    }
+}

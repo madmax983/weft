@@ -10483,19 +10483,43 @@ pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)
     }
 }
 
+/// True if a run of parameter `i` (with `capture`: of capture `i`) of body
+/// `body` can give a reference back. A parameter of a clause has the same key
+/// as a parameter of the function around it: this is false if only the clause
+/// has such a parameter.
+pub(crate) fn gives_refs(
+    p: &Program,
+    tys: &TyTable,
+    body: BodyId,
+    (i, capture): (u32, bool),
+) -> bool {
+    let fv = if capture {
+        FnVal::Capture(i)
+    } else {
+        FnVal::Param(i)
+    };
+    interface_ty(p, body, &fv).is_some_and(|t| {
+        [false, true].iter().any(|&nested| {
+            results_in(tys, t, nested)
+                .iter()
+                .any(|&r| gret_key(tys, &fv, r).is_some())
+        })
+    })
+}
+
 /// The type of the parameter or of the capture of body `body` that `fv` names.
-fn interface_ty(cx: &Cx<'_>, body: BodyId, fv: &FnVal) -> Option<TyId> {
-    let closure = cx.p.closure_of(body);
+fn interface_ty(p: &Program, body: BodyId, fv: &FnVal) -> Option<TyId> {
+    let closure = p.closure_of(body);
     match fv {
         FnVal::Param(i) | FnVal::ParamResult(i) => {
-            let b = cx.p.body(body)?;
+            let b = p.body(body)?;
             // Parameter 0 of a closure body is the environment.
             let i = *i as usize + usize::from(closure.is_some());
             b.local(*b.params.get(i)?).map(|d| d.ty)
         }
         FnVal::Capture(k) | FnVal::CaptureResult(k) => {
             let (_, d) = closure?;
-            capture_local_ty(cx.p, d.maker, d.captures.get(*k as usize)?)
+            capture_local_ty(p, d.maker, d.captures.get(*k as usize)?)
         }
         _ => None,
     }
@@ -10762,7 +10786,7 @@ fn apply_value_at(
                 // { g(c) }`), or inside a closure of this body that captures
                 // it. The type of `callee` does not have the result then.
                 let mut ts = vec![t];
-                if let Some(whole) = interface_ty(cx, r.body, fv) {
+                if let Some(whole) = interface_ty(cx.p, r.body, fv) {
                     ts.extend(results_in(cx.tys, whole, of_result));
                 }
                 for t in ts {

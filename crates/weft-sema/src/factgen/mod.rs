@@ -6196,8 +6196,12 @@ fn stored_behind(
                 format!("into an `rc` object of type `{name}`")
             }
             // `fn f(m: fn() -> &Vec<&u64>) { let w = [1]; m().push(&w[0]) }`
-            // (hole hunt round 35).
+            // (hole hunt round 35). For the result of a parameter of a clause,
+            // the code that performs the operation has the place.
             Some(alpha::Role::Gret(i, capture)) => {
+                if !crate::analysis::transfer::gives_refs(p, tys, entry, (i, capture)) {
+                    continue;
+                }
                 let name = p.closure_of(entry).filter(|_| capture).map_or_else(
                     || crate::analysis::transfer::param_name(p, entry, i),
                     |(c, _)| alpha::capture_name(p, c, i),

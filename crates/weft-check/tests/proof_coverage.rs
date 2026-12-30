@@ -273,8 +273,8 @@ use weft_sema::Options;
 /// adds some.
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 142.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 182.
-/// The program 468 (hole hunt, round 35) adds 69.
-const BORROWING_BODIES: usize = 9249;
+/// The program 468 (hole hunt, round 35) adds 74.
+const BORROWING_BODIES: usize = 9254;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -418,8 +418,8 @@ const BORROWING_BODIES: usize = 9249;
 /// adds some.
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 148.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 186.
-/// The program 468 (hole hunt, round 35) adds 78.
-const EFFECTS_BODIES: usize = 9511;
+/// The program 468 (hole hunt, round 35) adds 84.
+const EFFECTS_BODIES: usize = 9517;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -638,8 +638,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// adds some.
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 138.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 182.
-/// The program 468 (hole hunt, round 35) adds 69.
-const PROVED_BODIES: usize = 8704;
+/// The program 468 (hole hunt, round 35) adds 74.
+const PROVED_BODIES: usize = 8709;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -796,8 +796,8 @@ const PROVED_BODIES: usize = 8704;
 /// adds some.
 /// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 57.
 /// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 77.
-/// The program 468 (hole hunt, round 35) adds 34.
-const PROVED_FUNCTIONS: usize = 4078;
+/// The program 468 (hole hunt, round 35) adds 35.
+const PROVED_FUNCTIONS: usize = 4079;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
