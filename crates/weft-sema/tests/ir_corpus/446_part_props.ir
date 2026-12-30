@@ -18,24 +18,30 @@ fn f16 pair_token((u64, Token)) -> (): b16
 fn f17 gen_token(LGen<fn() -> ()>) -> (): b17
 fn f18 opt_token(Opt) -> (): b18
 fn f19 local_token() -> (): b19
-fn f20 clean() -> () / Fail: b20
-fn f21 tup_drops((T, fn() -> ())) -> (): b21
-fn f22 hook_drops(Hook) -> (): b22
-fn f23 job_drops(Job) -> (): b23
-fn f24 keeps(E) -> (): b24
-fn f25 part_drops(E) -> (): b25
-fn f26 token_drops(Token) -> (): b26
-fn f27 pair_drops((u64, Token)) -> (): b27
-fn f28 gen_drops(LGen<fn() -> ()>) -> (): b28
-fn f29 opt_drops(Opt) -> (): b29
-fn f30 local_drops() -> (): b30
-fn f31 reuse(E) -> E: b32
-fn f32 bad() -> (): b33
-fn f33 main() -> () / Fail: b37
-closure c0: body b31, maker b30, cap_env e0, captures [ByMove _1], once
-closure c1: body b34, maker b33, cap_env e0, captures [ByMove _1], once
-closure c2: body b35, maker b33, cap_env e0, captures [ByMove _6], once
-closure c3: body b36, maker b33, cap_env e0, captures [ByMove _11], once
+fn f20 mk_plain() -> (T, fn() -> ()): b20
+fn f21 drop_ok((T, fn() -> ())) -> (): b21
+fn f22 plain_ok() -> (): b22
+fn f23 clean() -> () / Fail: b23
+fn f24 tup_drops((T, fn() -> ())) -> (): b24
+fn f25 hook_drops(Hook) -> (): b25
+fn f26 job_drops(Job) -> (): b26
+fn f27 keeps(E) -> (): b27
+fn f28 part_drops(E) -> (): b28
+fn f29 token_drops(Token) -> (): b29
+fn f30 pair_drops((u64, Token)) -> (): b30
+fn f31 gen_drops(LGen<fn() -> ()>) -> (): b31
+fn f32 opt_drops(Opt) -> (): b32
+fn f33 local_drops() -> (): b33
+fn f34 reuse(E) -> E: b35
+fn f35 drop_fn((T, fn() -> ())) -> (): b36
+fn f36 ext_drops() -> (): b37
+fn f37 bad() -> (): b38
+fn f38 main() -> () / Fail: b42
+fn f39 make() -> (T, fn() -> ()) / Blocking: extern
+closure c0: body b34, maker b33, cap_env e0, captures [ByMove _1], once
+closure c1: body b39, maker b38, cap_env e0, captures [ByMove _1], once
+closure c2: body b40, maker b38, cap_env e0, captures [ByMove _6], once
+closure c3: body b41, maker b38, cap_env e0, captures [ByMove _11], once
 cap_env e0
 
 body b0: fn close; cap_env e0; unwind_exit bb1
@@ -822,7 +828,86 @@ body b19: fn local_token; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b20: fn clean; cap_env e0; unwind_exit bb166
+body b20: fn mk_plain; cap_env e0; unwind_exit bb1
+  _0: (T, fn() -> ()) (Return)
+  _1: T (Temp(Operand))
+  _2: fn() -> () / () (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = T { const 22u64 }
+    Live(_2)
+    _2 = const noop
+    _0 = (move _1, move _2)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b21: fn drop_ok; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: (T, fn() -> ()) (Param(0) `p`)
+  _2: (T, fn() -> ()) (Temp(Scrutinee))
+  _3: T (User `t`)
+  _4: fn() -> () (User `f`)
+  bb0:
+    Live(_2)
+    _2 = move _1
+    Live(_3)
+    _3 = move _2.0
+    Live(_4)
+    _4 = copy _2.1
+    Dead(_2)
+    _0 = call close(move _3) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_4)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(close))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1.0, OnAbort(close))
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b22: fn plain_ok; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: fn() -> (T, fn() -> ()) / () (User `factory`)
+  _2: (T, fn() -> ()) (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = const mk_plain
+    Live(_2)
+    _2 = call (copy _1)() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = call drop_ok(move _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_2.0, OnAbort(close))
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b23: fn clean; cap_env e0; unwind_exit bb168
   _0: () (Return)
   _1: () (Temp(Discarded))
   _2: (T, fn() -> () / ()) (Temp(Operand))
@@ -926,6 +1011,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
   _100: fn() -> () / () (Temp(Operand))
   _101: () (Temp(Discarded))
   _102: Opt (Temp(Operand))
+  _103: () (Temp(Discarded))
   bb0:
     Live(_1)
     Live(_2)
@@ -934,7 +1020,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_4)
     _4 = const noop
     _2 = (move _3, move _4)
-    _1 = call tup(move _2) / e0 -> [bb1, unwind: bb161]
+    _1 = call tup(move _2) / e0 -> [bb1, unwind: bb163]
   bb1:
     Dead(_4)
     Dead(_3)
@@ -947,7 +1033,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_8)
     _8 = const noop
     _6 = Hook { move _7, move _8 }
-    _5 = call hook(move _6) / e0 -> [bb2, unwind: bb157]
+    _5 = call hook(move _6) / e0 -> [bb2, unwind: bb159]
   bb2:
     Dead(_8)
     Dead(_7)
@@ -962,7 +1048,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     _13 = const noop
     _11 = (move _12, move _13)
     _10 = (const 1u64, move _11)
-    _9 = call nested(move _10) / e0 -> [bb3, unwind: bb152]
+    _9 = call nested(move _10) / e0 -> [bb3, unwind: bb154]
   bb3:
     Dead(_13)
     Dead(_12)
@@ -976,7 +1062,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_17)
     _17 = T { const 4u64 }
     _15 = Job::Both(move _16, move _17)
-    _14 = call job(move _15) / e0 -> [bb4, unwind: bb148]
+    _14 = call job(move _15) / e0 -> [bb4, unwind: bb150]
   bb4:
     Dead(_17)
     Dead(_16)
@@ -985,7 +1071,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_18)
     Live(_19)
     _19 = Job::Nothing(const 5u64)
-    _18 = call job(move _19) / e0 -> [bb5, unwind: bb146]
+    _18 = call job(move _19) / e0 -> [bb5, unwind: bb148]
   bb5:
     Dead(_19)
     Dead(_18)
@@ -996,13 +1082,13 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_23)
     _23 = T { const 6u64 }
     _21 = (move _22, move _23)
-    _20 = call first(move _21) / e0 -> [bb6, unwind: bb142]
+    _20 = call first(move _21) / e0 -> [bb6, unwind: bb144]
   bb6:
     Dead(_23)
     Dead(_22)
     Dead(_21)
     Live(_24)
-    _24 = call (copy _20)() / e0 -> [bb7, unwind: bb141]
+    _24 = call (copy _20)() / e0 -> [bb7, unwind: bb143]
   bb7:
     Dead(_24)
     Live(_25)
@@ -1012,7 +1098,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_28)
     _28 = T { const 7u64 }
     _26 = (move _27, move _28)
-    _25 = call held<fn() -> () / (), T>(move _26) / e0 -> [bb8, unwind: bb137]
+    _25 = call held<fn() -> () / (), T>(move _26) / e0 -> [bb8, unwind: bb139]
   bb8:
     Live(_29)
     _29 = copy _25.0
@@ -1023,11 +1109,11 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Dead(_26)
     Dead(_25)
     Live(_31)
-    _31 = call close(move _30) / e0 -> [bb9, unwind: bb134]
+    _31 = call close(move _30) / e0 -> [bb9, unwind: bb136]
   bb9:
     Dead(_31)
     Live(_32)
-    _32 = call (copy _29)() / e0 -> [bb10, unwind: bb133]
+    _32 = call (copy _29)() / e0 -> [bb10, unwind: bb135]
   bb10:
     Dead(_32)
     Live(_33)
@@ -1035,7 +1121,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_35)
     _35 = T { const 14u64 }
     _34 = E::One(const 1u64, move _35)
-    _33 = call one(move _34) / e0 -> [bb11, unwind: bb130]
+    _33 = call one(move _34) / e0 -> [bb11, unwind: bb132]
   bb11:
     Dead(_35)
     Dead(_34)
@@ -1043,7 +1129,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_36)
     Live(_37)
     _37 = E::Two(const 2u64)
-    _36 = call one(move _37) / e0 -> [bb12, unwind: bb128]
+    _36 = call one(move _37) / e0 -> [bb12, unwind: bb130]
   bb12:
     Dead(_37)
     Dead(_36)
@@ -1052,7 +1138,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_40)
     _40 = T { const 15u64 }
     _39 = G<T>::GOne(const 3u64, move _40)
-    _38 = call gen(move _39) / e0 -> [bb13, unwind: bb125]
+    _38 = call gen(move _39) / e0 -> [bb13, unwind: bb127]
   bb13:
     Dead(_40)
     Dead(_39)
@@ -1064,7 +1150,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_44)
     _44 = const noop
     _42 = (move _43, move _44)
-    _41 = call direct(move _42) / e0 -> [bb14, unwind: bb121]
+    _41 = call direct(move _42) / e0 -> [bb14, unwind: bb123]
   bb14:
     Dead(_44)
     Dead(_43)
@@ -1099,14 +1185,14 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Goto(bb19)
   bb19 (cleanup):
     Dead(_49)
-    Goto(bb118)
+    Goto(bb120)
   bb20:
     Dead(_48)
     Goto(bb21)
   bb21:
     Live(_51)
     _51 = Discriminant(_45)
-    switch move _51 -> [1: bb22, otherwise: bb119]
+    switch move _51 -> [1: bb22, otherwise: bb121]
   bb22:
     Dead(_51)
     Live(_52)
@@ -1123,7 +1209,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_56)
     _56 = T { const 19u64 }
     _55 = E::One(const 5u64, move _56)
-    _54 = call identity(move _55) / e0 -> [bb24, unwind: bb114]
+    _54 = call identity(move _55) / e0 -> [bb24, unwind: bb116]
   bb24:
     Live(_57)
     _57 = Discriminant(_54)
@@ -1160,14 +1246,14 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Goto(bb32)
   bb32 (cleanup):
     Dead(_58)
-    Goto(bb118)
+    Goto(bb120)
   bb33:
     Dead(_57)
     Goto(bb34)
   bb34:
     Live(_60)
     _60 = Discriminant(_54)
-    switch move _60 -> [1: bb35, otherwise: bb112]
+    switch move _60 -> [1: bb35, otherwise: bb114]
   bb35:
     Dead(_60)
     Live(_61)
@@ -1185,7 +1271,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_63)
     Live(_64)
     _64 = E::Two(const 6u64)
-    _63 = call identity(move _64) / e0 -> [bb37, unwind: bb109]
+    _63 = call identity(move _64) / e0 -> [bb37, unwind: bb111]
   bb37:
     Live(_65)
     _65 = Discriminant(_63)
@@ -1218,14 +1304,14 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Goto(bb44)
   bb44 (cleanup):
     Dead(_66)
-    Goto(bb118)
+    Goto(bb120)
   bb45:
     Dead(_65)
     Goto(bb46)
   bb46:
     Live(_68)
     _68 = Discriminant(_63)
-    switch move _68 -> [1: bb47, otherwise: bb107]
+    switch move _68 -> [1: bb47, otherwise: bb109]
   bb47:
     Dead(_68)
     Live(_69)
@@ -1244,7 +1330,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_73)
     _73 = T { const 21u64 }
     _72 = E::One(const 9u64, move _73)
-    _71 = call early_identity(move _72) / e0 -> [bb49, unwind: bb103]
+    _71 = call early_identity(move _72) / e0 -> [bb49, unwind: bb105]
   bb49:
     Live(_74)
     _74 = Discriminant(_71)
@@ -1281,14 +1367,14 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Goto(bb57)
   bb57 (cleanup):
     Dead(_75)
-    Goto(bb118)
+    Goto(bb120)
   bb58:
     Dead(_74)
     Goto(bb59)
   bb59:
     Live(_77)
     _77 = Discriminant(_71)
-    switch move _77 -> [1: bb60, otherwise: bb101]
+    switch move _77 -> [1: bb60, otherwise: bb103]
   bb60:
     Dead(_77)
     Live(_78)
@@ -1306,7 +1392,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_80)
     Live(_81)
     _81 = E::Two(const 10u64)
-    _80 = call early_identity(move _81) / e0 -> [bb62, unwind: bb98]
+    _80 = call early_identity(move _81) / e0 -> [bb62, unwind: bb100]
   bb62:
     Live(_82)
     _82 = Discriminant(_80)
@@ -1339,14 +1425,14 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Goto(bb69)
   bb69 (cleanup):
     Dead(_83)
-    Goto(bb118)
+    Goto(bb120)
   bb70:
     Dead(_82)
     Goto(bb71)
   bb71:
     Live(_85)
     _85 = Discriminant(_80)
-    switch move _85 -> [1: bb72, otherwise: bb96]
+    switch move _85 -> [1: bb72, otherwise: bb98]
   bb72:
     Dead(_85)
     Live(_86)
@@ -1364,7 +1450,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_89)
     _89 = const noop
     _88 = Token { move _89 }
-    _87 = call use_token(move _88) / e0 -> [bb74, unwind: bb93]
+    _87 = call use_token(move _88) / e0 -> [bb74, unwind: bb95]
   bb74:
     Dead(_89)
     Dead(_88)
@@ -1376,7 +1462,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     _93 = const noop
     _92 = Token { move _93 }
     _91 = (const 7u64, move _92)
-    _90 = call pair_token(move _91) / e0 -> [bb75, unwind: bb89]
+    _90 = call pair_token(move _91) / e0 -> [bb75, unwind: bb91]
   bb75:
     Dead(_93)
     Dead(_92)
@@ -1387,7 +1473,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_96)
     _96 = const noop
     _95 = LGen<fn() -> ()> { move _96 }
-    _94 = call gen_token(move _95) / e0 -> [bb76, unwind: bb86]
+    _94 = call gen_token(move _95) / e0 -> [bb76, unwind: bb88]
   bb76:
     Dead(_96)
     Dead(_95)
@@ -1399,7 +1485,7 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     _100 = const noop
     _99 = Token { move _100 }
     _98 = Opt::Has(move _99)
-    _97 = call opt_token(move _98) / e0 -> [bb77, unwind: bb82]
+    _97 = call opt_token(move _98) / e0 -> [bb77, unwind: bb84]
   bb77:
     Dead(_100)
     Dead(_99)
@@ -1408,315 +1494,322 @@ body b20: fn clean; cap_env e0; unwind_exit bb166
     Live(_101)
     Live(_102)
     _102 = Opt::No(const 8u64)
-    _101 = call opt_token(move _102) / e0 -> [bb78, unwind: bb80]
+    _101 = call opt_token(move _102) / e0 -> [bb78, unwind: bb82]
   bb78:
     Dead(_102)
     Dead(_101)
-    _0 = call local_token() / e0 -> [bb79, unwind: bb118]
+    Live(_103)
+    _103 = call local_token() / e0 -> [bb79, unwind: bb81]
   bb79:
+    Dead(_103)
+    _0 = call plain_ok() / e0 -> [bb80, unwind: bb120]
+  bb80:
     Dead(_45)
     Dead(_30)
     Dead(_29)
     Dead(_20)
     Return
-  bb80 (cleanup):
+  bb81 (cleanup):
+    Dead(_103)
+    Goto(bb120)
+  bb82 (cleanup):
     UnwindValue((_102 as #0).0, Fault)
     Dead(_102)
-    Goto(bb81)
-  bb81 (cleanup):
-    Dead(_101)
-    Goto(bb118)
-  bb82 (cleanup):
-    Dead(_100)
     Goto(bb83)
   bb83 (cleanup):
-    UnwindValue(_99, Fault)
-    Dead(_99)
-    Goto(bb84)
+    Dead(_101)
+    Goto(bb120)
   bb84 (cleanup):
-    UnwindValue((_98 as #0).0, Fault)
-    Dead(_98)
+    Dead(_100)
     Goto(bb85)
   bb85 (cleanup):
-    Dead(_97)
-    Goto(bb118)
+    UnwindValue(_99, Fault)
+    Dead(_99)
+    Goto(bb86)
   bb86 (cleanup):
-    Dead(_96)
+    UnwindValue((_98 as #0).0, Fault)
+    Dead(_98)
     Goto(bb87)
   bb87 (cleanup):
+    Dead(_97)
+    Goto(bb120)
+  bb88 (cleanup):
+    Dead(_96)
+    Goto(bb89)
+  bb89 (cleanup):
     UnwindValue(_95, Fault)
     Dead(_95)
-    Goto(bb88)
-  bb88 (cleanup):
-    Dead(_94)
-    Goto(bb118)
-  bb89 (cleanup):
-    Dead(_93)
     Goto(bb90)
   bb90 (cleanup):
-    UnwindValue(_92, Fault)
-    Dead(_92)
-    Goto(bb91)
+    Dead(_94)
+    Goto(bb120)
   bb91 (cleanup):
-    UnwindValue(_91.1, Fault)
-    Dead(_91)
+    Dead(_93)
     Goto(bb92)
   bb92 (cleanup):
-    Dead(_90)
-    Goto(bb118)
+    UnwindValue(_92, Fault)
+    Dead(_92)
+    Goto(bb93)
   bb93 (cleanup):
-    Dead(_89)
+    UnwindValue(_91.1, Fault)
+    Dead(_91)
     Goto(bb94)
   bb94 (cleanup):
+    Dead(_90)
+    Goto(bb120)
+  bb95 (cleanup):
+    Dead(_89)
+    Goto(bb96)
+  bb96 (cleanup):
     UnwindValue(_88, Fault)
     Dead(_88)
-    Goto(bb95)
-  bb95 (cleanup):
-    Dead(_87)
-    Goto(bb118)
-  bb96:
-    Dead(_85)
     Goto(bb97)
-  bb97:
+  bb97 (cleanup):
+    Dead(_87)
+    Goto(bb120)
+  bb98:
+    Dead(_85)
+    Goto(bb99)
+  bb99:
     Unreachable
-  bb98 (cleanup):
+  bb100 (cleanup):
     UnwindValue((_81 as #0).1, OnAbort(close))
     Dead(_81)
-    Goto(bb99)
-  bb99 (cleanup):
+    Goto(bb101)
+  bb101 (cleanup):
     UnwindValue((_80 as #0).1, OnAbort(close))
     Dead(_80)
-    Goto(bb100)
-  bb100 (cleanup):
-    Dead(_79)
-    Goto(bb118)
-  bb101:
-    Dead(_77)
     Goto(bb102)
-  bb102:
+  bb102 (cleanup):
+    Dead(_79)
+    Goto(bb120)
+  bb103:
+    Dead(_77)
+    Goto(bb104)
+  bb104:
     Unreachable
-  bb103 (cleanup):
+  bb105 (cleanup):
     UnwindValue(_73, OnAbort(close))
     Dead(_73)
-    Goto(bb104)
-  bb104 (cleanup):
-    UnwindValue((_72 as #0).1, OnAbort(close))
-    Dead(_72)
-    Goto(bb105)
-  bb105 (cleanup):
-    UnwindValue((_71 as #0).1, OnAbort(close))
-    Dead(_71)
     Goto(bb106)
   bb106 (cleanup):
-    Dead(_70)
-    Goto(bb118)
-  bb107:
-    Dead(_68)
+    UnwindValue((_72 as #0).1, OnAbort(close))
+    Dead(_72)
+    Goto(bb107)
+  bb107 (cleanup):
+    UnwindValue((_71 as #0).1, OnAbort(close))
+    Dead(_71)
     Goto(bb108)
-  bb108:
+  bb108 (cleanup):
+    Dead(_70)
+    Goto(bb120)
+  bb109:
+    Dead(_68)
+    Goto(bb110)
+  bb110:
     Unreachable
-  bb109 (cleanup):
+  bb111 (cleanup):
     UnwindValue((_64 as #0).1, OnAbort(close))
     Dead(_64)
-    Goto(bb110)
-  bb110 (cleanup):
+    Goto(bb112)
+  bb112 (cleanup):
     UnwindValue((_63 as #0).1, OnAbort(close))
     Dead(_63)
-    Goto(bb111)
-  bb111 (cleanup):
-    Dead(_62)
-    Goto(bb118)
-  bb112:
-    Dead(_60)
     Goto(bb113)
-  bb113:
+  bb113 (cleanup):
+    Dead(_62)
+    Goto(bb120)
+  bb114:
+    Dead(_60)
+    Goto(bb115)
+  bb115:
     Unreachable
-  bb114 (cleanup):
+  bb116 (cleanup):
     UnwindValue(_56, OnAbort(close))
     Dead(_56)
-    Goto(bb115)
-  bb115 (cleanup):
-    UnwindValue((_55 as #0).1, OnAbort(close))
-    Dead(_55)
-    Goto(bb116)
-  bb116 (cleanup):
-    UnwindValue((_54 as #0).1, OnAbort(close))
-    Dead(_54)
     Goto(bb117)
   bb117 (cleanup):
-    Dead(_53)
+    UnwindValue((_55 as #0).1, OnAbort(close))
+    Dead(_55)
     Goto(bb118)
   bb118 (cleanup):
+    UnwindValue((_54 as #0).1, OnAbort(close))
+    Dead(_54)
+    Goto(bb119)
+  bb119 (cleanup):
+    Dead(_53)
+    Goto(bb120)
+  bb120 (cleanup):
     UnwindValue((_45 as #0).1, OnAbort(close))
     Dead(_45)
-    Goto(bb135)
-  bb119:
+    Goto(bb137)
+  bb121:
     Dead(_51)
-    Goto(bb120)
-  bb120:
-    Unreachable
-  bb121 (cleanup):
-    Dead(_44)
     Goto(bb122)
-  bb122 (cleanup):
-    UnwindValue(_43, OnAbort(close))
-    Dead(_43)
-    Goto(bb123)
+  bb122:
+    Unreachable
   bb123 (cleanup):
-    UnwindValue(_42.0, OnAbort(close))
-    Dead(_42)
+    Dead(_44)
     Goto(bb124)
   bb124 (cleanup):
-    Dead(_41)
-    Goto(bb135)
+    UnwindValue(_43, OnAbort(close))
+    Dead(_43)
+    Goto(bb125)
   bb125 (cleanup):
-    UnwindValue(_40, OnAbort(close))
-    Dead(_40)
+    UnwindValue(_42.0, OnAbort(close))
+    Dead(_42)
     Goto(bb126)
   bb126 (cleanup):
+    Dead(_41)
+    Goto(bb137)
+  bb127 (cleanup):
+    UnwindValue(_40, OnAbort(close))
+    Dead(_40)
+    Goto(bb128)
+  bb128 (cleanup):
     UnwindValue((_39 as #0).1, OnAbort(close))
     Dead(_39)
-    Goto(bb127)
-  bb127 (cleanup):
-    Dead(_38)
-    Goto(bb135)
-  bb128 (cleanup):
-    UnwindValue((_37 as #0).1, OnAbort(close))
-    Dead(_37)
     Goto(bb129)
   bb129 (cleanup):
-    Dead(_36)
-    Goto(bb135)
+    Dead(_38)
+    Goto(bb137)
   bb130 (cleanup):
-    UnwindValue(_35, OnAbort(close))
-    Dead(_35)
+    UnwindValue((_37 as #0).1, OnAbort(close))
+    Dead(_37)
     Goto(bb131)
   bb131 (cleanup):
+    Dead(_36)
+    Goto(bb137)
+  bb132 (cleanup):
+    UnwindValue(_35, OnAbort(close))
+    Dead(_35)
+    Goto(bb133)
+  bb133 (cleanup):
     UnwindValue((_34 as #0).1, OnAbort(close))
     Dead(_34)
-    Goto(bb132)
-  bb132 (cleanup):
-    Dead(_33)
-    Goto(bb135)
-  bb133 (cleanup):
-    Dead(_32)
-    Goto(bb135)
+    Goto(bb134)
   bb134 (cleanup):
-    Dead(_31)
-    Goto(bb135)
+    Dead(_33)
+    Goto(bb137)
   bb135 (cleanup):
+    Dead(_32)
+    Goto(bb137)
+  bb136 (cleanup):
+    Dead(_31)
+    Goto(bb137)
+  bb137 (cleanup):
     UnwindValue(_30, OnAbort(close))
     Dead(_30)
-    Goto(bb136)
-  bb136 (cleanup):
-    Dead(_29)
-    Goto(bb145)
-  bb137 (cleanup):
-    UnwindValue(_28, OnAbort(close))
-    Dead(_28)
     Goto(bb138)
   bb138 (cleanup):
-    Dead(_27)
-    Goto(bb139)
+    Dead(_29)
+    Goto(bb147)
   bb139 (cleanup):
-    UnwindValue(_26.1, OnAbort(close))
-    Dead(_26)
+    UnwindValue(_28, OnAbort(close))
+    Dead(_28)
     Goto(bb140)
   bb140 (cleanup):
+    Dead(_27)
+    Goto(bb141)
+  bb141 (cleanup):
+    UnwindValue(_26.1, OnAbort(close))
+    Dead(_26)
+    Goto(bb142)
+  bb142 (cleanup):
     UnwindValue(_25.1, OnAbort(close))
     Dead(_25)
-    Goto(bb145)
-  bb141 (cleanup):
+    Goto(bb147)
+  bb143 (cleanup):
     Dead(_24)
-    Goto(bb145)
-  bb142 (cleanup):
+    Goto(bb147)
+  bb144 (cleanup):
     UnwindValue(_23, OnAbort(close))
     Dead(_23)
-    Goto(bb143)
-  bb143 (cleanup):
-    Dead(_22)
-    Goto(bb144)
-  bb144 (cleanup):
-    UnwindValue(_21.1, OnAbort(close))
-    Dead(_21)
     Goto(bb145)
   bb145 (cleanup):
-    Dead(_20)
-    Goto(bb165)
+    Dead(_22)
+    Goto(bb146)
   bb146 (cleanup):
-    UnwindValue((_19 as #0).1, OnAbort(close))
-    Dead(_19)
+    UnwindValue(_21.1, OnAbort(close))
+    Dead(_21)
     Goto(bb147)
   bb147 (cleanup):
-    Dead(_18)
-    Goto(bb165)
+    Dead(_20)
+    Goto(bb167)
   bb148 (cleanup):
-    UnwindValue(_17, OnAbort(close))
-    Dead(_17)
+    UnwindValue((_19 as #0).1, OnAbort(close))
+    Dead(_19)
     Goto(bb149)
   bb149 (cleanup):
-    Dead(_16)
-    Goto(bb150)
+    Dead(_18)
+    Goto(bb167)
   bb150 (cleanup):
-    UnwindValue((_15 as #0).1, OnAbort(close))
-    Dead(_15)
+    UnwindValue(_17, OnAbort(close))
+    Dead(_17)
     Goto(bb151)
   bb151 (cleanup):
-    Dead(_14)
-    Goto(bb165)
+    Dead(_16)
+    Goto(bb152)
   bb152 (cleanup):
-    Dead(_13)
+    UnwindValue((_15 as #0).1, OnAbort(close))
+    Dead(_15)
     Goto(bb153)
   bb153 (cleanup):
-    UnwindValue(_12, OnAbort(close))
-    Dead(_12)
-    Goto(bb154)
+    Dead(_14)
+    Goto(bb167)
   bb154 (cleanup):
-    UnwindValue(_11.0, OnAbort(close))
-    Dead(_11)
+    Dead(_13)
     Goto(bb155)
   bb155 (cleanup):
-    UnwindValue(_10.1.0, OnAbort(close))
-    Dead(_10)
+    UnwindValue(_12, OnAbort(close))
+    Dead(_12)
     Goto(bb156)
   bb156 (cleanup):
-    Dead(_9)
-    Goto(bb165)
+    UnwindValue(_11.0, OnAbort(close))
+    Dead(_11)
+    Goto(bb157)
   bb157 (cleanup):
-    Dead(_8)
+    UnwindValue(_10.1.0, OnAbort(close))
+    Dead(_10)
     Goto(bb158)
   bb158 (cleanup):
-    UnwindValue(_7, OnAbort(close))
-    Dead(_7)
-    Goto(bb159)
+    Dead(_9)
+    Goto(bb167)
   bb159 (cleanup):
-    UnwindValue(_6.0, OnAbort(close))
-    Dead(_6)
+    Dead(_8)
     Goto(bb160)
   bb160 (cleanup):
-    Dead(_5)
-    Goto(bb165)
+    UnwindValue(_7, OnAbort(close))
+    Dead(_7)
+    Goto(bb161)
   bb161 (cleanup):
-    Dead(_4)
+    UnwindValue(_6.0, OnAbort(close))
+    Dead(_6)
     Goto(bb162)
   bb162 (cleanup):
-    UnwindValue(_3, OnAbort(close))
-    Dead(_3)
-    Goto(bb163)
+    Dead(_5)
+    Goto(bb167)
   bb163 (cleanup):
-    UnwindValue(_2.0, OnAbort(close))
-    Dead(_2)
+    Dead(_4)
     Goto(bb164)
   bb164 (cleanup):
-    Dead(_1)
+    UnwindValue(_3, OnAbort(close))
+    Dead(_3)
     Goto(bb165)
   bb165 (cleanup):
-    Dead(_0)
+    UnwindValue(_2.0, OnAbort(close))
+    Dead(_2)
     Goto(bb166)
   bb166 (cleanup):
+    Dead(_1)
+    Goto(bb167)
+  bb167 (cleanup):
+    Dead(_0)
+    Goto(bb168)
+  bb168 (cleanup):
     UnwindExit
 
-body b21: fn tup_drops; cap_env e0; unwind_exit bb5
+body b24: fn tup_drops; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: (T, fn() -> ()) (Param(0) `p`)
   _2: (T, fn() -> ()) (Temp(Scrutinee))
@@ -1752,7 +1845,7 @@ body b21: fn tup_drops; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b22: fn hook_drops; cap_env e0; unwind_exit bb5
+body b25: fn hook_drops; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Hook (Param(0) `h`)
   _2: T (User `t`)
@@ -1785,7 +1878,7 @@ body b22: fn hook_drops; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b23: fn job_drops; cap_env e0; unwind_exit bb6
+body b26: fn job_drops; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Job (Param(0) `j`)
   _2: usize (Temp(Scrutinee))
@@ -1847,7 +1940,7 @@ body b23: fn job_drops; cap_env e0; unwind_exit bb6
   bb12:
     Unreachable
 
-body b24: fn keeps; cap_env e0; unwind_exit bb8
+body b27: fn keeps; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: E (Param(0) `p`)
   _2: usize (Temp(Scrutinee))
@@ -1890,7 +1983,7 @@ body b24: fn keeps; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b25: fn part_drops; cap_env e0; unwind_exit bb8
+body b28: fn part_drops; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: E (Param(0) `p`)
   _2: usize (Temp(Scrutinee))
@@ -1938,7 +2031,7 @@ body b25: fn part_drops; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b26: fn token_drops; cap_env e0; unwind_exit bb1
+body b29: fn token_drops; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: Token (Param(0) `t`)
   bb0:
@@ -1948,7 +2041,7 @@ body b26: fn token_drops; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b27: fn pair_drops; cap_env e0; unwind_exit bb1
+body b30: fn pair_drops; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: (u64, Token) (Param(0) `p`)
   _2: (u64, Token) (Temp(Scrutinee))
@@ -1970,7 +2063,7 @@ body b27: fn pair_drops; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b28: fn gen_drops; cap_env e0; unwind_exit bb1
+body b31: fn gen_drops; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: LGen<fn() -> ()> (Param(0) `g`)
   bb0:
@@ -1980,7 +2073,7 @@ body b28: fn gen_drops; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b29: fn opt_drops; cap_env e0; unwind_exit bb8
+body b32: fn opt_drops; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Opt (Param(0) `o`)
   _2: usize (Temp(Scrutinee))
@@ -2024,7 +2117,7 @@ body b29: fn opt_drops; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b30: fn local_drops; cap_env e0; unwind_exit bb1
+body b33: fn local_drops; cap_env e0; unwind_exit bb1
   _0: () (Return)
   _1: T (User `x`)
   _2: Token (User `t`)
@@ -2049,7 +2142,7 @@ body b30: fn local_drops; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b31: closure c0; parent b30; cap_env e0; unwind_exit bb3
+body b34: closure c0; parent b33; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -2062,7 +2155,7 @@ body b31: closure c0; parent b30; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b32: fn reuse; cap_env e0; unwind_exit bb7
+body b35: fn reuse; cap_env e0; unwind_exit bb7
   _0: E (Return)
   _1: E (Param(0) `p`)
   _2: () (Temp(Discarded))
@@ -2130,7 +2223,71 @@ body b32: fn reuse; cap_env e0; unwind_exit bb7
   bb13:
     Unreachable
 
-body b33: fn bad; cap_env e0; unwind_exit bb63
+body b36: fn drop_fn; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: (T, fn() -> ()) (Param(0) `p`)
+  _2: (T, fn() -> ()) (Temp(Scrutinee))
+  _3: T (User `t`)
+  _4: fn() -> () (User `f`)
+  bb0:
+    Live(_2)
+    _2 = move _1
+    Live(_3)
+    _3 = move _2.0
+    Live(_4)
+    _4 = copy _2.1
+    Dead(_2)
+    _0 = call close(move _3) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_4)
+    Dead(_3)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindValue(_3, OnAbort(close))
+    Dead(_3)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1.0, OnAbort(close))
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b37: fn ext_drops; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: fn() -> (T, fn() -> ()) / Async, Blocking (User `factory`)
+  _2: (T, fn() -> ()) (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = const make
+    Live(_2)
+    _2 = call (copy _1)() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = call drop_fn(move _2) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Dead(_2)
+    Return
+  bb3 (cleanup):
+    UnwindValue(_2.0, OnAbort(close))
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b38: fn bad; cap_env e0; unwind_exit bb63
   _0: () (Return)
   _1: T (User `x`)
   _2: fn() -> () (User `k`)
@@ -2495,7 +2652,7 @@ body b33: fn bad; cap_env e0; unwind_exit bb63
   bb63 (cleanup):
     UnwindExit
 
-body b34: closure c1; parent b33; cap_env e0; unwind_exit bb3
+body b39: closure c1; parent b38; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -2508,7 +2665,7 @@ body b34: closure c1; parent b33; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b35: closure c2; parent b33; cap_env e0; unwind_exit bb3
+body b40: closure c2; parent b38; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -2521,7 +2678,7 @@ body b35: closure c2; parent b33; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b36: closure c3; parent b33; cap_env e0; unwind_exit bb3
+body b41: closure c3; parent b38; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: fn() -> () (Env)
   bb0:
@@ -2534,7 +2691,7 @@ body b36: closure c3; parent b33; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b37: fn main; cap_env e0; unwind_exit bb5
+body b42: fn main; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: () (Temp(Discarded))
   bb0:

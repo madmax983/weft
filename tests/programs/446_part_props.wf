@@ -140,6 +140,20 @@ fn local_token() {
     let Token(cb) = t
 }
 
+// Clean: a call of a function value that holds only a function with a body
+// gives the result of that body. `mk_plain` gives a function item.
+fn mk_plain() -> (T, fn()) { (T { id: 22 }, noop) }
+
+fn drop_ok(p: (T, fn())) {
+    let (t, f) = p
+    close(t)
+}
+
+fn plain_ok() {
+    let factory = mk_plain
+    drop_ok(factory())
+}
+
 fn clean() / fail {
     tup((T { id: 1 }, noop))
     hook(Hook { t: T { id: 2 }, f: noop })
@@ -182,6 +196,7 @@ fn clean() / fail {
     opt_token(Has(Token { callback: noop }))
     opt_token(No(8))
     local_token()
+    plain_ok()
 }
 
 // Bad: a caller gives a closure that moves a linear value in a function
@@ -251,6 +266,21 @@ fn reuse(p: E) -> E {
         Two(n) => {}
     }
     p   //~ W0302
+}
+
+// Bad: a function with no body can give a linear closure. A call of a
+// function value that can be it gives a value that the analysis does not
+// see. No code runs `ext_drops`: the interpreter has no `make`.
+extern fn make() -> (T, fn())
+
+fn drop_fn(p: (T, fn())) {
+    let (t, f) = p
+    close(t)
+}   //~ W0601
+
+fn ext_drops() {
+    let factory = make
+    drop_fn(factory())
 }
 
 fn bad() {

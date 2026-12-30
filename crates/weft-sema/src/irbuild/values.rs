@@ -355,9 +355,16 @@ impl Flow<'_> {
     /// True if the analysis can know each body that a call of a function
     /// value with value `v` can run: `v` is not open, it is no parameter
     /// (the value flow does not give a parameter the function values of its
-    /// callers), and it holds a closure or a function item.
-    fn known_callee(v: &Val) -> bool {
-        !v.open && v.params.is_empty() && !(v.closures.is_empty() && v.items.is_empty())
+    /// callers), it holds a closure or a function item, and each function
+    /// item has a body (`run_result` does not see the result of a function
+    /// with no body, such as an `extern` function).
+    fn known_callee(&self, v: &Val) -> bool {
+        !v.open
+            && v.params.is_empty()
+            && !(v.closures.is_empty() && v.items.is_empty())
+            && v.items
+                .iter()
+                .all(|g| self.p.fns.get(g.index()).is_some_and(|d| d.body.is_some()))
     }
 
     /// The value of a new closure `c` (`Builder::closure_props`): its
@@ -1087,7 +1094,7 @@ fn pass_body(
                             f.write_through(&r, &opened);
                         }
                         let mut v = f.run_result(b, &c, args);
-                        v.open |= !Flow::known_callee(&c);
+                        v.open |= !f.known_callee(&c);
                         v
                     }
                 };
@@ -1170,7 +1177,7 @@ fn pass_body(
             } => {
                 let t = f.operand(b, task);
                 let mut r = f.run_result(b, &t, &[]);
-                r.open |= !Flow::known_callee(&t);
+                r.open |= !f.known_callee(&t);
                 f.put_task(*site, &r);
                 if let Some(dest) = dest {
                     let h = Val {
@@ -1203,7 +1210,7 @@ fn pass_body(
                 for (k, br) in branches.iter().enumerate() {
                     let t = f.operand(b, br);
                     let mut r = f.run_result(b, &t, &[]);
-                    r.open |= !Flow::known_callee(&t);
+                    r.open |= !f.known_callee(&t);
                     if let Some(&site) = sites.get(k) {
                         f.put_task(site, &r);
                     }
