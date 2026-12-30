@@ -92,7 +92,7 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
     {S' : State} (hL : IntFire s S') :
     ((UnwT env tys B S' ∨ UnwTH env tys B ann S') ∧ StillD s S') ∧ OthersStep s S' := by
   have hmL := markFrom_int hL
-  obtain ⟨sid, ts, g, fs, hfr, hW, hsc, hC, hd, hid⟩ := id hT
+  obtain ⟨sid, ts, g, fs, hfr, hW, hsc, hC, hd, hid, -⟩ := id hT
   obtain ⟨mk, m, h, xs, sc', pre, rest, hSf, hpre, hi, rfl⟩ := hL
   -- The frame below the mark, the handlers of the mark and the facts at the end.
   obtain ⟨g0, fs0, b0, hrest, hC0, hW0, hhg, htm, hat⟩ : ∃ g0 fs0 b0, rest = .code g0 :: fs0 ∧
@@ -202,6 +202,94 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by subst hS'; exact Nat.le_refl _)
   exact .inr ⟨_, g0, fs0, b0, hU, hW', hat, hC', hks', htm, hty⟩
 
+/-- The state after the `fork` mark goes when the scope of the fork has a failure that the
+task did not see: the failure is seen, and the unwinding of `fail` starts (stage FK). -/
+def forkFailState (s : State) (sid : Nat) (sc : ScopeRec) (m : String) (g : Frame)
+    (fs : List SFrame) : State :=
+  { s with
+    scopes := s.scopes.set! sid { sc with propagated := true }
+    frames := SFrame.unwind [] [] (.fail m g.henv) true [] :: SFrame.code g :: fs }
+
+/-- The `fork` mark goes, the scope of the fork has a failure that the task did not see:
+the task marks the failure as seen and starts the unwinding of `fail` on the frame that
+waits below the mark (stage FK). The state is the state before the results of the tasks
+go (`failAfterResults`). -/
+theorem fork_fail_mid {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann)
+    {s : State} (hT : ForkTop env tys B ann s) (hnf : NoFresh s) (hO : Others s)
+    (hks : s.kept.size ≤ s.heap.size) (hty : env.tys = tys) (hso : ScopesOk env tys B s)
+    {sid : Nat} {ts : List Nat} {g : Frame} {fs : List SFrame}
+    (hfr : s.frames = .fork sid ts g.henv :: .code g :: fs) {sc : ScopeRec}
+    (hsc : s.scopes[sid]? = some sc) {m : String} (hfl : sc.failure = some m) :
+    ((UnwT env tys B (forkFailState s sid sc m g fs) ∨
+      UnwTH env tys B ann (forkFailState s sid sc m g fs)) ∧
+      StillD s (forkFailState s sid sc m g fs)) ∧ OthersStep s (forkFailState s sid sc m g fs) := by
+  obtain ⟨sid', ts', g', fs', hfr', hW, hcur, hC, hd, hid, -⟩ := id hT
+  rw [hfr] at hfr'
+  simp only [List.cons.injEq, SFrame.fork.injEq, SFrame.code.injEq] at hfr'
+  obtain ⟨⟨rfl, rfl, -⟩, rfl, rfl⟩ := hfr'
+  obtain ⟨sc0, e0, how, -, -, -⟩ := hcur
+  rw [hsc] at e0; cases e0
+  obtain ⟨h7, h9, -⟩ := (hso sid _ hsc).1 (by rw [hfl]; simp)
+  have htm : TmOk env tys B := h7.tmOk h9
+  have hup : ScopesUp s.cur s.scopes (s.scopes.set! sid { sc with propagated := true }) :=
+    ScopesUp.prop s.scopes sid sc hsc how
+  have hFU := fork_framesU hP htm.1 hT hnf hO
+  rw [hfr] at hFU
+  generalize hS' : forkFailState s sid sc m g fs = S'
+  have hU : UnwInvR env (.fail m g.henv) (.code g :: fs) S' := by
+    refine unwInvR_one (fs := []) (ab := []) (pre := true) (by rw [← hS']; rfl) abVs_nil (.inl rfl) ?_
+    rw [List.nil_append, ← hS']
+    exact framesU_congr (framesU_tail hFU) rfl rfl rfl rfl rfl rfl
+      (.of (ScopesUp.keep hup rfl (.of_eq rfl)) (Nat.le_refl _))
+  have hks' : S'.kept.size ≤ S'.heap.size := by rw [← hS']; exact hks
+  have hSt : StillD s S' := by
+    refine ⟨[], [], ⟨?_, by rw [← hS']; rfl⟩, .of_eq (by rw [← hS']; rfl), by rw [← hS']; exact hup⟩
+    rw [← hS']
+    simp [forkFailState, schedView, tmDels, tmKeep_nil, filter_all_true]
+  have hmL : MarkFrom s S' := by
+    subst hS'
+    refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl hx)
+    change w ∈ flatU ((SFrame.unwind [] [] (.fail m g.henv) true [] :: .code g :: fs) ++
+      contFrames s) at hw
+    rw [hnf.frames, List.append_nil] at hw
+    have hin : ∀ y ∈ (SFrame.code g :: fs), y ∈ s.frames ++ contFrames s := fun y hy =>
+      List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hy)
+    rcases mem_flatU.mp hw with hw | ⟨fs1, ds, a, p', xs, hu, hm⟩
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · exact .inr (.inl rfl)
+      · exact .inr (.inr (mem_flatU.mpr (.inl (hin w hw))))
+    · rcases List.mem_cons.mp hu with hu | hu
+      · simp only [SFrame.unwind.injEq] at hu; rw [hu.1] at hm; cases hm
+      · exact .inr (.inr (mem_flatU.mpr (.inr ⟨fs1, ds, a, p', xs, hin _ hu, hm⟩)))
+  have hOS : OthersStep s S' := by
+    subst hS'
+    refine ⟨fun w _ _ l a _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl,
+      fun _ _ => keeps_of_eq rfl⟩, ?_, ⟨fun a h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
+      Nat.le_refl _, fun _ _ h => h, hSt.scopesLe, Nat.le_refl _, TemplEq.refl _⟩, hmL⟩
+    intro w hw l a ha
+    rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · simp [SFrame.cellOf] at ha
+      · exact .inl ⟨w, List.mem_append_left _ (by
+          rw [hfr]; exact List.mem_cons_of_mem _ hw), l, ha⟩
+    · have hw' : w ∈ contFrames s := hw
+      rw [hnf.frames] at hw'
+      cases hw'
+  refine ⟨⟨?_, hSt⟩, hOS⟩
+  by_cases hno : ∀ e, failEff env = some e → findH (.code g :: fs) e (failOp env e) g.henv = none
+  · exact .inl ⟨_, _, _, hU, hks', htm, hno, by simp, botFits_code hC⟩
+  have hown' := unwInvR_own hU
+  have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ S'.frames ∨ w ∈ contFrames S' :=
+    fun w hw => .inl (unwInvR_rest hU w hw)
+  have hScS := hSt.scopesLe
+  obtain ⟨hW', hC'⟩ := wcK_move (S' := S') (.inr ⟨sid, ts, hW⟩) hC (by subst hS'; rfl)
+    (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl)
+    (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl))
+    (by subst hS'; exact Nat.le_refl _) hScS (.inl (by subst hS'; rfl)) hown' hsub
+    (by subst hS'; exact Nat.le_refl _)
+  exact .inr ⟨_, g, fs, g.body, hU, hW', .inr (.inr hW.atFork), hC', hks', htm, hty⟩
+
 /-- Each task of `ts` is done (or is no task): the `fork` mark can go (stage FK). -/
 def TsDone (s : State) (ts : List Nat) : Prop :=
   ∀ c ∈ ts, ∀ tc : Weft.Sem.Task, s.tasks[c]? = some tc → tc.st = .done
@@ -230,19 +318,6 @@ theorem run_step_fork (env : Env) (s : State) (sid : Nat) (ts : List Nat) (h : H
     StateT.run (ExceptT.run (step env)) s = StateT.run (ExceptT.run (forkStep env)) s := by
   conv => lhs; unfold step
   simp only [run_bind, run_get, hfr]
-
-/-- The frames of a task that waits at its `fork` mark are code frames and marks. -/
-theorem forkTop_allCode {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
-    AllCode s.frames := by
-  obtain ⟨sid, ts, g, fs, hfr, hW, -, hC, -, -⟩ := h
-  rw [hfr]
-  intro w hw
-  rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
-  rcases List.mem_cons.mp hw with rfl | hw
-  · exact .inl ⟨g, rfl⟩
-  · exact chain_code_nl hC (fun hl => hW.not_leaf hl) w hw
 
 /-- A step of a task that waits at its `fork` mark, with a branch task that is not done
 (stage FK): no UB. The task blocks on the scope of the `fork` (`waitedState`), or it aborts
@@ -279,5 +354,21 @@ theorem fork_wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact .inr (.inr (fork_late hP hT hnf hO hks hty hso hL))
   · simp only [run_bind, run_checkInterrupt_cancel s t ht hcn hac, ↓reduceIte, run_pure]
     exact .inr (.inl (fork_abort hP (hca hcn) hT hnf hO hks .cancelled))
+
+/-- The run of the `fork` mark when each task is done and the scope has a failure that the
+task did not see (stage FK): the results of the tasks go in the state `forkFailState`. -/
+theorem run_forkStep_fail (env : Env) (s : State) (sid : Nat) (ts : List Nat) (g : Frame)
+    (fs : List SFrame) (hfr : s.frames = .fork sid ts g.henv :: .code g :: fs) (hd : TsDone s ts)
+    (sc : ScopeRec) (hsc : s.scopes[sid]? = some sc) (m : String) (hfm : sc.failure = some m)
+    (hpr : sc.propagated = false) :
+    StateT.run (ExceptT.run (forkStep env)) s =
+      StateT.run (ExceptT.run ((doneResults env ts >>= addToUnwind []) >>= fun _ => pure ()))
+        (forkFailState s sid sc m g fs) := by
+  unfold forkStep
+  simp only [run_bind, run_get, hfr, List.head?_cons, run_allM_isDone, ts_isDone hd, ↓reduceIte,
+    run_pop s _ _ hfr]
+  simp only [hsc, hpr, hfm, Bool.not_false, ↓reduceIte, run_modify, run_bind]
+  unfold failAfterResults push
+  simp only [run_bind, run_modify, run_pure, forkFailState, hfm]
 
 end Weft.Safety

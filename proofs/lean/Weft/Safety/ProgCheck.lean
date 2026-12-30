@@ -2418,7 +2418,7 @@ def forkB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells)
     (sites : Array SpawnId) (branches : Array Operand) (dest : Place) : Bool :=
   ((sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan)).isNone &&
   match kindOf tys bd dest.local with
-  | some (.tuple ks) => ks.length == branches.size &&
+  | some (.tuple ks) => ks.length == branches.size && ks.all (· == .unit) &&
       (List.range branches.size).all fun j => match branches.toList[j]? with
         | some o => forkBrB env tys bs bd i ks j o
         | none => false
@@ -2429,6 +2429,7 @@ theorem forkB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : 
     (h : forkB env tys bs bd i sites branches dest = true) :
     (sites.back?.bind fun i => env.prog.spawns[i]?).bind (·.fan) = none ∧
     ∃ ks : List VTy, kindOf tys bd dest.local = some (.tuple ks) ∧ ks.length = branches.size ∧
+      (∀ k ∈ ks, k = .unit) ∧
       ∀ (j : Nat) (o : Operand), branches.toList[j]? = some o → ∃ x, o = .Move ⟨x, #[]⟩ ∧
         (∀ src ∈ srcsOf tys bd x, ∃ c cb_id cb, src = .clo c ∧ SrcBody env src cb_id ∧ cb_id ∈ bs ∧
           EntryOk env cb_id cb ∧ parsOf cb = [] ∧ cb.kind = .Closure c ∧ capEnv tys c = true ∧
@@ -2440,8 +2441,8 @@ theorem forkB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i : 
   split at h
   · rename_i ks hks
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
-    obtain ⟨hlen, hall⟩ := h
-    refine ⟨ks, hks, hlen, fun j o ho => ?_⟩
+    obtain ⟨⟨hlen, hun⟩, hall⟩ := h
+    refine ⟨ks, hks, hlen, hun, fun j o ho => ?_⟩
     have hj : j < branches.size := by
       have := (List.getElem?_eq_some_iff.mp ho).1; simpa using this
     have hb := hall j hj

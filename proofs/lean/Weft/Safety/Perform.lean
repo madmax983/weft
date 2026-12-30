@@ -1639,7 +1639,7 @@ def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     (s : State) : Prop :=
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
     (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s ∨
-    UnwTH env tys B ann s ∨ UnwTF env tys B ann s
+    UnwTH env tys B ann s ∨ UnwTF env tys B ann s ∨ (ForkTop env tys B ann s ∧ NoFresh s)
 
 theorem StackInv.ofT {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
@@ -1649,7 +1649,12 @@ theorem StackInv.ofT {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem StackInv.ofTF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : UnwTF env tys B ann s) : StackInv env tys B ann s :=
-  .inr (.inr (.inr (.inr (.inr (.inr h)))))
+  .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
+
+theorem StackInv.ofFork {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : ForkTop env tys B ann s) (hnf : NoFresh s) : StackInv env tys B ann s :=
+  .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨h, hnf⟩))))))
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
 values, `Others` holds after the step, and the background facts of their stacks
@@ -2410,14 +2415,17 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ bd blk, env.prog.bodies[f.body]? = some bd → bd.blocks[f.block]? = some blk →
         f.stmt < blk.stmts.size)
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
-    (hsc : t.scope = none ∨ ¬ NoScopes env B) (hkw : NoWait s) :
+    (hsc : t.scope = none ∨ ¬ NoScopes env B) (hkw : NoWait s)
+    (hnfk : ¬ (ForkTop env tys B ann s ∧ NoFresh s)) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeepS s s' ∧ MarkFrom s s') ∧
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks, her⟩, haa⟩ | hD | hT | hTH | hTF
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks, her⟩, haa⟩ | hD | hT | hTH | hTF | hFK
+  rotate_right
+  · exact absurd hFK hnfk
   · by_cases htr : AtTimeoutRet env s
     · -- A `Return` through a timeout mark removes its timer (U5d).
       refine safe_mono _ s _ _ (stack_timeout_ret env tys B ann hP s h0 hnf.frames hO htr) ?_
@@ -2644,7 +2652,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       ∀ bd blk, env.prog.bodies[f.body]? = some bd → bd.blocks[f.block]? = some blk →
         f.stmt < blk.stmts.size)
     (hcs : t.cancel = true → AllAbort env tys B ∧ t.scope ≠ none)
-    (hsc : t.scope = none ∨ ¬ NoScopes env B) (hkw : NoWait s) :
+    (hsc : t.scope = none ∨ ¬ NoScopes env B) (hkw : NoWait s)
+    (hnfk : ¬ (ForkTop env tys B ann s ∧ NoFresh s)) :
     Safe (step env) s fun _ s' =>
       (StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
@@ -2672,7 +2681,7 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl,
           ⟨b1, b2, b3, b4, b5, b6, b7.congr rfl rfl rfl rfl, b8⟩, hML⟩, .inr (.inr (.inr hT))⟩
   refine safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hTS
-    (fun hf hfr k r hk hst => ?_) hnw hnsp hntc hnsm hfsl hcs hsc hkw)
+    (fun hf hfr k r hk hst => ?_) hnw hnsp hntc hnsm hfsl hcs hsc hkw hnfk)
     fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
   cases e : r.multi
   · rfl

@@ -243,12 +243,13 @@ structure FkGrow (Q Q' : State) (k : Nat) : Prop where
   ssz : Q'.scopes.size = Q.scopes.size
   scopes : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), Q.scopes[x]? = some sc →
     ∃ sc' : Weft.Sem.ScopeRec, Q'.scopes[x]? = some sc' ∧
-    sc'.owner = sc.owner ∧ sc'.henv = sc.henv ∧ sc'.propagated = sc.propagated ∧ sc'.fan = sc.fan
+    sc'.owner = sc.owner ∧ sc'.henv = sc.henv ∧ sc'.propagated = sc.propagated ∧ sc'.fan = sc.fan ∧
+    ∀ c ∈ sc.children, c ∈ sc'.children
   sims : Q'.sims.size = Q.sims.size
 
 theorem FkGrow.refl (Q : State) : FkGrow Q Q 0 :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl,
-    fun _ _ => rfl, rfl, fun _ sc h => ⟨sc, h, rfl, rfl, rfl, rfl⟩, rfl⟩
+    fun _ _ => rfl, rfl, fun _ sc h => ⟨sc, h, rfl, rfl, rfl, rfl, fun _ h => h⟩, rfl⟩
 
 theorem FkGrow.trans {Q1 Q2 Q3 : State} {k1 k2 : Nat} (h1 : FkGrow Q1 Q2 k1) (h2 : FkGrow Q2 Q3 k2) :
     FkGrow Q1 Q3 (k1 + k2) := by
@@ -260,9 +261,9 @@ theorem FkGrow.trans {Q1 Q2 Q3 : State} {k1 k2 : Nat} (h1 : FkGrow Q1 Q2 k1) (h2
     h2.ssz.trans h1.ssz, fun x sc hx => ?_, h2.sims.trans h1.sims⟩
   · rw [h2.heap a (by rw [h1.hsz]; omega), h1.heap a ha]
   · rw [h2.tasks t (by rw [h1.tsz]; omega), h1.tasks t ht]
-  · obtain ⟨sc1, e1, o1, h1', p1, f1⟩ := h1.scopes x sc hx
-    obtain ⟨sc2, e2, o2, h2', p2, f2⟩ := h2.scopes x sc1 e1
-    exact ⟨sc2, e2, o2.trans o1, h2'.trans h1', p2.trans p1, f2.trans f1⟩
+  · obtain ⟨sc1, e1, o1, h1', p1, f1, c1⟩ := h1.scopes x sc hx
+    obtain ⟨sc2, e2, o2, h2', p2, f2, c2⟩ := h2.scopes x sc1 e1
+    exact ⟨sc2, e2, o2.trans o1, h2'.trans h1', p2.trans p1, f2.trans f1, fun c hc => c2 c (c1 c hc)⟩
 
 /-- The start of one branch task. -/
 theorem fkGrow_one {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat) (Q : State)
@@ -283,9 +284,10 @@ theorem fkGrow_one {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat
   · rw [spawnState_tasks, if_neg (show t ≠ (allocState Q .moved).tasks.size from Nat.ne_of_lt ht)]; rfl
   · rw [esc, Array.getElem?_modify]
     by_cases e : sid = x
-    · subst e; refine ⟨addChild (allocState Q .moved).tasks.size sc, ?_, rfl, rfl, rfl, rfl⟩
+    · subst e; refine ⟨addChild (allocState Q .moved).tasks.size sc, ?_, rfl, rfl, rfl, rfl,
+        fun c hc => List.mem_append_left _ hc⟩
       rw [if_pos rfl, show (allocState Q .moved).scopes[sid]? = some sc from hx]; rfl
-    · exact ⟨sc, by rw [if_neg e]; exact hx, rfl, rfl, rfl, rfl⟩
+    · exact ⟨sc, by rw [if_neg e]; exact hx, rfl, rfl, rfl, rfl, fun _ h => h⟩
 
 /-- The starts of all the branch tasks. -/
 theorem fkGrow_spawns {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat) :
@@ -300,6 +302,46 @@ theorem fkGrow_spawns {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option 
     rw [show 1 + vs.length = (v :: vs).length by simp; omega] at e
     exact e
 
+
+/-- The tasks that the starts of the branch tasks make are children of the scope of the
+`fork` (stage FK). -/
+theorem forkSpawns_kids {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat) :
+    ∀ (vs : List Val) (Q : State), (∀ v ∈ vs, ForkClo env v) → Q.cur < Q.tasks.size →
+      (∃ sc : ScopeRec, Q.scopes[sid]? = some sc) →
+      ∀ sc', (forkSpawns env sid pt so Q vs).scopes[sid]? = some sc' →
+      ∀ j, j < vs.length → Q.tasks.size + j ∈ sc'.children
+  | [], _, _, _, _, _, _, j, hj => absurd hj (Nat.not_lt_zero _)
+  | v :: vs, Q, hvs, hc, ⟨sc, hsc⟩, sc', hsc', j, hj => by
+    have h1 := fkGrow_one sid pt so Q v (hvs v (List.mem_cons_self ..)) hc
+    have hr : ∀ w ∈ vs, ForkClo env w := fun w hw => hvs w (List.mem_cons_of_mem _ hw)
+    have hc1 : (forkOne env sid pt so Q v).cur < (forkOne env sid pt so Q v).tasks.size := by
+      rw [h1.cur, h1.tsz]; omega
+    have e : forkSpawns env sid pt so Q (v :: vs) =
+        forkSpawns env sid pt so (forkOne env sid pt so Q v) vs := rfl
+    rw [e] at hsc'
+    cases j with
+    | zero =>
+      have h2 := fkGrow_spawns sid pt so vs _ hr hc1
+      obtain ⟨c, cs, h, d, cb, rfl, hd, hcb, -, -⟩ := hvs v (List.mem_cons_self ..)
+      have hone : (forkOne env sid pt so Q (.closure c cs [] h)).scopes[sid]? =
+          some (addChild Q.tasks.size sc) := by
+        rw [forkOne_eq sid pt so Q c cs h d cb hd hcb hc]
+        obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, esc⟩ := spawnState_eqs (env := env)
+          (hd := .consumed) (allocState Q .moved) (spawnFrame d.body cb h Q cs.toArray) sid pt so []
+        rw [esc, Array.getElem?_modify, if_pos rfl,
+          show (allocState Q .moved).scopes[sid]? = some sc from hsc]
+        rfl
+      obtain ⟨sc2, e2, -, -, -, -, c2⟩ := h2.scopes sid _ hone
+      rw [hsc'] at e2; cases e2
+      rw [Nat.add_zero]
+      exact c2 _ (List.mem_append_right _ (List.mem_singleton_self _))
+    | succ j =>
+      obtain ⟨sc1, e1, -⟩ := h1.scopes sid sc hsc
+      have := forkSpawns_kids sid pt so vs _ hr hc1 ⟨sc1, e1⟩ sc' hsc' j
+        (by simp only [List.length_cons] at hj; omega)
+      rw [h1.tsz] at this
+      rw [show Q.tasks.size + (j + 1) = Q.tasks.size + 1 + j by omega]
+      exact this
 
 /-- The result shape of the body of a branch closure (stage FK). -/
 def brShape (env : Env) : Val → Option VTy

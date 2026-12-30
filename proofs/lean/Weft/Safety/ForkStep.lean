@@ -304,7 +304,7 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hst : f.stmt = blk.stmts.size)
     (hkd : blk.term.kind = .Fork sites branches ⟨l, #[]⟩ n u) (hch : f.chain = false)
     (hfo : f.owned = []) (hkl : kindOf tys bd l = some (.tuple ks))
-    (hFT : ForkTasks F sid ts ks) (hcur : Pf.cur < Pf.tasks.size) :
+    (hFT : ForkTasks F sid ts ks) (hcur : Pf.cur < Pf.tasks.size) (hFK : ForkKids F sid ts) :
     ForkTop env tys B ann F := by
   have hfrF : F.frames = .fork sid ts f.henv ::
       .code ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) :: ws := hG.frames.trans hPfr
@@ -341,7 +341,7 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
       (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl
   · obtain ⟨sc, h1, h2, h3, h4, h5⟩ := hsc
-    obtain ⟨sc', h1', h2', h3', h4', h5'⟩ := hG.scopes sid sc h1
+    obtain ⟨sc', h1', h2', h3', h4', h5', -⟩ := hG.scopes sid sc h1
     exact ⟨sc', h1', by rw [h2', h2, hG.cur], by rw [h3', h3], by rw [h4', h4], by rw [h5', h5]⟩
   · exact chain_keep _ f.body f.henv hC (fun w hw y b hb => ⟨hkeep b (hwsl w hw y b hb), hG.kept b⟩)
       hkc hks hown (fun w hw => .inl (by
@@ -349,7 +349,7 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun _ _ _ _ _ => linKeepAt_of_eq hG.lins) (Nat.le_of_eq (congrArg Array.size hG.conts.symm))
       (Nat.le_of_eq hG.nextId.symm) hcd hsco (fun h => h.of_eq hroot) (Nat.le_of_eq hG.sims.symm)
   · rw [hG.frames]; exact hD
-  · intro p hp; rw [hG.nextId]; exact hid p hp
+  · exact ⟨fun p hp => by rw [hG.nextId]; exact hid p hp, hFK⟩
 
 /-- A step at a `Fork` terminator of the fragment (stage FK): no UB; the new state has
 `RunBase`, the stack invariant of a task that waits at its `fork` mark (`ForkTop`), no fresh
@@ -360,7 +360,7 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hfk : AtFork env s) (pt : Weft.Sem.Task) (hpt : s.tasks[s.cur]? = some pt)
     (hsim : SimTo s.sims.size pt.sim) (hpw : pt.simWorker = 0) :
     Safe (step env) s fun _ s' => RunBase env tys B ann s' ∧ ForkTop env tys B ann s' ∧
-      NoFresh s' ∧ s'.flow = s.flow := by
+      NoFresh s' ∧ s'.flow = s.flow ∧ s'.cur = s.cur := by
   have hk : SimTo s.sims.size (pSim s.frames pt) := by
     intro si e
     unfold pSim at e
@@ -388,7 +388,7 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hkd] at h; simp [termFrag] at h
   rw [hkd] at hcf
   obtain ⟨xs, hbr, hnd, hxs, hdest, hel⟩ := forkFrag_sound (callFrag_fork hcf)
-  obtain ⟨hfan, ks, hks, hkl, hbrs⟩ :=
+  obtain ⟨hfan, ks, hks, hkl, hun, hbrs⟩ :=
     hP.fork f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 sites branches dest n u hkd
   have hna : ¬ NoScopes env B := fun h => (h f.body bd hB hb).2.2 f.block blk sites branches dest n u hblk hkd
   generalize hI : i0.run (stmtsInit blk blk.stmts.size) = I at *
@@ -500,10 +500,18 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact (forkSpawns_fr (env := env) s.scopes.size pt (pSim s.frames pt) vs
       (forkScoped { s with heap := H } f) _ hvsC hcs).symm
   rw [hFS]
-  refine ⟨hRF, ?_, fun k r h => hnf k r (by rw [hG.conts] at h; exact h), hG.flow⟩
+  refine ⟨hRF, ?_, fun k r h => hnf k r (by rw [hG.conts] at h; exact h), hG.flow, hG.cur⟩
   refine fork_top hG rfl ⟨_, Array.getElem?_push_size, rfl, rfl, rfl, rfl⟩
     (by rw [hI, hbr, run_moves]; exact hf1) hCP hDP hid hvwP hownP hltP hownF hksF htk hB hb hblk
-    hc0 hi0 hcl hst hkd hch hfo hks ⟨by simp [forkIds, hvlen], fun j t hj => ?_⟩ hcs
+    hc0 hi0 hcl hst hkd hch hfo hks ⟨by simp [forkIds, hvlen], hun, fun j t hj => ?_⟩ hcs (by
+      obtain ⟨sc', hsc', -⟩ := hG.scopes s.scopes.size { owner := s.cur, henv := f.henv }
+        Array.getElem?_push_size
+      refine ⟨sc', hsc', fun t ht => ?_⟩
+      simp only [forkIds, List.mem_map, List.mem_range] at ht
+      obtain ⟨j, hj, rfl⟩ := ht
+      exact forkSpawns_kids s.scopes.size pt (pSim s.frames pt) vs
+        (forkPar { s with heap := H } f ws (forkIds s.tasks.size vs.length) dl n) hvsC hcs
+        ⟨_, Array.getElem?_push_size⟩ sc' hsc' j hj)
   simp only [forkIds, List.getElem?_map] at hj
   cases hr : (List.range vs.length)[j]? with
   | none => rw [hr] at hj; cases hj
@@ -515,7 +523,8 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨x, hx, hs, hsh⟩ := forkSpawns_new (env := env) s.scopes.size pt (pSim s.frames pt) vs
       (forkPar { s with heap := H } f ws (forkIds s.tasks.size vs.length) dl n) hvsC hcs j hjl
     refine ⟨x, hx, hs, hsh.trans ?_⟩
-    have hxj : xs[j]? = some xs[j] := List.getElem?_eq_getElem (by rw [← hvs, List.length_map] at hjl; exact hjl)
+    have hjx : j < xs.length := by rw [← hvs, List.length_map] at hjl; exact hjl
+    have hxj : xs[j]? = some xs[j] := List.getElem?_eq_getElem hjx
     rw [← hshx j _ hxj]
     congr 1
     simp only [← hvs, List.getElem_map]

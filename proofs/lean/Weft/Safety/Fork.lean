@@ -224,33 +224,6 @@ theorem run_fork (env : Env) (bd : Body) (sites : Array SpawnId) (branches : Arr
   simp only [List.nil_append, forkState, forkScoped, withTop]
   rw [forkSpawns_frames, hfr]
 
-/-- The frame rule for a task that does not run and waits at its `fork` mark (as
-`stackInv0_sw`). -/
-theorem forkTop_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat}
-    (h : ForkTop env tys B ann (swState s i))
-    (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
-    (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
-    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
-    (hks : s'.kept.size ≤ s'.heap.size)
-    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
-      s'.scopes[x]? = some sc) :
-    ForkTop env tys B ann (swState s' i) := by
-  have hfr : (swState s' i).frames = (swState s i).frames := by
-    rw [swState_frames _ hi', swState_frames _ hi, htk]
-  refine forkTop_keep h hfr
-    (fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self hw) l a ha) hbg.1
-    (own_cells (own_sw hi' hc' hown) rfl rfl rfl (fun a ha => .inl (IsCell.toF ha))) hks
-    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
-    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
-    (by simpa [swState] using hbg.2.2.2.2.2.1)
-    (fun x sc hx ho => ⟨sc, by
-      have hx' : s.scopes[x]? = some sc := by simpa [swState] using hx
-      have ho' : sc.owner ≠ s.cur := by
-        have : (swState s i).cur = i := by simp [swState]
-        rw [this] at ho; rw [ho]; exact hi
-      simpa [swState] using hoth x sc hx' ho', rfl, rfl, rfl, rfl⟩)
-
 /-- The stores of `.moved` to the cells `as`, in order (the moves of the branch locals of a
 `Fork`, stage FK). -/
 def storeMoved (s : State) : List Addr → State

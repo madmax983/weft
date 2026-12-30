@@ -657,7 +657,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
-    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF
+    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF | ⟨hFK, -⟩
+  rotate_right
+  · exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    obtain ⟨_, _, _, _, hfr, -⟩ := hFK
+    rw [hfr] at hfr'; simp at hfr'
   rotate_right
   · exact absurd hl (unwTF_not_end hTF).2
   rotate_right
@@ -921,7 +926,10 @@ theorem unwEnd_facts {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId
     ∃ r, after = .finish r ∧ EndR r ∧ AllAbort env tys B ∧ NoFresh s := by
   have he : UnwEnd s := ⟨after, pre, hfr⟩
   rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h
+    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h | ⟨hF, -⟩
+  rotate_right
+  · obtain ⟨_, _, _, _, hfr2, -⟩ := hF
+    rw [hfr] at hfr2; cases hfr2
   · rw [hfr] at hfr'; simp at hfr'
   · rw [hfr] at hfr'; simp at hfr'
   · exact ⟨r, (unwAt_end hA hfr (.inr fun g ys e => by cases e)).2.2.1, her, haa, hU.nf⟩
@@ -964,7 +972,8 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hso : ScopesOk env tys B s) (hkw : NoWait s)
     (hnb : NoBlocked s) (hO : Others s) (hT : TemplsOk env tys B ann s) (hTS : TemplSepO s)
     (hnsp : ¬ ((StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTask env s))
-    (hfe : ∀ m pre, s.frames = [.unwind [] [] (.finish (.failed m)) pre []] → t.scope = none) :
+    (hfe : ∀ m pre, s.frames = [.unwind [] [] (.finish (.failed m)) pre []] → t.scope = none)
+    (hnfk : ¬ (ForkTop env tys B ann s ∧ NoFresh s)) :
     Safe (step env) s fun _ s' =>
       ((StackInv env tys B ann s' ∧ Steady s s') ∧
         (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
@@ -1003,7 +1012,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact ((hcs hcn).2 (hsc.resolve_right fun h => h.2 hn)).elim) hso hO) ?_
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inr hW, ht, rfl, hv⟩))
-    · exact .inl ⟨⟨.inr (.inr (.inr (.inr (.inr (.inr h.1.1))))), h.1.2.steady⟩,
+    · exact .inl ⟨⟨.ofTF h.1.1, h.1.2.steady⟩,
         others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
@@ -1038,7 +1047,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (fun h0 hnf ha => hnsp ⟨⟨h0, hnf⟩, ha⟩) (fun h0 hnf ha => htc ⟨⟨h0, hnf⟩, ha⟩)
     (fun h0 hnf ha => hsm ⟨⟨h0, hnf⟩, ha⟩)
     (fun hf ha => Classical.byContradiction fun hn => hfz ⟨hf, ha, hn⟩) hcs
-    (hsc.imp id And.left) hkw)
+    (hsc.imp id And.left) hkw hnfk)
     fun _ _ h => Or.inl h
 
 end Weft.Safety

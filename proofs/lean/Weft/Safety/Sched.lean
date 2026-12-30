@@ -546,6 +546,14 @@ theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by rw [hws]; exact List.mem_cons_self ..)
   rw [hk] at hr'; cases hr'; exact h1 hrst
 
+/-- A task at its `fork` mark does not sleep in a clause (stage FK). -/
+theorem not_forkTop_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (hF : ForkTop env tys B ann s)
+    (h : SleepF env tys B ann s) : False := by
+  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -⟩ := h
+  obtain ⟨_, _, _, _, hfr', -⟩ := hF
+  rw [hfr] at hfr'; cases hfr'
+
 /-- A sleeper with a fresh continuation has a fresh continuation. -/
 theorem SleepF.not_noFresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s)
@@ -610,6 +618,73 @@ theorem OneTask.none {env : Env} {s : State} (h : OneTask env s) (hc : s.cur < s
   rw [Array.getElem?_eq_none_iff]
   omega
 
+/-- The frame rule for a task that does not run and waits at its `fork` mark (as
+`stackInv0_sw`). -/
+theorem forkTop_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {i : Nat}
+    (h : ForkTop env tys B ann (swState s i))
+    (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
+    (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
+    (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
+    (hks : s'.kept.size ≤ s'.heap.size)
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
+    ForkTop env tys B ann (swState s' i) := by
+  have hfr : (swState s' i).frames = (swState s i).frames := by
+    rw [swState_frames _ hi', swState_frames _ hi, htk]
+  refine forkTop_keep h hfr
+    (fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self hw) l a ha) hbg.1
+    (own_cells (own_sw hi' hc' hown) rfl rfl rfl (fun a ha => .inl (IsCell.toF ha))) hks
+    hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
+    (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
+    (by simpa [swState] using hbg.2.2.2.2.2.1)
+    (fun x sc hx ho => ⟨sc, by
+      have hx' : s.scopes[x]? = some sc := by simpa [swState] using hx
+      have ho' : sc.owner ≠ s.cur := by
+        have : (swState s i).cur = i := by simp [swState]
+        rw [this] at ho; rw [ho]; exact hi
+      simpa [swState] using hoth x sc hx' ho', rfl, rfl, rfl, rfl, rfl⟩)
+
+/-- The cells of a task that waits at its `fork` mark are addresses of the heap. -/
+theorem forkTop_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
+    ∀ w ∈ s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
+  obtain ⟨sid, ts, g, fs, hfr, hW, -, hC, -, -⟩ := h
+  intro w hw l a ha
+  rw [hfr] at hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · simp [SFrame.cellOf] at ha
+  rcases List.mem_cons.mp hw with rfl | hw
+  · obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l', n, u, ks, -, -, -, -, -, -, -,
+      -, -, -, -, hinv⟩ := hW
+    exact addr_lt hinv ((cellOf_code g l a).mp ha)
+  · exact chain_lt fs g.body hC w hw l a ha
+
+theorem forkTop_ltF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
+    ∀ w ∈ flatU s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size :=
+  fun _ hw _ _ ha => by
+    obtain ⟨w', hw', l', hl'⟩ := (forkTop_allCode h).flat.cell hw ha
+    exact forkTop_lt h w' hw' l' _ hl'
+
+/-- The `sim` marks of a task that waits at its `fork` mark name simulations of the
+state. -/
+theorem forkTop_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
+    SimBD s.sims.size s.frames := by
+  obtain ⟨sid, ts, g, fs, hfr, -, -, hC, -, -⟩ := h
+  rw [hfr]
+  exact simBD_cons (fun _ _ e => by cases e) rfl
+    (simBD_cons (fun _ _ e => by cases e) rfl (chain_simB _ fs _ _ (Nat.le_refl _) hC))
+
+theorem forkTop_noSim {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (hz : s.sims.size = 0) (h : ForkTop env tys B ann s) : NoSimD s.frames := by
+  obtain ⟨sid, ts, g, fs, hfr, -, -, hC, -, -⟩ := h
+  rw [hfr]
+  exact noSimD_cons (fun _ _ e => by cases e) rfl
+    (noSimD_cons (fun _ _ e => by cases e) rfl (chain_noSim hz _ fs _ _ (Nat.le_refl _) hC))
+
 /-- The state of a task that does not run, read in the view of its stack (M10 part 2,
 step 2d.2): ready after a preempt or as a new task (`StackInv0` and the strong
 `PreMove`; no value waits, and the task can be suspended); ready after the timer of its `sleep` woke it (the value `()` waits, the
@@ -633,7 +708,11 @@ def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
       ∀ w ∈ S.frames, isUnwind w = false) ∨
     (t.st = .ready ∧ t.wake = none ∧ UnwS env tys B ann S ∧ (t.suspended = true → TopU S.frames)) ∨
     (t.st = .blocked ∧ (∃ ks, t.wait = some (.children ks)) ∧ t.suspended = true ∧
-      t.wake = none ∧ UnwS env tys B ann S ∧ TopU S.frames)
+      t.wake = none ∧ UnwS env tys B ann S ∧ TopU S.frames) ∨
+    /- A task at its `fork` mark (stage FK): ready, or blocked on the scope of the fork. -/
+    (t.st = .ready ∧ t.wake = none ∧ ForkTop env tys B ann S) ∨
+    (t.st = .blocked ∧ (∃ sid, t.wait = some (.scope sid)) ∧ t.suspended = true ∧
+      t.wake = none ∧ ForkTop env tys B ann S)
 
 /-- The invariant of task `j`, which does not run. -/
 def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -674,10 +753,17 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨{ t with handle := .aborted }, by rw [htk, ht]; rfl, ⟨fun _ => hxs, hok'.2⟩, hG⟩
   rw [hv] at hst; rw [hv']
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
-    ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5, h6⟩
+    ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5, h6⟩ | ⟨h1, h2, h3⟩ |
+    ⟨h1, h2, h3, h4, h5⟩
   rotate_right
-  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨h1, h2, h3, h4,
-      unwS_sw h5 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h6⟩)))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨h1, h2, h3, h4,
+      forkTop_sw h5 hj hj' hc' htm hOK hbg hown hks hoth⟩)))))))
+  rotate_right
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2,
+      forkTop_sw h3 hj hj' hc' htm hOK hbg hown hks hoth⟩)))))))
+  rotate_right
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4,
+      unwS_sw h5 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h6⟩))))))
   rotate_right
   · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2,
       unwS_sw h3 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h4⟩)))))
@@ -734,7 +820,9 @@ theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
   rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks, -⟩, -⟩ | hD | ⟨_, _, _, hU, hks, -⟩ |
-    ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF
+    ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF | ⟨hFK, -⟩
+  rotate_right
+  · exact forkTop_own hFK
   rotate_right
   · exact unwTF_own hTF
   rotate_right

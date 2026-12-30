@@ -23,13 +23,27 @@ flag and their `fan` (stage FK). -/
 def ScopesKeepP (s s' : State) : Prop :=
   ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner = s.cur →
     ∃ sc' : Weft.Sem.ScopeRec, s'.scopes[x]? = some sc' ∧ sc'.owner = sc.owner ∧
-      sc'.henv = sc.henv ∧ sc'.propagated = sc.propagated ∧ sc'.fan = sc.fan
+      sc'.henv = sc.henv ∧ sc'.propagated = sc.propagated ∧ sc'.fan = sc.fan ∧
+      sc'.children = sc.children
+
+/-- The tasks `ts` of a `fork` are children of its scope `sid` (stage FK): a wait for the
+scope waits for them. -/
+def ForkKids (s : State) (sid : Nat) (ts : List Nat) : Prop :=
+  ∃ sc : Weft.Sem.ScopeRec, s.scopes[sid]? = some sc ∧ ∀ t ∈ ts, t ∈ sc.children
 
 theorem ForkCur.keep {s s' : State} {sid : Nat} {h : HEnv} (hc : ForkCur s sid h)
     (hk : ScopesKeepP s s') (hcur : s'.cur = s.cur) : ForkCur s' sid h := by
   obtain ⟨sc, h1, h2, h3, h4, h5⟩ := hc
-  obtain ⟨sc', e1, e2, e3, e4, e5⟩ := hk sid sc h1 h2
+  obtain ⟨sc', e1, e2, e3, e4, e5, -⟩ := hk sid sc h1 h2
   exact ⟨sc', e1, by rw [e2, h2, hcur], by rw [e3, h3], by rw [e4, h4], by rw [e5, h5]⟩
+
+theorem ForkKids.keep {s s' : State} {sid : Nat} {ts : List Nat} {h : HEnv} (hf : ForkKids s sid ts)
+    (hc : ForkCur s sid h) (hk : ScopesKeepP s s') : ForkKids s' sid ts := by
+  obtain ⟨sc, h1, h2, -⟩ := hc
+  obtain ⟨sc0, e0, hts⟩ := hf
+  rw [h1] at e0; cases e0
+  obtain ⟨sc', e1, -, -, -, -, e6⟩ := hk sid sc h1 h2
+  exact ⟨sc', e1, fun t ht => by rw [e6]; exact hts t ht⟩
 
 theorem ForkCur.scopeCur {s : State} {sid : Nat} {h : HEnv} (hc : ForkCur s sid h) :
     ScopeCur s sid h :=
@@ -44,7 +58,7 @@ def ForkTop (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cell
   ∃ (sid : Nat) (ts : List Nat) (g : Frame) (fs : List SFrame),
     s.frames = .fork sid ts g.henv :: .code g :: fs ∧ ForkWaits env tys B ann s g fs sid ts ∧
     ForkCur s sid g.henv ∧ Chain env tys B ann s g.body g.henv fs ∧
-    List.Pairwise Disj s.frames ∧ (∀ p ∈ g.henv, p.2 < s.nextId)
+    List.Pairwise Disj s.frames ∧ (∀ p ∈ g.henv, p.2 < s.nextId) ∧ ForkKids s sid ts
 
 /-- `ForkTop` holds in a new state with the same frames, where the cells of the frames
 keep their values (as `stackInv0_keep`). -/
@@ -61,7 +75,7 @@ theorem forkTop_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size) (hsp : ScopesKeepP S S') :
     ForkTop env tys B ann S' := by
-  obtain ⟨sid, ts, g, ws, hfr, hW, hsc, hC, hd, hid⟩ := h
+  obtain ⟨sid, ts, g, ws, hfr, hW, hsc, hC, hd, hid, hkd⟩ := h
   have hgs : ∀ w ∈ (SFrame.code g :: ws), w ∈ S.frames := fun w hw => by
     rw [hfr]; exact List.mem_cons_of_mem _ hw
   have hws : ∀ w ∈ ws, w ∈ S.frames := fun w hw => hgs w (List.mem_cons_of_mem _ hw)
@@ -82,6 +96,34 @@ theorem forkTop_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
       (rootFits_re hC hro') hsz,
-    by rw [hfr']; exact hd, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid⟩
+    by rw [hfr']; exact hd, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hkd.keep hsc hsp⟩
+
+/-- A task that waits at its `fork` mark has the ownership invariant, and the `kept` table
+has no more entries than the heap: the mark has no cell. -/
+theorem forkTop_own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
+    OwnInv s ∧ s.kept.size ≤ s.heap.size := by
+  obtain ⟨sid, ts, g, fs, hfr, hW, -, -, -, -⟩ := h
+  obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
+    -, -, -, -, hinv⟩ := hW
+  refine ⟨own_sub hinv.own rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => ?_) (linsUp_of_eq rfl)
+      (contsSame_of_eq rfl rfl), hinv.ksz⟩
+  rw [hfr] at hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · simp [SFrame.cellOf] at hy
+  · exact ⟨w, hw, y, hy⟩
+
+/-- The frames of a task that waits at its `fork` mark are code frames and marks. -/
+theorem forkTop_allCode {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
+    AllCode s.frames := by
+  obtain ⟨sid, ts, g, fs, hfr, hW, -, hC, -, -⟩ := h
+  rw [hfr]
+  intro w hw
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inl ⟨g, rfl⟩
+  · exact chain_code_nl hC (fun hl => hW.not_leaf hl) w hw
 
 end Weft.Safety
