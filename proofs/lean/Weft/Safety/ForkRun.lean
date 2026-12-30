@@ -243,12 +243,12 @@ structure FkGrow (Q Q' : State) (k : Nat) : Prop where
   ssz : Q'.scopes.size = Q.scopes.size
   scopes : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), Q.scopes[x]? = some sc →
     ∃ sc' : Weft.Sem.ScopeRec, Q'.scopes[x]? = some sc' ∧
-    sc'.owner = sc.owner ∧ sc'.henv = sc.henv
+    sc'.owner = sc.owner ∧ sc'.henv = sc.henv ∧ sc'.propagated = sc.propagated ∧ sc'.fan = sc.fan
   sims : Q'.sims.size = Q.sims.size
 
 theorem FkGrow.refl (Q : State) : FkGrow Q Q 0 :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, rfl,
-    fun _ _ => rfl, rfl, fun _ sc h => ⟨sc, h, rfl, rfl⟩, rfl⟩
+    fun _ _ => rfl, rfl, fun _ sc h => ⟨sc, h, rfl, rfl, rfl, rfl⟩, rfl⟩
 
 theorem FkGrow.trans {Q1 Q2 Q3 : State} {k1 k2 : Nat} (h1 : FkGrow Q1 Q2 k1) (h2 : FkGrow Q2 Q3 k2) :
     FkGrow Q1 Q3 (k1 + k2) := by
@@ -260,9 +260,9 @@ theorem FkGrow.trans {Q1 Q2 Q3 : State} {k1 k2 : Nat} (h1 : FkGrow Q1 Q2 k1) (h2
     h2.ssz.trans h1.ssz, fun x sc hx => ?_, h2.sims.trans h1.sims⟩
   · rw [h2.heap a (by rw [h1.hsz]; omega), h1.heap a ha]
   · rw [h2.tasks t (by rw [h1.tsz]; omega), h1.tasks t ht]
-  · obtain ⟨sc1, e1, o1, h1'⟩ := h1.scopes x sc hx
-    obtain ⟨sc2, e2, o2, h2'⟩ := h2.scopes x sc1 e1
-    exact ⟨sc2, e2, o2.trans o1, h2'.trans h1'⟩
+  · obtain ⟨sc1, e1, o1, h1', p1, f1⟩ := h1.scopes x sc hx
+    obtain ⟨sc2, e2, o2, h2', p2, f2⟩ := h2.scopes x sc1 e1
+    exact ⟨sc2, e2, o2.trans o1, h2'.trans h1', p2.trans p1, f2.trans f1⟩
 
 /-- The start of one branch task. -/
 theorem fkGrow_one {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat) (Q : State)
@@ -283,9 +283,9 @@ theorem fkGrow_one {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat
   · rw [spawnState_tasks, if_neg (show t ≠ (allocState Q .moved).tasks.size from Nat.ne_of_lt ht)]; rfl
   · rw [esc, Array.getElem?_modify]
     by_cases e : sid = x
-    · subst e; refine ⟨addChild (allocState Q .moved).tasks.size sc, ?_, rfl, rfl⟩
+    · subst e; refine ⟨addChild (allocState Q .moved).tasks.size sc, ?_, rfl, rfl, rfl, rfl⟩
       rw [if_pos rfl, show (allocState Q .moved).scopes[sid]? = some sc from hx]; rfl
-    · exact ⟨sc, by rw [if_neg e]; exact hx, rfl, rfl⟩
+    · exact ⟨sc, by rw [if_neg e]; exact hx, rfl, rfl, rfl, rfl⟩
 
 /-- The starts of all the branch tasks. -/
 theorem fkGrow_spawns {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat) :

@@ -290,7 +290,7 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ts : List Nat} {k : Nat} (hG : FkGrow Pf F k)
     (hPfr : Pf.frames = .fork sid ts f.henv ::
       .code ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) :: ws)
-    (hsc : ScopeCur Pf sid f.henv)
+    (hsc : ForkCur Pf sid f.henv)
     (hf1 : FrameInv tys bd { Pf with frames := (.code ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) :: ws) }
       { f with pending := some ⟨⟨l, #[]⟩, some n⟩ } (c0.run (stmtsOps bd blk blk.stmts.size))
       ((i0.run (stmtsInit blk blk.stmts.size)).run (branches.toList.flatMap Operand.initOps)))
@@ -316,7 +316,8 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hkc : ∀ a : Addr, Pf.capture.getD a false = true →
       Keeps Pf F a ∧ F.capture.getD a false = true :=
     fun a ha => ⟨hkeep a (lt_of_capture hownP ha), by rw [hG.capture]; exact ha⟩
-  have hsco : ScopesKeep Pf F := ⟨Nat.le_of_eq hG.ssz.symm, hG.cur, hG.scopes, fun t x hx =>
+  have hsco : ScopesKeep Pf F := ⟨Nat.le_of_eq hG.ssz.symm, hG.cur, fun x sc hx =>
+    let ⟨sc', h1, h2, h3, _⟩ := hG.scopes x sc hx; ⟨sc', h1, h2, h3⟩, fun t x hx =>
     ⟨x, by rw [hG.tasks t (lt_of_getElem? hx)]; exact hx, rfl, rfl⟩⟩
   have hf1l : ∀ (y : LocalId) (a : Addr), f.cells[y]? = some (some a) → a < Pf.heap.size :=
     fun y a ha => hltP a (.inl ⟨.code ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ }), by
@@ -339,9 +340,9 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw y b hb => hkeep b (hwsl w hw y b hb)) hkc
   · exact topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
       (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl
-  · obtain ⟨sc, h1, h2, h3⟩ := hsc
-    obtain ⟨sc', h1', h2', h3'⟩ := hG.scopes sid sc h1
-    exact ⟨sc', h1', by rw [h2', h2, hG.cur], by rw [h3', h3]⟩
+  · obtain ⟨sc, h1, h2, h3, h4, h5⟩ := hsc
+    obtain ⟨sc', h1', h2', h3', h4', h5'⟩ := hG.scopes sid sc h1
+    exact ⟨sc', h1', by rw [h2', h2, hG.cur], by rw [h3', h3], by rw [h4', h4], by rw [h5', h5]⟩
   · exact chain_keep _ f.body f.henv hC (fun w hw y b hb => ⟨hkeep b (hwsl w hw y b hb), hG.kept b⟩)
       hkc hks hown (fun w hw => .inl (by
         rw [hfrF]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -500,7 +501,7 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       (forkScoped { s with heap := H } f) _ hvsC hcs).symm
   rw [hFS]
   refine ⟨hRF, ?_, fun k r h => hnf k r (by rw [hG.conts] at h; exact h), hG.flow⟩
-  refine fork_top hG rfl ⟨_, Array.getElem?_push_size, rfl, rfl⟩
+  refine fork_top hG rfl ⟨_, Array.getElem?_push_size, rfl, rfl, rfl, rfl⟩
     (by rw [hI, hbr, run_moves]; exact hf1) hCP hDP hid hvwP hownP hltP hownF hksF htk hB hb hblk
     hc0 hi0 hcl hst hkd hch hfo hks ⟨by simp [forkIds, hvlen], fun j t hj => ?_⟩ hcs
   simp only [forkIds, List.getElem?_map] at hj

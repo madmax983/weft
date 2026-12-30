@@ -863,8 +863,8 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hnid : W.nextId ≤ V0.nextId := by
       show W.nextId ≤ S'.nextId; rw [hLn]; exact Nat.le_refl _
     exact .inr ⟨_, g2, fs2, b', hU2,
-      waits_keep g2 fs2 b' hwg2 hh hkc hks' hown' hsub
-        (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc, .inl hat2,
+      .inl (waits_keep g2 fs2 b' hwg2 hh hkc hks' hown' hsub
+        (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc), .inl hat2,
       chain_keep fs2 g2.body g2.henv hcf2 (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hnid hcs hsc

@@ -848,8 +848,8 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hnid : s.nextId ≤ V0.nextId := by
       show s.nextId ≤ S'.nextId; rw [hLn, hRn]; exact Nat.le_refl _
     exact .inr ⟨_, g2, fs2, b', hU2,
-      waits_keep g2 fs2 b' hwg hh hkc hks' hown' hsub
-        (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hsc, .inl hat,
+      .inl (waits_keep g2 fs2 b' hwg hh hkc hks' hown' hsub
+        (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hsc), .inl hat,
       chain_keep fs2 g2.body g2.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hnid hcs hsc

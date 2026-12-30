@@ -188,7 +188,7 @@ theorem unwTH_of_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU2 w hw)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
   have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
-  refine ⟨m, g, fs, b, hU2, waits_keep g fs b hW
+  refine ⟨m, g, fs, b, hU2, waitsK_keep g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩

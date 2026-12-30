@@ -2552,7 +2552,7 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
   · by_cases hab : UnwAb s
     · obtain ⟨v, g, fs, b, bd, l, n, k, hU, hW, hC, hid, hks, hbd, hp, hkl, hvk, hty, haa⟩ := id hD
       exact safe_mono _ s _ _ (unw_onab env tys B ann hP s _ _ hU hab hkw hP.tyEq
-        (.inr ⟨g, fs, rfl, ⟨b, hW, hty, .inl ⟨haa, v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
+        (.inr ⟨g, fs, rfl, ⟨b, .inl hW, hty, .inl ⟨haa, hW, v, bd, l, n, k, rfl, hid, hbd, hp, hkl, hvk⟩⟩, hC⟩)
         (botFits_code hC) hks) fun _ _ h =>
         ⟨⟨.inl h.1.1, h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady, .inl h.1.2.2⟩
     by_cases hE : UnwDEnd s

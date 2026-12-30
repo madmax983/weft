@@ -177,20 +177,24 @@ theorem unwS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : UnwS env tys B ann S)
     (e : SchedEq S S') : UnwS env tys B ann S' := by
   have hsc : ScopesKeep S S' := ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)
-  rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
+  rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty, hD⟩
   · exact .inl ⟨after, rest, hU.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]),
       linKeepAt_of_eq e.lins⟩) (Nat.le_of_eq (by rw [e.conts])) (.of hsc (Nat.le_of_eq e.simsz.symm)), h2⟩
-  obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hW.pos
+  obtain ⟨-, -, _, _, _, -, hinv⟩ := hW.dropT
   have hown : OwnInv (atG S' g fs) :=
     own_eq hinv.own e.heap e.kept e.capture rfl (by apply linsUp_of_eq; rw [e.lins]) e.contsSame
-  obtain ⟨hW', hC'⟩ := wc_move (S' := atG S' g fs) hW hC e.heap e.kept e.capture e.lins
+  obtain ⟨hW', hC'⟩ := wcK_move (S' := atG S' g fs) hW hC e.heap e.kept e.capture e.lins
     e.contsSame (Nat.le_of_eq e.nextId.symm) hsc
     (e.root.imp id (fun h => h.trans hU.last)) hown (fun w hw => .inl hw)
     (by simpa [atG] using Nat.le_of_eq e.simsz.symm)
   exact .inr ⟨g, fs, b, after, hU.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]),
       linKeepAt_of_eq e.lins⟩)
     (Nat.le_of_eq (by rw [e.conts])) (.of hsc (Nat.le_of_eq e.simsz.symm)), hW', hC',
-    haf.mono (Nat.le_of_eq e.nextId.symm), hty⟩
+    haf.mono (Nat.le_of_eq e.nextId.symm), hty, hD.imp id fun hW1 =>
+      (wc_move (S' := atG S' g fs) hW1 hC e.heap e.kept e.capture e.lins
+        e.contsSame (Nat.le_of_eq e.nextId.symm) hsc
+        (e.root.imp id (fun h => h.trans hU.last)) hown (fun w hw => .inl hw)
+        (by simpa [atG] using Nat.le_of_eq e.simsz.symm)).1⟩
 
 theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepInv0 env tys B ann S)
@@ -2386,15 +2390,20 @@ theorem unwS_exp {env : Env} {tys : Tys} {B : BodyId → Prop}
     {A : Array Weft.Sem.ScopeRec} (hA : ScUpd S.scopes A) :
     UnwS env tys B ann { S with expired := E, scopes := A } := by
   have hcs : ContsSame S { S with expired := E, scopes := A } := ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩
-  rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty⟩
+  rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty, hD⟩
   · exact .inl ⟨after, rest, hU.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl,
       linKeepAt_of_eq rfl⟩) (Nat.le_refl _) (.of (hA.keep rfl rfl rfl) (Nat.le_refl _)), h2⟩
-  obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hW.pos
-  obtain ⟨hW', hC'⟩ := wc_move (S' := atG { S with expired := E, scopes := A } g fs) hW hC rfl rfl rfl rfl
+  obtain ⟨-, -, _, _, _, -, hinv⟩ := hW.dropT
+  obtain ⟨hW', hC'⟩ := wcK_move (S' := atG { S with expired := E, scopes := A } g fs) hW hC rfl rfl rfl rfl
     hcs (Nat.le_refl _) (hA.keep rfl rfl rfl) (.inl rfl)
     (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) hcs) (fun w hw => .inl hw) (Nat.le_refl _)
   exact .inr ⟨g, fs, b, after, hU.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl,
-      linKeepAt_of_eq rfl⟩) (Nat.le_refl _) (.of (hA.keep rfl rfl rfl) (Nat.le_refl _)), hW', hC', haf, hty⟩
+      linKeepAt_of_eq rfl⟩) (Nat.le_refl _) (.of (hA.keep rfl rfl rfl) (Nat.le_refl _)), hW', hC', haf, hty,
+    hD.imp id fun hW1 =>
+      (wc_move (S' := atG { S with expired := E, scopes := A } g fs) hW1 hC rfl rfl rfl rfl
+        hcs (Nat.le_refl _) (hA.keep rfl rfl rfl) (.inl rfl)
+        (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) hcs) (fun w hw => .inl hw)
+        (Nat.le_refl _)).1⟩
 
 theorem sleepF_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {S : State} (h : SleepF env tys B ann S) (E : List Nat)

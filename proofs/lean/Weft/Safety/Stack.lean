@@ -265,6 +265,11 @@ def AtScope (env : Env) (g : Frame) : Prop :=
   ∃ bd blk sc d n u, env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
     blk.term.kind = .Scope sc d n u
 
+/-- Frame `g` is at a block that ends with a `Fork` terminator (stage FK). -/
+def AtForkT (env : Env) (g : Frame) : Prop :=
+  ∃ bd blk sites branches d n u, env.prog.bodies[g.body]? = some bd ∧
+    bd.blocks[g.block]? = some blk ∧ blk.term.kind = .Fork sites branches d n u
+
 /-- The function `fn` is the intrinsic `with_timeout` (M10, U5): a function with no body
 that the machine runs by its meaning. -/
 def IsTimeoutFn (d : FnDecl) : Prop :=
@@ -610,7 +615,7 @@ theorem AllAbort.tmOk {env : Env} {tys : Tys} {B : BodyId → Prop} (h : AllAbor
 /-- Frame `g` is at a block that ends with a call of `with_timeout` or with a `Scope`
 terminator (stage X4): the end of an unwinding of the frames above it can run `fail` with
 the handlers of `g`. -/
-def AtMark (env : Env) (g : Frame) : Prop := AtTimeout env g ∨ AtScope env g
+def AtMark (env : Env) (g : Frame) : Prop := AtTimeout env g ∨ AtScope env g ∨ AtForkT env g
 
 /-- A call of `with_timeout` (U5d) in init state `i`: the deadline is a `Duration` or an
 integer, the body is a closure local with no parameter that it moves, and each closure
@@ -1438,12 +1443,46 @@ def UnwKindL (env : Env) (tys : Tys) (B : BodyId → Prop) (after : After)
   ∃ m h, after = .fail m h ∧ TmOk env tys B ∧
     (∀ e, failEff env = some e → findH rest e (failOp env e) h = none) ∧ rest ≠ []
 
+/-- The tasks `ts` of a `fork` of scope `sid`: task number `k` has the scope `sid` and the
+result shape `ks[k]` (stage FK). -/
+def ForkTasks (s : State) (sid : Nat) (ts : List Nat) (ks : List VTy) : Prop :=
+  ts.length = ks.length ∧ ∀ (k t : Nat), ts[k]? = some t →
+    ∃ x : Weft.Sem.Task, s.tasks[t]? = some x ∧ x.scope = some sid ∧ x.shape = ks[k]?
+
+/-- Frame `g` (with the frames `fs` below it) waits at a `Fork` of the fragment for the
+results of the tasks `ts` of scope `sid` (stage FK): as `Waits`, with the `Fork` terminator
+in place of a call, and a destination local of a tuple shape `ks` with the result shapes of
+the tasks. -/
+structure ForkWaits (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) (fs : List SFrame) (sid : Nat) (ts : List Nat) : Prop where
+  views : ∀ bd, env.prog.bodies[g.body]? = some bd → ViewsOk tys bd s g fs
+  inB : B g.body
+  owned : g.owned = []
+  kont : TopKont env s (waitTop g) fs
+  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (sites : Array SpawnId)
+      (branches : Array Operand) (l : LocalId) (n : BlockId) (u : Option BlockId) (ks : List VTy),
+    env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
+    (ann g.body).1[g.block]? = some (some c0) ∧ (ann g.body).2[g.block]? = some (some i0) ∧
+    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧
+    blk.term.kind = .Fork sites branches ⟨l, #[]⟩ n u ∧
+    g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧ g.chain = false ∧
+    kindOf tys bd l = some (.tuple ks) ∧ ForkTasks s sid ts ks ∧
+    FrameInv tys bd { s with frames := .code g :: fs } g
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (branches.toList.flatMap Operand.initOps))
+
+/-- A frame that waits for a frame of body `b` above it (`Waits`), or at a `Fork` for the
+tasks of a scope (stage FK). -/
+def WaitsK (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) : Prop :=
+  Waits env tys B ann s g fs b ∨ ∃ sid ts, ForkWaits env tys B ann s g fs sid ts
+
 /-- The kinds of an unwinding on a frame `g` that waits (U5f.2b): the return of a clause
 (`UnwD`) or a timeout that a handler takes (`UnwTH`). -/
 def UnwKindH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) (after : After) (g : Frame) (fs : List SFrame) : Prop :=
-  ∃ b, Waits env tys B ann s g fs b ∧ env.tys = tys ∧
-    ((AllAbort env tys B ∧ ∃ v bd l n k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < s.nextId) ∧
+  ∃ b, WaitsK env tys B ann s g fs b ∧ env.tys = tys ∧
+    ((AllAbort env tys B ∧ Waits env tys B ann s g fs b ∧ ∃ v bd l n k, after = .deliver v ∧ (∀ p ∈ g.henv, p.2 < s.nextId) ∧
         env.prog.bodies[g.body]? = some bd ∧ g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧
         kindOf tys bd l = some k ∧ ValOk k v) ∨
       ((∃ m, after = .fail m g.henv) ∧ AtMark env g ∧ TmOk env tys B))
@@ -2481,6 +2520,63 @@ theorem Waits.dropT {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
   obtain ⟨bd, _, _, _, _, _, _, _, hb, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
   exact ⟨h.inB, h.owned, bd, _, _, hb, hinv⟩
 
+/-- A frame that waits at a `Fork` gives the facts that the unwinder needs of a parked frame. -/
+theorem ForkWaits.dropT {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {sid : Nat}
+    {ts : List Nat} (h : ForkWaits env tys B ann s g fs sid ts) : DropT env tys B s g fs := by
+  obtain ⟨bd, _, _, _, _, _, _, _, _, _, hb, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
+  exact ⟨h.inB, h.owned, bd, _, _, hb, hinv⟩
+
+/-- The body of a frame that waits at a `Fork` is no leaf body. -/
+theorem ForkWaits.not_leaf {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {sid : Nat}
+    {ts : List Nat} (h : ForkWaits env tys B ann s g fs sid ts) (hl : LeafB env g.body) : False := by
+  obtain ⟨bd, blk, _, _, _, _, _, _, _, _, hb, hblk, -, -, -, -, hkd, -⟩ := h.pos
+  have ht := (hl bd hb).2 g.block blk hblk
+  rw [hkd] at ht
+  rcases ht with ht | ⟨_, _, _, _, _, _, _, _, ht, -⟩ | ⟨_, _, _, _, _, _, _, _, ht, -⟩
+  · rcases ht with h | h | h | ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> cases h
+  · cases ht
+  · cases ht
+
+/-- A frame that waits at a `Fork` is at a `Fork` terminator. -/
+theorem ForkWaits.atFork {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {sid : Nat}
+    {ts : List Nat} (h : ForkWaits env tys B ann s g fs sid ts) : AtForkT env g := by
+  obtain ⟨bd, blk, _, _, sites, branches, l, n, u, _, hb, hblk, -, -, -, -, hkd, -⟩ := h.pos
+  exact ⟨bd, blk, sites, branches, _, n, u, hb, hblk, hkd⟩
+
+theorem WaitsK.dropT {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsK env tys B ann s g fs b) : DropT env tys B s g fs :=
+  h.elim Waits.dropT fun ⟨_, _, h⟩ => h.dropT
+
+theorem WaitsK.not_leaf {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsK env tys B ann s g fs b) (hl : LeafB env g.body) : False :=
+  h.elim (fun h => h.not_leaf hl) fun ⟨_, _, h⟩ => h.not_leaf hl
+
+theorem WaitsK.inB {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsK env tys B ann s g fs b) : B g.body :=
+  h.elim Waits.inB fun ⟨_, _, h⟩ => h.inB
+
+theorem WaitsK.owned {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsK env tys B ann s g fs b) : g.owned = [] :=
+  h.elim Waits.owned fun ⟨_, _, h⟩ => h.owned
+
+theorem WaitsK.kont {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsK env tys B ann s g fs b) : TopKont env s (waitTop g) fs :=
+  h.elim Waits.kont fun ⟨_, _, h⟩ => h.kont
+
+theorem WaitsK.views {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsK env tys B ann s g fs b) :
+    ∀ bd, env.prog.bodies[g.body]? = some bd → ViewsOk tys bd s g fs :=
+  h.elim Waits.views fun ⟨_, _, h⟩ => h.views
+
 /-- Frame `f` is in the entry block of body `bd`, which is block 0, after `Live`
 statements of locals that are not the continuation local (U5g.7 part 3). -/
 def LivePre (bd : Body) (f : Frame) : Prop :=
@@ -2661,6 +2757,82 @@ theorem waits_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     (hsc : ScopesKeep s s' := by scopes_le) :
     Waits env tys B ann s' g ws b :=
   waits_keepP g ws b h hh hkc hks hown (fun w hw => (hsub w hw).imp id park_of_cont) hlk hct hsc
+
+theorem ForkTasks.keep {s s' : State} {sid : Nat} {ts : List Nat} {ks : List VTy}
+    (h : ForkTasks s sid ts ks) (ht : TasksOld s s') : ForkTasks s' sid ts ks := by
+  refine ⟨h.1, fun k t hk => ?_⟩
+  obtain ⟨x, hx, hs, hsh⟩ := h.2 k t hk
+  obtain ⟨x', hx', hs', hsh'⟩ := ht t x hx
+  exact ⟨x', hx', hs'.trans hs, hsh'.trans hsh⟩
+
+/-- A frame that waits at a `Fork` keeps its invariant in a new state where its cells and
+the cells of the frames below it have the same contents (as `waits_keepP`). -/
+theorem forkWaits_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (g : Frame) (ws : List SFrame)
+    (sid : Nat) (ts : List Nat) (h : ForkWaits env tys B ann s g ws sid ts)
+    (hh : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hsub : ∀ w ∈ (SFrame.code g :: ws), w ∈ s'.frames ∨ w ∈ parkFrames s')
+    (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      LinKeepAt s s' a)
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le)
+    (hsc : ScopesKeep s s' := by scopes_le) :
+    ForkWaits env tys B ann s' g ws sid ts := by
+  obtain ⟨hvw, hB, hwo, htk, bd, blk, c0, i0, sites, branches, l, n, u, ks, h1, h2, h3, h4, h0,
+    h5, h6, h7, h8, h9, hft, hinv⟩ := h
+  refine ⟨fun bd' hb' => views_keep (hvw bd' hb') rfl (fun l a h => .inl ⟨l, h⟩)
+      (fun w hw y a hy => (hh w (List.mem_cons_of_mem _ hw) y a hy).1) hkc,
+    hB, hwo, topKont_keep htk fun l' a ha =>
+      (hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)).1,
+    bd, blk, c0, i0, sites, branches, l, n, u, ks, h1, h2, h3, h4, h0, h5, h6, h7, h8, h9,
+    hft.keep hsc.2.2.2, ?_⟩
+  refine inv_keep (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
+    (own_subC hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ =>
+      (hsub w hw).elim (fun h => .inl ⟨w, h, l, hl⟩) (fun h => .inr ⟨w, h, l, hl⟩))
+    (fun a hc => hkc a hc)
+    (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
+  · intro l' a ha
+    exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
+  · intro w hw l' b hb
+    exact (hh w (List.mem_cons_of_mem _ hw) l' b hb).1
+
+/-- `WaitsK` keeps in a new state where the cells of the frames keep their values
+(`waits_keepP`, `forkWaits_keepP`). -/
+theorem waitsK_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (g : Frame) (ws : List SFrame) (b : BodyId)
+    (h : WaitsK env tys B ann s g ws b)
+    (hh : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hsub : ∀ w ∈ (SFrame.code g :: ws), w ∈ s'.frames ∨ w ∈ parkFrames s')
+    (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      LinKeepAt s s' a)
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le)
+    (hsc : ScopesKeep s s' := by scopes_le) :
+    WaitsK env tys B ann s' g ws b :=
+  h.elim (fun h => .inl (waits_keepP g ws b h hh hkc hks hown hsub hlk hct hsc))
+    fun ⟨sid, ts, h⟩ => .inr ⟨sid, ts, forkWaits_keepP g ws sid ts h hh hkc hks hown hsub hlk hct hsc⟩
+
+theorem waitsK_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (g : Frame) (ws : List SFrame) (b : BodyId)
+    (h : WaitsK env tys B ann s g ws b)
+    (hh : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hsub : ∀ w ∈ (SFrame.code g :: ws), w ∈ s'.frames ∨ w ∈ contFrames s')
+    (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      LinKeepAt s s' a)
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le)
+    (hsc : ScopesKeep s s' := by scopes_le) :
+    WaitsK env tys B ann s' g ws b :=
+  waitsK_keepP g ws b h hh hkc hks hown (fun w hw => (hsub w hw).imp id park_of_cont) hlk hct hsc
 
 /-- A parked frame keeps its invariant in a new state where its cells and the cells
 of the frames below it have the same contents (`waits_keep`). -/
@@ -2952,12 +3124,16 @@ theorem chain_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
       hcs, hsco, hrf, hsz =>
     ⟨hB.keep (fun w hw l a ha => ⟨(hh w hw l a ha).1, hlk w hw l a ha⟩) hct (.of hsco hsz), hK.imp
       (fun ⟨hnu, hK⟩ => ⟨hnu, hK.imp id fun ⟨⟨b', hw, hty, hk⟩, hc⟩ =>
-      ⟨⟨b', waits_keep g ws _ hw
+      ⟨⟨b', waitsK_keep g ws _ hw
           (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
           (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
           (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco, hty,
-          hk.imp (fun ⟨haa, v, bd, l, n, k', haf, hhe, hbd, hp, hkd, hv⟩ =>
-              ⟨haa, v, bd, l, n, k', haf, fun q hq => Nat.lt_of_lt_of_le (hhe q hq) hnid, hbd, hp, hkd,
+          hk.imp (fun ⟨haa, hw1, v, bd, l, n, k', haf, hhe, hbd, hp, hkd, hv⟩ =>
+              ⟨haa, waits_keep g ws _ hw1
+                (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks hown
+                (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
+                (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hsco,
+                v, bd, l, n, k', haf, fun q hq => Nat.lt_of_lt_of_le (hhe q hq) hnid, hbd, hp, hkd,
                 hv⟩)
             id⟩,
         chain_keep ws g.body g.henv hc
@@ -3436,7 +3612,7 @@ theorem onAbBase_mem {env : Env} {tys : Tys} {B : BodyId → Prop}
     {W : List SFrame} {ab : List Val} {af : After} {p : Bool} {k : List Nat}
     {rest : List SFrame} (h : OnAbBase env B s b he W ab p k rest) :
     ∀ w ∈ SFrame.unwind W ab af p k :: rest,
-      (∃ g fs b', w = .code g ∧ Waits env tys B ann s g fs b') ∨ (∃ i c o, w = .handle i c o) ∨
+      (∃ g fs b', w = .code g ∧ WaitsK env tys B ann s g fs b') ∨ (∃ i c o, w = .handle i c o) ∨
         (∃ k, w = .clause k) ∨ (∃ sid, w = .scope sid) ∨ (∃ id th, w = .timeout id th) ∨
         (∃ si o, w = .sim si o) ∨ ∃ U, FramesUS env s U ∧ ((∃ g, w = .code g ∧ w ∈ U) ∨
           (∃ W ab af p k, w = .unwind W ab af p k ∧ ∀ x ∈ W, x ∈ U) ∨ ∃ sid ts h, w = .fork sid ts h) := by
@@ -3490,38 +3666,38 @@ cell. -/
 theorem chain_mem {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} : (ws : List SFrame) → (b : BodyId) → (he : HEnv) →
       Chain env tys B ann s b he ws → ∀ w ∈ ws,
-      (∃ g fs b', w = .code g ∧ Waits env tys B ann s g fs b') ∨ (∃ i c o, w = .handle i c o) ∨
+      (∃ g fs b', w = .code g ∧ WaitsK env tys B ann s g fs b') ∨ (∃ i c o, w = .handle i c o) ∨
         (∃ k, w = .clause k) ∨ (∃ sid, w = .scope sid) ∨ (∃ id th, w = .timeout id th) ∨
         (∃ si o, w = .sim si o) ∨ ∃ U, FramesUS env s U ∧ ((∃ g, w = .code g ∧ w ∈ U) ∨
           (∃ W ab af p k, w = .unwind W ab af p k ∧ ∀ x ∈ W, x ∈ U) ∨ ∃ sid ts h, w = .fork sid ts h)
   | [], _, _, _, _, hw => absurd hw (by simp)
   | .code g :: ws, b, _, ⟨hw0, _, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hw0⟩
+    · exact .inl ⟨g, ws, b, rfl, .inl hw0⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .handle i c o :: .code g :: ws, b, _, ⟨hm0, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inl ⟨i, c, o, rfl⟩)
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hm0.waits⟩
+    · exact .inl ⟨g, ws, b, rfl, .inl hm0.waits⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .clause k :: .code g :: ws, b, _, ⟨hw0, _, _, hc, _⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inl ⟨k, rfl⟩))
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hw0⟩
+    · exact .inl ⟨g, ws, b, rfl, .inl hw0⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .scope sid :: .code g :: ws, b, _, ⟨hw0, _, _, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inr (.inl ⟨sid, rfl⟩)))
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hw0⟩
+    · exact .inl ⟨g, ws, b, rfl, .inl hw0⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .timeout id th :: .code g :: ws, b, _, ⟨hw0, _, _, _, hc⟩, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hw0⟩
+    · exact .inl ⟨g, ws, b, rfl, .inl hw0⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .unwind W ab af p k :: .code g :: ws, b, _, hc, w, hw => by
     obtain ⟨hB, hK⟩ := chain_unwind hc
@@ -3578,7 +3754,7 @@ theorem chain_mem {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨si, o, rfl⟩)))))
     rcases List.mem_cons.mp hw with rfl | hw
-    · exact .inl ⟨g, ws, b, rfl, hw0⟩
+    · exact .inl ⟨g, ws, b, rfl, .inl hw0⟩
     · exact chain_mem ws g.body g.henv hc w hw
   | .sim _ _ :: [], _, _, h, _, _ => absurd h (by simp [Chain])
   | .sim _ _ :: .handle _ _ _ :: _, _, _, h, _, _ => absurd h (by simp [Chain])
@@ -3598,7 +3774,7 @@ theorem chain_lt {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId →
   rcases chain_mem ws b he h w hw with ⟨g, fs, b', rfl, hw0⟩ | ⟨i, c, o, rfl⟩ | ⟨k, rfl⟩ | ⟨k, rfl⟩ |
     ⟨k, th, rfl⟩ | ⟨si, o, rfl⟩ | ⟨U, hU, ⟨g, rfl, hgU⟩ | ⟨W, ab, af, p, k, rfl, hWU⟩ |
       ⟨_, _, _, rfl⟩⟩
-  · obtain ⟨-, -, -, -, -, bd, blk, c0, i0, args, l', n, cb, -, -, -, -, -, -, -, -, -, -, -, hinv⟩ := hw0
+  · obtain ⟨-, -, bd, _, _, -, hinv⟩ := hw0.dropT
     exact addr_lt hinv ((cellOf_code g l a).mp ha)
   rotate_left 5
   · exact hU.lt _ hgU l a ha
