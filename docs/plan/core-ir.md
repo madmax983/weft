@@ -19794,6 +19794,39 @@ references behind the parameter.
 Limits: `m().clear(); print(a.len())` with the result and `a` at one place is a W0312, although the read is
 correct (as in round 32).
 
+### Callbacks that get callbacks as built (hole hunt round 38)
+
+`given_callbacks.rs` gives a function `pass` callbacks and code that gets them: `fn pass(k: fn(fn() -> &Vec<u64>), f: fn()
+-> &Vec<u64>) { k(f) }`. The function knows neither value. The run node of `main` knows both, and it must join
+what the code does with its parameter with what the callback does. `Run::via` names the code and the argument.
+Program 469. Before the fixes, 7 of 700 programs of the test had a fault that the checker accepted.
+
+- **The result of the callback.** `|f| f().clear()`, `|f| f().push(a)`: the run of `f` gets `Run::ret_changed` and
+  `ret_read` from the summary of the code (`transfer::via_ret`). The code gets what `f` gives back
+  (`Sigma::gives`, `transfer::via_gives`), so its stores and its result name these places.
+- **A closure that `pass` makes.** `k(|| c, a)`: the code gets the places at the position of the parameter
+  (`apply::given_at`).
+- **The code is a result.** `let k = z(); k(f)`: `Via` has the flag `result`.
+- **The result of one callback goes to another one.** `|f, g| f(g())`: `Run::from` gets the entry
+  (`transfer::via_from`).
+- **The callback or the code stores a function value.** `|f, g| f().push(g)`, and `|f| f(|| print(u[0]))` with a
+  local `u` and an `f` that keeps its argument: the place gets the values and the places of their environments
+  (`transfer::put_param`).
+- **More than one function.** `Run::via` goes up also if the body also runs the value itself (`k(f); f()`), if a
+  closure of the body runs it (`k(|| f())`), and if the node applied the value before for another argument
+  (`k(|| f(), f)`).
+- **The result of a callback in a task.** `s.spawn(|| k(f, a))` with a `k` that does `f()()`: a run of a result has no
+  name, so it is the worst way (`summarize::apply_hows`).
+- **A clause with parameters.** `fn op(a, b) { k(a) }` in a function `fn zap(k, a, b)`: `FnVal::Param(1)` in a clause is
+  parameter 1 of the function, not of the clause. The analysis read the type of the wrong parameter, and it
+  missed the runs of the results (`transfer::iface_body`). Some closures that escape a handler this way have
+  their W0313 now.
+- **Moved values.** `z(|| p)` with `p: Vec<fn()>`: a closure that moved a value in gives back the functions that
+  the value holds (`transfer::results_of`).
+
+Limits: a callback that changes a place and goes to code of the caller, also behind its result, is often a W0403
+or a W0405, although no task runs it (the worst way of `Run::how`).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

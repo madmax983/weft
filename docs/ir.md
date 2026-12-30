@@ -3981,7 +3981,8 @@ scope):
   `Run::via_only` and `Run::via` of the part `runs` (6.7) say that the body only gives
   the value to code of a caller, and to which values of the interface and arguments
   (`transfer::apply_value`, the code that gets the values that the arguments reach;
-  `Via::again` for two blocks or a loop). A call that knows each value of such code
+  `Via::again` for two blocks or a loop, `Via::result` for code that is a result of the
+  value). A call that knows each value of such code
   (`transfer::via_twice`) counts how many times their summaries run the argument
   (`arg_runs`: a run that is `many`, two tasks, the worst way, `after`, or a value that
   the summary gives back or puts into a place counts two), added over the entries of

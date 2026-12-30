@@ -4109,7 +4109,10 @@ fn code_drops(
             return Ok(true);
         }
         for v in &run.via {
-            let Some(code) = args.get(v.value as usize).filter(|_| !v.capture && !v.result) else {
+            let Some(code) = args
+                .get(v.value as usize)
+                .filter(|_| !v.capture && !v.result)
+            else {
                 return Ok(true);
             };
             let fns = transfer::reach_fns(&mut em.cx(), body, st, code)?;

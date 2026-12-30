@@ -4332,9 +4332,10 @@ impl Apps {
                     Some([]) => x.via.clear(),
                     Some(more) => {
                         for m in more {
-                            let same = x.via.iter_mut().find(|h| {
-                                (h.key(), h.arg) == (m.key(), m.arg)
-                            });
+                            let same = x
+                                .via
+                                .iter_mut()
+                                .find(|h| (h.key(), h.arg) == (m.key(), m.arg));
                             match same {
                                 Some(h) => h.again = true,
                                 None => x.via.push(m.clone()),
@@ -7289,9 +7290,9 @@ fn via_sure(
 ) -> Result<bool, AlphaError> {
     let sure = |x: &super::summary::Run| !x.maybe && !x.task && !x.via_only;
     for v in &run.via {
-        let code = runs.iter().find(|x| {
-            (x.param, x.capture, x.result) == v.key() && sure(x) && !x.many
-        });
+        let code = runs
+            .iter()
+            .find(|x| (x.param, x.capture, x.result) == v.key() && sure(x) && !x.many);
         let Some(code) = code else { continue };
         let Some((fns, _, _)) = of(cx, code)? else {
             continue;
@@ -11574,9 +11575,8 @@ fn apply_value_at(
                 for k in all.into_iter().filter(|&k| k < start) {
                     if let Some(x) = apps.out.get_mut(k).and_then(|a| a.run.as_mut()) {
                         for v in &via {
-                            let same = |h: &&mut super::summary::Via| {
-                                (h.key(), h.arg) == (v.key(), v.arg)
-                            };
+                            let same =
+                                |h: &&mut super::summary::Via| (h.key(), h.arg) == (v.key(), v.arg);
                             match x.via.iter_mut().find(same) {
                                 Some(h) => h.again = true,
                                 None => x.via.push(super::summary::Via {
@@ -11626,9 +11626,7 @@ fn apply_value_at(
                         // The code is the value itself (issue #165): each
                         // `via` entry names the value of the run.
                         r.self_via &= !via.is_empty()
-                            && via
-                                .iter()
-                                .all(|v| v.key() == (r.param, r.capture, false));
+                            && via.iter().all(|v| v.key() == (r.param, r.capture, false));
                         r.task = true;
                         r.maybe = true;
                         r.late = true;
