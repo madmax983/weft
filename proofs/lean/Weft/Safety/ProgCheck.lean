@@ -1116,17 +1116,19 @@ theorem noScopeB_sound {bd : Body} (h : noScopeB bd = true) : NoScopeTerm bd := 
 
 def notSpawnB : TermKind → Bool
   | .Spawn .. => false
+  | .Fork .. => false
   | _ => true
 
 /-- The check of `NoSpawnTerm`. -/
 def noSpawnB (bd : Body) : Bool := bd.blocks.all fun blk => notSpawnB blk.term.kind
 
 theorem noSpawnB_sound {bd : Body} (h : noSpawnB bd = true) : NoSpawnTerm bd := by
-  intro b blk st sc t d n hblk e
-  have hlt : b < bd.blocks.size := lt_of_getElem? hblk
-  rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
-  have := (Array.all_eq_true.mp h) b hlt
-  rw [e] at this; cases this
+  refine ⟨fun b blk st sc t d n hblk e => ?_, fun b blk sites brs d n u hblk e => ?_⟩
+  all_goals
+    have hlt : b < bd.blocks.size := lt_of_getElem? hblk
+    rw [Array.getElem?_eq_getElem hlt] at hblk; cases hblk
+    have := (Array.all_eq_true.mp h) b hlt
+    rw [e] at this; cases this
 
 /-- The Bool check of `LeafT`. -/
 def leafTB : TermKind → Bool

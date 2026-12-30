@@ -179,10 +179,12 @@ def NoScopeTerm (bd : Body) : Prop :=
 
 /-- No block of body `bd` ends with a `Spawn` terminator (stage U1): a task that spawns
 needs a scope, and the unwinder of the first cut does not wait for the children of a
-scope. -/
+scope. No block ends with a `Fork` terminator (stage FK): a `fork` spawns tasks too. -/
 def NoSpawnTerm (bd : Body) : Prop :=
-  ∀ (b : BlockId) (blk : Block) (st : SpawnId) (sc t : Operand) (d : Option Place) (n : BlockId),
-    bd.blocks[b]? = some blk → blk.term.kind ≠ .Spawn st sc t d n
+  (∀ (b : BlockId) (blk : Block) (st : SpawnId) (sc t : Operand) (d : Option Place) (n : BlockId),
+    bd.blocks[b]? = some blk → blk.term.kind ≠ .Spawn st sc t d n) ∧
+  ∀ (b : BlockId) (blk : Block) (sites : Array SpawnId) (brs : Array Operand) (d : Place)
+    (n : BlockId) (u : Option BlockId), bd.blocks[b]? = some blk → blk.term.kind ≠ .Fork sites brs d n u
 
 /-- The function is the intrinsic `sim.run` (stage S): a function with no body that the
 machine runs by its meaning. -/
@@ -9184,7 +9186,7 @@ def AtSpawn (env : Env) (s : State) : Prop :=
 /-- A program with a `spawn` at the top frame is no program with no `spawn`. -/
 theorem AtSpawn.not_noSpawn {env : Env} {s : State} (h : AtSpawn env s) : ¬ NoSpawnE env := by
   obtain ⟨f, ws, bd, blk, site, sc, task, dest, n, -, hb, hblk, -, hk⟩ := h
-  exact fun hn => hn f.body bd hb f.block blk site sc task dest n hblk hk
+  exact fun hn => (hn f.body bd hb).1 f.block blk site sc task dest n hblk hk
 
 /-- The top frame is at the end of a block whose terminator is a `join` (M10 part 3, step
 3f). -/

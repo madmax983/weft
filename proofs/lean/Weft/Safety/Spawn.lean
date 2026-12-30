@@ -1050,6 +1050,6 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
               unfold templFrames at hwt ⊢
               rw [ePconts, show Q.conts = s.conts from hQ1co] at hwt; exact hwt), l, hl⟩)
   · intro haa
-    exact (haa f.body bd hB hb).2 f.block blk _ _ _ _ _ hblk hkd
+    exact (haa f.body bd hB hb).2.1 f.block blk _ _ _ _ _ hblk hkd
 
 end Weft.Safety
