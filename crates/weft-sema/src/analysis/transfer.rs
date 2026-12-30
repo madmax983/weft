@@ -3390,6 +3390,10 @@ pub struct Applied {
     /// The places that the callee changes while it holds a result of the
     /// value (`Run::over`).
     pub over: Vec<PlaceId>,
+    /// Each run gives back its own part of what it gets, or a place of a
+    /// capture (`TaskHow::apart`): the callee compares the first ones with
+    /// `over` itself, as it compares what it gives to the run.
+    pub over_apart: bool,
     /// The results that the closure of the app holds across the values that it
     /// runs (part `held_results` of its summary, hole hunt round 30).
     pub held: Vec<HeldRun>,
@@ -8290,6 +8294,22 @@ fn started_before(
     Ok(())
 }
 
+/// True if one run of code of a caller can run the values of `a` and `b`, two
+/// other values: the body only gives them to that code (`Run::via_only`). With
+/// no `Run::via` the code has no name.
+fn by_one_code(a: &super::summary::Run, b: &super::summary::Run) -> bool {
+    (a.param, a.capture) != (b.param, b.capture)
+        && a.via_only
+        && b.via_only
+        && (a.via.is_empty()
+            || b.via.is_empty()
+            || a.via.iter().any(|x| {
+                b.via
+                    .iter()
+                    .any(|y| (x.value, x.capture) == (y.value, y.capture))
+            }))
+}
+
 /// Sets `Applied::turns`, `Applied::between` and `Applied::behind` of the apps
 /// of the runs `runs`
 /// of a callee (`Run::turns`, hole hunt round 26). `given` has the apps of each
@@ -8303,7 +8323,7 @@ fn note_turns(
     type Key = (u32, bool);
     if runs
         .iter()
-        .all(|r| !r.seq && r.turns.earlier.is_empty() && r.turns.between.is_empty())
+        .all(|r| !r.seq && !r.via_only && r.turns.earlier.is_empty() && r.turns.between.is_empty())
     {
         return;
     }
@@ -8330,22 +8350,34 @@ fn note_turns(
         // The values that the callee can run after a run of this one. With more
         // than one value in one parameter, a second run can be of another one.
         let key = (run.param, run.capture);
+        // Code of a caller that gets more than one value can run them in each
+        // order (hole hunt round 31, review of PR 446).
+        let beside: BTreeSet<Key> = runs
+            .iter()
+            .filter(|r| !r.result && by_one_code(run, r))
+            .map(|r| (r.param, r.capture))
+            .collect();
         let behind: BTreeSet<PlaceId> = runs
             .iter()
             .filter(|r| !r.result && r.turns.earlier.contains(&key))
             .map(|r| (r.param, r.capture))
             .chain((run.seq && span.len() > 1).then_some(key))
+            .chain(beside.iter().copied())
             .filter_map(|k| values.get(&k))
             .flat_map(|v| v.1.iter().copied())
             .collect();
         for a in apps.out.get_mut(span.clone()).unwrap_or_default() {
-            a.behind = behind.iter().copied().collect();
-            for k in &run.turns.earlier {
+            // An app of a value that this value runs has the changes of the runs
+            // in it (hole hunt round 31, review of PR 446).
+            let mut all: BTreeSet<PlaceId> = a.behind.iter().copied().collect();
+            all.extend(behind.iter().copied());
+            a.behind = all.into_iter().collect();
+            for k in run.turns.earlier.iter().chain(&beside) {
                 if let Some((keys, _)) = values.get(k) {
                     a.turns.earlier.extend(keys.iter().copied());
                 }
             }
-            for k in &run.turns.between {
+            for k in run.turns.between.iter().chain(&beside) {
                 if let Some((keys, places)) = values.get(k) {
                     a.turns.between.extend(keys.iter().copied());
                     a.between.extend(places.iter().copied());
@@ -9319,6 +9351,11 @@ fn apply_runs(
                 apps.add_kept(g, &kept);
             }
             apps.add_over(g, &over);
+            if !over.is_empty() && gets_apart(cx, (runs, sigma), (run.param, run.capture)) {
+                if let Some(a) = apps.seen.get(g).and_then(|&k| apps.out.get_mut(k)) {
+                    a.over_apart = true;
+                }
+            }
             // One run takes one closure out of a value that holds several
             // (`sure(&[f, g])`): the other ones stay in it with no run. A
             // function value itself is one of them only (`call(q)`).
@@ -9658,12 +9695,12 @@ pub struct Ran {
 /// through both parameters.
 fn ran_by(apps: &Apps, back: &RetBack) -> BTreeMap<(u32, bool), Ran> {
     let mut out: BTreeMap<(u32, bool), Ran> = BTreeMap::new();
-    for (&(j, capture, result), fns) in &back.direct {
+    for (&(j, capture, _), fns) in &back.direct {
         let ran = out.entry((j, capture)).or_default();
-        if !result {
-            ran.direct
-                .extend(fns.iter().filter_map(|v| apps.seen.get(v)));
-        }
+        // A body that runs what a value gives back holds the results of these
+        // runs too (hole hunt round 31).
+        ran.direct
+            .extend(fns.iter().filter_map(|v| apps.seen.get(v)));
     }
     for (&(j, capture, _), spans) in &back.ranges {
         let ran = out.entry((j, capture)).or_default();
@@ -9713,12 +9750,18 @@ fn held_of(
     // `across` has the keys of the closure here.
     let mut entries: BTreeMap<(u32, bool), HeldRun> = BTreeMap::new();
     for h in &own.summary.held_results {
-        if !made && h.from.1 && h.across.iter().all(|k| k.1) {
+        let mut all = h
+            .across
+            .iter()
+            .chain(&h.threads.reads)
+            .chain(&h.threads.with);
+        if !made && h.from.1 && all.all(|k| k.1) {
             continue;
         }
         let e = entries.entry(h.from).or_default();
         e.across.extend(h.across.iter().copied());
         e.other |= h.other;
+        e.threads.join(&h.threads);
     }
     for (from, entry) in entries {
         let (across, mut other) = (entry.across, entry.other);
@@ -9731,8 +9774,14 @@ fn held_of(
         if other {
             crosses.extend(reached_by(&ran, &|k| k != from));
         }
+        let callee = (&own.summary, &own.sigma);
+        let (read, known, threads) =
+            thread_uses(cx, callee, (&apps.out, &ran), from, &entry.threads)?;
         let mut run = HeldRun {
             other,
+            read,
+            known,
+            threads,
             ..HeldRun::default()
         };
         for a in crosses.iter().filter_map(|&k| apps.out.get(k)) {
@@ -10026,6 +10075,124 @@ pub struct HeldRun {
     pub across: BTreeSet<(u32, bool)>,
     /// Other code of a caller runs then (`HeldResult::other`).
     pub other: bool,
+    /// The places that code of another thread uses while the closure changes
+    /// the result (`HeldResult::threads`).
+    pub read: Vec<PlaceId>,
+    /// A value that the node knows uses such a place.
+    pub known: bool,
+    /// The values of the interface of the body in this part.
+    pub threads: super::summary::Threads,
+}
+
+/// What other threads use while a callee changes the result of value `from`
+/// (`HeldResult::threads`, the part `threads`).
+///
+/// It gives the places of the values that the node knows (`true` if there is
+/// one), and the values of the interface of the body, which the caller of the
+/// body checks.
+///
+/// `callee` is the summary of the callee and its σ, `apps` and `ran` are the
+/// values that it runs.
+///
+/// # Errors
+///
+/// The errors of σ.
+pub fn thread_uses(
+    cx: &mut Cx<'_>,
+    callee: (&super::summary::Summary, &super::apply::Sigma),
+    (apps, ran): (&[Applied], &BTreeMap<(u32, bool), Ran>),
+    from: (u32, bool),
+    threads: &super::summary::Threads,
+) -> Result<(Vec<PlaceId>, bool, super::summary::Threads), AlphaError> {
+    let mut places = Vec::new();
+    let mut known = false;
+    let mut ups = super::summary::Threads::default();
+    for k in reached_by(ran, &|k| threads.reads.contains(&k)) {
+        let Some(a) = apps.get(k) else { continue };
+        if let Some(x) = &a.run {
+            ups.reads.insert((x.param, x.capture));
+        }
+        // The run of the value that gives the result gets its own part.
+        let apart = threads.reads.contains(&from)
+            && ran.get(&from).is_some_and(|r| r.all.contains(&k))
+            && threads.reads.len() == 1
+            && gets_apart(cx, (&callee.0.runs, callee.1), from);
+        let (sum, sigma) = (a.summary.clone(), own_sigma(a, apart));
+        let at = places.len();
+        for q in &sum.reads {
+            places.extend(super::apply::iplaces(cx, &sigma, q)?);
+        }
+        places.extend(sigma.ret_read.iter().copied());
+        known |= a.run.is_none() && places.len() > at;
+        if a.code {
+            places.extend(a.lends.iter().copied());
+        }
+    }
+    let twice = threads.twice.then_some((from, true));
+    for (key, twice) in threads.with.iter().map(|&k| (k, false)).chain(twice) {
+        let apart = twice && gets_apart(cx, (&callee.0.runs, callee.1), key);
+        for &k in ran.get(&key).into_iter().flat_map(|r| &r.direct) {
+            let Some(a) = apps.get(k) else { continue };
+            if let Some(x) = &a.run {
+                if twice {
+                    ups.twice = true;
+                } else {
+                    ups.with.insert((x.param, x.capture));
+                }
+                continue;
+            }
+            places.extend(own_result(cx, a, apart)?);
+            known = true;
+        }
+    }
+    places.sort();
+    places.dedup();
+    Ok((places, known, ups))
+}
+
+/// The places that the value of `app` gives back. With `apart`, not its parts of
+/// what it gets: each run gives back its own part then.
+///
+/// # Errors
+///
+/// The errors of σ.
+pub fn own_result(cx: &mut Cx<'_>, app: &Applied, apart: bool) -> Result<Vec<PlaceId>, AlphaError> {
+    let (sum, sigma) = (app.summary.clone(), own_sigma(app, apart));
+    super::apply::ret_places(cx, &sum, &sigma)
+}
+
+/// The σ of `app`, with no places of its arguments if `apart` ([`own_result`]).
+fn own_sigma(app: &Applied, apart: bool) -> super::apply::Sigma {
+    let mut sigma = app.sigma.clone();
+    if apart {
+        for ps in sigma.args.iter_mut().chain(&mut sigma.helds) {
+            ps.clear();
+        }
+    }
+    sigma
+}
+
+/// True if two runs of value `key` at the same time get separate places from the
+/// callee (`TaskHow::apart`), for the places of the run node.
+fn gets_apart(
+    cx: &Cx<'_>,
+    (runs, sigma): (&[super::summary::Run], &super::apply::Sigma),
+    key: (u32, bool),
+) -> bool {
+    let args = |i: u32| sigma.args.get(i as usize).map_or(&[][..], Vec::as_slice);
+    let mut runs = runs
+        .iter()
+        .filter(|r| (r.param, r.capture) == key)
+        .peekable();
+    runs.peek().is_some()
+        && runs.all(|r| {
+            r.from.is_empty()
+                && r.how.apart.as_ref().is_some_and(|cross| {
+                    cross
+                        .iter()
+                        .all(|&(i, j)| super::apart::separate(cx.facts, cx.roots, args(i), args(j)))
+                })
+        })
 }
 
 /// The function value of the interface with key `key`.
@@ -10170,20 +10337,19 @@ fn apply_value(
 
 /// The key of the [`Role::Gret`] root of a result of type `t` of a run of
 /// value `fv` (plan stage R0z GENERIC, gret): the parameter (or the capture,
-/// with `true`), if `t` holds a reference or names a type parameter, and
-/// is no function type and holds no function value. `None` for another
-/// value or type.
+/// with `true`), if `t` holds a reference (also next to a function value, hole
+/// hunt round 31), or names a type parameter and holds no function value.
+/// `None` for a function type, and for another value or type. A result of a
+/// result has the root too (round 31: `let q = m(); q().clear()`).
 pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)> {
     let refs = ir_props(tys, t).holds_refs;
-    if !(refs || tys.mentions_param(t))
-        || matches!(tys.try_get(t), Some(Ty::Fn(..)))
-        || crate::props::ir_has_fns(tys, t)
-    {
+    let generic = tys.mentions_param(t) && !crate::props::ir_has_fns(tys, t);
+    if !(refs || generic) || matches!(tys.try_get(t), Some(Ty::Fn(..))) {
         return None;
     }
     match fv {
-        FnVal::Param(i) => Some((*i, false)),
-        FnVal::Capture(i) => Some((*i, true)),
+        FnVal::Param(i) | FnVal::ParamResult(i) => Some((*i, false)),
+        FnVal::Capture(i) | FnVal::CaptureResult(i) => Some((*i, true)),
         _ => None,
     }
 }
@@ -10207,7 +10373,9 @@ fn discards(p: &weft_ir::Program, body: BodyId, block: weft_ir::BlockId) -> bool
 /// the facts of body `body` ([`Role::Gret`]).
 fn result_place(cx: &mut Cx<'_>, body: BodyId, fv: &FnVal, g: (u32, bool), t: TyId) -> PlaceId {
     let name = match fv {
-        FnVal::Param(i) => format!("a result of `{}`", param_name(cx.p, body, *i)),
+        FnVal::Param(i) | FnVal::ParamResult(i) => {
+            format!("a result of `{}`", param_name(cx.p, body, *i))
+        }
         _ => "a result of a capture".to_string(),
     };
     let generic = !ir_props(cx.tys, t).holds_refs;
@@ -10592,6 +10760,7 @@ fn apply_value_at(
                 rest_reads: Vec::new(),
                 rest_caught: false,
                 over: Vec::new(),
+                over_apart: false,
                 held: Vec::new(),
                 later: Vec::new(),
                 via_twice: false,
@@ -10915,6 +11084,7 @@ fn apply_value_at(
                 rest_reads: Vec::new(),
                 rest_caught: false,
                 over: Vec::new(),
+                over_apart: false,
                 held: Vec::new(),
                 later: Vec::new(),
                 via_twice: false,
@@ -11272,7 +11442,7 @@ fn apply_value_at(
                         seeded.contains(&run.param)
                     };
                 if known {
-                    run.kept.retain(|x| {
+                    let own = |x: &super::summary::IPlace| {
                         !matches!(
                             x.root,
                             super::summary::IRoot::Capture(_)
@@ -11280,7 +11450,13 @@ fn apply_value_at(
                                 | super::summary::IRoot::CaptureHeld(_)
                                 | super::summary::IRoot::CaptureDeep(_)
                         )
-                    });
+                    };
+                    run.kept.retain(own);
+                    // The result of a capture too: the body knows where it
+                    // points (hole hunt round 31).
+                    if run.capture {
+                        run.over.retain(own);
+                    }
                 }
             }
             let deep = capture_chains(cx, decl, &sigma);
@@ -11322,6 +11498,7 @@ fn apply_value_at(
                 rest_reads: Vec::new(),
                 rest_caught: false,
                 over: Vec::new(),
+                over_apart: false,
                 held: Vec::new(),
                 later: Vec::new(),
                 via_twice: false,

@@ -65,6 +65,8 @@ type R = Result<(), AlphaError>;
 struct Index {
     /// The nodes of each body.
     by_body: HashMap<BodyId, Vec<(NodeKey, NodeId)>>,
+    /// The body and the block of each `Ret` node.
+    rets: HashMap<NodeId, (BodyId, BlockId)>,
     /// The bodies whose parent is each body.
     kids: HashMap<BodyId, Vec<BodyId>>,
 }
@@ -73,8 +75,12 @@ impl Index {
     /// The index of the node table `table`.
     fn new(p: &Program, table: &NodeTable) -> Self {
         let mut by_body: HashMap<BodyId, Vec<(NodeKey, NodeId)>> = HashMap::new();
+        let mut rets = HashMap::new();
         for (k, &n) in table.iter() {
             by_body.entry(k.body).or_default().push((*k, n));
+            if k.phase == Phase::Ret {
+                rets.insert(n, (k.body, k.block));
+            }
         }
         let mut kids: HashMap<BodyId, Vec<BodyId>> = HashMap::new();
         for (i, b) in p.bodies.iter().enumerate() {
@@ -84,7 +90,11 @@ impl Index {
                     .push(BodyId(u32::try_from(i).unwrap_or(u32::MAX)));
             }
         }
-        Self { by_body, kids }
+        Self {
+            by_body,
+            rets,
+            kids,
+        }
     }
 
     /// Body `b` and each body below it (`inside(p, x, b)`).
@@ -9321,20 +9331,16 @@ impl Region<'_> {
         // A call that performs more than once runs the clause of a later
         // operation at its `Ret` node. The code of the callee after that
         // operation has its changes at `Main` of the call.
-        let late: HashSet<(BodyId, weft_ir::BlockId)> = self
-            .ix
-            .by_body
-            .values()
-            .flatten()
-            .filter(|(k, n)| k.phase == Phase::Ret && starts.contains(&(*n, true)))
-            .map(|(k, _)| (k.body, k.block))
+        let late: HashSet<(BodyId, BlockId)> = starts
+            .iter()
+            .filter(|(_, with)| *with)
+            .filter_map(|(n, _)| self.ix.rets.get(n).copied())
             .collect();
         if !late.is_empty() {
+            let bodies: Vec<BodyId> = late.iter().map(|x| x.0).collect();
             seen.extend(
                 self.ix
-                    .by_body
-                    .values()
-                    .flatten()
+                    .nodes(&bodies)
                     .filter(|(k, n)| {
                         k.phase == Phase::Main
                             && k.at == super::nodes::TERM

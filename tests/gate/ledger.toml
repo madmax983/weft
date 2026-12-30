@@ -11737,3 +11737,13 @@ codes = ["W0502"]
 reason = "A value that the caller gives to other code of the caller is now a run of the callee (`transfer::via_up`, hole hunt round 26), so the callee is no longer refused with W0708, and the facts count one run of `k`. The old W0502 was not correct"
 signed_by = "Track P thread (independent reviewer), 2026-12-29: oracle clean for seeds 1, 2, 3, 7, 42 (k runs one time through f = |x| x() and run1); the twin h2_f03_foreign_code_twice_once_bad.wf faults at 8:30 and keeps W0502"
 stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9b/w19_inner_closure_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b06_cap_in_closure_body_bad.wf",
+]
+codes = ["W0312", "W0405"]
+reason = "The program has a race and keeps its W0405. A task of a closure next to a run of a capture that changes the place is now W0312 at the node that runs the closure too (`templates::during_check`, hole hunt round 30)"
+stage = "Soundness hunt, round 30"

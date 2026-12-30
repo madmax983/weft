@@ -527,32 +527,33 @@ fn apply_hows(
                 .extend(all.iter().copied().filter(|&j| j != (r.param, r.capture)));
         }
     }
+    // A task can run what a value gives back too (hole hunt round 31:
+    // `s.spawn(|| { let q = m(); q() })`).
+    let runs_of = |h: &crate::analysis::tasks::RawHow, r: &super::summary::Run| {
+        r.param == h.param && r.capture == h.capture && (r.task || !r.result)
+    };
     for h in hows {
-        let Some(r) = runs
-            .iter_mut()
-            .find(|r| r.param == h.param && r.capture == h.capture && !r.result)
-        else {
-            continue;
-        };
-        // A task of a scope of the maker of a closure is a task of the maker
-        // (`TaskHow::tasks`).
-        r.task |= !h.maker;
-        // A task of the body that is no run of the value by its own code
-        // (issue #165).
-        r.self_via &= h.self_via || h.maker;
-        r.how.thread |= h.thread;
-        let more = (h.twice, h.apart.as_ref());
-        super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
-        r.how.with.extend(h.with.iter().copied());
-        r.how.waits.extend(h.waits.iter().cloned());
-        let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
-        let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
-        let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
-        // A value can have a how of the body and one of a maker.
-        for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {
-            have.extend(more);
-            have.sort();
-            have.dedup();
+        for r in runs.iter_mut().filter(|r| runs_of(h, r)) {
+            // A task of a scope of the maker of a closure is a task of the maker
+            // (`TaskHow::tasks`).
+            r.task |= !h.maker;
+            // A task of the body that is no run of the value by its own code
+            // (issue #165).
+            r.self_via &= h.self_via || h.maker;
+            r.how.thread |= h.thread;
+            let more = (h.twice, h.apart.as_ref());
+            super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
+            r.how.with.extend(h.with.iter().copied());
+            r.how.waits.extend(h.waits.iter().cloned());
+            let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
+            let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
+            let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
+            // A value can have a how of the body and one of a maker.
+            for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {
+                have.extend(more);
+                have.sort();
+                have.dedup();
+            }
         }
     }
 }
@@ -1069,8 +1070,8 @@ fn runs_of(
             },
             kept,
             by_arg,
-            ret_changed: r.ret_changed && !r.result,
-            ret_read: r.ret_read && !r.result,
+            ret_changed: r.ret_changed,
+            ret_read: r.ret_read,
             ret_dropped: r.ret_dropped,
             ret_local: false,
             from: from(r),

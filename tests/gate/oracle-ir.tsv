@@ -8368,6 +8368,8 @@ d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no
 3c64d9f9fd25aea50b9ef9beaad24709c388a8862e2b66818562cfd7d99e1260	not-runnable	no `main` and no test block	tests/programs/462_closure_local_given.wf
 4a354c34e2c6dd1d8ed3c55a22a8df508dcfef70cc36387546f56ccda63c9560	not-runnable	no `main` and no test block	tests/programs/463_kept_then_changed.wf
 65997be5a1d392c102af0de3099eaf69242b97a9dfa0ce143ee085c3aa91934e	not-runnable	no `main` and no test block	tests/programs/464_moved_bodies.wf
+d19660c6eab227d714e8d55b7b5b448e83a28b49e947495ecb546c0aeeb127b7	not-runnable	no `main` and no test block	tests/programs/465_made_bodies.wf
+e113999d2de731fbcaf9b6c6603a9b1845d742253cc1b053348284b5f937e019	not-runnable	no `main` and no test block	tests/programs/466_callback_results.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf

@@ -1130,6 +1130,38 @@ pub struct HeldResult {
     /// operation of a handler of a caller, a task, or code of a caller that
     /// is no value of the interface.
     pub other: bool,
+    /// What other threads do while a thread changes the result.
+    pub threads: Threads,
+}
+
+/// The values of the interface that other threads use while one thread changes a
+/// result (hole hunt round 31).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Threads {
+    /// The values that can run on another thread: what they read must not
+    /// overlap the result, too.
+    pub reads: BTreeSet<(u32, bool)>,
+    /// The values whose results another thread uses
+    /// (`s.spawn(|| m().push(1)); print(n()[0])`).
+    pub with: BTreeSet<(u32, bool)>,
+    /// Two tasks use the result of the value itself, and one changes it. The two
+    /// runs can get separate places (`TaskHow::apart`, a parallel step).
+    pub twice: bool,
+}
+
+impl Threads {
+    /// True if no other thread uses a value.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reads.is_empty() && self.with.is_empty() && !self.twice
+    }
+
+    /// Adds the values of `more`.
+    pub fn join(&mut self, more: &Self) {
+        self.reads.extend(more.reads.iter().copied());
+        self.with.extend(more.with.iter().copied());
+        self.twice |= more.twice;
+    }
 }
 
 /// One step of the path of a row bound (ADR 0014).

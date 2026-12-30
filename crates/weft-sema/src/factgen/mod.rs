@@ -1217,6 +1217,7 @@ pub fn emit_parts(
     let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
+    let fn_run_reads: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_inherited: Vec<crate::analysis::tasks::Inherited>;
     let fn_turn_at: Vec<crate::analysis::tasks::TurnAt>;
     let mut task_effects: std::collections::BTreeSet<String>;
@@ -1253,6 +1254,7 @@ pub fn emit_parts(
             run_multi: Vec::new(),
             own_lends: Vec::new(),
             run_lends: Vec::new(),
+            run_reads: Vec::new(),
             value_lends: Vec::new(),
             copy_lends: Vec::new(),
             run_writes: std::collections::BTreeSet::new(),
@@ -1320,6 +1322,7 @@ pub fn emit_parts(
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
         fn_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
+        fn_run_reads = only_runs(&em.facts.reads_at, &std::mem::take(&mut em.run_reads));
         fn_inherited = std::mem::take(&mut em.run_during);
         fn_turn_at = std::mem::take(&mut em.turn_at);
         fn_then = then_runs(em.facts, &fn_run_at, &em.then_runs);
@@ -1780,9 +1783,15 @@ pub fn emit_parts(
     );
     // The places that the body changes while it holds a result of a value of
     // its interface (`Run::over`).
+    let inner_uses = gret::inner_uses(&runs);
     let fn_during = crate::analysis::tasks::add_over(
         fn_during,
-        gret::held_over(facts, &roots, (&fn_after, &returns), &hx.gret_puts),
+        gret::held_over(
+            facts,
+            &roots,
+            (&fn_after, &returns),
+            (&hx.gret_puts, &inner_uses, &table.instructions()),
+        ),
     );
     generic::item_values(p, &tys, sums, &comp, &names, facts);
     // The parts `drops` and `holds` of a generic body.
@@ -1800,7 +1809,7 @@ pub fn emit_parts(
     };
     // The runs whose results the body changes (issue #156).
     mark_ret_changed(
-        gret::changed_keys(facts, &roots, (&fn_run_at, &fn_run_lends)),
+        gret::changed_keys(facts, &roots, (&fn_run_reads, &fn_run_lends)),
         &mut runs,
     );
     // The part `held_results` (plan stage R0z GENERIC).
@@ -1826,6 +1835,8 @@ pub fn emit_parts(
         &gret::More {
             runs: &more,
             tasks: &in_tasks,
+            inner_uses: &inner_uses,
+            aparts: &fn_aparts,
             nodes: &calls,
         },
         (&hx.gret_puts, &hx.gret_up),
@@ -2336,9 +2347,6 @@ fn mark_ret_changed(
     runs: &mut [(crate::analysis::transfer::RunOf, bool)],
 ) {
     for (r, _) in runs.iter_mut() {
-        if r.result {
-            continue;
-        }
         let key = (r.param, r.capture);
         r.ret_changed |= changed.contains(&key);
         r.ret_read |= read.contains(&key);
@@ -3230,14 +3238,22 @@ fn only_run_lends(
     facts: &FnFacts,
     run_lends: &[(weft_facts::NodeId, PlaceId)],
 ) -> std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)> {
+    only_runs(&facts.lends_mut, run_lends)
+}
+
+/// The rows of `runs` whose copies in `all` are all of `runs`.
+fn only_runs(
+    all: &[(weft_facts::NodeId, PlaceId)],
+    runs: &[(weft_facts::NodeId, PlaceId)],
+) -> std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)> {
     let mut left: std::collections::BTreeMap<(weft_facts::NodeId, PlaceId), usize> =
         std::collections::BTreeMap::new();
-    for r in run_lends {
+    for r in runs {
         let e = left.entry(*r).or_default();
         *e = e.saturating_add(1);
     }
     let mut out: std::collections::BTreeSet<_> = left.keys().copied().collect();
-    for r in &facts.lends_mut {
+    for r in all {
         if let Some(e) = left.get_mut(r) {
             if *e == 0 {
                 out.remove(r);
@@ -4029,6 +4045,7 @@ fn closure_summary(
     let closure_opaque: Vec<weft_facts::TaskId>;
     let closure_made_kept: Vec<crate::analysis::apply::Pair>;
     let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
+    let closure_run_reads: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let closure_unknown: bool;
     param_slots(p, &mut tys, &mut facts, &mut roots, &mut holders, cb);
     let (returns, aborts, runs, made, (run_nodes, own_lends, started, mut closure_task_effects)) = {
@@ -4059,6 +4076,7 @@ fn closure_summary(
             run_multi: Vec::new(),
             own_lends: Vec::new(),
             run_lends: Vec::new(),
+            run_reads: Vec::new(),
             value_lends: Vec::new(),
             copy_lends: Vec::new(),
             run_writes: std::collections::BTreeSet::new(),
@@ -4129,6 +4147,7 @@ fn closure_summary(
         closure_turn_at = std::mem::take(&mut em.turn_at);
         closure_made_kept = std::mem::take(&mut em.made_kept);
         closure_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
+        closure_run_reads = only_runs(&em.facts.reads_at, &std::mem::take(&mut em.run_reads));
         closure_opaque = std::mem::take(&mut em.code_opaque);
         closure_then = then_runs(em.facts, &em.run_at, &em.then_runs);
         closure_waits = waits_of_calls(std::mem::take(&mut em.waits), &table);
@@ -4304,8 +4323,9 @@ fn closure_summary(
         &slot_changes(&facts),
     );
     let self_read = slot_holds.self_read(&facts, en, &facts.mutates_at, &hx.self_reads);
+    let inner_uses = gret::inner_uses(&runs);
     mark_ret_changed(
-        gret::changed_keys(&facts, &roots, (&closure_run_at, &closure_run_lends)),
+        gret::changed_keys(&facts, &roots, (&closure_run_reads, &closure_run_lends)),
         &mut runs,
     );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
@@ -4450,6 +4470,8 @@ fn closure_summary(
             &gret::More {
                 runs: &more,
                 tasks: &in_tasks,
+                inner_uses: &inner_uses,
+                aparts: &closure_aparts,
                 nodes: &calls,
             },
             (&hx.gret_puts, &hx.gret_up),
@@ -4491,7 +4513,12 @@ fn closure_summary(
     );
     let closure_during = crate::analysis::tasks::add_over(
         closure_during,
-        gret::held_over(&facts, &roots, (&closure_after, &returns), &hx.gret_puts),
+        gret::held_over(
+            &facts,
+            &roots,
+            (&closure_after, &returns),
+            (&hx.gret_puts, &inner_uses, &table.instructions()),
+        ),
     );
     let ret_linear = crate::analysis::summarize::ret_linear(p, &tys, &returns, cb);
     let mut made_kept: Vec<crate::analysis::apply::Pair> = closure_made_kept
@@ -4883,6 +4910,7 @@ fn emit_closure(
         run_multi: Vec::new(),
         own_lends: Vec::new(),
         run_lends: Vec::new(),
+        run_reads: Vec::new(),
         value_lends: Vec::new(),
         copy_lends: Vec::new(),
         run_writes: std::collections::BTreeSet::new(),
@@ -5416,6 +5444,7 @@ fn emit_clause(
         run_multi: Vec::new(),
         own_lends: Vec::new(),
         run_lends: Vec::new(),
+        run_reads: Vec::new(),
         value_lends: Vec::new(),
         copy_lends: Vec::new(),
         run_writes: std::collections::BTreeSet::new(),

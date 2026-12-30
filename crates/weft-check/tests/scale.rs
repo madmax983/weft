@@ -1495,3 +1495,26 @@ fn main() { a(|| print(1), || print(3), 3) }
     assert!(c.ok());
     assert!(took.as_secs() < 10, "the check took {took:?}");
 }
+
+/// Enums whose variants share a part: `enum E1 { A(E0), B(E0) }`. A walk over
+/// the parts of the last type followed each way to the first one (`2^40`
+/// ways here; hole hunt round 31, review of PR 432). Bound 10 s, in a release
+/// build.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn types_that_share_parts_check_quickly() {
+    for first in ["&u64", "fn()", "(fn(), &u64)"] {
+        let mut src = format!("enum E0 {{ A0({first}), B0({first}) }}\n");
+        for i in 1..40 {
+            let j = i - 1;
+            let _ = writeln!(src, "enum E{i} {{ A{i}(E{j}), B{i}(E{j}) }}");
+        }
+        src.push_str("fn g(e: &E39) { print(1) }\nfn f(e: &E39) { g(e) }\n");
+        src.push_str("fn main() { print(1) }\n");
+        let start = Instant::now();
+        let c = check_source("parts.wf", &src, Options::default());
+        let took = start.elapsed();
+        assert!(c.ok(), "{first}");
+        assert!(took.as_secs() < 10, "{first}: the check took {took:?}");
+    }
+}

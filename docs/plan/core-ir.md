@@ -19704,6 +19704,41 @@ a function with the parameter `h` can be a false W0502. The second one was there
 that the function runs itself. The places of a result are all one place in the body, so `q.clear()` with
 `q: &Vec<&Vec<u64>>` from a callback also counts as a change of the inner lists (a false W0301).
 
+### Results of callbacks as built (hole hunt round 31)
+
+`callback_results.rs` makes random bodies that get callbacks with a result (`fn() -> &Vec<u64>`, `fn() ->
+fn()`) and change, read, hold or run what they give back: in a function, in a made closure, in two
+functions, or in a closure of `main`. Program 466.
+
+- **A result of a result.** `let q = m(); q().clear()`: the body has a root for the result of `m`, but it had
+  none for the result of `q`, nor for a result with a function value next to a reference. Each one
+  now has the key of its value (`transfer::gret_key`).
+- **A held result of a type with no parameter.** The part `held_results` was only for a result type that
+  names a type parameter. It now has each result with a reference (`gret::held_over`), and the places that
+  the body itself changes while it holds the result (`Run::over`).
+- **Two tasks, or a task and the body, with a result.** `scope { s => s.spawn(|| m().push(1)); print(n()[0])
+  }`: the facts of the body have two roots, so they did not overlap. `HeldResult::threads` gives them to
+  the caller, which compares the places. The steps of a parallel loop get separate places
+  (`Applied::over_apart`). A use in a closure of the body counts too (`gret::inner_uses`).
+- **A task that runs a result.** `s.spawn(|| { let q = m(); q() })`: the part `how` of a run named only the
+  runs of the value itself. It now goes to the runs of its result too (`summarize::apply_hows`).
+- **A read next to a run.** `let r = m(); call(|| { n(); print(r.len()) })`: no read of a node that runs a
+  callback counted as a read of a result. Now only the reads that the runs make do not count
+  (`Em::run_reads`, `gret::changed_keys`).
+- **Two callbacks that code of a caller gets in a task** (review of PR 446). `s.spawn(|| k(p, q))`: the body
+  does not know the order of `p` and `q`. If `p` keeps a reference and `q` changes its place, the reference
+  is invalid after the call (`transfer::by_one_code`).
+- **A type that has itself as a part next to a reference.** `enum L { End, More(&N, Vec<L>) }` counted as one
+  reference, so `f(More(&t, w))` with a second reference in `w` had no W0312. `apply::many_refs` is a least
+  fixpoint now.
+- **Types that share parts** (review of PR 432). `enum E1 { A(E0), B(E0) }`, `enum E2 { A(E1), B(E1) }` and so on: four
+  walks over the parts of a type followed each way, so 30 enums took minutes. Each type counts one time now
+  (`apply::refs_held`, `apply::fn_depth`, `apply::several_fns`, `templates::refs_to_refs`).
+
+Limits: a made closure whose callback gives back `(fn(), &T)` gets a false W0312 if another capture points
+to a value of the same type. `call(|| n(r))` with a callback `n` that does not read `r` counts as a read of `r`,
+as it did for a reference to a known place.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

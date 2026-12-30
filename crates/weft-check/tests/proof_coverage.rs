@@ -271,7 +271,8 @@ use weft_sema::Options;
 /// The program 454 (calls that move into other code) adds 81.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
-const BORROWING_BODIES: usize = 8856;
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 142.
+const BORROWING_BODIES: usize = 8998;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -413,7 +414,8 @@ const BORROWING_BODIES: usize = 8856;
 /// The program 454 (calls that move into other code) adds 81.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
-const EFFECTS_BODIES: usize = 9099;
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 148.
+const EFFECTS_BODIES: usize = 9247;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -630,7 +632,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 454 (calls that move into other code) adds 77.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
-const PROVED_BODIES: usize = 8315;
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 138.
+const PROVED_BODIES: usize = 8453;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -785,7 +788,8 @@ const PROVED_BODIES: usize = 8315;
 /// The program 454 (calls that move into other code) adds 29.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
-const PROVED_FUNCTIONS: usize = 3910;
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 57.
+const PROVED_FUNCTIONS: usize = 3967;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

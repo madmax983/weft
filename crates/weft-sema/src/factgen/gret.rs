@@ -41,11 +41,31 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use weft_facts::{FnFacts, NodeId, PlaceId, RootId, TaskId, VarId};
 
 use super::alpha::Roots;
-use crate::analysis::summary::HeldResult;
+use crate::analysis::summary::{HeldResult, Threads};
 
 /// A value of the interface that runs at a node: the parameter, or the
 /// capture with `true`, and the node.
 pub type RunAt = (u32, bool, NodeId);
+
+/// A closure of the body that runs a value of the interface and uses the result
+/// itself (`s.spawn(|| print(m()[0]))`, hole hunt round 31).
+///
+/// It has the task that runs the closure (`None` for the body,
+/// `call(|| m().push(1))`), the value, and true if the closure changes the
+/// result. The facts of the node that runs the
+/// closure, and the part `task_reads` of the task, do not have the place of such
+/// a result.
+pub type InnerUse = (Option<TaskId>, (u32, bool), bool);
+
+/// The uses of results in the closures of a body with the runs `runs`.
+///
+/// Call it before `mark_ret_changed`, which marks the runs of all threads.
+pub fn inner_uses(runs: &[(crate::analysis::transfer::RunOf, bool)]) -> Vec<InnerUse> {
+    runs.iter()
+        .filter(|(r, _)| r.ret_changed || r.ret_read)
+        .map(|(r, _)| (r.task_id, (r.param, r.capture), r.ret_changed))
+        .collect()
+}
 
 /// More runs of values of the interface (hole hunt round 29).
 ///
@@ -59,6 +79,11 @@ pub struct More<'a> {
     /// The runs in tasks of the body, at the nodes where the tasks start and
     /// end.
     pub tasks: &'a [RunAt],
+    /// The closures that use a result which they get themselves.
+    pub inner_uses: &'a [InnerUse],
+    /// The changes of the tasks that only values of the interface make: the
+    /// caller applies these values.
+    pub aparts: &'a crate::analysis::apart::Aparts,
     /// The nodes of one instruction: a run can be at `Ret`, and the changes
     /// of its code at `Main`.
     pub nodes: &'a super::nodes::Instructions,
@@ -115,7 +140,7 @@ pub fn held_results(
     let lends = acting.clone();
     // A task that runs a value can change its places from its start to its end.
     acting.extend(more.tasks.iter().map(|x| x.2));
-    if !acting.is_empty() {
+    if !acting.is_empty() || !facts.spawned_at.is_empty() {
         let performs: HashSet<NodeId> = facts.escapes_at.iter().map(|x| x.0).collect();
         let n = facts.nodes.len();
         let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -192,6 +217,10 @@ pub fn held_results(
                 other |= performs.contains(&a) || (!own.contains(&a) && no_task);
                 across.extend(keys_at(a));
             }
+            let threads = across_tasks(facts, &succ, root, &grets, (run_at, more));
+            held |= !threads.across.is_empty() || !threads.threads.is_empty();
+            across.extend(threads.across);
+            let threads = threads.threads;
             if held {
                 for &ty in tys {
                     out.insert(HeldResult {
@@ -199,7 +228,197 @@ pub fn held_results(
                         ty,
                         across: across.clone(),
                         other,
+                        threads: threads.clone(),
                     });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What other threads do while a thread uses a result ([`across_tasks`]).
+#[derive(Default)]
+struct OtherThreads {
+    /// `HeldResult::across`.
+    across: BTreeSet<(u32, bool)>,
+    /// `HeldResult::threads`.
+    threads: Threads,
+}
+
+/// Where a body uses the result of one value: the nodes of the body, and the
+/// tasks.
+#[derive(Default)]
+struct Uses {
+    nodes: HashSet<usize>,
+    tasks: BTreeSet<TaskId>,
+}
+
+impl Uses {
+    /// The uses of the result of value `key` with root `root`: the changes only
+    /// with `change`. A run of a value that gets the result (`runs`) is not a
+    /// use of the body: the caller applies the value.
+    fn new(
+        facts: &FnFacts,
+        (root, key): (RootId, (u32, bool)),
+        change: bool,
+        runs: &HashSet<NodeId>,
+        (more, at): (&More<'_>, &[&[RunAt]]),
+    ) -> Self {
+        let inner = more.inner_uses;
+        let mut inner = inner.iter().filter(|u| u.1 == key && (u.2 || !change));
+        let in_body = inner.clone().any(|u| u.0.is_none());
+        let in_tasks = inner.by_ref().filter_map(|u| u.0);
+        let mine = |q: PlaceId| root_of(facts, q) == Some(root);
+        let reads = facts.reads_at.iter().filter(|_| !change);
+        let task_reads = facts.task_reads.iter().filter(|_| !change);
+        Self {
+            nodes: reads
+                .chain(&facts.mutates_at)
+                .chain(&facts.lends_mut)
+                .filter(|r| !runs.contains(&r.0) && mine(r.1))
+                .map(|r| r.0.index())
+                // The nodes that can run the closure.
+                .chain(
+                    at.iter()
+                        .flat_map(|rows| rows.iter())
+                        .filter(|x| in_body && (x.0, x.1) == key)
+                        .map(|x| x.2.index()),
+                )
+                .collect(),
+            tasks: task_reads
+                .chain(
+                    facts
+                        .task_writes
+                        .iter()
+                        .filter(|r| !change || !more.aparts.run_write(r.0, r.1)),
+                )
+                .filter(|r| mine(r.1))
+                .map(|r| r.0)
+                .chain(in_tasks)
+                .collect(),
+        }
+    }
+}
+
+/// The nodes `active` of a task that starts at node `start`, with no node of the
+/// instruction of `start`.
+fn apart_from(
+    active: &HashSet<usize>,
+    start: NodeId,
+    nodes: &super::nodes::Instructions,
+) -> HashSet<usize> {
+    active
+        .iter()
+        .copied()
+        .filter(|&n| u32::try_from(n).is_ok_and(|n| !nodes.same(start, NodeId(n))))
+        .collect()
+}
+
+/// What other threads do while a thread uses the result with root `root` (hole
+/// hunt round 31):
+///
+/// - a task that runs a value is active where the body uses the result, or
+///   where a task that uses the result starts;
+/// - the body runs a value while a task that uses the result is active;
+/// - one thread changes the result while another one uses a result.
+///
+/// The result does not need to exist when the task starts:
+/// `s.spawn(|| h()); print(m()[0])`.
+fn across_tasks(
+    facts: &FnFacts,
+    succ: &[Vec<usize>],
+    root: RootId,
+    grets: &BTreeMap<RootId, GretRoot>,
+    (run_at, more): (&[RunAt], &More<'_>),
+) -> OtherThreads {
+    let mut out = OtherThreads::default();
+    let Some(&(key, _, _)) = grets.get(&root) else {
+        return out;
+    };
+    if facts.spawned_at.is_empty() {
+        return out;
+    }
+    let runs: HashSet<NodeId> = run_at.iter().map(|x| x.2).collect();
+    let of = |r: RootId, k: (u32, bool), change: bool| {
+        Uses::new(facts, (r, k), change, &runs, (more, &[run_at, more.runs]))
+    };
+    let (uses, changes) = (of(root, key, false), of(root, key, true));
+    if uses.nodes.is_empty() && uses.tasks.is_empty() {
+        return out;
+    }
+    let all: Vec<((u32, bool), Uses)> = grets
+        .iter()
+        .filter(|_| !changes.nodes.is_empty() || !changes.tasks.is_empty())
+        .map(|(&r, &(k, _, _))| (k, of(r, k, false)))
+        .collect();
+    let of_nodes = |rows: &[RunAt], at: &dyn Fn(NodeId) -> bool| -> Vec<(u32, bool)> {
+        rows.iter()
+            .filter(|x| at(x.2))
+            .map(|x| (x.0, x.1))
+            .collect()
+    };
+    let hits =
+        |active: &HashSet<usize>, nodes: &HashSet<usize>| active.iter().any(|n| nodes.contains(n));
+    for &(t, start) in &facts.spawned_at {
+        let active = active(facts, succ, t);
+        // The task and the body. A callee checks what it does itself while a
+        // task of its own runs: the node of the call does not count.
+        let keys = of_nodes(more.tasks, &|n| n == start);
+        let elsewhere = apart_from(&active, start, more.nodes);
+        if hits(&elsewhere, &uses.nodes) {
+            out.across.extend(keys.iter().copied());
+        }
+        if hits(&elsewhere, &changes.nodes) {
+            out.threads.reads.extend(keys.iter().copied());
+        }
+        if uses.tasks.contains(&t) {
+            let at = |n: NodeId| elsewhere.contains(&n.index());
+            let mut body = of_nodes(run_at, &at);
+            body.extend(of_nodes(more.runs, &at));
+            if changes.tasks.contains(&t) {
+                out.threads.reads.extend(body.iter().copied());
+            }
+            out.across.extend(body);
+        }
+        for (k, other) in &all {
+            let one = changes.tasks.contains(&t) && hits(&elsewhere, &other.nodes);
+            if one || other.tasks.contains(&t) && hits(&elsewhere, &changes.nodes) {
+                out.threads.with.insert(*k);
+            }
+        }
+        // The task and a task that starts while it is active (a task that
+        // starts in a loop too).
+        for &(u, at) in &facts.spawned_at {
+            // Two nodes of one call can start one task of the callee.
+            let while_active = if t != u {
+                active.contains(&at.index())
+            } else if at == start {
+                active_from(facts, succ, t, vec![at.index()]).contains(&at.index())
+            } else {
+                active.contains(&at.index()) && !more.nodes.same(start, at)
+            };
+            if !while_active {
+                continue;
+            }
+            let theirs = of_nodes(more.tasks, &|n| n == at);
+            for (user, keys) in [(t, &theirs), (u, &keys)] {
+                if uses.tasks.contains(&user) {
+                    out.across.extend(keys.iter().copied());
+                }
+                if changes.tasks.contains(&user) {
+                    out.threads.reads.extend(keys.iter().copied());
+                }
+            }
+            for (k, other) in &all {
+                let pair =
+                    |x: TaskId, y: TaskId| changes.tasks.contains(&x) && other.tasks.contains(&y);
+                if pair(t, u) || pair(u, t) {
+                    if *k == key {
+                        out.threads.twice = true;
+                    } else {
+                        out.threads.with.insert(*k);
+                    }
                 }
             }
         }
@@ -258,6 +477,7 @@ pub fn finish(
 /// - a place that a live variable points into, or that a task of the body can
 ///   access, where the body changes what the result points into;
 /// - a place that a task accesses while a task that changes the result runs;
+/// - a place that a task changes while the body reads the result;
 /// - a place that a call changes while the callee has the result as another
 ///   argument, or the other way round (`two(g(), w)`, `with(g(), || w.push(1))`;
 ///   the rule `alias_conflict` of the spec).
@@ -275,9 +495,17 @@ pub fn held_over(
     facts: &FnFacts,
     roots: &Roots,
     (run_at, returns): (&[(u32, bool, NodeId)], &[crate::analysis::State]),
-    puts: &[(NodeId, PlaceId)],
+    (puts, inner_uses, nodes): (
+        &[(NodeId, PlaceId)],
+        &[InnerUse],
+        &super::nodes::Instructions,
+    ),
 ) -> Vec<(u32, bool, PlaceId)> {
-    let keys: Keys = run_at.iter().map(|r| (r.0, r.1)).collect();
+    let keys: Keys = run_at
+        .iter()
+        .map(|r| (r.0, r.1))
+        .chain(inner_uses.iter().map(|u| u.1))
+        .collect();
     if keys.is_empty() {
         return Vec::new();
     }
@@ -298,11 +526,25 @@ pub fn held_over(
             out.extend(ks.iter().map(|&(i, c)| (i, c, q)));
         }
     };
+    // The nodes that can run a closure of the body that uses the result of a
+    // value itself, with the value.
+    let in_closures = |change: bool| {
+        inner_uses
+            .iter()
+            .filter(move |u| u.0.is_none() && (u.2 || !change))
+            .flat_map(|u| {
+                run_at
+                    .iter()
+                    .filter(|x| (x.0, x.1) == u.1)
+                    .map(|x| (x.2.index(), Keys::from([u.1])))
+            })
+    };
     // The nodes where the body changes a result, with the values.
     let through: Vec<(usize, Keys)> = changes
         .iter()
         .map(|&(n, q)| (n.index(), own.of_place(q)))
         .filter(|(_, ks)| !ks.is_empty())
+        .chain(in_closures(true))
         .collect();
     let mut points: BTreeMap<VarId, Vec<PlaceId>> = BTreeMap::new();
     for &(v, q) in &facts.points_into {
@@ -371,10 +613,20 @@ pub fn held_over(
     let of = |rows: &[(TaskId, PlaceId)], t: TaskId| -> Vec<PlaceId> {
         rows.iter().filter(|r| r.0 == t).map(|r| r.1).collect()
     };
+    // The values whose results task `t` accesses, or changes only.
+    let used = |t: TaskId, change: bool| -> Keys {
+        inner_uses
+            .iter()
+            .filter(|u| u.0 == Some(t) && (u.2 || !change))
+            .map(|u| u.1)
+            .collect()
+    };
     for &t in &tasks {
         let (reads, writes) = (of(&facts.task_reads, t), of(&facts.task_writes, t));
-        let write_keys = own.of_places(&writes);
+        let mut write_keys = own.of_places(&writes);
+        write_keys.extend(used(t, true));
         let mut all_keys = own.of_places(&reads);
+        all_keys.extend(used(t, false));
         all_keys.extend(write_keys.iter().copied());
         let access: Vec<PlaceId> = reads.iter().chain(&writes).copied().collect();
         let active = active(facts, &succ, t);
@@ -384,6 +636,31 @@ pub fn held_over(
         for (_, ks) in through.iter().filter(|(n, _)| active.contains(n)) {
             for &q in &access {
                 add(ks, q);
+            }
+        }
+        // The body reads a result that it gets while the task runs: `m()[0]`
+        // (hole hunt round 31).
+        for &(_, r) in facts
+            .reads_at
+            .iter()
+            .filter(|r| active.contains(&r.0.index()) && !runs.contains(&r.0))
+        {
+            let ks = own.of_place(r);
+            for &q in &writes {
+                add(&ks, q);
+            }
+        }
+        // The node of a call that starts the task itself does not count: the
+        // callee checks it.
+        let elsewhere: HashSet<usize> = facts
+            .spawned_at
+            .iter()
+            .filter(|r| r.0 == t)
+            .flat_map(|r| apart_from(&active, r.1, nodes))
+            .collect();
+        for (_, ks) in in_closures(false).filter(|(n, _)| elsewhere.contains(n)) {
+            for &q in &writes {
+                add(&ks, q);
             }
         }
         if !write_keys.is_empty() {
@@ -401,8 +678,10 @@ pub fn held_over(
             .filter(|r| r.0 != t && active.contains(&r.1.index()))
         {
             let (u_reads, u_writes) = (of(&facts.task_reads, u), of(&facts.task_writes, u));
-            let u_write_keys = own.of_places(&u_writes);
+            let mut u_write_keys = own.of_places(&u_writes);
+            u_write_keys.extend(used(u, true));
             let mut u_keys = own.of_places(&u_reads);
+            u_keys.extend(used(u, false));
             u_keys.extend(u_write_keys.iter().copied());
             for &q in &u_writes {
                 add(&all_keys, q);
@@ -424,8 +703,12 @@ pub fn held_over(
 /// Keys of values of the interface: the parameter, or the capture with `true`.
 type Keys = BTreeSet<(u32, bool)>;
 
-/// The nodes that run the values of the interface, and their lends.
-type RunLends<'a> = (&'a [(u32, bool, NodeId)], &'a BTreeSet<(NodeId, PlaceId)>);
+/// The reads that only the runs of the values of the interface make, and
+/// their lends.
+type RunLends<'a> = (
+    &'a BTreeSet<(NodeId, PlaceId)>,
+    &'a BTreeSet<(NodeId, PlaceId)>,
+);
 
 /// The root of fact place `p`.
 fn root_of(facts: &FnFacts, p: PlaceId) -> Option<RootId> {
@@ -492,6 +775,18 @@ pub fn successors(facts: &FnFacts) -> Vec<Vec<usize>> {
 /// The nodes where task `t` can run (`active` of the spec): after a node that
 /// starts it, up to a node that joins it.
 pub fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize> {
+    let starts = facts.spawned_at.iter().filter(|r| r.0 == t);
+    active_from(facts, succ, t, starts.map(|r| r.1.index()).collect())
+}
+
+/// The nodes where task `t` can run ([`active`]) if it starts at the nodes
+/// `work`.
+fn active_from(
+    facts: &FnFacts,
+    succ: &[Vec<usize>],
+    t: TaskId,
+    mut work: Vec<usize>,
+) -> HashSet<usize> {
     let ends: HashSet<usize> = facts
         .joined_at
         .iter()
@@ -499,12 +794,6 @@ pub fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize>
         .map(|r| r.1.index())
         .collect();
     let mut seen: HashSet<usize> = HashSet::new();
-    let mut work: Vec<usize> = facts
-        .spawned_at
-        .iter()
-        .filter(|r| r.0 == t)
-        .map(|r| r.1.index())
-        .collect();
     while let Some(p) = work.pop() {
         for &q in succ.get(p).into_iter().flatten() {
             if seen.insert(q) && !ends.contains(&q) {
@@ -526,9 +815,14 @@ pub fn active(facts: &FnFacts, succ: &[Vec<usize>], t: TaskId) -> HashSet<usize>
 /// A value of the interface changes and reads the result that it gets
 /// (`f(h())`), not the body: the caller applies the value with the places that
 /// `h` gives back (`Run::from`). So the lends of such values (`run_lends`), and
-/// the reads of the nodes that run them (`run_at`), are not in the result.
-pub fn changed_keys(facts: &FnFacts, roots: &Roots, (run_at, run_lends): RunLends<'_>) -> RetKeys {
-    let runs: BTreeSet<NodeId> = run_at.iter().map(|r| r.2).collect();
+/// their reads (`run_reads`), are not in the result. A node that runs such a
+/// value can read a result for the body too: a closure of the body that a
+/// callee runs (`let r = m(); call(|| { n(); print(r) })`, hole hunt round 31).
+pub fn changed_keys(
+    facts: &FnFacts,
+    roots: &Roots,
+    (run_reads, run_lends): RunLends<'_>,
+) -> RetKeys {
     let by_root: BTreeMap<RootId, (u32, bool)> = roots
         .grets()
         .filter_map(|(k, p, _, _)| facts.places.get(p.index()).map(|i| (i.root, k)))
@@ -552,7 +846,7 @@ pub fn changed_keys(facts: &FnFacts, roots: &Roots, (run_at, run_lends): RunLend
     let read = facts
         .reads_at
         .iter()
-        .filter(|r| !runs.contains(&r.0) && !run_lends.contains(r))
+        .filter(|r| !run_reads.contains(r) && !run_lends.contains(r))
         .filter_map(|&(_, q)| key(q))
         .collect();
     (changed, read)

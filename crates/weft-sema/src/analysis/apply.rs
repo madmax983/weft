@@ -600,58 +600,99 @@ fn inner_types(tys: &mut TyTable, t: TyId) -> Vec<TyId> {
 /// A body has one place for all references of such a parameter, and a caller
 /// can give it two references into one value (`f((&v, &v[0]))`).
 pub fn many_refs(tys: &mut TyTable, t: TyId, open: bool) -> bool {
-    refs_held(tys, t, open, &mut Vec::new()) > 1
+    refs_held(tys, t, open) > 1
 }
 
-/// How many references a value of type `t` can hold: 0, 1, or 2 for more
-/// ([`many_refs`]). `on` has the types on the way: a type that has itself as
-/// a part has no end.
-fn refs_held(tys: &mut TyTable, t: TyId, open: bool, on: &mut Vec<TyId>) -> usize {
-    let Some(ty) = tys.try_get(t).cloned() else {
-        return 0;
-    };
-    if on.contains(&t) || on.len() > 32 {
-        return 0;
-    }
-    on.push(t);
-    let mut sum = |tys: &mut TyTable, ts: &[TyId]| -> usize {
-        ts.iter().map(|&x| refs_held(tys, x, open, on)).sum()
-    };
-    // Each element of a list has references of its own.
-    let elems = |n: usize| if n > 0 { 2 } else { 0 };
-    let n = match ty {
-        Ty::Ref(x) => 1 + sum(tys, &[x]),
-        Ty::Tuple(ts) => sum(tys, &ts),
-        Ty::Array(x, _) | Ty::Slice(x) | Ty::Iter(x) => elems(sum(tys, &[x])),
-        Ty::Param(_) => usize::from(open),
+/// The parts of a type for [`many_refs`].
+struct RefParts {
+    /// The references of the value itself.
+    own: usize,
+    /// The value can hold more than one value of each part (a list).
+    list: bool,
+    /// The parts, one entry for each variant of an enum.
+    of: Vec<Vec<TyId>>,
+}
+
+/// The parts of type `t` ([`RefParts`]).
+fn ref_parts(tys: &mut TyTable, t: TyId, open: bool) -> RefParts {
+    let parts = |own, list, of| RefParts { own, list, of };
+    match tys.try_get(t).cloned() {
+        Some(Ty::Ref(x)) => parts(1, false, vec![vec![x]]),
+        Some(Ty::Tuple(ts)) => parts(0, false, vec![ts]),
+        Some(Ty::Array(x, _) | Ty::Slice(x) | Ty::Iter(x)) => parts(0, true, vec![vec![x]]),
+        Some(Ty::Param(_)) => parts(usize::from(open), false, Vec::new()),
         // The runs of a function value that gives references can give more
         // than one.
-        Ty::Fn(f) => elems(sum(tys, &[f.ret])),
-        Ty::Adt(a, args) => {
+        Some(Ty::Fn(f)) => parts(0, true, vec![vec![f.ret]]),
+        Some(Ty::Adt(a, args)) => {
             let decl = tys.adts().get(a.index()).map(|d| (d.kind.clone(), d.lang));
             match decl {
                 Some((AdtKind::Struct(fs), _)) => {
-                    let fs: Vec<TyId> = fs.iter().map(|f| subst(tys, f.ty, &args)).collect();
-                    sum(tys, &fs)
+                    let fs = fs.iter().map(|f| subst(tys, f.ty, &args)).collect();
+                    parts(0, false, vec![fs])
                 }
                 // One variant at a time.
                 Some((AdtKind::Enum(vs), _)) => {
-                    let mut most = 0;
-                    for v in &vs {
-                        let fs: Vec<TyId> =
-                            v.fields.iter().map(|&x| subst(tys, x, &args)).collect();
-                        most = most.max(sum(tys, &fs));
-                    }
-                    most
+                    let of = vs
+                        .iter()
+                        .map(|v| v.fields.iter().map(|&x| subst(tys, x, &args)).collect())
+                        .collect();
+                    parts(0, false, of)
                 }
-                Some((_, Some(weft_ir::ty::Lang::Vec))) => elems(sum(tys, &args)),
-                _ => sum(tys, &args),
+                Some((_, Some(weft_ir::ty::Lang::Vec))) => parts(0, true, vec![args]),
+                _ => parts(0, false, vec![args]),
             }
         }
-        _ => 0,
-    };
-    on.pop();
-    n.min(2)
+        _ => parts(0, false, Vec::new()),
+    }
+}
+
+/// How many references a value of type `t` can hold: 0, 1, or 2 for more
+/// ([`many_refs`]).
+///
+/// Each type has one count, so types that share parts take no more time (review
+/// of PR 432). It is the least fixpoint: a type that has itself as a part
+/// next to a reference holds more than one (`enum L { End, More(&u64, Rc<L>) }`,
+/// hole hunt round 31).
+fn refs_held(tys: &mut TyTable, t: TyId, open: bool) -> usize {
+    // The types on the way, not more than this many levels: a declaration can
+    // have a larger type of itself as a part.
+    const LEVELS: usize = 32;
+    let mut at: std::collections::BTreeMap<TyId, usize> =
+        std::collections::BTreeMap::from([(t, 0)]);
+    let mut all = vec![(t, ref_parts(tys, t, open))];
+    let mut next = 0;
+    for _ in 0..LEVELS {
+        let end = all.len();
+        let new: Vec<TyId> = all
+            .get(next..end)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|(_, p)| p.of.iter().flatten().copied())
+            .collect();
+        next = end;
+        for x in new {
+            if let std::collections::btree_map::Entry::Vacant(e) = at.entry(x) {
+                e.insert(0);
+                all.push((x, ref_parts(tys, x, open)));
+            }
+        }
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (x, p) in all.iter().rev() {
+            let sum = |ts: &Vec<TyId>| -> usize { ts.iter().filter_map(|y| at.get(y)).sum() };
+            let most = p.of.iter().map(sum).max().unwrap_or(0);
+            let n = p.own + if p.list && most > 0 { 2 } else { most };
+            let n = n.min(2);
+            if at.get(x).is_some_and(|&have| have < n) {
+                at.insert(*x, n);
+                changed = true;
+            }
+        }
+    }
+    at.get(&t).copied().unwrap_or(0)
 }
 
 /// True if a value of type `t` can own a function value: a part of it that
@@ -671,12 +712,29 @@ pub fn owns_fns(tys: &mut TyTable, t: TyId) -> bool {
 /// capability, a continuation, or a type that has itself as a part. With 0
 /// the answer is the smallest depth, with [`usize::MAX`] the largest one.
 pub fn fn_depth(tys: &mut TyTable, t: TyId, unsure: usize) -> usize {
-    fn_depth_in(tys, t, unsure, &mut Vec::new())
+    fn_depth_in(tys, t, unsure, &mut OnWay::default())
+}
+
+/// The state of a walk over the parts of a type.
+///
+/// A type that the walk did before is not done again: types can share parts
+/// (`enum E1 { A(E0), B(E0) }`). The walk of a part can end at a type on the way,
+/// and the answer there is the worst one, so the answer of the part holds for
+/// each way to it.
+#[derive(Default)]
+struct OnWay {
+    /// The types on the way down.
+    types: Vec<TyId>,
+    /// The answers of the types that the walk did.
+    done: std::collections::BTreeMap<TyId, usize>,
 }
 
 /// [`fn_depth`]; `above` has the types on the way down.
-fn fn_depth_in(tys: &mut TyTable, t: TyId, unsure: usize, above: &mut Vec<TyId>) -> usize {
-    if above.contains(&t) || above.len() > 64 {
+fn fn_depth_in(tys: &mut TyTable, t: TyId, unsure: usize, above: &mut OnWay) -> usize {
+    if let Some(&n) = above.done.get(&t) {
+        return n;
+    }
+    if above.types.contains(&t) || above.types.len() > 64 {
         return unsure;
     }
     let (level, inner) = match tys.try_get(t).cloned() {
@@ -686,28 +744,33 @@ fn fn_depth_in(tys: &mut TyTable, t: TyId, unsure: usize, above: &mut Vec<TyId>)
         Some(Ty::Tuple(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Adt(..)) => (0, inner_types(tys, t)),
         _ => return unsure,
     };
-    above.push(t);
+    above.types.push(t);
     let deepest = inner
         .into_iter()
         .map(|x| fn_depth_in(tys, x, unsure, above))
         .max()
         .unwrap_or(0);
-    above.pop();
-    deepest.saturating_add(level)
+    above.types.pop();
+    let n = deepest.saturating_add(level);
+    above.done.insert(t, n);
+    n
 }
 
 /// True if a value of type `t` can hold more than one function value at the
 /// same time (a tuple of two closures, a `Vec` of closures), also behind a
 /// reference. A type parameter can stand for such a type.
 pub fn several_fns(tys: &mut TyTable, t: TyId) -> bool {
-    fn_slots(tys, t, &mut Vec::new()) > 1
+    fn_slots(tys, t, &mut OnWay::default()) > 1
 }
 
 /// The most function values that a value of type `t` can hold at the same
 /// time: 0, 1, or 2 for more than one. `above` has the types on the way
 /// down: a recursive type can hold more than one.
-fn fn_slots(tys: &mut TyTable, t: TyId, above: &mut Vec<TyId>) -> usize {
-    if above.contains(&t) || above.len() > 64 {
+fn fn_slots(tys: &mut TyTable, t: TyId, above: &mut OnWay) -> usize {
+    if let Some(&n) = above.done.get(&t) {
+        return n;
+    }
+    if above.types.contains(&t) || above.types.len() > 64 {
         return 2;
     }
     if !crate::props::ir_has_fns(tys, t) {
@@ -717,8 +780,8 @@ fn fn_slots(tys: &mut TyTable, t: TyId, above: &mut Vec<TyId>) -> usize {
             _ => 0,
         };
     }
-    above.push(t);
-    let sum = |tys: &mut TyTable, ts: Vec<TyId>, above: &mut Vec<TyId>| {
+    above.types.push(t);
+    let sum = |tys: &mut TyTable, ts: Vec<TyId>, above: &mut OnWay| {
         ts.into_iter()
             .map(|x| fn_slots(tys, x, above))
             .sum::<usize>()
@@ -753,7 +816,8 @@ fn fn_slots(tys: &mut TyTable, t: TyId, above: &mut Vec<TyId>) -> usize {
         }
         _ => 2,
     };
-    above.pop();
+    above.types.pop();
+    above.done.insert(t, n.min(2));
     n.min(2)
 }
 
