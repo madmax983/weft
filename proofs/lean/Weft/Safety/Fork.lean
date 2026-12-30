@@ -253,7 +253,7 @@ theorem run_readMoves (f : Frame) :
     rw [run_readMoves f xs (storeCell s e.2.1 .moved) ht'
       (fun e' he' => hp e' (List.mem_cons_of_mem _ he')) (fun e' he' => ?_) hnd'.2]
     · simp [storeMoved]; rfl
-    · rw [storeCell_heap, if_neg (fun (h : e.2.1 = e'.2.1 ∧ _) => hnd'.1 (by show e.2.1 ∈ _; rw [show e.2.1 = e'.2.1 from h.1]; exact List.mem_map_of_mem (f := fun x => x.2.1) he'))]
+    · rw [storeCell_heap, ite_eq_right (fun (h : e.2.1 = e'.2.1 ∧ _) => hnd'.1 (by show e.2.1 ∈ _; rw [show e.2.1 = e'.2.1 from h.1]; exact List.mem_map_of_mem (f := fun x => x.2.1) he'))]
       exact hv e' (List.mem_cons_of_mem _ he')
 
 end Weft.Safety

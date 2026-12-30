@@ -98,7 +98,7 @@ theorem run_forkStep_ok (env : Env) (s : State) (sid : Nat) (ts : List Nat) (g :
   unfold forkStep
   simp only [run_bind, run_get, hfr, List.head?_cons, run_allM_isDone, ts_isDone hd, ↓reduceIte,
     run_pop s _ _ hfr]
-  simp only [hsc, hfm, hfan, run_pure]
+  simp only [hsc, hfm, hfan]
   refine run_forkVals _ (fun t s x acc hx hv => ?_) _ ts _ [] hres
   unfold taskOf
   simp only [run_bind, run_get, hx, run_pure]

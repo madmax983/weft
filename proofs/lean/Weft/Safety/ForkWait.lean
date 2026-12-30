@@ -167,7 +167,7 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hSt : StillD s S' := by
     refine ⟨[], xs, ⟨?_, by rw [← hS']; rfl⟩, .of_eq (by rw [← hS']), by rw [← hS']; exact hi.up⟩
     rw [← hS']
-    simp only [schedView, tmDels, tmKeep_nil, filter_all_true, Prod.mk.injEq]
+    simp only [schedView, tmDels, tmKeep_nil, filter_all_true]
   have hOS : OthersStep s S' := by
     subst hS'
     refine ⟨fun w _ _ l a _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl,
@@ -179,7 +179,7 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
       · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
         refine .inl ⟨w', List.mem_append_left _ ?_, l', hl'⟩
         rw [hSf]
-        simp only [List.mem_append, List.mem_cons, List.mem_singleton] at hw' ⊢
+        simp only [List.mem_append, List.mem_cons] at hw' ⊢
         rcases hw' with h | h | h
         · exact .inl h
         · exact .inr (.inl h)
@@ -352,7 +352,7 @@ theorem fork_wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact .inl rfl
     · simp only [↓reduceIte, run_pure]
       exact .inr (.inr (fork_late hP hT hnf hO hks hty hso hL))
-  · simp only [run_bind, run_checkInterrupt_cancel s t ht hcn hac, ↓reduceIte, run_pure]
+  · simp only [run_checkInterrupt_cancel s t ht hcn hac, ↓reduceIte, run_pure]
     exact .inr (.inl (fork_abort hP (hca hcn) hT hnf hO hks .cancelled))
 
 /-- The run of the `fork` mark when each task is done and the scope has a failure that the

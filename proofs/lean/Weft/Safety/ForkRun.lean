@@ -196,7 +196,7 @@ theorem runBase_forkSpawns {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact (Array.getElem?_push_lt ha).trans (Array.getElem?_eq_getElem ha).symm
     refine runBase_forkSpawns hP htys sid pt so hna hns hpw vs S hR' (by rw [efr]; exact hnu) hch.2.2
       (by rw [ek, eh, hAh, hAk]; omega) ?_
-      ⟨addChild Q.tasks.size sc, by rw [esc, Array.getElem?_modify, if_pos rfl, show A.scopes[sid]? = some sc from hsc]; rfl, by
+      ⟨addChild Q.tasks.size sc, by rw [esc, Array.getElem?_modify, ite_eq_left rfl, show A.scopes[sid]? = some sc from hsc]; rfl, by
         rw [ecur]; exact how⟩ (by rw [esm]; exact hso)
       (fun w hw => (hvs w (List.mem_cons_of_mem _ hw)).keep (fun a ha => hhS a (lt_of_capture hown ha))
         (fun a hca => by
@@ -281,13 +281,13 @@ theorem fkGrow_one {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat
     exact (Array.getElem?_push_lt ha).trans (Array.getElem?_eq_getElem ha).symm
   · rw [ek]; exact getD_push_false Q.kept a
   · rw [ecp]; exact getD_push_false Q.capture a
-  · rw [spawnState_tasks, if_neg (show t ≠ (allocState Q .moved).tasks.size from Nat.ne_of_lt ht)]; rfl
+  · rw [spawnState_tasks, ite_eq_right (show t ≠ (allocState Q .moved).tasks.size from Nat.ne_of_lt ht)]; rfl
   · rw [esc, Array.getElem?_modify]
     by_cases e : sid = x
     · subst e; refine ⟨addChild (allocState Q .moved).tasks.size sc, ?_, rfl, rfl, rfl, rfl,
         fun c hc => List.mem_append_left _ hc⟩
-      rw [if_pos rfl, show (allocState Q .moved).scopes[sid]? = some sc from hx]; rfl
-    · exact ⟨sc, by rw [if_neg e]; exact hx, rfl, rfl, rfl, rfl, fun _ h => h⟩
+      rw [ite_eq_left rfl, show (allocState Q .moved).scopes[sid]? = some sc from hx]; rfl
+    · exact ⟨sc, by rw [ite_eq_right e]; exact hx, rfl, rfl, rfl, rfl, fun _ h => h⟩
 
 /-- The starts of all the branch tasks. -/
 theorem fkGrow_spawns {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option Nat) :
@@ -328,7 +328,7 @@ theorem forkSpawns_kids {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Optio
         rw [forkOne_eq sid pt so Q c cs h d cb hd hcb hc]
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, esc⟩ := spawnState_eqs (env := env)
           (hd := .consumed) (allocState Q .moved) (spawnFrame d.body cb h Q cs.toArray) sid pt so []
-        rw [esc, Array.getElem?_modify, if_pos rfl,
+        rw [esc, Array.getElem?_modify, ite_eq_left rfl,
           show (allocState Q .moved).scopes[sid]? = some sc from hsc]
         rfl
       obtain ⟨sc2, e2, -, -, -, -, c2⟩ := h2.scopes sid _ hone
@@ -370,7 +370,7 @@ theorem forkSpawns_new {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option
       rw [Nat.add_zero, h2.tasks _ (by rw [h1.tsz]; omega)]
       obtain ⟨c, cs, h, d, cb, rfl, hd, hcb, -, -⟩ := hv
       rw [forkOne_eq sid pt so Q c cs h d cb hd hcb hc, spawnState_tasks,
-        if_pos (show Q.tasks.size = (allocState Q .moved).tasks.size from rfl)]
+        ite_eq_left (show Q.tasks.size = (allocState Q .moved).tasks.size from rfl)]
       refine ⟨_, rfl, by simp [spawnRecW, spawnRec], ?_⟩
       simp [spawnRecW, spawnRec, brShape, hd, spawnFrame, entryFrame]
     | succ j =>
