@@ -32,6 +32,7 @@ mod expr;
 mod frame;
 mod handle;
 mod looping;
+mod parts;
 mod pattern;
 mod place;
 pub mod scope;
@@ -41,7 +42,7 @@ mod unset;
 mod upvar;
 pub mod values;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use weft_ir::verify::{verify_program, Broken};
@@ -189,6 +190,14 @@ pub struct Built {
     /// The copies of a function value out of a place behind a reference or
     /// an `rc` object, of each built body (W0303, `values.rs`).
     pub fn_reads: Vec<FnRead>,
+    /// The parameters of function bodies, by body and index, whose callers
+    /// give no linear function value in a part of the parameter
+    /// (`values::plain_params`). The builder knows each caller of such a
+    /// body: the program calls the function only by its item. So a part of
+    /// the parameter whose type is not linear holds no linear value at the
+    /// entry, also if another part is linear (`p: (T, fn())` with a linear
+    /// `T`). Sorted.
+    pub plain_params: Vec<(BodyId, u32)>,
 }
 
 impl Built {
@@ -284,17 +293,35 @@ const MAX_ROUNDS: usize = 16;
 fn build_all(a: &Analysis) -> Built {
     let mut values: Vec<values::BindingValues> = vec![values::BindingValues::new(); a.decls.len()];
     let mut out = build_round(a, &values);
+    // The functions of a library: a caller in another package can call them.
+    let lib: BTreeSet<weft_ir::FnId> = a
+        .decls
+        .iter()
+        .filter(|d| d.library)
+        .filter_map(|d| d.func)
+        .filter_map(|f| out.fns.get(&f).copied())
+        .collect();
     for _ in 0..MAX_ROUNDS {
-        let next = values::infer(&out.program, &out.tys, &out.bindings);
+        let next = values::infer(&values::run(&out.program, &out.tys, &lib), &out.bindings);
         if next == values {
             break;
         }
         values = next;
         out = build_round(a, &values);
     }
+    // One run of the analysis on the final IR gives the diagnostics and the
+    // plain parameters.
+    let (reads, into_plain, plain) = {
+        let f = values::run(&out.program, &out.tys, &lib);
+        (
+            values::once_reads(&f, &out.fn_reads),
+            values::once_into_plain(&f, &out.stated),
+            values::plain_params(&f),
+        )
+    };
     // W0303 of a copy of a `once` closure out of a place behind a reference
     // (plan stage R0i-b).
-    for (span, unit, ty) in values::once_reads(&out.program, &out.tys, &out.fn_reads) {
+    for (span, unit, ty) in reads {
         let shown = out.tys.show(ty);
         let mut d = Diagnostic::error(
             weft_syntax::diag::Code::W0303,
@@ -306,7 +333,7 @@ fn build_all(a: &Analysis) -> Built {
     }
     // W0502 of a `once` closure in a place of plain data (plan stage
     // R0i-b).
-    for (span, ty) in values::once_into_plain(&out.program, &out.tys, &out.stated) {
+    for (span, ty) in into_plain {
         let shown = out.tys.show(ty);
         let mut d = Diagnostic::error(
             weft_syntax::diag::Code::W0502,
@@ -319,6 +346,9 @@ fn build_all(a: &Analysis) -> Built {
         d.unit = span.unit as usize;
         out.diags.push(d);
     }
+    // The parameters whose parts with a function type hold no linear value
+    // of a caller (`Built::plain_params`).
+    out.plain_params = plain;
     out
 }
 
@@ -346,6 +376,7 @@ fn build_round(a: &Analysis, values: &[values::BindingValues]) -> Built {
         binding_values: values.to_vec(),
         stated: Vec::new(),
         fn_reads: Vec::new(),
+        plain_params: Vec::new(),
     };
     let mut fields = unset::PlaceFields::new(&out.tys);
     // One capability environment: the entry of each function and each test
