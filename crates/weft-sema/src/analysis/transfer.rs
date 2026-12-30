@@ -11454,6 +11454,7 @@ fn apply_value_at(
                 let saved = apps.self_code.take();
                 apps.self_code =
                     super::reentry::self_code(cx, r, fv, g, (callee, cb), given, depth);
+                let asked = apps.reached.len();
                 let applied = apply_value(
                     cx,
                     r,
@@ -11499,6 +11500,27 @@ fn apply_value_at(
                                 again: cx.cycles.has(body, r.block),
                             });
                         }
+                    }
+                }
+                // The node applied a value before, for another argument (`k(||
+                // f(), f)`, hole hunt round 38): it has no new app, and its app
+                // gets the names of this argument too.
+                let all = apps.runs_of(&(start..start), &(asked..apps.reached.len()));
+                for k in all.into_iter().filter(|&k| k < start) {
+                    if let Some(x) = apps.out.get_mut(k).and_then(|a| a.run.as_mut()) {
+                        for v in &via {
+                            let same = |h: &&mut super::summary::Via| {
+                                (h.key(), h.arg) == (v.key(), v.arg)
+                            };
+                            match x.via.iter_mut().find(same) {
+                                Some(h) => h.again = true,
+                                None => x.via.push(super::summary::Via {
+                                    again: true,
+                                    ..v.clone()
+                                }),
+                            }
+                        }
+                        x.via.sort();
                     }
                 }
                 let worst = arg_of.get(g).map(|&k| {

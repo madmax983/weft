@@ -526,7 +526,11 @@ fn apply_hows(
             .filter(|h| h.param == r.param && h.capture == r.capture)
             .peekable();
         let unknown = r.task && mine.peek().is_none();
-        if unknown || (!r.result && mine.any(|h| h.foreign)) {
+        // Code of a caller that gets the value can run its result too, also in
+        // a task of the body (hole hunt round 38: `s.spawn(|| k(f, a))` with a
+        // `k` that does `f()()`). Such a run has no name (`Run::via`).
+        let code = r.result && r.task && r.via_only && r.via.is_empty();
+        if unknown || code || (!r.result && mine.any(|h| h.foreign)) {
             r.how.foreign = true;
             // The worst way of code of a caller (as the old lowering, stage
             // R0f): on another thread (W0401, W0403), at the same time as
