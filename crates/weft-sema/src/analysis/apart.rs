@@ -173,6 +173,15 @@ impl Aparts {
         self.writes.retain(|x| !own.contains(x));
     }
 
+    /// The nodes `nodes` have the code of clauses too, which is code of the body:
+    /// no lend there counts as a lend of a run only.
+    #[must_use]
+    pub fn with_clauses(&self, nodes: &BTreeSet<NodeId>) -> Self {
+        let mut out = self.clone();
+        out.lends.retain(|(n, _)| !nodes.contains(n));
+        out
+    }
+
     /// True if only runs of values of the interface lend `q` at node `n`.
     pub fn run_lend(&self, n: NodeId, q: PlaceId) -> bool {
         self.lends.contains(&(n, q))

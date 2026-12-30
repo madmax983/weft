@@ -1,0 +1,84 @@
+// A function value that a callee runs starts a task, and then it waits at an
+// operation (hole hunt round 17). The clause runs while the task runs, so it
+// can not access a place that the task changes (W0405).
+effect Ask { fn ask() -> u64 }
+
+fn run(f: fn()) { f() }
+fn run_and_ask(f: fn()) / Ask { f(); print(ask()) }
+fn ask_with_task(f: fn()) / Ask, async {
+    scope { s =>
+        let t = s.spawn(f)
+        print(ask())
+        t.join()
+    }
+}
+
+// The task is in a callee of the value.
+fn a_task_of_a_callee() / async {
+    let v = [1, 2]
+    handle Ask { fn ask() { print(v.len()); resume(1) } } in {
+        run(|| ask_with_task(|| v.push(3)))   //~ W0405 W0405
+    }
+}
+
+// The same, one function deeper.
+fn a_deeper_task() / async {
+    let v = [1, 2]
+    handle Ask { fn ask() { print(v.len()); resume(1) } } in {
+        run_and_ask(|| run(|| ask_with_task(|| v.push(3))))   //~ W0405 W0405 W0405
+    }
+}
+
+// The value starts the task and performs, and the handler is in a caller.
+fn grow(v: &Vec<u64>) / Ask, async, mut(v) {
+    run(|| {
+        scope { s =>
+            let t = s.spawn(|| v.push(3))
+            print(ask())
+            t.join()
+        }
+    })
+}
+fn a_handler_of_a_caller() / async {
+    let v: Vec<u64> = [1, 2]
+    handle Ask { fn ask() { print(v.len()); resume(1) } } in {
+        grow(&v)   //~ W0405
+    }
+}
+
+// Clean: the clause and the task have different lists.
+fn clean_two_lists() / async {
+    let v: Vec<u64> = [1, 2]
+    let w: Vec<u64> = [3]
+    handle Ask { fn ask() { print(w.len()); resume(1) } } in {
+        run(|| ask_with_task(|| v.push(3)))
+        run_and_ask(|| run(|| ask_with_task(|| v.push(4))))
+        grow(&v)
+    }
+    print(v.len())
+}
+
+// Clean: the clause and the task only read.
+fn clean_reads() / async {
+    let v = [1, 2]
+    handle Ask { fn ask() { print(v.len()); resume(1) } } in {
+        run(|| ask_with_task(|| print(v[0])))
+    }
+}
+
+// Clean: the task ends before the operation.
+fn clean_task_ended() / async {
+    let v = [1, 2]
+    handle Ask { fn ask() { print(v.len()); resume(1) } } in {
+        run(|| {
+            scope { s => let t = s.spawn(|| v.push(3)); t.join() }
+            print(ask())
+        })
+    }
+}
+
+fn main() / async {
+    clean_two_lists()
+    clean_reads()
+    clean_task_ended()
+}

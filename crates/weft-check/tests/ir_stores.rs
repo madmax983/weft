@@ -43,7 +43,7 @@ use std::path::Path;
 
 use weft_check::check_source;
 use weft_facts::VarId;
-use weft_ir::{BodyId, BodyKind, CaptureMode, LocalId, LocalKind, TermKind};
+use weft_ir::{BodyId, BodyKind, CaptureMode, LocalId, LocalKind, Rvalue, StmtKind, TermKind};
 use weft_sema::factgen::alpha::{alpha, owner_local};
 use weft_sema::factgen::nodes::{NodeKey, Phase, TERM};
 use weft_sema::factgen::stores::{fact_keys, ir_stores, node_keys, IrStore, StoreKind, StoreTo};
@@ -310,7 +310,16 @@ fn the_ir_locations_and_the_stores_of_each_mirror_are_total() {
                                     }
                             })
                     });
-                    if !found && code && (captured || by_clause) {
+                    // A callee that gets a reference to the local puts its first
+                    // references into it (`first_stores`, corpus program 407).
+                    // The store is in the callee.
+                    let lent = prog.program.body(key.0).is_some_and(|b| {
+                        b.blocks.iter().flat_map(|x| &x.stmts).any(|x| {
+                            matches!(&x.kind, StmtKind::Assign(_, Rvalue::Ref(q))
+                                if q.local == key.1 && q.proj.is_empty())
+                        })
+                    });
+                    if !found && code && (captured || by_clause || lent) {
                         by_code += 1;
                         continue;
                     }

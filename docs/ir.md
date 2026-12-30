@@ -3673,6 +3673,7 @@ Terminators:
 | any | (a node with an edge into `Main` of a call) | spawned_at of a task that the call starts while code of a local handler can run at `Main` (follow-up F19.4); from follow-up F19.5 only for a `multi` resume, or a call with no wait nodes |
 | `Call` | Task (wait nodes, follow-up F19.5) | for each local handler whose clause runs while a task of the call can run, four nodes after the other task nodes: spawned_at and joined_at of the two tasks of `WaitTask`, task_writes (the changes of the tasks of the call; the changes of the clause), reads_at (what the clause accesses; what the tasks read) |
 | `Call` | FrameEnd (of an abort to a local handler) | spawned_at of a task of a late run that can run while the callee aborts after the run (follow-up F19.5) |
+| `Call` | FrameEnd (of an abort) | mutates_at of the late runs and of the tasks of the callee (hole hunt round 17, program 398) |
 | `Call`, `Join`, `Fork`, `ScopeWait` | AbortValue | cfg_edge, points_into, rebound_at, empty_at (the `dest` of the `Handle`) |
 | `Call`, `Perform`, `Handle` | Copy | cfg_edge, rebound_at, empty_at |
 | `Perform` | Main | as `Call` `Main` without the `sim.run` facts |
@@ -4044,6 +4045,9 @@ scope):
   `c43`). So `a10`, `a15`, `z9carev2/p/p01_bad`, `p24_bad` and `z9carev3/p/q03_bad` (the
   operation of the clause through a call) stay holes (HOLE on main too); the exact form
   needs the waits of each task of the callee by operation.
+- A closure can also wait for a handler of its maker (`Handlers::cap_performs`). A value that
+  the callee runs late performs at the `Ret` node of the call. So the part `waits` has these
+  effects, and it counts the rows of each node of the call (`waits_of_calls`, program 399).
 - A clause of a handler in a closure body that spawns on a scope of the maker (O1 of
   the review of R0e, since R0d): the task is in the part `tasks` of the closure
   (`emit_clause` gives its spawn sites to `closure_summary`), so the node that runs the
@@ -6289,7 +6293,7 @@ program stayed with the old pipeline ("a function value stored behind a referenc
 | `settle_moves` | final types: no tentative move |
 | `finish_via_calls` | the `writes_via` rule of the `Call` template |
 | the flag pass | the props of each `LocalDecl` and the join of 6.3 |
-| `dropped_params`, `held_params` | the `drops` and `holds` queries |
+| `dropped_params`, `held_params` | the `drops`, `holds` and `lost` queries |
 
 ### 6.7 Summaries
 
@@ -6323,14 +6327,18 @@ the body that leaves it), `Caller` (a place of a caller), `Group(adt)`.
 | `lends` | places that the body gives to code that it does not know | `Summary::lends`, `lent` |
 | `performs` | the operations and their capability interface, with their arguments | `performs`, `op_args`, `cap_runs`, `callee_ops` |
 | `aborts` | the abort destinations (by capability interface), `assert`, failures (`raises`) | `abortive`, `abortive_local`, `raises` |
+| `perform_after`, `perform_loose` | the order of the performs of different effects: the pairs `(e, f)` where the body can perform `f` after `e`, and the effects with no known order. A call that runs the clauses of two local handlers uses it: a use of a value by a run after the run that moves it is W0302 or W0502 (`Handlers::after_runs`; hole hunt round 20) | none (a hole before) |
 | `multi` | the capability interfaces through which the body can resume more than once | `multi`, `reach_repeats` |
 | `runs` | each function value of the interface that the body runs: once or many, as a task or not, with which places (and, for a task, the places that the body writes and reads while it runs), if the body can perform or abort after the run (`then`, follow-up F19.4), and the places that the tasks of the body write and read while it runs the value as plain code (`during`, stage R0e fix); for a value that the body only gives to code of a caller, the values and arguments of that code (`via_only`, `via`, stage R0e fix 3); for a closure, the spawn sites of a task of a scope of its maker that runs the value (`TaskHow::tasks`, stage R0f); a run of a function with no body (`TaskHow::no_body`, stage R0f); if the runs at one time get separate places (`TaskHow::apart`, ADR 0029 stage F4, 5.29) | `lent`, `repeats`, `task_runs`, `op_fns`, `held_run` |
 | `waits` | for each effect: the places that the tasks that can run while the body waits at an operation of the effect for a handler of a caller change and read (follow-up F19.5, 6.4). A key with no places: such a task runs, but it touches no place of the interface | none (the old pipeline misses R3-1 and R3-2) |
 | `tasks` | the footprints of the tasks that the body starts in a scope that it does not own, and the capabilities that they hold; the task handles of the interface (parameters, captures) that the body joins on each normal path (a must part: `joined_at` at the run node, O3-9), and those of them that it joins on each path of an abort too (`abort_joins`, a must part, follow-up F19.3: else `joined_at` at `Ret` of the run node) | `spawns`, `tasks`, `task_effects`, `pins` |
 | `ret` | the abstract value of `_0`: places, closures (their environment in interface terms), capabilities, tasks (`ret.tasks`, follow-up F19.3: the spawn sites of the part `tasks` whose handle `_0` holds at each `Return`, and no other value), results of code of a caller | `ret`, `RetFn`, `ret_refs` |
 | `stores` | the values that the body writes behind a reference parameter, into an environment field, or into an `rc` object | `stores`, `fn_stores`, `group_stores`, `stored_behind` |
+| `stale` | the interface places of the references that the body leaves in a slot at its `Return` and that a change of the body after the store can make invalid. The caller changes them again at the last node of the call (`templates::stale_at_end`; hole hunt round 19) | none (a hole before) |
+| `stale_again` | as `stale`, but a second run of the body makes the reference of the first run invalid (`b.e.push(1); b.refs.push(&b.e[0])`): a caller that can run the body more than once makes the change again | none (a hole before) |
+| `self_read` | the places behind a parameter that the body changes before it reads the references that the caller has behind the same parameter. An argument with a reference to such a place is W0312 (`apply::self_reads`; hole hunt round 19) | none (a hole before) |
 | `drops`, `holds` | the type parameters (and, for `holds`, each parameter) of values that the body drops, or holds across a node that can abort or resume more than once | `drops`, `holds` |
-| `forks` | the type parameters of values that a `fork` branch of the body captures (plan stage F20, OL-NR-ptrfork): a nonportable type argument is W0401 at a call | none (the old pipeline misses OL-NR-ptrfork) |
+| `forks` | the type parameters of values that a `fork` branch of the body captures (plan stage F20, OL-NR-ptrfork): a nonportable type argument, or a closure in an argument of the type that holds a nonportable value, is W0401 at a call | none (the old pipeline misses OL-NR-ptrfork) |
 | `uses`, `moves` | the environment fields and upvars that the body uses or moves when it runs | `late_join` uses, `moved_captures` |
 | `rebinds` | the `ByRef` captures and upvars that the body gives a whole new value on each path to its `Return` (a must part). At the run node they get `rebound_at` at `Ret`, before the `points_into` of the new value from `stores`, so an old place does not stay (F3-11). A path that can abort has no `Ret`, so it needs no new value | none (F3-11 is open today) |
 | `uniq_needs` | interface places that the body gives to a `@ uniq` parameter | `uniq_needs` |
@@ -6702,10 +6710,29 @@ in the default set):
 - The code of a caller can keep a reference that a run or an operation gives it, or have one of
   its own. So a summary says which of these places can be gone at a later run (`Run::lost`) or
   operation (`Summary::op_places`), and which places change before one.
+  - A run or a change in a clause of the body is also at the nodes that run the clause
+    (`changed_first`, `clause_sites`).
+  - A clause at a run node sees the changes that come first after the uses of the node
+    (`handlers::late_uses`): the changes of the callee, and the ends of the locals of the runs.
+  - An abort path of a call has the changes of its late runs and tasks at `FrameEnd`
+    (`templates::changes_before_abort`; program 398, test `runs_and_handlers.rs`).
+- `Run::turns` of a function value has the other values of the interface that the body can run before
+  it, and between two runs of it. A caller emits the task of each value alone, so it changes the
+  places of the values in between before the next run (`Applied::between`; programs 458 and 461, test
+  `callback_turns.rs`).
+- The references that a value stores come into their places at `Ret`. `Applied::behind` has the places
+  that other values change that the callee can run later: a task slot changes them at `Ret` too
+  (program 463, test `callback_refs.rs`).
+- A closure can start a task in a scope of its maker. `Summary::task_uses` has the places of the
+  task, and `Run::follows` has the values that can run after the start (program 455).
 - A function can keep a reference while code of its caller runs. A run gives this in `Run::kept`,
   an operation in `OpPlaces::kept` (with the effect of the operation). The caller compares these
   places with what the callback or the clause changes at the call: W0312 (`roots::KEPT`,
   `roots::KEPT_OP`; programs 380 and 381, test `kept_rc_refs.rs`).
+  - A callee can change a place after it runs a value. If the value waits at a `multi` operation, a
+    later `resume` continues a copy of its frame. So the summary has the changes after a run
+    (`Run::later`), and the caller that knows the value compares them with `OpPlaces::kept`: W0312
+    (`roots::KEPT_COPY`, `templates::rest_copies`; program 454, test `moved_calls.rs`).
   - The handles on the way to an argument (`Sigma::deps`) are kept places too: a new value of an
     `Rc` handle can free the object behind it (`apply::kept_places`).
   - The code around a clause waits while the clause runs. So a run or an operation in a clause
@@ -6838,6 +6865,17 @@ in the default set):
   a caller can do is on some paths only (`RunOf::maybe`): the block of such a run node
   is not a block that runs the value (hole H5b of the second review of the ABC
   preview, F12-fix2: `fn outer(f, c) { maybe(f, c) }`).
+  The search runs over the nodes of the function, with the nodes of its `scope` and
+  handled bodies (`factgen::unsure_runs`, hole hunt round 18).
+- A run in part `runs` also has `late` (`Run::late`): a path of the body reaches an abort
+  before a sure run of the value. A linear closure that goes to such a parameter gets a
+  held node at the call (`templates::held_closure`) with `may_abort`, so each captured
+  linear value needs `on abort` (W0602). `caught` (`Run::caught`) says that a
+  handler of the callee can catch such an abort: the node has `may_abort` then also if the
+  call node has none. The part `lost` (`Summary::lost`) says the same for a type parameter
+  of the part `holds` (hole hunt round 18, program 400).
+  `Run::before` (track P) is about the value of the parameter in the frame of the callee, and
+  counts an operation of a caller too. The two parts came from two branches, and both stay.
 - A closure maker whose result is linear (`Ret::linear` of one of its values, also
   through a maker of makers, `templates::gives_linear`) that goes to a callee is
   W0601 at the call, also when the callee runs the maker: the callee does not know

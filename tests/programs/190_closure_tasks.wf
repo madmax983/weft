@@ -174,12 +174,13 @@ fn linear_result() / async {
     }
 }
 
-// Clean: the body joins the handle and consumes the result.
+// The body joins the handle and consumes the result. But a cancel at the `join`,
+// when the task is done, loses the result: its type has no `on abort` (F3-6).
 fn linear_result_joined() / async {
     scope { s =>
         let s2 = s
         let h = s2.spawn(|| mk())
-        release(h.join())
+        release(h.join())   //~ W0602
     }
 }
 

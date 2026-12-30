@@ -93,7 +93,7 @@ fn list_element() {
 fn set_by_callee() {
     let l = [mk()]
     set(&l[0])   //~ W0304
-    l[0].b.clear()
+    l[0].b.clear()   //~ W0301
     print(l[0].r)
 }
 fn other_element() {

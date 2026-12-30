@@ -108,7 +108,16 @@ fn allowed_in_ir(var: &str) -> bool {
 /// changes when it runs again, at one node. Group E brings corpus 102 into
 /// scope, where a call of a function parameter that can resume more than
 /// once gives it.
+///
+/// The parameter of a clause that a clause of an inner handler runs (corpus
+/// 456, `argument_across_ok`): the second `resume` of the operation of the
+/// outer handler goes from the call to the code after the operation, and no
+/// node on this path binds the parameter. Main has the same facts. A change
+/// before the call gives no error, because no binding reaches it.
 fn open_in_ir(file: &str, body: &str, lint: &str) -> bool {
+    if lint == "use_where_unbound" {
+        return file == "456_multi_runs.wf" && body == "argument_across_ok";
+    }
     lint == "gen_and_kill" && file == "102_wild_instances.wf" && matches!(body, "bump" | "count")
 }
 

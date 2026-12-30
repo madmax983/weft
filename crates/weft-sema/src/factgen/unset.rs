@@ -491,7 +491,10 @@ fn place_vars(
             continue;
         };
         for (i, d) in body.locals.iter().enumerate() {
-            for t in alpha::rc_targets(cx.tys, cx.roots, d.ty) {
+            for t in alpha::rc_targets(cx.tys, d.ty) {
+                if alpha::loose_fields(cx.tys, cx.roots, t).is_empty() {
+                    continue;
+                }
                 if inner.insert(t) {
                     slots.extend(alpha::group_fields(cx.tys, cx.facts, cx.roots, t));
                 }

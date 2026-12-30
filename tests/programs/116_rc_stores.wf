@@ -116,9 +116,16 @@ fn store_param_ref(c: Rc<Calls>, x: &u64) / mut(Calls) {
     c.fs.push(|| print(x + 0))
 }
 fn closure_param_group(c: Rc<Calls>) / mut(Calls) {
-    c.data.push(2)
     let put = |x: &u64| c.refs.push(x)
     put(&c.data[0])
+}
+// A false error: the object can hold a reference of a caller into `data`, and a
+// run of a closure that reads the list counts as a read of its references, also
+// if it only does a `push`.
+fn closure_param_group_late(c: Rc<Calls>) / mut(Calls) {
+    c.data.push(2)
+    let put = |x: &u64| c.refs.push(x)
+    put(&c.data[0])   //~ W0301 old:
 }
 fn store_closure_value(c: Rc<Calls>) / mut(Calls) {
     let n: u64 = 3
@@ -130,13 +137,13 @@ fn main() {
     let c = Rc.new(Cache { refs: Vec.new(), data: Vec.new() })
     fill_self(c.clone())
     fill_value(c.clone())
-    // C3: the default marker is the ir result; old: is the old pipeline: ledger `changed`, stage F17 (class D-C of group D)
-    print(c.refs.len(), c.data.len())   //~ W0301 old:
+    // `len` reads no reference of the list.
+    print(c.refs.len(), c.data.len())
     let k = Rc.new(Calls { fs: Vec.new(), refs: Vec.new(), data: Vec.new() })
+    k.data.push(2)
     closure_param_group(k.clone())
     store_closure_value(k.clone())
     let f = k.fs[0]
     f()
-    // C3: the default marker is the ir result; old: is the old pipeline: ledger `changed`, stage F17 (class D-C of group D)
-    print(k.refs.len())   //~ W0301 old:
+    print(k.refs.len())
 }

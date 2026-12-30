@@ -336,8 +336,8 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// handle place is a wildcard group (`rc_place`), the re-entry of a call
 /// gives its argument a borrow through the handle (`reentry_value`), and
 /// a maker that captures more versions of a part captures their join
-/// (`part_joins`, program 388): 900, 507 of them with the same reason.
-const GAP_BODIES: usize = 900;
+/// (`part_joins`, program 388): 899, 507 of them with the same reason.
+const GAP_BODIES: usize = 899;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

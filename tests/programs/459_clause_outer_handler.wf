@@ -1,0 +1,91 @@
+// Hole hunt round 26: a clause gives a closure to a callee. The code of the
+// closure performs an operation of a handler around the `handle` of the
+// clause. The clause of that handler runs while the callee runs the closure.
+
+effect Tick {
+    fn tick()
+}
+
+effect Ask {
+    fn ask()
+}
+
+fn work() {
+    tick()
+}
+
+struct S {
+    f: fn()
+}
+
+fn call(f: fn()) {
+    f()
+}
+
+fn field_bad() {
+    let v = [1]
+    handle Tick {
+        fn tick() {
+            v.clear()
+            resume(())
+        }
+    } in {
+        let r = &v[0]
+        let s = S { f: work }
+        handle Ask {
+            fn ask() {
+                call(|| {
+                    let g = s.f
+                    g()
+                })
+                resume(())
+            }
+        } in {
+            ask()
+        }
+        print(r) //~ W0301
+    }
+}
+
+fn closure_bad() {
+    let v = [1]
+    handle Tick {
+        fn tick() {
+            v.clear()
+            resume(())
+        }
+    } in {
+        let r = &v[0]
+        handle Ask {
+            fn ask() {
+                call(|| tick())
+                resume(())
+            }
+        } in {
+            ask()
+        }
+        print(r) //~ W0301
+    }
+}
+
+fn closure_ok() {
+    let v = [1]
+    handle Tick {
+        fn tick() {
+            v.clear()
+            resume(())
+        }
+    } in {
+        let r = &v[0]
+        print(r)
+        handle Ask {
+            fn ask() {
+                call(|| tick())
+                resume(())
+            }
+        } in {
+            ask()
+        }
+        print(v.len())
+    }
+}

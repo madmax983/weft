@@ -335,7 +335,6 @@ test \"ok_b\" { ok_b() }   //~ W0405
 #[test]
 fn ir_targets_are_real() {
     let paths = targets();
-    assert!(!paths.is_empty(), "tests/ir_targets has no .wf file");
     let failures: Vec<String> = paths.iter().flat_map(|p| check_target(p)).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -1,0 +1,64 @@
+// Runs that can resume more than once (hole hunt round 26, with a `multi`
+// operation). Each bad case has a clean case beside it.
+
+effect Pick { multi fn pick() -> bool }
+effect Ask { multi fn ask(r: &u64) -> u64 }
+effect Q { fn q() }
+
+fn take(v: Vec<u64>) { print(v.len()) }
+
+// 1: a clause gives a reference to an operation whose clause resumes twice.
+fn run_q() { q() }
+fn argument_across() {
+    let v = [1]
+    handle Pick { fn pick() { resume(true); v.clear(); resume(false) } } in {
+        handle Ask { fn ask(r) { let b = pick(); print(r); resume(1) } } in { //~ W0301
+            handle Q { fn q() { print(ask(&v[0])) } } in { run_q() }
+        }
+    }
+}
+fn argument_across_ok() {
+    let v = [1]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        handle Ask { fn ask(r) { let b = pick(); print(r); resume(1) } } in {
+            handle Q { fn q() { print(ask(&v[0])) } } in { run_q() }
+        }
+    }
+}
+
+fn then_fails(f: fn()) / fail { f(); fail("q") }
+
+// 2: the value can resume more than once, and then the callee fails.
+fn picky() / Pick { if pick() { print(1) } }
+fn multi_before_abort() / Pick {
+    let v = [1]
+    let h = || take(v)
+    handle Fail { fn fail(m) { () } } in { then_fails(|| picky()) } //~ W0503
+    h()
+}
+fn multi_before_abort_ok() / Pick {
+    handle Fail { fn fail(m) { () } } in { then_fails(|| picky()) }
+    let v = [1]
+    let h = || take(v)
+    h()
+}
+
+// 3: a value waits at a `multi` operation, the callee fails, and the code
+// after the `handle` changes the place that the value reads.
+fn reads(p: &Vec<u64>) / Pick { let r = &p[0]; pick(); print(r) }
+fn step(f: fn(&Vec<u64>), p: &Vec<u64>) / Pick, mut(p) {
+    handle Fail { fn fail(m) { () } } in { then_fails(|| f(p)) }
+    p.clear()
+}
+fn reads_across_abort() {
+    let p = [1]
+    handle Pick { fn pick() { resume(true); resume(false) } } in { step(reads, &p) } //~ W0312
+}
+fn reads_before() {
+    let p = [1]
+    handle Pick { fn pick() { resume(true); resume(false) } } in {
+        step(|q| print(q.len()), &p)
+    }
+}
+
+fn main() { }

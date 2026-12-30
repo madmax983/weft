@@ -1,0 +1,121 @@
+// A result whose references all have a stated place holds only this place (hole
+// hunt round 22). The references in the items of the list are behind the
+// result: a change of what they point to does not end the result. A read
+// through the result finds them, also if a call changed them.
+struct P<T> { x: u64, d: Vec<u64>, r: T }
+
+fn first(v: &Vec<P<&u64>>) -> &P<&u64> in v[] { &v[0] }
+fn any_first<T>(v: &Vec<T>) -> &T in v[] { &v[0] }
+fn firsts<T>(v: &Vec<T>, w: &Vec<T>) -> (&T in v[], &T in w[]) { (&v[0], &w[0]) }
+fn maybe_first<T>(v: &Vec<T>) -> Option<&T> { Some(&v[0]) }
+fn with<T>(v: &Vec<T>, t: T) -> (&T in v[], T) { (&v[0], t) }
+fn show(p: &P<&u64>) { print(p.r) }
+fn set(p: &P<&u64>, r: &u64) / mut(p.r) { p.r = r }
+
+fn clean_result() {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let p = first(&ps)
+    let q = any_first(&ps)
+    let g = ps.get(0)
+    w.push(1)
+    print(p.x + q.x + g.x)
+}
+
+fn clean_new_reference() {
+    let (u, w): (Vec<u64>, Vec<u64>) = ([1], [2])
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let p = first(&ps)
+    w.clear()
+    p.x = u[0] + 1
+    print(p.x)
+}
+
+// Each chain gives each item a reference into itself. The places do not grow
+// with the count of the chains.
+fn clean_chains() / par {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }, P { x: 1, d: [5], r: &w[0] }]
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    for p in ps { print(p.r) }
+}
+
+fn bad_read() {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let p = first(&ps)
+    w.clear()
+    print(p.r)   //~ W0301
+}
+fn bad_read_in_a_callee() {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let p = any_first(&ps)
+    w.clear()
+    show(p)   //~ W0301
+}
+fn bad_read_of_an_item() {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let p = ps.get(0)
+    w.clear()
+    print(p.r)   //~ W0301
+}
+fn bad_read_of_a_part() {
+    let (u, w): (Vec<u64>, Vec<u64>) = ([1], [2])
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let qs = [P { x: 1, d: [4], r: &u[0] }]
+    let (a, b) = firsts(&ps, &qs)
+    u.clear()
+    print(a.x + b.x)
+    print(b.r)   //~ W0301
+}
+fn bad_read_of_an_option() {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    match maybe_first(&ps) {
+        Some(p) => { w.clear(); print(p.r) }   //~ W0301
+        None => {}
+    }
+}
+fn bad_value_with_no_place() {
+    let (u, w): (Vec<u64>, Vec<u64>) = ([1], [2])
+    let rs = [&w[0]]
+    let (a, b) = with(&rs, &u[0])
+    print(a)
+    u.clear()
+    print(b)   //~ W0301
+}
+fn bad_store_through_the_result() {
+    let (u, w): (Vec<u64>, Vec<u64>) = ([1], [2])
+    let ps = [P { x: 1, d: [4], r: &w[0] }]
+    let p = first(&ps)
+    set(p, &u[0])
+    u.clear()
+    print(ps[0].r)   //~ W0301
+}
+fn bad_change_after_a_chain() / par {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }, P { x: 1, d: [5], r: &w[0] }]
+    ps.par_iter().for_each(|p| { p.r = &p.d[0] })
+    ps[0].d.clear()
+    print(ps[0].r)   //~ W0301
+}
+fn bad_reference_from_a_chain() / par {
+    let w: Vec<u64> = [2]
+    let ps = [P { x: 1, d: [4], r: &w[0] }, P { x: 1, d: [5], r: &w[0] }]
+    let rs: Vec<&u64> = ps.par_iter().map(|p| p.r).collect()
+    w.clear()
+    for r in rs { print(r) }   //~ W0301
+}
+
+fn main() {
+    clean_result()
+    clean_new_reference()
+    clean_chains()
+}
