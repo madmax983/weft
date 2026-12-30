@@ -4,6 +4,7 @@ tasks. This part comes after the call of `sim.clock.advance` (`Advance`), becaus
 step of the quantum loop can be that call (stage V).
 -/
 import Weft.Safety.Advance
+import Weft.Safety.ForkWait
 
 namespace Weft.Safety
 open Weft.Sem Weft.IR
@@ -14,6 +15,277 @@ def QState (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     (c : Nat) (s : State) : Prop :=
   (RunInv env tys B ann s ∧ s.cur = c) ∨
     (SchedN env tys B ann s ∧ (s.flow = .block ∨ s.flow = .done))
+
+/-- A block of the running task at its `fork` mark gives the scheduler invariant: the
+task waits for the scope of the fork, which it owns, and a task of the fork is not done
+(stage FK). -/
+theorem sched_after_fwait {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : RunInv env tys B ann s)
+    (hF : ForkTop env tys B ann s) (hnf : NoFresh s) (sid : Nat) (ts : List Nat) (he : HEnv)
+    (fs : List SFrame) (hfr : s.frames = .fork sid ts he :: fs) (hnd : ¬ TsDone s ts) :
+    SchedN env tys B ann (waitedState s sid) ∧ (waitedState s sid).flow = .block := by
+  have hown := forkTop_own hF
+  refine sched_blk h.toRunBase (.scope sid) hnf (OwnInvF.of_own' hown.1 (forkTop_allCode hF).flat)
+    hown.2 (by intro e; cases e)
+    (fun t hwk e => .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, ⟨sid, rfl⟩, rfl, hwk,
+      forkTop_seq hF e⟩))))))))
+    ?_ (fun _ e => by cases e) (fun _ e => by cases e)
+  rintro _ e; cases e
+  obtain ⟨sid', ts', g, fs', hfr', -, hsc, -, -, -, hkd⟩ := hF
+  rw [hfr] at hfr'
+  simp only [List.cons.injEq, SFrame.fork.injEq] at hfr'
+  obtain ⟨⟨rfl, rfl, -⟩, -⟩ := hfr'
+  obtain ⟨sc, h1, h2, -⟩ := hsc
+  obtain ⟨sc0, e0, hts⟩ := hkd
+  rw [h1] at e0; cases e0
+  exact ⟨sc, h1, h2, fun hcd => hnd fun c hc tc htc => hcd c (hts c hc) tc htc⟩
+
+/-- `Clr` of one task, then of a list, is `Clr` of the list with the task in front. -/
+theorem Clr.cons {t : Nat} {ts : List Nat} {s s1 s2 : State} (h1 : Clr [t] s s1)
+    (h2 : Clr ts s1 s2) : Clr (t :: ts) s s2 := by
+  obtain ⟨hr1, hz1, g1, hm1, hg1⟩ := h1
+  obtain ⟨hr2, hz2, g2, hm2, hg2⟩ := h2
+  refine ⟨by rw [hr1] at hr2; exact hr2, hz2.trans hz1, fun k u => g2 k (g1 k u),
+    ⟨fun k => ?_, fun k u => (hm2.st _ _).trans (hm1.st _ _), fun k u => (hm2.wait _ _).trans (hm1.wait _ _),
+      fun k u => (hm2.waitSeq _ _).trans (hm1.waitSeq _ _)⟩, fun k u => ?_⟩
+  · rw [hm2.get, hm1.get]; cases s.tasks[k]? <;> rfl
+  · rcases hg1 k u with e1 | ⟨m1, e1⟩ <;> rcases hg2 k (g1 k u) with e2 | ⟨m2, e2⟩
+    · exact .inl (e2.trans e1)
+    · exact .inr ⟨by simp [m2], (show g2 k (g1 k u) = _ by rw [e2, e1])⟩
+    · exact .inr ⟨by simpa using .inl (List.mem_singleton.mp m1), (show g2 k (g1 k u) = _ by rw [e2, e1])⟩
+    · exact .inr ⟨by simp [m2], (show g2 k (g1 k u) = _ by rw [e2, e1])⟩
+
+/-- The loop of a `fork` mark over the results of its tasks, when each result of a value
+is the unit (stage FK): the loop gives a unit for each task and clears the results. -/
+theorem run_forkVals {β : Type} (F : Nat → List Val → M (ForInStep (List Val)))
+    (hF : ∀ (t : Nat) (s : State) (x : Weft.Sem.Task) (acc : List Val), s.tasks[t]? = some x →
+      (∀ v, x.result = some (.ok v) → v = .unit) →
+      ∃ s1, StateT.run (ExceptT.run (F t acc)) s = (.ok (.yield (acc ++ [.unit])), s1) ∧ Clr [t] s s1)
+    (k : List Val → M β) :
+    ∀ (ts : List Nat) (s : State) (acc : List Val), (∀ t ∈ ts, ∃ x : Weft.Sem.Task,
+      s.tasks[t]? = some x ∧ ∀ v, x.result = some (.ok v) → v = .unit) →
+    ∃ s', StateT.run (ExceptT.run (forIn ts acc F >>= k)) s =
+      StateT.run (ExceptT.run (k (acc ++ ts.map fun _ => .unit))) s' ∧ Clr ts s s'
+  | [], s, acc, _ => ⟨s, by simp only [List.forIn_nil, run_bind, run_pure, List.map_nil,
+      List.append_nil], rfl, rfl, _, ⟨fun k => by cases s.tasks[k]? <;> rfl, fun _ _ => rfl,
+      fun _ _ => rfl, fun _ _ => rfl⟩, fun _ _ => .inl rfl⟩
+  | t :: ts, s, acc, h => by
+    obtain ⟨x, hx, hv⟩ := h t (by simp)
+    obtain ⟨s1, h1, hC1⟩ := hF t s x acc hx hv
+    obtain ⟨s2, h2, hC2⟩ := run_forkVals F hF k ts s1 (acc ++ [.unit]) fun u hu => by
+      obtain ⟨y, hy, hv⟩ := h u (by simp [hu])
+      obtain ⟨-, -, g1, hm1, hg1⟩ := hC1
+      refine ⟨g1 u y, by rw [hm1.get, hy]; rfl, fun v e => ?_⟩
+      rcases hg1 u y with e1 | ⟨-, e1⟩
+      · exact hv v (by rw [← e1]; exact e)
+      · rw [e1] at e; cases e
+    refine ⟨s2, ?_, hC1.cons hC2⟩
+    rw [List.forIn_cons]
+    simp only [run_bind, h1] at h2 ⊢
+    simpa using h2
+
+/-- The run of the `fork` mark when each task is done and the scope has no failure and no
+fan (stage FK): the loop over the results gives a unit for each task, then the tuple goes to
+the frame below the mark. -/
+theorem run_forkStep_ok (env : Env) (s : State) (sid : Nat) (ts : List Nat) (g : Frame)
+    (fs : List SFrame) (hfr : s.frames = .fork sid ts g.henv :: .code g :: fs) (hd : TsDone s ts)
+    (sc : ScopeRec) (hsc : s.scopes[sid]? = some sc) (hfm : sc.failure = none)
+    (hfan : sc.fan = none) (hres : ∀ t ∈ ts, ∃ x : Weft.Sem.Task, s.tasks[t]? = some x ∧
+      ∀ v, x.result = some (.ok v) → v = .unit) :
+    ∃ s', StateT.run (ExceptT.run (forkStep env)) s =
+      StateT.run (ExceptT.run (deliver env (.tuple (ts.map fun _ => .unit)))) s' ∧
+      Clr ts { s with frames := .code g :: fs } s' := by
+  unfold forkStep
+  simp only [run_bind, run_get, hfr, List.head?_cons, run_allM_isDone, ts_isDone hd, ↓reduceIte,
+    run_pop s _ _ hfr]
+  simp only [hsc, hfm, hfan]
+  refine run_forkVals _ (fun t s x acc hx hv => ?_) _ ts _ [] hres
+  unfold taskOf
+  simp only [run_bind, run_get, hx, run_pure]
+  split
+  · rename_i v hr
+    rw [hv v hr]
+    simp only [setTask, run_bind, run_modify, run_pure]
+    refine ⟨_, rfl, rfl, by simp, fun k u => if t = k then { u with result := none } else u,
+      ⟨fun k => ?_, fun k u => ?_, fun k u => ?_, fun k u => ?_⟩, fun k u => ?_⟩
+    · show (s.tasks.modify t _)[k]? = _
+      rw [Array.getElem?_modify]; split
+      · rfl
+      · cases s.tasks[k]? <;> rfl
+    · split <;> rfl
+    · split <;> rfl
+    · split <;> rfl
+    · by_cases e : t = k
+      · exact .inr ⟨by simp [e], by simp [e]⟩
+      · exact .inl (by simp [e])
+  · exact ⟨s, rfl, rfl, rfl, _, ⟨fun k => by cases s.tasks[k]? <;> rfl, fun _ _ => rfl,
+      fun _ _ => rfl, fun _ _ => rfl⟩, fun _ _ => .inl rfl⟩
+
+/-- The deliver of the tuple of a `fork` to the frame `g` below the mark (stage FK): what
+the other tasks see. The step pops the mark and changes one cell of `g`. -/
+theorem othersStep_forkDeliv {Q s4 : State} {sid : Nat} {ts : List Nat} {h : HEnv} {g : Frame}
+    {fs : List SFrame} (hQf : Q.frames = .fork sid ts h :: .code g :: fs)
+    (hDO : DelivOut g fs { Q with frames := .code g :: fs } s4) (hO : Others Q) (hown : OwnInv Q) :
+    OthersStep Q s4 ∧ CalmP Q s4 := by
+  obtain ⟨hcD, hk4, hc4, hl4, -, ⟨g', hfr4, hcg⟩, l0, b, hb0, hb4⟩ := hDO
+  have hcp : CalmP Q s4 := CalmP.trans hcD (calm_same rfl rfl)
+  have hgQ : SFrame.code g ∈ Q.frames ++ contFrames Q := by rw [hQf]; simp
+  have hbc : IsCell Q b := .inl ⟨.code g, by rw [hQf]; simp, l0, ownCell_cellOf hb0⟩
+  have hkeep : ∀ a, a ≠ b → Keeps Q s4 a := fun a e => .inl (hb4 a e)
+  refine ⟨⟨fun w hw _ l a ha => ?_, fun w hw l a ha => ?_,
+    bgKeep_of_calmP (fun a hca => ⟨hkeep a ?_, by rw [hc4]; exact hca⟩) hcp,
+    markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hcp.expired]; exact hx))⟩, hcp⟩
+  · have hab : a ≠ b := by
+      rintro rfl
+      exact (hO w hw l a ha).2 (.code g) hgQ l0 (ownCell_cellOf hb0)
+    have hca : IsCell Q a := .inr ⟨w, List.mem_append_right _ hw, l, ha⟩
+    refine ⟨hkeep a hab, by rw [hk4], linKeepAt_of_eq hl4, fun b' hb' => hkeep b' ?_⟩
+    rintro rfl
+    exact (hown.out a b' hca hb').1 hbc
+  · rw [hfr4, hcp.conts.frames] at hw
+    rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · refine .inl ⟨.code g, hgQ, l, ?_⟩
+        rw [cellOf_code] at ha ⊢; rw [← hcg]; exact ha
+      · exact .inl ⟨w, by rw [hQf]; simp [hw], l, ha⟩
+    · exact .inl ⟨w, List.mem_append_right _ hw, l, ha⟩
+  · rintro rfl
+    have := hown.capC _ hbc
+    rw [this] at hca; cases hca
+  · rw [hfr4, hcp.conts.frames] at hw
+    rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · exact .inl rfl
+      · exact .inr (by rw [hQf]; simp [hw])
+    · exact .inr (List.mem_append_right _ hw)
+
+/-- A step of a task at its `fork` mark when each task of the fork is done (stage FK):
+no UB, and the invariant of the running task holds after it. With a failure of the scope
+that the task did not see, the unwinding of `fail` starts after the results of the tasks
+go; else the frame below the mark gets the tuple of the results. -/
+theorem fork_done_step {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) {s : State}
+    (hR : RunInv env tys B ann s) (hfl : s.flow = .cont) (hF : ForkTop env tys B ann s)
+    (hnf : NoFresh s) {sid : Nat} {ts : List Nat} {g : Frame} {fs : List SFrame}
+    (hfr : s.frames = .fork sid ts g.henv :: .code g :: fs) (hd : TsDone s ts) :
+    Safe (step env) s fun _ s' => RunInv env tys B ann s' ∧ s'.cur = s.cur := by
+  obtain ⟨sid', ts', g', fs', hfr', hW, hcur, hC, hdj, hid, hkd⟩ := id hF
+  rw [hfr] at hfr'
+  simp only [List.cons.injEq, SFrame.fork.injEq, SFrame.code.injEq] at hfr'
+  obtain ⟨⟨rfl, rfl, -⟩, rfl, rfl⟩ := hfr'
+  obtain ⟨sc, hsc, how, hhe, hpr, hfan⟩ := hcur
+  obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
+    -, -, -, hFT, -⟩ := id hW
+  -- The tasks of the fork are done children of the scope, with results of no linear value.
+  have hkid : ∀ c ∈ ts, c ≠ s.cur ∧ ∃ x : Weft.Sem.Task, s.tasks[c]? = some x ∧
+      x.scope ≠ none ∧ x.st = .done := by
+    intro c hc
+    obtain ⟨sc0, e0, hch⟩ := hkd
+    rw [hsc] at e0; cases e0
+    have hlt : sc.owner < c := (hR.scopes sid sc hsc).2 c (hch c hc)
+    obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hc
+    obtain ⟨x, hx, hxs, -⟩ := hFT.2.2 k c hk
+    exact ⟨Nat.ne_of_gt (how ▸ hlt), x, hx, by rw [hxs]; simp, hd c hc x hx⟩
+  unfold Safe
+  rw [run_step_fork env s sid ts g.henv _ hfr]
+  cases hfm : sc.failure with
+  | some m =>
+    rw [run_forkStep_fail env s sid ts g fs hfr hd sc hsc m hfm hpr]
+    have hfS := fork_fail_mid hP hF hnf hR.oth (forkTop_own hF).2 hP.tyEq hR.scopes hfr hsc hfm
+    have hsd := hfS.1.2.steady
+    have hR2 := run_after_step hR.toRunBase hfl (.ofT hfS.1.1) hsd
+      (others_ok hR.oth hfS.2 hsd).1 (others_ok hR.oth hfS.2 hsd).2.1
+      (others_ok hR.oth hfS.2 hsd).2.2.1 (others_ok hR.oth hfS.2 hsd).2.2.2 (.inl rfl)
+    have hU2 : UnwI env tys B ann (forkFailState s sid sc m g fs) :=
+      hfS.1.1.elim (fun h => .inr (.inr (.inl h))) (fun h => .inr (.inr (.inr h)))
+    obtain ⟨S3, h3, hC3⟩ := run_doneResults env ts (forkFailState s sid sc m g fs) fun c hc => by
+      obtain ⟨hcc, x, hx, hxs, -⟩ := hkid c hc
+      obtain ⟨x0, hx0, hok0, -⟩ := hR.task c (lt_of_getElem? hx) hcc
+      rw [hx] at hx0; cases hx0
+      refine ⟨x, hx, fun v e => ?_⟩
+      rcases hok0.2.2.2.2 with h | h | h | ⟨⟨m, h⟩ | h, -⟩
+      · exact absurd h hxs
+      · rw [h] at e; cases e
+      · exact h.2 v e
+      · rw [h] at e; cases e
+      · rw [h] at e; cases e
+    have hR3 := runInv_clr hR2.toRunBase hfl hU2 hC3 hkid
+    have hf3 : S3.frames = .unwind [] [] (.fail m g.henv) true [] :: .code g :: fs := by
+      rw [hC3.rest]; rfl
+    have e : StateT.run (ExceptT.run ((doneResults env ts >>= addToUnwind []) >>= fun _ => pure ()))
+        (forkFailState s sid sc m g fs) = (.ok (), S3) := by
+      simp only [run_bind, h3]
+      unfold addToUnwind
+      simp only [run_bind, run_get, hf3, run_modify, List.nil_append, List.append_nil, run_pure]
+      rw [← hf3]
+    rw [e]
+    exact ⟨hR3, by rw [hC3.rest]; rfl⟩
+  | none =>
+    -- Each result of a value is the unit: the shape of each task is the unit.
+    have hres : ∀ t ∈ ts, ∃ x : Weft.Sem.Task, s.tasks[t]? = some x ∧
+        ∀ v, x.result = some (.ok v) → v = .unit := by
+      intro c hc
+      obtain ⟨hcc, x, hx, hxs, -⟩ := hkid c hc
+      obtain ⟨x0, hx0, hok0, -⟩ := hR.task c (lt_of_getElem? hx) hcc
+      rw [hx] at hx0; cases hx0
+      refine ⟨x, hx, fun v e => ?_⟩
+      obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hc
+      obtain ⟨x1, hx1, -, hsh⟩ := hFT.2.2 k c hk
+      rw [hx] at hx1; cases hx1
+      have hkl : k < ks.length := by
+        rw [← hFT.1]; exact (List.getElem?_eq_some_iff.mp hk).1
+      have hku : ks[k]? = some .unit := by
+        rw [List.getElem?_eq_getElem hkl, hFT.2.1 _ (List.getElem_mem hkl)]
+      rw [hku] at hsh
+      rcases hok0.2.2.2.2 with h | h | ⟨h, -⟩ | ⟨⟨m, h⟩ | h, -⟩
+      · exact absurd h hxs
+      · rw [h] at e; cases e
+      · obtain ⟨v', hv', hvk⟩ := h .unit hsh
+        rw [hv'] at e; cases e
+        cases v <;> simp_all [ValOk]
+      · rw [h] at e; cases e
+      · rw [h] at e; cases e
+    obtain ⟨S', e1, hClr⟩ := run_forkStep_ok env s sid ts g fs hfr hd sc hsc hfm hfan hres
+    rw [e1]
+    -- The state with the results cleared and the mark still on top.
+    let Q : State := { s with tasks := S'.tasks }
+    have hCQ : Clr ts s Q := by
+      obtain ⟨gg, hm, hg⟩ := hClr.rcd
+      exact ⟨rfl, hClr.size, gg, ⟨hm.get, hm.st, hm.wait, hm.waitSeq⟩, hg⟩
+    have hQ : RunInv env tys B ann Q := runInv_clrG hR.toRunBase hfl hCQ
+      (fun e => .ofFork (forkTop_seq hF e) (noFresh_seq hnf e)) hkid
+    have hS' : S' = { Q with frames := .code g :: fs } := hClr.rest
+    rw [hS']
+    have hQf : Q.frames = .fork sid ts g.henv :: .code g :: fs := hfr
+    have hFQ : ForkTop env tys B ann Q := forkTop_seq hF (hCQ.seq)
+    obtain ⟨sidQ, tsQ, gQ, fsQ, hfrQ, hWQ, -, hCQ', hdQ, hidQ, -⟩ := id hFQ
+    rw [hQf] at hfrQ
+    simp only [List.cons.injEq, SFrame.fork.injEq, SFrame.code.injEq] at hfrQ
+    obtain ⟨⟨rfl, rfl, -⟩, rfl, rfl⟩ := hfrQ
+    have hownQ := forkTop_own hFQ
+    have hnfQ : NoFresh Q := noFresh_seq hnf hCQ.seq
+    have hown3 : OwnInv { Q with frames := .code g :: fs } :=
+      own_sub hownQ.1 rfl rfl rfl (fun a ⟨w, hw, l, hl⟩ => ⟨w, by rw [hQf]; exact .tail _ hw, l, hl⟩)
+        (linsUp_of_eq rfl) (contsSame_of_eq rfl rfl)
+    have hW3 : ForkWaits env tys B ann { Q with frames := .code g :: fs } g fs sid ts :=
+      forkWaits_keepP g fs sid ts hWQ (fun _ _ _ _ _ => ⟨keeps_refl _ _, rfl⟩)
+        (fun _ h => ⟨keeps_refl _ _, h⟩) hownQ.2 hown3 (fun w hw => .inl hw)
+        (fun _ _ _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _) (ScopesKeep.refl _)
+    have hC3 : Chain env tys B ann { Q with frames := .code g :: fs } g.body g.henv fs :=
+      chain_keep fs g.body g.henv hCQ' (fun _ _ _ _ _ => ⟨keeps_refl _ _, rfl⟩)
+        (fun _ h => ⟨keeps_refl _ _, h⟩) hownQ.2 hown3 (fun w hw => .inl (.tail _ hw))
+        (fun _ _ _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _) (Nat.le_refl _) (fun _ _ h => h)
+        (ScopesKeep.refl _) (fun h => h) (Nat.le_refl _)
+    refine safe_mono _ _ _ _ (deliver_fork env tys B ann hP { Q with frames := .code g :: fs } g fs
+      sid ts rfl hW3 hC3 (by rw [hQf] at hdQ; exact (List.pairwise_cons.mp hdQ).2) hown3
+      hownQ.2 hidQ (hnfQ.keep (contsSame_of_eq rfl rfl)) hP.tyEq) ?_
+    rintro _ s' ⟨s4, ⟨⟨h04, hnf4⟩, hPM4, hDO⟩, rfl⟩
+    obtain ⟨hOS, hcp⟩ := othersStep_forkDeliv hQf hDO hQ.oth hownQ.1
+    have hsd := hcp.steady
+    refine ⟨run_after_step hQ.toRunBase hfl (.inl ⟨h04, hnf4⟩) hsd (others_ok hQ.oth hOS hsd).1
+      (others_ok hQ.oth hOS hsd).2.1 (others_ok hQ.oth hOS hsd).2.2.1
+      (others_ok hQ.oth hOS hsd).2.2.2 (.inr (.inl ⟨h04, hnf4, hPM4⟩)), ?_⟩
+    exact congrArg (fun v => v.2.1) hcp.1
 
 theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (fuel c : Nat) (s : State)
@@ -133,6 +405,13 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine safe_bind _ _ _ _ _ (advance_step hP (tick s) hR1.toRunBase rfl hav.1.1 hav.1.2 hav.2) ?_
       rintro _ s' ⟨hR', hcur⟩
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hcur⟩⟩
+    by_cases hfk : (StackInv0 env tys B ann (tick s) ∧ NoFresh (tick s)) ∧ AtFork env (tick s)
+    · -- A `fork` terminator (stage FK): the branch tasks start, the task waits at the mark.
+      refine safe_bind _ _ _ _ _ (fork_step env tys B ann hP (tick s) hR1.toRunBase hfk.1.1 hfk.1.2
+        hfk.2 t ht hok.2.2.1.1 hok.2.2.1.2) ?_
+      rintro _ s' ⟨hRB, hFT, hnf', hfl', hcur⟩
+      exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨⟨hRB, .ofFork hFT hnf',
+        .inl (hfl'.trans rfl)⟩, hcur⟩⟩
     by_cases hkw : NoWait (tick s)
     rotate_left
     · -- An unwinding waits for the children of its scopes, or a scope goes (stage X).
@@ -148,12 +427,41 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine safe_bind _ _ _ _ _ (fail_end hR1 hfr ht hsc) ?_
       rintro _ s' ⟨hS2, hfl2⟩
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inr hfl2⟩⟩
+    by_cases hft : ForkTop env tys B ann (tick s) ∧ NoFresh (tick s)
+    · -- The task waits at its `fork` mark (stage FK).
+      obtain ⟨hFT, hnfT⟩ := hft
+      obtain ⟨sid, ts, g, fs, hfr, -⟩ := id hFT
+      by_cases hnd : TsDone (tick s) ts
+      · -- Each task of the fork is done: the results go (stage FK).
+        refine safe_bind _ _ _ _ _ (fork_done_step hP hR1 rfl hFT hnfT hfr hnd) ?_
+        rintro _ s' ⟨hR', hcur⟩
+        exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hcur⟩⟩
+      · have hks := (forkTop_own hFT).2
+        refine safe_bind _ _ _ _ _ (fork_wait_step env tys B ann hP (tick s) hFT hnfT hks sid ts g.henv _
+          hfr hnd t ht (fun h => (hok.2.1 h).1) hR1.scopes hR1.oth hP.tyEq) ?_
+        rintro _ s' (rfl | hab | hab)
+        · -- The task blocks on the scope of the fork.
+          obtain ⟨hS2, hfl2⟩ := sched_after_fwait hR1 hFT hnfT sid ts g.henv _ hfr hnd
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
+        · -- A cancelled task aborts.
+          have hsd := hab.1.2.steady
+          have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inl hab.1.1))) hsd
+            (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
+            (others_ok hR1.oth hab.2 hsd).2.2.1 (others_ok hR1.oth hab.2 hsd).2.2.2 (.inl hab.1.2.2)
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
+        · -- An expired timeout or a failure of a scope fires.
+          have hsd := hab.1.2.steady
+          have hR' := run_after_step hR1.toRunBase rfl (.ofT hab.1.1) hsd
+            (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
+            (others_ok hR1.oth hab.2 hsd).2.2.1 (others_ok hR1.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP (tick s) (stackInv_congr hS rfl rfl rfl rfl) t ht
       hok.1 hok.2.2.1.2 hok.2.2.2.1 hok.2.1 hR1.scopes hkw
       hR1.noBlocked hR1.oth hR1.templ hR1.sep.templO
       (fun h => h.2.elim (fun a => hsp ⟨h.1, a⟩) fun a =>
-        a.elim (fun a => hjn ⟨h.1, a⟩) fun a => hav ⟨h.1, a⟩)
-      fun m pre hfr => Classical.byContradiction fun hsc => hfe ⟨m, pre, hfr, hsc⟩) ?_
+        a.elim (fun a => hjn ⟨h.1, a⟩) fun a =>
+          a.elim (fun a => hav ⟨h.1, a⟩) fun a => hfk ⟨h.1, a⟩)
+      (fun m pre hfr => Classical.byContradiction fun hsc => hfe ⟨m, pre, hfr, hsc⟩) hft) ?_
     rintro _ s' (⟨⟨hS', hsd⟩, ⟨hOK, hO', hbg, hmf⟩, hpf⟩ | ⟨hE, hK⟩ | hsl)
     · have hR' := run_after_stepG hR1.toRunBase rfl hS' hsd hOK hO' hbg hbg.2.2.2.2.2.2.1 hbg.2.2.2.2.2.2.2.2 hmf
         (by
@@ -570,7 +878,31 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
     exact .inl ⟨hR', hsd.view.2.1.trans hcur⟩
   rcases hst with ⟨-, h3, h4, -⟩ | ⟨-, h2, h3, h4⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, h2, h3, h4⟩ |
-    ⟨h1, -⟩
+    ⟨h1, -⟩ | ⟨-, h2, h3⟩ | ⟨h1, -⟩
+  rotate_right
+  · rw [hrd] at h1; cases h1
+  rotate_right
+  · -- A ready task at its `fork` mark (stage FK).
+    cases hs' : tc.suspended
+    · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h2
+      have hF := forkTop_seq h3 eT
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
+      exact hsafe _ (.inl ⟨⟨hB, .ofFork hF hnf, .inl hfl⟩, hcur⟩)
+    · obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok hs'
+      have hF := forkTop_seq h3 eT
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
+      have hks := (forkTop_own hF).2
+      refine hsafe _ (safe_bind _ _ _ _ _ (safe_checkInterruptN X tx htx
+        (live_shape (env := env) (.inl (forkTop_allCode hF)))) ?_)
+      rintro b X5 (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩ | ⟨rfl, hcn, hnu, rfl⟩)
+      · simp only [Bool.not_false, ↓reduceIte, h2]
+        exact .inl ⟨⟨hB, .ofFork hF hnf, .inl hfl⟩, hcur⟩
+      · -- An expired timeout fires at the start of the quantum.
+        have hab := fork_late hP hF hnf hB.oth hks hP.tyEq hB.scopes hL
+        exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩
+      · -- The task is cancelled.
+        have hab := fork_abort hP (hok.2.1 (htc ▸ hcn)).1 hF hnf hB.oth hks .cancelled
+        exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
   rotate_left 2
   · rw [hrd] at h1; cases h1
   · rw [hrd] at h1; cases h1
@@ -652,7 +984,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩
     · -- The timeout fires in a clause whose continuation is fresh: the clause frame unwinds.
       have hab := late_sleepF hP hS3 hB.oth (hL.late_noSpawn hB.scopes hS3.noSpawn)
-      exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inr (.inr (.inr (.inr hab.1.1))))), hab.1.2⟩, hab.2⟩
+      exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2⟩, hab.2⟩
     · -- The task is cancelled (stage X).
       have hab := abort_sleep hP (hok.2.1 (htc ▸ hcn)).1 hS3 hnf hB.oth .cancelled hnu
       exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
@@ -710,7 +1042,19 @@ theorem SchedN.live {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨t1, ht1, -, hst⟩ := hS.task j (lt_of_getElem? ht)
       rw [ht] at ht1; cases ht1
       rcases hst with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, h2, -⟩ | ⟨h1, -⟩ | ⟨h1, ⟨sid, h2⟩ | ⟨jn, h2⟩, -⟩ | ⟨h1, -⟩ |
-        ⟨h1, ⟨ks, h2⟩, -⟩
+        ⟨h1, ⟨ks, h2⟩, -⟩ | ⟨h1, -⟩ | ⟨h1, ⟨sid, h2⟩, -⟩
+      rotate_right
+      · -- A task at its `fork` mark waits for the tasks of the fork (stage FK).
+        obtain ⟨sc, hsc, how, hnd⟩ := hS.held.scope j t sid ht h1 h2
+        obtain ⟨c, hcm, tc, htc, hcd⟩ : ∃ c ∈ sc.children, ∃ tc : Weft.Sem.Task,
+            s.tasks[c]? = some tc ∧ tc.st ≠ .done :=
+          Classical.byContradiction fun hne => hnd fun c hcm tc htc =>
+            Classical.byContradiction fun hst => hne ⟨c, hcm, tc, htc, hst⟩
+        have hlt : sc.owner < c := (hS.scopes sid sc hsc).2 c hcm
+        have hcs : c < s.tasks.size := lt_of_getElem? htc
+        exact ih c tc (by omega) htc hcd
+      rotate_right
+      · exact hq j (hS.q.cover j t ht h1)
       rotate_right
       · -- An unwinding waits for a task with a larger number.
         obtain ⟨jn, -, hlt, tj, htj, hnd⟩ := hS.held.children j t ks ht h1 h2

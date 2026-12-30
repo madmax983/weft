@@ -9,6 +9,7 @@ invariant of that unwinding: `UnwInvR` on `rest`, each body of the fragment can 
 its end `fail` of `Fail` goes to the root handler, and the task aborts (`UnwF`).
 -/
 import Weft.Safety.ClauseRet
+import Weft.Safety.ForkInv
 namespace Weft.Safety
 open Weft.Sem Weft.IR
 
@@ -307,10 +308,12 @@ theorem chain_markT {env : Env} {tys : Tys} {B : BodyId → Prop}
   · cases e
 
 theorem IntAt.mark {s : State} {mk : SFrame} {m : String} {h : HEnv} {xs : List Nat}
-    {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc') : IntMark mk := by
-  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl, -⟩
+    {sc' : Array Weft.Sem.ScopeRec} (hi : IntAt s mk m h xs sc')
+    (hnf : ∀ sid ts h, mk ≠ .fork sid ts h) : IntMark mk := by
+  rcases hi with ⟨id, rfl, -⟩ | ⟨sid, sc, rfl | ⟨ts, h', rfl⟩, -⟩
   · exact .inr ⟨_, _, rfl⟩
   · exact .inl ⟨_, rfl⟩
+  · exact absurd rfl (hnf sid ts h')
 
 /-- The invariant of an unwinding after a timeout (U5b): an unwinding on the frames `rest`
 below the mark, with `fail("timeout")` with the handlers `h` of the mark after it. Each
@@ -325,7 +328,7 @@ its full invariant, and so do the frames `fs` below it. -/
 def UnwTH (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   ∃ (m : String) (g : Frame) (fs : List SFrame) (b : BodyId),
-    UnwInvR env (.fail m g.henv) (.code g :: fs) s ∧ Waits env tys B ann s g fs b ∧
+    UnwInvR env (.fail m g.henv) (.code g :: fs) s ∧ WaitsK env tys B ann s g fs b ∧
     AtMark env g ∧ Chain env tys B ann s g.body g.henv fs ∧ s.kept.size ≤ s.heap.size ∧ TmOk env tys B ∧ env.tys = tys
 
 /-- A timeout that fires after a part of a step of the top frame `f` (state `s1`, the top
@@ -349,7 +352,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hLn := hL.nextId
   obtain ⟨mk, m, h, xs, sc', pre, rest, hSf, hpre, hi, rfl⟩ := hL
   rcases pre with _ | ⟨x, pre⟩
-  · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl, -⟩ <;> simp at hSf
+  · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl | ⟨_, _, rfl⟩, -⟩ <;> simp at hSf
   simp only [List.cons_append, List.cons.injEq] at hSf
   obtain ⟨hx, hws⟩ := hSf
   have hpre' : ∀ y ∈ pre, isUnwind y = false := fun y hy => hpre y (List.mem_cons_of_mem _ hy)
@@ -366,7 +369,9 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
         obtain ⟨rfl, -⟩ := hws
         exact absurd (hpre' _ (List.mem_cons_self ..)) (by simp [isUnwind])
   obtain ⟨g, fs, hrest, hcf, ⟨b', hwg⟩, hmk⟩ :=
-    chain_mark ws.length ws f.body f.henv (Nat.le_refl _) hc pre mk rest hi.mark hws hpre'
+    chain_mark ws.length ws f.body f.henv (Nat.le_refl _) hc pre mk rest
+      (hi.mark fun sid ts h' e => chain_noFork ws f.body f.henv hc hac mk
+        (by rw [hws]; exact List.mem_append_right _ (List.mem_cons_self ..)) sid ts h' e) hws hpre'
   have hcm0 : Calm s s1 := hft.2.2.2.1
   have hs1sc : s1.scopes = s.scopes := by
     have hv := hcm0.1; simp only [schedView, Prod.mk.injEq] at hv; exact hv.2.2.2.2.2.1
@@ -375,16 +380,18 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hup : ScopesUp s.cur s.scopes sc' := hs1sc ▸ hs1cur ▸ hi.up
   obtain ⟨hhg, htm, hat⟩ : h = g.henv ∧ TmOk env tys B ∧ AtMark env g := by
     rcases hmk with ⟨id, rfl, h1, h2⟩ | ⟨sid, rfl, h1, sc0, h2, -, h3⟩
-    · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e, -⟩
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e | ⟨_, _, e⟩, -⟩
       · cases e; exact ⟨rfl, h2, .inl h1⟩
       · cases e
-    · rcases hi with ⟨_, e, -⟩ | ⟨_, sc, e, h4, h5, -, -, h6, -⟩
+      · cases e
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, sc, e | ⟨_, _, e⟩, h4, h5, -, -, h6, -⟩
       · cases e
       · cases e
         have h4 : s.scopes[sid]? = some sc := hs1sc ▸ h4
         rw [h2] at h4; cases h4
         obtain ⟨h7, h8, -⟩ := (hso sid _ h2).1 (by rw [h5]; simp)
-        exact ⟨h6.symm.trans h3, h7.tmOk h8, .inr h1⟩
+        exact ⟨h6.symm.trans h3, h7.tmOk h8, .inr (.inl h1)⟩
+      · cases e
   obtain ⟨⟨⟨r', ⟨W0, hA, hFU⟩, hks, -⟩, hst⟩, hos⟩ :=
     abort_ok hP htm.1 hfr hs1f hB hb hr hfo hc hd hnf hO hinv hinv1 hft p .cancelled hac
   have hW0 : W0 = (SFrame.code { f with pending := p } :: ws) ++ [] := by
@@ -475,7 +482,7 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hlt w (hwr w hw) l a ha) (fun j hn hj => hdf w (hwr w hw) j l a (ownCell_code hn hj) ha)
       (hO1 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ (hwr w hw), l, ha⟩))
   have hct : s.conts.size ≤ s1.conts.size := Nat.le_of_eq hcm1.conts.size.symm
-  refine .inr ⟨_, g, fs, b', hU2, waits_keep g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS, hat,
+  refine .inr ⟨_, g, fs, b', hU2, .inl (waits_keep g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS), hat,
     ?_, hks', htm, hty⟩
   exact chain_keep fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
@@ -551,7 +558,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun x hx => ⟨keeps_of_eq (hcap x hx), by rw [hcapt]; exact hx⟩
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
-  refine ⟨⟨⟨m, g, fs, b, hU', waits_keep g fs b hW hh hkc hks' hown' hsub
+  refine ⟨⟨⟨m, g, fs, b, hU', waitsK_keep g fs b hW hh hkc hks' hown' hsub
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, hat, ?_, hks', htm, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
@@ -703,7 +710,7 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU' w hw)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
   have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
-  refine ⟨m, g, fs, b, hU', waits_keep g fs b hW
+  refine ⟨m, g, fs, b, hU', waitsK_keep g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩

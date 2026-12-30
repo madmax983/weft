@@ -777,10 +777,11 @@ def rwhyOne (path : String) : IO (List String) := do
         | some cb => b := cb
         | none => return "prog: " ++ pwhyBody env tys fin b
       return "loop"
+    let tag := (← IO.getEnv "WEFTIR_RWHYF").isSome
     let mut out : List String := []
     for b in List.range n do
       if !fin.contains b then
-        out := rootOf b :: out
+        out := ((if tag then s!"{path} b{b}: " else "") ++ rootOf b) :: out
     return out
 
 /-- A trial check of the cleanup blocks of a body (step D part 1, a measure only): the

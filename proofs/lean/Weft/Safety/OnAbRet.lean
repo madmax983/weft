@@ -335,16 +335,18 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ P.frames ∨ w ∈ contFrames P :=
       fun w hw => .inl (hgw w hw)
     have hct : s.conts.size ≤ P.conts.size := by rw [hPct]; exact Nat.le_refl _
-    have hW' : Waits env tys B ann P g fs b :=
-      waits_keep g fs _ hW hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
+    have hW' : WaitsK env tys B ann P g fs b :=
+      waitsK_keep g fs _ hW hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
     have hC' : Chain env tys B ann P g.body g.henv fs :=
       chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j _ hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
-    rcases hdl with ⟨haa, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
+    rcases hdl with ⟨haa, hW1, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
       ⟨⟨m, rfl⟩, hatg, htm⟩
-    · exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW', hC',
+    · have hW1' : Waits env tys B ann P g fs b :=
+        waits_keep g fs _ hW1 hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
+      exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW1', hC',
         fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty, haa⟩)
     · exact .inr (.inr (.inr ⟨m, g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
   rcases hkind with ⟨hnu, hk⟩ | ⟨g, fs, rfl, rfl, hCg, ⟨fs0, af0, rest0, rfl⟩, hC0⟩

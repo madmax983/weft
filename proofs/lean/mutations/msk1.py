@@ -4,7 +4,7 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 p = root / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = "           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb &&\n"
+old = "           | _ => false) && capEnv tys c && !vecEnv tys c && retAllB env tys bs cb &&\n          spawnDestB"
 assert s.count(old) == 1
-s = s.replace(old, "           | _ => false) && true && !vecEnv tys c && retAllB env tys bs cb &&\n")
+s = s.replace(old, "           | _ => false) && true && !vecEnv tys c && retAllB env tys bs cb &&\n          spawnDestB")
 p.write_text(s)
