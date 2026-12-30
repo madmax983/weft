@@ -364,4 +364,40 @@ theorem forkSpawns_fr {env : Env} (sid : Nat) (pt : Weft.Sem.Task) (so : Option 
     rw [e]
     exact forkSpawns_fr sid pt so vs _ fs hvs' (by rw [h1.cur, h1.tsz]; omega)
 
+
+/-- The moves of the branch locals of a `fork` (stage FK): `kill_inv` for each local of `xs`
+(the locals and their cells), in order. The cells get `.moved` (`storeMoved`) and the locals
+leave the init state. -/
+theorem kills_inv {tys : Tys} {bd : Body} {f : Frame} {c : Cells} {O : Addr → Prop} :
+    ∀ (xs : List (LocalId × Addr)) (s : State) (i : Cells), FrameInv tys bd s f c i →
+      (∀ e ∈ xs, i.has e.1 = true ∧ f.cells[e.1]? = some (some e.2) ∧
+        freeOf (targets tys bd) i e.1 = true ∧ ((∀ e', ¬ LocalFits tys bd e.1 e') ∨ keptL bd e.1 = false) ∧
+        upvarL bd e.1 = false) → (xs.map (·.1)).Nodup →
+      FrameInv tys bd (storeMoved s (xs.map (·.2))) f c (i.run (xs.map fun e => .kill e.1)) ∧
+        Foot f O s (storeMoved s (xs.map (·.2)))
+  | [], s, i, hinv, _, _ => ⟨hinv, foot_refl f s⟩
+  | e :: xs, s, i, hinv, hx, hnd => by
+    obtain ⟨hi, ha, hfree, hkk, hu⟩ := hx e (List.mem_cons_self ..)
+    obtain ⟨hinv1, hft1⟩ := kill_inv (O := O) hinv e.1 hi e.2 ha hfree hkk hu
+    have hnd' := List.nodup_cons.mp hnd
+    have hisz : e.1 < i.size := by
+      rcases Nat.lt_or_ge e.1 i.size with h | h
+      · exact h
+      · rw [Cells.has] at hi; simp [Array.getD, Nat.not_lt.mpr h] at hi
+    have hhas : ∀ y, (i.run [.kill e.1]).has y = true → i.has y = true := fun y hy => has_kill_of hy
+    obtain ⟨hinv2, hft2⟩ := kills_inv xs (storeCell s e.2 .moved) (i.run [.kill e.1]) hinv1
+      (fun e' he' => by
+        obtain ⟨hi', ha', hfree', hkk', hu'⟩ := hx e' (List.mem_cons_of_mem _ he')
+        have hne : e.1 ≠ e'.1 := fun h => by
+          have hm : e'.1 ∈ xs.map (·.1) := List.mem_map_of_mem (f := fun x => x.1) he'
+          rw [← h] at hm; exact hnd'.1 hm
+        refine ⟨?_, ha', freeOf_mono hfree' hhas, hkk', hu'⟩
+        rw [has_kill i e.1 e'.1 hisz]; simp only [hne, ↓reduceIte]; exact hi') hnd'.2
+    refine ⟨?_, foot_trans hft1 hft2⟩
+    have e1 : i.run ((e :: xs).map fun e => CellOp.kill e.1) =
+        (i.run [.kill e.1]).run (xs.map fun e => CellOp.kill e.1) := by
+      rw [List.map_cons, show CellOp.kill e.1 :: xs.map (fun e => CellOp.kill e.1) =
+        [CellOp.kill e.1] ++ xs.map (fun e => CellOp.kill e.1) from rfl, run_append]
+    rw [e1]; exact hinv2
+
 end Weft.Safety

@@ -9206,6 +9206,17 @@ theorem AtSpawn.not_noSpawn {env : Env} {s : State} (h : AtSpawn env s) : ¬ NoS
   obtain ⟨f, ws, bd, blk, site, sc, task, dest, n, -, hb, hblk, -, hk⟩ := h
   exact fun hn => (hn f.body bd hb).1 f.block blk site sc task dest n hblk hk
 
+/-- The top frame is at the end of a block whose terminator is a `Fork` (stage FK). -/
+def AtFork (env : Env) (s : State) : Prop :=
+  ∃ f ws bd blk sites branches dest n u, s.frames = .code f :: ws ∧
+    env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+    f.stmt = blk.stmts.size ∧ blk.term.kind = .Fork sites branches dest n u
+
+/-- A program with a `fork` at the top frame is no program with no `spawn`. -/
+theorem AtFork.not_noSpawn {env : Env} {s : State} (h : AtFork env s) : ¬ NoSpawnE env := by
+  obtain ⟨f, ws, bd, blk, sites, brs, dest, n, u, -, hb, hblk, -, hk⟩ := h
+  exact fun hn => (hn f.body bd hb).2 f.block blk sites brs dest n u hblk hk
+
 /-- The top frame is at the end of a block whose terminator is a `join` (M10 part 3, step
 3f). -/
 def AtJoin (env : Env) (s : State) : Prop :=
