@@ -255,7 +255,7 @@ theorem FrameInv.retask {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : C
     (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_of_eq rfl hT.taskFrames))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) hT.scopesKeep
-    (hot := fun _ => othersHold_of_heap hT.taskFrames (fun _ _ => rfl))
+    (hot := fun _ => othersHold_of_heap (fun b hb => hb.of_frames rfl hT.frames) (fun _ _ => rfl))
 
 theorem At.retask {env : Env} {tys : Tys} {bd : Body} {ca ia : CellAnn} {X : State} {g : Frame}
     (h : At env tys bd ca ia X g) {T : Array Weft.Sem.Task} (hT : Retask X T) :
@@ -435,6 +435,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       stackInv0_congr (s' := s1) h0' rfl rfl rfl rfl rfl (contsSame_of_eq rfl hR0.taskFrames)
         (Nat.le_refl _) hR0.scopesKeep
         (.inl (by unfold RootOf; exact congrArg (·.bind lastBody) (hR0.frames s.cur))) (Nat.le_refl _)
+        (hfh := fun _ hb => hb.of_frames rfl hR0.frames)
     have e4 : (SFrame.code f2 :: ws2) = .code f :: ws := hfr2.symm.trans hfr
     injection e4 with e5 e6; injection e5 with e5; subst e5; subst e6
     rw [hb] at hb2; cases hb2

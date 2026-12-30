@@ -996,7 +996,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq hRl)
         (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp) hscR1
-        (hot := fun _ => othersHold_of_sub (taskFrames_sub_push (hRS.2.2.1.trans hSn.2.1) hRc)
+        (hot := fun _ => othersHold_of_heap (fun b hb => schedView_forkHeld (hRS.2.2.1.trans hSn.2.1) b hb)
           (fun y hy => (hold y hy).1))
       have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]
@@ -2095,7 +2095,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq hRl)
         (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp) hscR1
-        (hot := fun _ => othersHold_of_sub (taskFrames_sub_push (hRS.2.2.1.trans hSn.2.1) hRc)
+        (hot := fun _ => othersHold_of_heap (fun b hb => schedView_forkHeld (hRS.2.2.1.trans hSn.2.1) b hb)
           (fun y hy => (hold y hy).1))
       have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]

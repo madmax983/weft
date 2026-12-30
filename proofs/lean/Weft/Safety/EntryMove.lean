@@ -188,8 +188,9 @@ theorem envMove_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [storeCell_heap]
       have : caps[j] ≠ y := fun e => hnb a ha (e ▸ hy)
       simp [this])
-    (hot := fun _ => ⟨fun _ h => h, fun w hw l b hl _ =>
-      keeps_of_eq (hne b (.inr ⟨w, List.mem_append_right _ hw, l, hl⟩))⟩), ?_, rfl⟩, b, rfl,
+    (hot := fun _ b h => ⟨h, fun _ => by
+      obtain ⟨w, hw, l, hl⟩ := h.task
+      exact keeps_of_eq (hne b (.inr ⟨w, List.mem_append_right _ hw, l, hl⟩))⟩), ?_, rfl⟩, b, rfl,
     loose_storeOut hinv.own hL hva⟩
   refine ⟨by rw [storeCell_size]; exact Nat.le_refl _, fun y _ _ hy => ⟨keeps_of_eq ?_, rfl, rfl⟩, rfl,
     calm_same rfl rfl, linFoot_of_eq (by lins_eq)⟩

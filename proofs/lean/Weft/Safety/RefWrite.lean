@@ -167,6 +167,6 @@ theorem deref_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : F
     (hbs := fun _ a' y ha' hy => by
       have : qa ≠ y := fun e => (hinv1.own.out a' y ha' hy).1 (e ▸ hcb)
       rw [heap_storeCell s2 qa y w' (lt_of_getElem? hw)]; simp [this])
-    (hot := fun _ => ⟨fun _ h => h, fun _ _ _ y _ _ => keeps_storeCell hr hw hwk hw'k y⟩)
+    (hot := fun _ y h => ⟨h, fun _ => keeps_storeCell hr hw hwk hw'k y⟩)
 
 end Weft.Safety

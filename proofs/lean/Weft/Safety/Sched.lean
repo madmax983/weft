@@ -492,7 +492,7 @@ theorem sleepF_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
     ∀ w ∈ s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, hinv, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, hinv, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   intro w hw l a ha
   rw [hfr] at hw
   rcases List.mem_cons.mp hw with rfl | hw
@@ -510,7 +510,7 @@ theorem sleepF_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
     SimBD s.sims.size s.frames := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, hcg, -⟩ := hT
   rw [hfr, hws]
   exact simBD_cons (fun _ _ e => by cases e) rfl (simBD_cons (fun _ _ e => by cases e) rfl
@@ -537,7 +537,7 @@ theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : SleepF env tys B ann s) : False := by
   have hac := sleepF_code h
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, -, hk, hrst, -⟩ := hT
   obtain ⟨f, ws', -, hfr', -, -, -, -, hc, -⟩ := h0
   rw [hfr] at hfr'
@@ -561,7 +561,7 @@ theorem SleepF.not_noFresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s)
     (hn : NoFresh s) : False := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, -, -, -, -, -, hk, hrst, -⟩ := hT
   exact (hn k r hk).1 hrst
 

@@ -6184,13 +6184,13 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
         (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1)
-        (hot := fun _ => ⟨fun w hw => by
-          show w ∈ taskFrames s'
+        (hot := fun _ b hb => ⟨by
+          show ForkHeld s' b
           rw [hs']
           first
-            | rw [(calm_callState _ _ _ _ _ _ _ _ _).conts.2.2]; exact hw
-            | rw [(calm_callState _ _ _ _ _ _ _ _).conts.2.2]; exact hw,
-          fun _ _ _ b _ hb => keeps_of_eq (hold b hb).1⟩)
+            | exact (calm_callState _ _ _ _ _ _ _ _ _).forkHeld b hb
+            | exact (calm_callState _ _ _ _ _ _ _ _).forkHeld b hb,
+          fun hlt => keeps_of_eq (hold b hlt).1⟩)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hG.own
         (fun w hw => .inl (by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -6380,13 +6380,13 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
         (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1)
-        (hot := fun _ => ⟨fun w hw => by
-          show w ∈ taskFrames s'
+        (hot := fun _ b hb => ⟨by
+          show ForkHeld s' b
           rw [hs']
           first
-            | rw [(calm_callState _ _ _ _ _ _ _ _ _).conts.2.2]; exact hw
-            | rw [(calm_callState _ _ _ _ _ _ _ _).conts.2.2]; exact hw,
-          fun _ _ _ b _ hb => keeps_of_eq (hold b hb).1⟩)
+            | exact (calm_callState _ _ _ _ _ _ _ _ _).forkHeld b hb
+            | exact (calm_callState _ _ _ _ _ _ _ _).forkHeld b hb,
+          fun hlt => keeps_of_eq (hold b hlt).1⟩)
       exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hG.own
         (fun w hw => .inl (by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -7089,6 +7089,8 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact o1 (hcsR w hw l' y hl')
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
+    (hfh := fun _ x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr
+      ((forkHeld_dropBufs.mp (forkHeld_storeCell.mp h)).congr hPcur.symm hPtk.symm)))
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1])
     (by rw [hcapt, ← hPc]; show _ = (dropBufs P.heap P b).capture; rw [hfrP.1]) (by rw [hxs]; show _ = (dropBufs P.heap P b).frames.tail; rw [hfrP.1]; rfl)
     (by rw [hli, ← hPl]; show _ = (dropBufs P.heap P b).lins; rw [hfrP.1])
@@ -9079,7 +9081,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
         by show s3.capture.getD _ _ = _; rw [h3cap]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq h3lins) (by rw [h3csz, ← _hcm1.conts.size]; exact Nat.le_refl _)
       hsc31 (fun _ _ _ _ _ => by show s3.heap[_]? = _; rw [h3heap])
-      (hot := fun _ => othersHold_of_heap (by show taskFrames s3 = _; exact h3t.trans _hcm1.conts.2.2.symm)
+      (hot := fun _ => othersHold_of_heap (fun b hb => schedView_forkHeld h3sv b hb)
         (fun _ _ => by show s3.heap[_]? = _; rw [h3heap]))
     exact inv_move (s' := { s3 with frames := .code f1 :: ws }) (g := f1) h1 ⟨ws, rfl⟩ hf1c hf1e
       hf1v rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) hf1h

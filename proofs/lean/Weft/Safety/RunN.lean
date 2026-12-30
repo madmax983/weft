@@ -43,6 +43,19 @@ structure SchedEq (s s' : State) : Prop where
   /-- The number of simulations (stage S). -/
   simsz : s'.sims.size = s.sims.size
 
+/-- `SchedEq` keeps `ForkHeld`: the running task and the stack of each task stay. -/
+theorem SchedEq.forkHeld {s s' : State} (e : SchedEq s s') : ∀ b, ForkHeld s b → ForkHeld s' b := by
+  intro b h
+  obtain ⟨j, sid, x, hj, hx, hf, w, hw, l, hl⟩ := h
+  have hj' : j ≠ s'.cur := by rw [e.cur]; exact hj
+  have hlt : j < s'.tasks.size := by rw [e.size]; exact lt_of_getElem? hx
+  have hst := e.stk j
+  rw [stackOf_ne hj', stackOf_ne hj, hx, Array.getElem?_eq_getElem hlt] at hst
+  simp only [Option.map_some, Option.getD_some] at hst
+  refine ⟨j, sid, _, hj', Array.getElem?_eq_getElem hlt, ?_, w, ?_, l, hl⟩
+  · rw [hst, e.cur]; exact hf
+  · rw [hst]; exact hw
+
 theorem SchedEq.refl (s : State) : SchedEq s s :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl, rfl, .inl rfl, fun _ => rfl, rfl, rfl⟩
 
@@ -171,7 +184,7 @@ theorem stackInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : StackInv0 env tys B ann S)
     (e : SchedEq S S') : StackInv0 env tys B ann S' :=
   stackInv0_congr h e.heap e.kept e.capture e.frames e.lins e.contsSame (Nat.le_of_eq e.nextId.symm)
-    (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm)
+    (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm) e.forkHeld
 
 theorem forkTop_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : ForkTop env tys B ann S)
@@ -3746,17 +3759,8 @@ theorem runInv_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [eh]; rfl), by rw [ek]; rfl, linKeepAt_of_eq eli⟩)
       hbg.1 hown hks' hbg.2.1 hbg.2.2.1 hcd hskv (.inl hrv) hbg.2.2.2.2.2.1
       (.inr fun _ _ _ _ => by rw [eh]; rfl)
-      (.inr (othersHold_of_sub (fun w hw => by
-        rw [taskFrames_pushT _ _ rfl] at hw
-        rcases mem_taskFrames_stackOf.mp hw with ⟨j, hj, hwj⟩ | hwt
-        · have hjt : j ≠ t := by
-            rintro rfl
-            simp [StackOf, ← hT, flatU] at hwj
-            rcases hwj with ⟨_, ⟨e, _⟩, _⟩
-            grind
-          exact mem_taskFrames_stackOf.mpr (.inl ⟨j, by rw [ecur]; exact hj, by
-            rw [hstk, ite_eq_right hjt]; exact hwj⟩)
-        · exact mem_taskFrames_stackOf.mpr (.inr (by rw [templFrames_of_conts ect]; exact hwt)))
+      (.inr (othersHold_of_heap (fun b hb => (forkHeld_of_pushT rfl hb).of_tasks ecur fun j x _ hx =>
+          ⟨x, by rw [htS j (hne j x hx)]; exact hx, rfl⟩)
         (fun _ _ => by rw [eh]; rfl)))
   have hnfS : NoFresh S := fun k r hk => hnf k r (by rw [← ect]; exact hk)
   have hpmS : PreMoveS env tys S := fun f ws bd h hb => hpm f ws bd (efr ▸ h) hb

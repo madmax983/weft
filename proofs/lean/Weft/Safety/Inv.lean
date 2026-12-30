@@ -58,15 +58,110 @@ def RefAtC (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Va
       ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
         ∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b))
 
+/-- The stack `fs` of a task waits at a fork of scope `sid` that has task `t` in its list
+(stage C2): the fork mark is on top, or it is the first frame of the unwinding on top
+(an interrupt at the fork starts an unwinding, and the unwinding waits for the children
+of the fork before it drops a frame). -/
+inductive ForkTopP (t sid : Nat) : List SFrame → Prop
+  | top {ts : List Nat} {h : HEnv} {rest : List SFrame} (ht : t ∈ ts) :
+      ForkTopP t sid (.fork sid ts h :: rest)
+  | unw {fs : List SFrame} {after : After} {pre : Bool} {ch : List Nat} {rest : List SFrame}
+      (h : ForkTopP t sid fs) : ForkTopP t sid (.unwind fs [] after pre ch :: rest)
+
+/-- Cell `b` is a cell of a task `j` that is not the running task, and the stack of `j`
+waits at a fork that has the running task in its list (stage C2). While the running task
+is not done, `j` does not go past its fork, so the steps keep the cells of `j` and their
+buffers. -/
+def ForkHeld (s : State) (b : Addr) : Prop :=
+  ∃ (j sid : Nat) (x : Weft.Sem.Task), j ≠ s.cur ∧ s.tasks[j]? = some x ∧
+    ForkTopP s.cur sid x.frames ∧ ∃ w ∈ flatU x.frames, ∃ l : LocalId, w.cellOf l = some b
+
+/-- A step that keeps the running task and the frames of each other task keeps
+`ForkHeld`. -/
+theorem ForkHeld.of_tasks {s s' : State} {b : Addr} (h : ForkHeld s b) (hcur : s'.cur = s.cur)
+    (htk : ∀ (j : Nat) (x : Weft.Sem.Task), j ≠ s.cur → s.tasks[j]? = some x →
+      ∃ x' : Weft.Sem.Task, s'.tasks[j]? = some x' ∧ x'.frames = x.frames) :
+    ForkHeld s' b := by
+  obtain ⟨j, sid, x, hj, hx, hf, w, hw, l, hl⟩ := h
+  obtain ⟨x', hx', hfr⟩ := htk j x hj hx
+  exact ⟨j, sid, x', hcur ▸ hj, hx', by rw [hfr, hcur]; exact hf, w, by rw [hfr]; exact hw, l, hl⟩
+
+/-- A state with the same running task and the same frames of each task keeps
+`ForkHeld`. -/
+theorem ForkHeld.of_frames {s s' : State} {b : Addr} (h : ForkHeld s b) (hcur : s'.cur = s.cur)
+    (hfr : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames) =
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)) : ForkHeld s' b := by
+  refine h.of_tasks hcur fun j x _ hx => ?_
+  have e := hfr j
+  rw [hx] at e
+  cases hx' : s'.tasks[j]? with
+  | none => rw [hx'] at e; cases e
+  | some x' => rw [hx'] at e; exact ⟨x', rfl, Option.some.inj e⟩
+
+/-- A state with the same running task and the same tasks keeps `ForkHeld`. -/
+theorem ForkHeld.congr {s s' : State} {b : Addr} (h : ForkHeld s b) (hcur : s'.cur = s.cur)
+    (htk : s'.tasks = s.tasks) : ForkHeld s' b :=
+  h.of_tasks hcur fun _ x _ hx => ⟨x, by rw [htk]; exact hx, rfl⟩
+
+/-- The default proof that a step keeps `ForkHeld`: it keeps the running task and the
+tasks. -/
+syntax "fork_held" : tactic
+macro_rules
+  | `(tactic| fork_held) => `(tactic| exact fun _ h => h)
+macro_rules
+  | `(tactic| fork_held) => `(tactic| exact fun _ h => ForkHeld.congr h
+      (by first | rfl | (unfold withTop; split <;> rfl))
+      (by first | rfl | (unfold withTop; split <;> rfl)))
+
+theorem forkHeld_withTop {s : State} {g : Frame} {b : Addr} :
+    ForkHeld (withTop s g) b ↔ ForkHeld s b := by
+  unfold withTop; split <;> rfl
+
+theorem forkHeld_dropState {h : Array (Option Val)} {t : State} {a b : Addr} :
+    ForkHeld (dropState h t a) b ↔ ForkHeld t b := by
+  rw [dropState_eq]; rfl
+
+theorem forkHeld_endState {t : State} {xs : List Addr} {b : Addr} :
+    ForkHeld (endState t xs) b ↔ ForkHeld t b := by
+  rw [endState_eq]; rfl
+
+theorem forkHeld_dropBufs {h : Array (Option Val)} {t : State} {a b : Addr} :
+    ForkHeld (dropBufs h t a) b ↔ ForkHeld t b := by
+  rw [(freed_dropBufs h t a).1]; rfl
+
+theorem forkHeld_storeCell {t : State} {a b : Addr} {v : Val} :
+    ForkHeld (storeCell t a v) b ↔ ForkHeld t b := Iff.rfl
+
+theorem forkHeld_allocState {t : State} {b : Addr} {v : Val} :
+    ForkHeld (allocState t v) b ↔ ForkHeld t b := Iff.rfl
+
+macro_rules
+  | `(tactic| fork_held) => `(tactic| exact fun _ h => by
+      simpa (config := { zetaDelta := true }) only [forkHeld_withTop, forkHeld_dropState, forkHeld_endState, forkHeld_dropBufs,
+        forkHeld_storeCell, forkHeld_allocState] using h)
+
+/-- A cell of `ForkHeld` is a cell of a frame of another task. -/
+theorem ForkHeld.task {s : State} {b : Addr} (h : ForkHeld s b) :
+    ∃ w ∈ taskFrames s, ∃ l : LocalId, w.cellOf l = some b := by
+  obtain ⟨j, -, x, hj, hx, -, w, hw, l, hl⟩ := h
+  refine ⟨w, List.mem_append_left _ ?_, l, hl⟩
+  unfold otherTaskFrames
+  simp only [List.mem_flatMap, List.mem_range]
+  have hlt : j < s.tasks.size := by
+    rcases Nat.lt_or_ge j s.tasks.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at hx; cases hx
+  exact ⟨j, hlt, by simp [hj, hx, hw]⟩
+
 /-- Cell `b` can own the buffer of an element reference of local `r` (stage EL): the cell
 of a target of `r` with a heavy shape, a cell of a frame below `f`, or a cell of another
-task (stage C2: the parent of an item of a parallel chain, which waits at its fork). -/
+task that waits at its fork for the running task (stage C2: the parent of an item of a
+parallel chain, `ForkHeld`). -/
 def ELoc (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (b : Addr) : Prop :=
   (∃ x : LocalId, x ∈ (targets tys bd).getD r [] ∧ f.cells[x]? = some (some b) ∧
       ((vecOf tys bd x).isSome = true ∨ (ownOf tys bd x).isSome = true)) ∨
     ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
-      ((∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) ∨
-        ∃ w ∈ taskFrames s, ∃ l : LocalId, w.cellOf l = some b))
+      ((∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) ∨ ForkHeld s b))
 
 /-- A cell with a buffer is an address of the heap. -/
 theorem lt_of_mem_bufsAt {h : Array (Option Val)} {b y : Addr} (hy : y ∈ bufsAt h b) :
@@ -109,9 +204,15 @@ theorem RefAt.cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {r : LocalId}
 
 theorem refAt_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {r : LocalId} {v : Val}
     (hh : s'.heap = s.heap) (htl : s'.frames.tail = s.frames.tail) (hc : g.cells = f.cells)
-    (htf : taskFrames s' = taskFrames s)
+    (hfh : erefL bd r = true → ∀ b, ForkHeld s b → ForkHeld s' b)
     (h : RefAt tys bd s f r v) : RefAt tys bd s' g r v := by
-  unfold RefAt RefAtC ERefAt ELoc; rw [hh, hc, htl, htf]; exact h
+  rcases h with h | ⟨k, b, buf, j, xs, y, he, hk, hv, hbuf, hxs, hy, hyk, hl⟩
+  · left; unfold RefAtC at h ⊢; rw [hh, hc, htl]; exact h
+  · refine .inr ⟨k, b, buf, j, xs, y, he, hk, hv, by rw [hh]; exact hbuf, by rw [hh]; exact hxs,
+      hy, hyk, ?_⟩
+    rcases hl with ⟨x, hxt, hxb, hxh⟩ | ⟨hl1, hl⟩
+    · exact .inl ⟨x, hxt, by rw [hc]; exact hxb, hxh⟩
+    · exact .inr ⟨fun x => by rw [hc]; exact hl1 x, hl.imp (fun h => by rw [htl]; exact h) (hfh he b)⟩
 
 /-- Each cell of a frame below the top frame of `s` is a cell of a frame below the top
 frame of `s'` (M9: a `handle` mark has no cell). -/
@@ -1307,45 +1408,28 @@ theorem keeps_refl (s : State) (b : Addr) : Keeps s s b := Or.inl rfl
 theorem keeps_of_eq {s s' : State} {b : Addr} (h : s'.heap[b]? = s.heap[b]?) : Keeps s s' b :=
   Or.inl h
 
-/-- The cells of the other tasks stay cells of the other tasks and keep their values
-(stage C2: the facts that an element reference into a buffer of another task needs). -/
+/-- Each cell of `ForkHeld` stays a cell of `ForkHeld` and keeps its value (stage C2: the
+facts that an element reference into a buffer of another task needs). -/
 def OthersHold (s s' : State) : Prop :=
-  (∀ w ∈ taskFrames s, w ∈ taskFrames s') ∧
-    ∀ w ∈ taskFrames s, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b → b < s.heap.size →
-      Keeps s s' b
+  ∀ b, ForkHeld s b → ForkHeld s' b ∧ (b < s.heap.size → Keeps s s' b)
 
 theorem othersHold_refl (s : State) : OthersHold s s :=
-  ⟨fun _ h => h, fun _ _ _ _ _ _ => keeps_of_eq rfl⟩
+  fun _ h => ⟨h, fun _ => keeps_of_eq rfl⟩
 
-/-- A step that keeps the frames of the other tasks and each old address of the heap
-keeps `OthersHold`. -/
-theorem othersHold_of_sub {s s' : State} (htf : ∀ w ∈ taskFrames s, w ∈ taskFrames s')
+/-- A step that keeps `ForkHeld` and each old address of the heap keeps `OthersHold`. -/
+theorem othersHold_of_heap {s s' : State} (hfh : ∀ b, ForkHeld s b → ForkHeld s' b)
     (he : ∀ y, y < s.heap.size → s'.heap[y]? = s.heap[y]?) : OthersHold s s' :=
-  ⟨htf, fun _ _ _ b _ hb => keeps_of_eq (he b hb)⟩
-
-theorem othersHold_of_heap {s s' : State} (htf : taskFrames s' = taskFrames s)
-    (he : ∀ y, y < s.heap.size → s'.heap[y]? = s.heap[y]?) : OthersHold s s' :=
-  ⟨fun _ h => by rw [htf]; exact h, fun _ _ _ b _ hb => keeps_of_eq (he b hb)⟩
+  fun b h => ⟨hfh b h, fun hb => keeps_of_eq (he b hb)⟩
 
 /-- The default proof of `OthersHold` for a step that keeps the heap and the tasks. -/
 syntax "others_same" : tactic
 macro_rules
   | `(tactic| others_same) => `(tactic| exact fun _ => othersHold_refl _)
 macro_rules
-  | `(tactic| others_same) => `(tactic| exact fun _ => othersHold_of_heap rfl (fun y hy => by
+  | `(tactic| others_same) => `(tactic| exact fun _ => othersHold_of_heap (by fork_held) (fun y hy => by
       first
         | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt hy])
         | (simp only [allocState, Array.getElem?_push]; simp [Nat.ne_of_lt hy])))
-
-/-- The default proof that the frames of the other tasks stay (stage C2). -/
-syntax "task_frames_sub" : tactic
-macro_rules
-  | `(tactic| task_frames_sub) => `(tactic| exact fun _ _ h => h)
-macro_rules
-  | `(tactic| task_frames_sub) => `(tactic| exact fun _ _ h => by
-      simp only [taskFrames_withTop, taskFrames_storeCell, taskFrames_endState,
-        taskFrames_dropState, taskFrames_dropBufs, taskFrames_setFrames] at h ⊢
-      exact h)
 
 /-- A cell that keeps its value or its shape keeps each shape of its value. -/
 theorem keeps_valOk {s s' : State} {b : Addr} {k : VTy} {w : Val} (h : Keeps s s' b)
@@ -1773,8 +1857,7 @@ theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : Local
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → s.heap[a]? = some (some w) →
       ValOk k w → ∃ w', s'.heap[a]? = some (some w') ∧ ValOk k w')
     (hbk : erefL bd r = true → ∀ b, ELoc tys bd s f r b → b < s.heap.size → BufKeep s s' b)
-    (htf : erefL bd r = true → ∀ w ∈ taskFrames s, w ∈ taskFrames s' := by
-      task_frames_sub) :
+    (hfh : erefL bd r = true → ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     RefAt tys bd s' f r v := by
   rcases h with ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ |
     ⟨k, b, buf, j, xs, y, he, hk, hv, hbuf, hxs, hy, hyk, hl⟩
@@ -1786,10 +1869,10 @@ theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : Local
   · obtain ⟨e1, e2⟩ := hbk he b hl (lt_of_mem_bufsAt hbuf)
     refine .inr ⟨k, b, buf, j, xs, y, he, hk, hv, by rw [e1]; exact hbuf, by rw [e2 buf hbuf]; exact hxs,
       hy, hyk, ?_⟩
-    rcases hl with hl | ⟨hl1, hl | ⟨w, hw, l, hwl⟩⟩
+    rcases hl with hl | ⟨hl1, hl | hl⟩
     · exact .inl hl
     · exact .inr ⟨hl1, .inl (htl _ hl)⟩
-    · exact .inr ⟨hl1, .inr ⟨w, htf he w hw, l, hwl⟩⟩
+    · exact .inr ⟨hl1, .inr (hfh he b hl)⟩
 
 theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size) :
     (storeCell s a x).heap[b]? = if a = b then some (some x) else s.heap[b]? := by
@@ -1799,10 +1882,11 @@ theorem heap_storeCell (s : State) (a b : Addr) (x : Val) (ha : a < s.heap.size)
 /-- A cell of `ELoc` is a cell of the state. -/
 theorem ELoc.isCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {r : LocalId} {b : Addr}
     (h : ELoc tys bd s f r b) (ht : TopIs s f) : IsCell s b := by
-  rcases h with ⟨x, -, hxb, -⟩ | ⟨-, ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩⟩
+  rcases h with ⟨x, -, hxb, -⟩ | ⟨-, ⟨w, hw, l, hl⟩ | hf⟩
   · exact isCell_top ht hxb
   · exact .inl ⟨w, List.mem_of_mem_tail hw, l, hl⟩
-  · exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
+  · obtain ⟨w, hw, l, hl⟩ := hf.task
+    exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
 
 /-- A store to cell `a` keeps the buffers of each other cell `b` (stage EL). -/
 theorem bufKeep_storeCell {s : State} {a b : Addr} {x : Val} (h : OwnInv s) (ha : IsCell s a)
@@ -2329,8 +2413,7 @@ theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : L
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → Keeps s s' a)
     (hbk : erefL bd r = true → ∀ b, ELoc tys bd s f r b → b < s.heap.size → BufKeep s s' b)
-    (htf : erefL bd r = true → ∀ w ∈ taskFrames s, w ∈ taskFrames s' := by
-      task_frames_sub) :
+    (hfh : erefL bd r = true → ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     RefAt tys bd s' f' r v := by
   rcases h with ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ |
     ⟨k, b, buf, j, xs, y, he, hk, hv, hbuf, hxs, hy, hyk, hl⟩
@@ -2349,7 +2432,7 @@ theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : L
       hy, hyk, ?_⟩
     rcases hl with ⟨x, hxt, hxb, hxh⟩ | hl
     · exact .inl ⟨x, hxt, by rw [htg x hxt]; exact hxb, hxh⟩
-    · refine .inr ⟨fun x hxb => ?_, hl.2.imp (htl _) fun ⟨w, hw, l, hwl⟩ => ⟨w, htf he w hw, l, hwl⟩⟩
+    · refine .inr ⟨fun x hxb => ?_, hl.2.imp (htl _) (hfh he b)⟩
       rcases hnew x b hxb with h1 | h1
       · exact hl.1 x h1
       · exact absurd (lt_of_mem_bufsAt hbuf) (Nat.not_lt.mpr h1)
@@ -2938,7 +3021,8 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
     (hDc : D.capture = s.capture) (hDo : OwnInv (withTop D { f with cells := f.cells.set! l none }))
     (hDl : D.lins = s.lins) (hDct : D.conts = s.conts) (hDsc : ScopesKeep s D)
     (hu : upvarL bd l = false)
-    (hDtf : taskFrames D = taskFrames s := by first | rfl | exact taskFrames_dropState _ _ _) :
+    (hDtf : taskFrames D = taskFrames s := by first | rfl | exact taskFrames_dropState _ _ _)
+    (hDfh : ∀ b, ForkHeld s b → ForkHeld D b := by fork_held) :
     FrameInv tys bd (withTop D { f with cells := f.cells.set! l none })
       { f with cells := f.cells.set! l none } (c.run [.kill l]) (i.run [.kill l]) := by
   have hl : l < f.cells.size := lt_of_getElem? ha
@@ -3036,7 +3120,7 @@ theorem dead_inv_at (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells
       have hba : b ≠ a := fun hh => he (hinv.distinct l r a ha (hh ▸ hb))
       refine ⟨b, v, by rw [cells_set _ _ _ _ hl]; simp [he, hb], by rw [hfr b hba (hnb r b hb)]; exact hv,
         refAt_frame hra (.of_eq (by rw [tail_withTop', hDf])) ?_ ?_ ?_ ?_ ?_
-          (fun _ _ h => by rw [taskFrames_withTop, hDtf]; exact h)⟩
+          (fun _ b h => forkHeld_withTop.mpr (hDfh b h))⟩
       · intro x hx
         have hxl : l ≠ x := fun e => not_targetR hfree hr (vref_false_of_ref hrk) (e ▸ hx)
         show (f.cells.set! l none)[x]? = f.cells[x]?
@@ -3258,6 +3342,24 @@ def CalmP (s s' : State) : Prop :=
 theorem Calm.p {s s' : State} (h : Calm s s') : CalmP s s' := ⟨h.1, .inl h.2.1, h.2.2⟩
 
 theorem CalmP.conts {s s' : State} (h : CalmP s s') : ContsSame s s' := h.2.2.1
+
+theorem schedView_forkHeld {s s' : State} (h : schedView s' = schedView s) :
+    ∀ b, ForkHeld s b → ForkHeld s' b := by
+  intro b hb
+  simp only [schedView, Prod.mk.injEq] at h
+  exact hb.congr h.2.1 h.1
+
+theorem CalmP.forkHeld {s s' : State} (h : CalmP s s') : ∀ b, ForkHeld s b → ForkHeld s' b :=
+  schedView_forkHeld h.1
+
+theorem Calm.forkHeld {s s' : State} (h : Calm s s') : ∀ b, ForkHeld s b → ForkHeld s' b :=
+  schedView_forkHeld h.1
+
+macro_rules
+  | `(tactic| fork_held) => `(tactic| first
+      | (apply CalmP.forkHeld; assumption)
+      | (apply Calm.forkHeld; assumption)
+      | (apply schedView_forkHeld; assumption))
 
 /-- The result of a task that an unwinding ends: a failure or a cancel, not a value. -/
 def EndR (r : TaskRes) : Prop := ∀ v, r ≠ .ok v
@@ -4311,7 +4413,7 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
     obtain ⟨b0, ps0, hb0⟩ := hvr
     refine ⟨a, v, ha, by rw [keeps_ref (hh l a ha).1 (hb0 ▸ hv)]; exact hv,
       refAt_frame hra htl (fun _ _ => rfl) (fun x b hb => Or.inl hb) ?_ ?_ ?_
-        (fun hre => (hot ⟨l, hl, hr, hre⟩).1)⟩
+        (fun hre b hb => ((hot ⟨l, hl, hr, hre⟩) b hb).1)⟩
     · intro b _ _ _ ⟨w, hw, l', hl'⟩
       exact hout w hw l' b hl'
     · intro x _ b _ hxb _
@@ -4319,10 +4421,10 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
     · intro hre b hel hblt
       have hbc := hel.isCell h.top
       refine keeps_bufKeep h.own hbc ?_ (fun y hy => hbs ⟨l, hl, hr, hre⟩ b y hbc hy)
-      rcases hel with ⟨x, -, hxb, -⟩ | ⟨-, ⟨w, hw, l', hl'⟩ | ⟨w, hw, l', hl'⟩⟩
+      rcases hel with ⟨x, -, hxb, -⟩ | ⟨-, ⟨w, hw, l', hl'⟩ | hfb⟩
       · exact (hh x b hxb).1
       · exact hout w hw l' b hl'
-      · exact (hot ⟨l, hl, hr, hre⟩).2 w hw l' b hl' hblt
+      · exact ((hot ⟨l, hl, hr, hre⟩) b hfb).2 hblt
   · obtain ⟨a, b, ha, hv⟩ := h.vecs l hl hv0
     exact ⟨a, b, ha, keeps_vec (hh l a ha).1 hv⟩
   · intro l k hl ho

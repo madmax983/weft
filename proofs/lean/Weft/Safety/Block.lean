@@ -47,7 +47,9 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
-    (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq) :
+    (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq)
+    (hfh : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+      ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha))
     (fun l a ha _ => by rw [← hc]; exact ha) (fun l hl => by rw [hle]; exact hl), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
@@ -83,7 +85,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hct.2.2 hra⟩
+    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc (fun he => hfh ⟨l, hl, hr, he⟩) hra⟩
   · rw [hh, hk]; exact h.ksz
   · rw [hc]; exact h.fsz
 
@@ -807,7 +809,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩,
     fun l a h => Or.inl ⟨l, h, id⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs, rfl⟩, rfl⟩⟩,
     footP_frames f s s' hh hk hcp htl hcm⟩
-  have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
+  have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli (hfh := fun _ => hcm.forkHeld)
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
     (hfrag.tedges f.block blk c0 hblk hc0 b hs t ht)
 

@@ -468,6 +468,11 @@ theorem tmDelM_sims (ms : List SFrame) (s : State) : (tmDelM ms s).sims = s.sims
   unfold tmDelM
   split <;> rfl
 
+theorem tmDelM_forkHeld (ms : List SFrame) (s : State) (b : Addr) :
+    ForkHeld (tmDelM ms s) b ↔ ForkHeld s b := by
+  unfold tmDelM
+  split <;> rfl
+
 /-- `tmDelM` takes ids from `expired` and adds none. -/
 theorem tmDelM_expired (ms : List SFrame) (s : State) :
     ∀ z ∈ (tmDelM ms s).expired, z ∈ s.expired := by
@@ -688,6 +693,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   -- The frame at the next block.
   have h3 := inv_move (s' := s')
     (g := { g1 with pending := none, chain := false, block := n, stmt := 0 })
+    (hfh := fun _ x h => hcm.forkHeld x (forkHeld_dropBufs.mp (forkHeld_storeCell.mp h)))
     hst htop rfl rfl rfl hheap (by rw [hkept]; show W.kept = (dropBufs W.heap W b).kept; rw [hfrS.1])
     (by rw [hcapt]; show W.capture = (dropBufs W.heap W b).capture; rw [hfrS.1])
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
