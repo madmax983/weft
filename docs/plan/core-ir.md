@@ -19843,6 +19843,34 @@ the code. Before the fix, about 1 of 7 of the combinations was a hole.
 - An operation with a result `&T` can give back a whole variable of type `T`, and no place below it, if no part
   of `T` is a `T` (`clause::whole_result`). So `let q = list(); v.push(1); print(q.len())` stays clean.
 
+### References through a chain of operations as built (hole hunt round 40)
+
+A reference can go through more than one operation, or through an operation and a function value. Program 481
+and `operation_chains.rs` (1,224 programs). Systematic programs (hold, change, giver and place of the code, or
+store, source and place) found these holes:
+
+- `let k = || get(); let c = || { let q = k(); v.clear(); print(q) }`. The body of `c` gets the reference from a value
+  that it runs, not from its own perform. The result of a call of a function value now points into the places that the
+  clauses of the captured handlers give back (`clause::captured_call_back`), if an applied summary performs their effect.
+- `fn via() { resume(get()) }`. A clause can pass on the result of another operation (`clause::ops_through_clauses`).
+- `both(|x| put(x), || &v[0])` with `fn both(f, g) { f(g()) }`. The callee gives the result of one value to another
+  value, and a clause stores it. The call gives the clause the places that the environment of the value points into, not
+  only its cells (`clause::handed_out`), if a run of the value can hand them out (`clause::hands_out`). Such a value is
+  no closed literal for `Given::exact`.
+- `fn copy() / E { put(get()) }`, and a callback `|| get()`. The callee gives the result of one clause to another clause.
+  The call gives the clause the places that the clauses give back (`clause::given_again`).
+- `let c = wrap(|| keep(|| print(e)))` with a clause `fn keep(k) { m.push(k); resume(()) }`. The clause gets a function
+  value that it does not know. The state of the list had its references, but the facts did not (`templates::fn_stores`).
+  The code of a caller that a perform runs no longer counts as a frame of the body (`Summary::gives_frame`).
+
+The places that a clause gives back are now only those that a `resume` can get (`clause::resumed_locals`). The check
+ignores the order of the code: two variables that one statement names are connected. For `fn get() { w.clear();
+resume(&v[0]) }` the result points into `v` and not into `w`. If a clause inside the clause gets a reference, or a scope
+is there, each variable that the clause names counts, as before.
+
+Limit: a callee that gets a reference can change its referent. So a store through such a callee and a later read of
+the list is W0301, also for a correct program, as for `two(|x| put(x), &v[0])`.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

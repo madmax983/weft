@@ -1,0 +1,113 @@
+// Hole hunt round 40: a reference goes through more than one operation, or
+// through an operation and a function value.
+effect Get { fn item() -> &u64 }
+effect Keep { fn put(a: &u64), fn first() -> &u64 }
+
+// The closure gets the result of the operation from a value that it runs.
+mod through_a_value {
+    fn made(k: fn() -> &u64) -> fn() -> &u64 { || k() }
+
+    fn bad() {
+        let v = [4]
+        handle Get { fn item() { resume(&v[0]) } } in {
+            let c = || {
+                let k = made(|| item())
+                let q = k()
+                v.clear()
+                print(q) //~ W0301
+            }
+            c()
+        }
+    }
+
+    fn ok() {
+        let v = [4]
+        let w = [5]
+        handle Get { fn item() { resume(&v[0]) } } in {
+            let c = || {
+                let k = made(|| item())
+                let q = k()
+                w.clear()
+                print(q)
+            }
+            c()
+        }
+    }
+}
+
+// The clause changes a list that it does not give.
+mod changes_another_list {
+    fn bad() {
+        let v = [4]
+        handle Get { fn item() { v.push(5); resume(&v[0]) } } in {
+            let c = || {
+                let q = item()
+                let r = item()
+                print(q) //~ W0301
+            }
+            c()
+        }
+    }
+
+    fn ok() {
+        let v = [4]
+        let w = [5]
+        handle Get { fn item() { w.push(5); resume(&v[0]) } } in {
+            let c = || {
+                let q = item()
+                w.clear()
+                print(q)
+            }
+            c()
+        }
+    }
+}
+
+// The callee gives the result of one value to another value.
+mod from_value_to_value {
+    fn both(f: fn(&u64), g: fn() -> &u64) { f(g()) }
+
+    fn bad() {
+        let v = [4]
+        let l: Vec<&u64> = []
+        handle Keep { fn put(a) { l.push(a); resume(()) } fn first() { resume(&v[0]) } } in {
+            both(|x: &u64| put(x), || &v[0]) //~ W0301
+        }
+        v.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let v = [4]
+        handle Keep { fn put(a) { print(a); resume(()) } fn first() { resume(&v[0]) } } in {
+            both(|x: &u64| put(x), || &v[0])
+        }
+        v.clear()
+    }
+}
+
+// The callee gives the result of one operation to another operation.
+mod from_operation_to_operation {
+    fn copy() / Keep { put(first()) }
+
+    fn bad() {
+        let v = [4]
+        let l: Vec<&u64> = []
+        handle Keep { fn put(a) { l.push(a); resume(()) } fn first() { resume(&v[0]) } } in {
+            copy()
+        }
+        v.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let v = [4]
+        let w = [5]
+        let l: Vec<&u64> = []
+        handle Keep { fn put(a) { l.push(a); resume(()) } fn first() { resume(&v[0]) } } in {
+            copy()
+        }
+        w.clear()
+        print(l[0])
+    }
+}

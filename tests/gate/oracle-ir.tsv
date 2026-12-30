@@ -8377,6 +8377,7 @@ f2568bf9bb19cecb331902ea1326b5077f0565701805111969ccf8100795451c	not-runnable	no
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
 653d640b8d15e556f7772f50991ecafaf7d7841d89ca97cacc3302487f3a8685	not-runnable	no `main` and no test block	tests/programs/480_results_of_operations.wf
+1633dffd6bf14b16c617cf596182c9147058bf8a64fef0c6df214815993ca73a	not-runnable	no `main` and no test block	tests/programs/481_operation_chains.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf

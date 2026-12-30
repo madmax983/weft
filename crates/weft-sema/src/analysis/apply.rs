@@ -415,7 +415,16 @@ fn self_kept(
         Ok(own)
     };
     for (m, k, how) in &sum.self_kept {
-        let ms = given(cx, m)?;
+        // A change through the result of an operation (hole hunt round 40):
+        // the places that a local clause can give, and those of a caller.
+        let back = m.root == IRoot::Caller;
+        let ms = if back {
+            let mut v = vec![cx.roots.caller(cx.facts)];
+            v.extend(cx.hx.back_sure.get(&s.inst).into_iter().flatten());
+            v
+        } else {
+            given(cx, m)?
+        };
         let ks = given(cx, k)?;
         // The two places can be one for a caller only: the pair goes into the
         // summary of the body that has this node too.
@@ -434,7 +443,7 @@ fn self_kept(
             }
             // A function changes the place itself or gives it to code: the
             // pair has no place of the result of an operation.
-            if !item && *how == Clash::Ref && through_op_result(sum) {
+            if !item && !back && *how == Clash::Ref && through_op_result(sum) {
                 kept_refusal();
                 continue;
             }

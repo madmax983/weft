@@ -4718,7 +4718,10 @@ pub fn value_out_ty(
     if let Some((f, q)) = cx.hx.given_back.get(&(body, block)).cloned() {
         ret = with_fns(cx, ret, ret_ty, (f, q.into_iter().collect()));
     }
-    let ret = back_ret(cx, inst, ret, ret_ty);
+    let mut ret = back_ret(cx, inst, ret, ret_ty);
+    ret.top.add_refs(super::clause::captured_call_back(
+        cx, body, st, &apps.out, ret_ty,
+    )?);
     apps.settle();
     let late = capture_slots(cx, (body, block), st, &fns, &apps.out)?;
     Ok(ValueOut {
@@ -5189,9 +5192,14 @@ fn note_back(
         return Ok(());
     }
     let inst = run_inst(body, block);
+    // In a closure, the clauses of the handlers outside it (hole hunt round
+    // 40): the maker checks the changes again, but it does not know what a
+    // callback of the closure gives back.
+    let outer = super::clause::captured_all_back(cx, body, st)?;
     match super::clause::back_places(cx, (body, block), st, &t)? {
         Some(b) if b.places.is_empty() => {
             cx.hx.back.remove(&inst);
+            cx.hx.back_sure.insert(inst, outer);
         }
         Some(b) => {
             // A callee that changes a place of a caller and that gets a
@@ -5219,6 +5227,17 @@ fn note_back(
                     return Err(AlphaError::Later(super::clause::GIVES_BACK));
                 }
             }
+            let mut sure = b.places.clone();
+            if !b.gets {
+                sure.retain(|q| {
+                    cx.facts
+                        .places
+                        .get(q.index())
+                        .is_some_and(|i| b.named.contains(&i.root))
+                });
+            }
+            sure.extend(outer);
+            cx.hx.back_sure.insert(inst, sure);
             cx.hx.back.insert(inst, b.places);
         }
         None => return Err(AlphaError::Later(super::clause::GIVES_BACK)),

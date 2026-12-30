@@ -8246,6 +8246,15 @@ fn fn_stores(
             )
         }) {
             refs.extend(v.refs);
+        } else if v.fns.contains(&crate::analysis::FnVal::Unknown) {
+            // A value that the node does not know: a clause gets one from a
+            // closure that another function made (hole hunt round 40). The
+            // place of the caller is the environment of code of a caller, and
+            // no change here reaches it.
+            refs.extend(v.refs.into_iter().filter(|&q| {
+                let root = em.facts.place(q).root;
+                !matches!(em.roots.role(root), Some(super::alpha::Role::Caller))
+            }));
         }
     }
     if !changed.is_empty() {
@@ -8594,7 +8603,8 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
             // The code of the clause that is not known is not code of this
             // body: its frame is no frame of a value that the body gives.
             let unknown = crate::analysis::apply::RunKind::Unknown;
-            let gives = |a: &transfer::Applied| a.kind != unknown && a.summary.gives_frame;
+            let gives =
+                |a: &transfer::Applied| a.kind != unknown && !a.code && a.summary.gives_frame;
             if !v.apps.iter().any(gives) {
                 em.hx.cap_given.retain(|&(x, q)| x != n || q.is_some());
             }

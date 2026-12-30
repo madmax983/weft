@@ -3259,6 +3259,10 @@ pub fn closure(
             || (group(&im.root) && outer(&ik.root))
             || (outer(&im.root) && group(&ik.root))
             || one_value(&im, &ik)
+            // A change through the result of an operation of a caller: the
+            // clause can give the place that the reference points into (hole
+            // hunt round 40).
+            || (im.root == IRoot::Caller && outer(&ik.root))
         {
             out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
