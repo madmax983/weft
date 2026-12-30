@@ -356,12 +356,19 @@ pub struct Tree {
     pub top: AbsVal,
     /// The values of the parts.
     pub kids: BTreeMap<PathStep, Self>,
-    /// The linear flag of `top` is only the flag of the type of the value (a
-    /// linear struct), and each part that a child names holds its own value
-    /// (must). So a read of a part does not get the linear flag of `top`
-    /// ([`Self::get_parts`]). A struct literal and the value of a parameter
-    /// with plain parts have it (`analysis::transfer::aggregate`).
-    pub own_linear: bool,
+    /// Set by [`Self::mark_own_linear`] for a struct literal and for the
+    /// value of a parameter with plain parts: the linear flag of `top` is
+    /// only the flag of the type of the value (a linear struct), and each
+    /// part that a child names holds its own value. The set keeps the
+    /// function values, capabilities and tasks of `top` at that time
+    /// ([`Self::own_linear`]).
+    own: Option<Box<AbsVal>>,
+}
+
+/// True if `a` and `b` have the same parts that can make a value linear:
+/// function values, capabilities and tasks ([`Tree::own_linear`]).
+fn same_holders(a: &AbsVal, b: &AbsVal) -> bool {
+    a.fns == b.fns && a.inner == b.inner && a.caps == b.caps && a.tasks == b.tasks
 }
 
 impl Tree {
@@ -386,8 +393,54 @@ impl Tree {
         Self {
             top: v,
             kids: BTreeMap::new(),
-            own_linear: false,
+            own: None,
         }
+    }
+
+    /// A value with the parts `kids`.
+    pub const fn with_kids(top: AbsVal, kids: BTreeMap<PathStep, Self>) -> Self {
+        Self {
+            top,
+            kids,
+            own: None,
+        }
+    }
+
+    /// Says that the linear flag of `top` is only the flag of the type of
+    /// the value, and that the children hold all its parts: a struct
+    /// literal, or the value of a parameter with plain parts.
+    pub fn mark_own_linear(&mut self) {
+        self.own = self.top.linear.then(|| Box::new(self.top.clone()));
+    }
+
+    /// True if the linear flag of `top` is still only the flag of the type
+    /// of the value: no whole value joined into this node since
+    /// [`Self::mark_own_linear`]. A join of a whole value with a linear
+    /// flag ends it ([`Self::join_top`], [`Self::join`]), and so does each
+    /// change of the function values, capabilities or tasks of `top` (also
+    /// one that no code here makes on purpose).
+    pub fn own_linear(&self) -> bool {
+        self.top.linear
+            && self
+                .own
+                .as_deref()
+                .is_some_and(|o| same_holders(o, &self.top))
+    }
+
+    /// Joins the whole value `v` into `top`. A linear `v` can hold a linear
+    /// value in a part: then the linear flag of `top` is not only the flag
+    /// of the type ([`Self::own_linear`]). Returns true if `self` changed.
+    pub fn join_top(&mut self, v: &AbsVal) -> bool {
+        let lost = v.linear && self.own.take().is_some();
+        self.top.join(v) | lost
+    }
+
+    /// Makes `top` linear (a linear value can be in it). Then the linear
+    /// flag of `top` is not only the flag of the type.
+    pub fn set_linear(&mut self) {
+        self.top.linear = true;
+        self.top.empty = false;
+        self.own = None;
     }
 
     /// No value.
@@ -434,7 +487,7 @@ impl Tree {
         match node {
             Some(n) => {
                 let mut out = n.clone();
-                out.top.join(&above);
+                out.join_top(&above);
                 out
             }
             None => Self::leaf(above),
@@ -445,7 +498,8 @@ impl Tree {
     /// path, if the tree has it, and the join of the tops of the nodes above
     /// it. The tops above hold the part only if a value came in as a whole:
     /// so they can hold more than the part (a linear value of another part).
-    /// The linear flag of a top with [`Self::own_linear`] does not join.
+    /// The linear flag of a top with [`Self::own_linear`] does not join: it
+    /// is the flag of the type of that node, not of a part.
     pub fn get_parts(&self, path: &[PathStep]) -> (Option<&Self>, AbsVal) {
         let mut node = self;
         let mut above = AbsVal::none();
@@ -454,7 +508,7 @@ impl Tree {
                 above.join(&node.top);
                 return (None, above);
             };
-            if node.own_linear && node.top.linear {
+            if node.own_linear() {
                 let mut top = node.top.clone();
                 top.linear = false;
                 top.empty = true;
@@ -562,7 +616,7 @@ impl Tree {
     /// returns false), part by part ([`AbsVal::includes`]).
     pub fn includes(&self, o: &Self) -> bool {
         self.top.includes(&o.top)
-            && (o.own_linear || !self.own_linear)
+            && (o.own.is_some() || self.own.is_none())
             && o.kids
                 .iter()
                 .all(|(s, k)| self.kids.get(s).is_some_and(|m| m.includes(k)))
@@ -570,8 +624,12 @@ impl Tree {
 
     /// Joins `o` into `self`, part by part. Returns true if `self` changed.
     pub fn join(&mut self, o: &Self) -> bool {
-        let lost = self.own_linear && !o.own_linear;
-        self.own_linear &= o.own_linear;
+        // A node keeps its mark only if both values have it: a whole value
+        // (with no mark) holds its parts in its top.
+        let lost = self.own.is_some() && o.own.is_none();
+        if lost {
+            self.own = None;
+        }
         let mut changed = self.top.join(&o.top) | lost;
         for (s, k) in &o.kids {
             if let Some(mine) = self.kids.get_mut(s) {

@@ -33,6 +33,14 @@ linear struct LGen<X> { x: X }
 
 enum Opt { Has(Token), No(u64) }
 
+struct Wrap { token: Token }
+
+fn use_wrap(w: Wrap) {
+    let Wrap(tk) = w
+    let Token(f) = tk
+    f()
+}
+
 fn use_token(t: Token) {
     let Token(cb) = t
     cb()
@@ -154,6 +162,14 @@ fn plain_ok() {
     drop_ok(factory())
 }
 
+// Clean: after the join of the parameter and the literal, each part of the
+// token holds a function item.
+fn pick_ok(w: Wrap, c: bool) {
+    let x = if c { w } else { use_wrap(w); Wrap { token: Token { callback: noop } } }
+    let t = x.token
+    let Token(cb) = t
+}
+
 fn clean() / fail {
     tup((T { id: 1 }, noop))
     hook(Hook { t: T { id: 2 }, f: noop })
@@ -197,6 +213,7 @@ fn clean() / fail {
     opt_token(No(8))
     local_token()
     plain_ok()
+    pick_ok(Wrap { token: Token { callback: noop } }, true)
 }
 
 // Bad: a caller gives a closure that moves a linear value in a function
@@ -283,6 +300,15 @@ fn ext_drops() {
     drop_fn(factory())
 }
 
+// Bad: the join of the parameter and the literal holds the closure of the
+// caller. The parameter came in as a whole, so its linear flag goes to each
+// part of the token.
+fn pick_drops(w: Wrap, c: bool) {
+    let x = if c { w } else { use_wrap(w); Wrap { token: Token { callback: noop } } }
+    let t = x.token
+    let Token(cb) = t
+}   //~ W0601
+
 fn bad() {
     let x = T { id: 8 }
     let k = || close(x)
@@ -300,6 +326,8 @@ fn bad() {
     gen_drops(LGen { x: noop })
     opt_drops(Has(Token { callback: noop }))
     local_drops()
+    let b = T { id: 23 }
+    pick_drops(Wrap { token: Token { callback: || close(b) } }, true)
     match reuse(Two(11)) {
         One(a, t) => { close(t) },
         Two(n) => {}

@@ -466,7 +466,7 @@ pub fn place_value(
             }
             match node {
                 Some(mut n) => {
-                    n.top.join(&above);
+                    n.join_top(&above);
                     n
                 }
                 None => Tree::leaf(above),
@@ -1072,7 +1072,7 @@ fn aggregate(
             let mut out = fields(parts);
             out.top.linear = declared_linear(cx.tys, *t);
             out.top.empty = !out.top.linear;
-            out.own_linear = out.top.linear;
+            out.mark_own_linear();
             Ok(out)
         }
         AggKind::Variant(t, v) => {
@@ -2117,8 +2117,7 @@ pub fn call_out(
             .iter()
             .any(|fns| has_unknown(fns) || fns.is_subset(&back))
         {
-            ret.top.linear = true;
-            ret.top.empty = false;
+            ret.set_linear();
         }
     }
     // A task handle of an argument of a type parameter can come back in a
@@ -6042,8 +6041,7 @@ fn with_fns(
     if crate::props::ir_has_fns(cx.tys, ret_ty) || cx.tys.mentions_param(ret_ty) {
         drop_makers(cx, &mut fns, ret_ty);
         if super::apply::owns_fns(cx.tys, ret_ty) && fns.iter().any(|f| linear_closure(cx, f)) {
-            t.top.linear = true;
-            t.top.empty = false;
+            t.set_linear();
         }
         t.top.fns.extend(fns);
         t.top.add_refs(refs);
@@ -6454,11 +6452,10 @@ fn seed_tree(cx: &Cx<'_>, t: &Tree) -> Tree {
         .filter(|f| seed_fn(cx, f))
         .cloned()
         .collect();
-    Tree {
+    Tree::with_kids(
         top,
-        kids: t.kids.iter().map(|(s, k)| (*s, seed_tree(cx, k))).collect(),
-        own_linear: false,
-    }
+        t.kids.iter().map(|(s, k)| (*s, seed_tree(cx, k))).collect(),
+    )
 }
 
 /// True if a tree has no function value.

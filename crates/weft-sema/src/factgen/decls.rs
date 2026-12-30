@@ -239,7 +239,9 @@ fn plain_tree(
     top.refs.clone_from(&v.refs);
     top.uniq = v.uniq;
     let mut out = Tree::leaf(top);
-    out.own_linear = declared;
+    if declared {
+        out.mark_own_linear();
+    }
     let mut fields = |fs: &[weft_ir::TyId]| {
         let mut node = Tree::leaf(AbsVal {
             uniq: v.uniq,
