@@ -722,14 +722,18 @@ fn ref_parts(tys: &mut TyTable, t: TyId, open: bool) -> RefParts {
 /// next to a reference holds more than one (`enum L { End, More(&u64, Rc<L>) }`,
 /// hole hunt round 31).
 fn refs_held(tys: &mut TyTable, t: TyId, open: bool) -> usize {
-    // The types on the way, not more than this many levels: a declaration can
-    // have a larger type of itself as a part.
-    const LEVELS: usize = 32;
+    // A declaration can have larger types of itself as parts (`enum E<T> { End,
+    // L(E<(T, bool)>), R(E<(bool, T)>) }`): the walk ends after this many
+    // types. The answer is then 2: the walk did not see each part.
+    const TYPES: usize = 1024;
     let mut at: std::collections::BTreeMap<TyId, usize> =
         std::collections::BTreeMap::from([(t, 0)]);
     let mut all = vec![(t, ref_parts(tys, t, open))];
     let mut next = 0;
-    for _ in 0..LEVELS {
+    while next < all.len() {
+        if all.len() > TYPES {
+            return 2;
+        }
         let end = all.len();
         let new: Vec<TyId> = all
             .get(next..end)

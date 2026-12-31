@@ -955,6 +955,12 @@ pub fn call_clauses(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind
         {
             count.add(c);
         }
+        // A function value that the callee runs can perform the effect
+        // through a capability that it captured. The summary of the callee
+        // does not count that perform (hole hunt round 59).
+        if em.hx.cap_active.contains(&(body, block, h)) {
+            count.add(&clause::SiteCount::default());
+        }
         // A node that is not a call of a function (a `join`, a wait) runs
         // the clause at most once: it gives one failure of a task.
         let call = matches!(t, TermKind::Call { .. });
@@ -1202,11 +1208,16 @@ fn after_runs(em: &mut Em<'_>, nodes: &CallNodes, t: &TermKind, hs: &[HandlerId]
         return;
     }
     let n = nodes.main;
+    let (body, block) = (em.body, em.at.0);
     // The effect of a handler with its count at `Main`. `None`: the order
-    // is not known (also if a run at `Ret` performs the effect).
+    // is not known (also if a run at `Ret` performs the effect, or a function
+    // value that the callee runs performs it through a captured capability).
     let counts: Vec<_> = hs
         .iter()
         .map(|&h| {
+            if em.hx.cap_active.contains(&(body, block, h)) {
+                return None;
+            }
             let d = em.p.handlers.get(h.index())?;
             let e = &em.tys.effects().get(d.effect.index())?.identity;
             let at = |x: NodeId| em.hx.perform_counts.get(&(x, e.clone()));
@@ -5741,7 +5752,15 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                     .extend(bad.iter().map(|&m| (n, m, crate::roots::KEPT_CHANGE)));
             }
         }
-        if !r.post && effect.is_some_and(|e| op_first.contains(&(r.node, e.identity.as_str()))) {
+        // A function value that the callee runs first can perform the effect
+        // through a capability that it captured (hole hunt round 59).
+        let by_value = run_first.contains(&r.node)
+            && key_of.get(&r.node).is_some_and(|k| {
+                let site = (k.body, k.block, r.handler);
+                hx.cap_active.contains(&site)
+            });
+        let by_op = effect.is_some_and(|e| op_first.contains(&(r.node, e.identity.as_str())));
+        if !r.post && (by_op || by_value) {
             late.op_changes.entry(r.node).or_default().extend(
                 new.mutates_at
                     .iter()

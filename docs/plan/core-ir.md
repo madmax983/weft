@@ -20084,6 +20084,33 @@ does: the places that a closure stores into only grow.
 The mirror of the proofs has no binding for a reference local of a clause that a stored closure reads after the `handle`
 (program 484). Such a body is out of the fragment (`embed::CLAUSE_LOCAL`).
 
+### The operations of a callback as built (hole hunt round 59)
+
+Program 495 and `callback_operations.rs` (864 programs). A random generator of orders of operations over 20 kinds of code found
+the hole. It is old.
+
+`fn f(g: fn()) / A, B, D { g(); b(1); d(1) }` with `f(|| a(1))`: the clause of `a` stores `&w[0]`, the clause of `b` has
+`w.clear()` and the clause of `d` reads the reference. The summary of `f` counts and orders its own performs. The perform of
+the function value goes through a captured capability, so no count had it. Three parts were wrong:
+
+- `after_runs` gave no pair (a, b): no clause ran after the clause of `a`.
+- `LateUses::op_changes` had the changes of a clause only if the callee itself performs the effect before an operation. With
+  `fn f(g: fn()) / A, D { a(1); g(); d(1) }` and `f(|| b(1))` the clause of `d` runs after the change of the clause of `b`.
+- `count.once` of `call_clauses` was true for `fn f(g: fn()) / A { a(1); g() }`: the clause ran one time in the facts.
+
+Now a handler that a value of the call can reach (`Handlers::cap_active`) has no known count and no known order at the call.
+If the callee runs a value before an operation (`OpFirst::run_first`), the changes of the clause of that handler come first.
+
+Limit: `fn f(g: fn()) / A { g() }` with a clause that cannot run two times is refused, as `fn f(g: fn()) { g() }` is.
+
+Two findings of the review of PR 450 are here too:
+
+- `generic_values` counted the environment of a closure as its first parameter. A generic closure that captured argument 0
+  got the places of argument 1 too: a false W0301.
+- The walks `refs_to_refs` and `refs_held` over the parts of a type had a limit of levels. `enum E<T> { End, L(E<(T, bool)>),
+  R(E<(bool, T)>) }` has two new types for each type of a level, so the check did not end. The limit is now 1024 types, and the
+  answer after it is the careful one.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

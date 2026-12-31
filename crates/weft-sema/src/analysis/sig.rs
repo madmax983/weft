@@ -357,7 +357,7 @@ fn foreign_fn_parts(
 /// reads the parts of the old inference. An extern function (or a function
 /// of the prelude) gets its signature and the worst case of its function
 /// values
-/// ([`foreign_fn_parts`]). A function with a body gets the worst case of
+/// (`foreign_fn_parts`). A function with a body gets the worst case of
 /// that body (`body_worst_case`).
 ///
 /// # Errors
@@ -1458,7 +1458,7 @@ fn u32_of(i: usize) -> u32 {
 ///
 /// With `with_body`, the IR body of the function gives the parts of its
 /// function values (`runs`, `ret`); else the summary takes the worst case
-/// for them ([`foreign_fn_parts`]).
+/// for them (`foreign_fn_parts`).
 ///
 /// # Errors
 ///

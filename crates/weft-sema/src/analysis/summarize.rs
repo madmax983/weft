@@ -2174,7 +2174,10 @@ fn generic_values(ir: &weft_ir::Program, tys: &TyTable, body: BodyId) -> Vec<Gen
     let mut table = tys.clone();
     let mut found: Vec<(u32, bool, weft_ir::TyId)> = Vec::new();
     if let Some(b) = ir.body(body) {
-        for (i, l) in (0u32..).zip(&b.params) {
+        // The first parameter of a closure body is its environment: the
+        // interface counts the arguments after it (`closure_place`).
+        let env = usize::from(ir.closure_of(body).is_some());
+        for (i, l) in (0u32..).zip(b.params.iter().skip(env)) {
             found.extend(b.local(*l).map(|d| (i, false, d.ty)));
         }
     }

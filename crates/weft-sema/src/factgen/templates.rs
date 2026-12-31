@@ -2954,12 +2954,17 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
 /// struct or an enum (class C-RR: `enum E { A(&Vec<&i64>) }`).
 ///
 /// The walk does each type one time: types can share parts. A declaration can
-/// have a larger type of itself as a part, so it ends after some levels.
+/// have larger types of itself as parts (`enum E<T> { End, L(E<(T, bool)>),
+/// R(E<(bool, T)>) }`), so the walk ends after some types. The answer is then
+/// `true`: the walk did not see each part.
 pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
-    const LEVELS: usize = 64;
+    const TYPES: usize = 1024;
+    if !ir_props(tys, t).holds_refs {
+        return false;
+    }
     let mut seen = std::collections::BTreeSet::from([t]);
     let mut level = vec![t];
-    for _ in 0..LEVELS {
+    while seen.len() <= TYPES {
         let mut next: Vec<TyId> = Vec::new();
         for t in level {
             match tys.try_get(t).cloned() {
@@ -2991,7 +2996,7 @@ pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
         }
         level = next;
     }
-    false
+    true
 }
 
 /// `UnwindValue(p, a)`: `unwound_at` of `S(l)` and of the variables below
