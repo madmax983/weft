@@ -7086,7 +7086,10 @@ captures, a closure that a body gives back or stores changes places of the inter
 `Summary::row_muts`, not to `muts`. The row and `to_effect_sig` keep them (W0701). But a
 call of the function does not change them: `apply::main` gives no `mutates_at` for them,
 so a reference into such a place stays valid across the call of the maker. The run of
-the closure changes them. `apply::main` notes the places at the node in
+the closure changes them. Three checks stay at the call: the call gives `call_mut` for the places
+(the closure can see two arguments as two places, W0312), and a `mutates_at` for a place
+of a `@ shared` parameter (W0402) and for a place that the stated row of the body does
+not name (W0703). `apply::main` notes the places at the node in
 `Handlers::row_muts_at`, and the summary of the caller adds the places of the interface
 to its own `row_muts`. So the changes stay row-only through a function that gives the
 closure on. Code of a caller that gets a closure that a callee made (`FnVal::Made`)

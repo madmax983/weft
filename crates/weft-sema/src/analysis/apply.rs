@@ -2795,9 +2795,11 @@ pub fn main(
     let mut changed = muts(cx, sum, s)?;
     // The changes that are only in the row of the callee (`Summary::row_muts`):
     // a closure that the callee gives back changes them when it runs. The
-    // node does not change them. A place of a `@ shared` parameter is the
-    // exception: the body must not give back a closure that changes it, so
-    // the node changes it (W0402), as before the part `row_muts`.
+    // node does not change them. Two exceptions keep the checks of the row,
+    // as before the part `row_muts`: the node changes a place of a
+    // `@ shared` parameter (the body must not give back a closure that
+    // changes it, W0402), and a place that the stated row of the body does
+    // not name (W0703).
     let mut row_only = Vec::new();
     for (m, idx) in &sum.row_muts {
         for p in places(cx, s, m, Base::Args)? {
@@ -2807,7 +2809,9 @@ pub fn main(
                 .shared_root
                 .iter()
                 .any(|&r| at_or_below(facts, p, r) || at_or_below(facts, r, p));
-            if shared {
+            let unstated = facts.has_signature
+                && !facts.declared_mut.iter().any(|&d| at_or_below(facts, p, d));
+            if shared || unstated {
                 changed.push((p, *idx));
             } else {
                 row_only.push((p, *idx));

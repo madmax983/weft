@@ -172,6 +172,21 @@ pub fn pub_maker(s: &Vec<u64>) -> fn() { || s.clear() }   //~ W0701
 // row too.
 pub fn pub_via(s: &Vec<u64>) -> fn() { cl1(s) }   //~ W0701
 
+// A stated row names the changes of a closure that the body gives on
+// (W0703). The reference stays valid across the call of the maker.
+fn put_stated(fs: &Vec<fn()>, s: &Vec<u64>) / mut(fs, s) {
+    let a = &s[0]
+    fs.push(cl1(s))
+    print(a)
+}
+fn put_unstated(fs: &Vec<fn()>, s: &Vec<u64>) / mut(fs) { fs.push(cl1(s)) }   //~ W0703
+
+fn stated_ok() {
+    let w = [1, 2, 3]
+    let fs = Vec.new()
+    put_stated(&fs, &w)
+}
+
 fn main() {
     made_only()
     run_after()
@@ -181,4 +196,5 @@ fn main() {
     vec_ok()
     put_ok()
     field_ok()
+    stated_ok()
 }
