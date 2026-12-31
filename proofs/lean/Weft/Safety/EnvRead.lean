@@ -129,14 +129,15 @@ theorem envFieldB_lt {tys : Tys} {bd : Body} {j : Nat} {e : EnvF}
 /-- `ViewVals` depends only on the views of the frame and on the heap. -/
 theorem viewVals_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame}
     (h : ViewVals tys bd s f) (hv : g.views = f.views) (hh : s'.heap = s.heap)
-    (hcp : s'.capture = s.capture := by first | rfl | (unfold withTop; split <;> rfl)) :
+    (hcp : s'.capture = s.capture := by first | rfl | (unfold withTop; split <;> rfl))
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     ViewVals tys bd s' g :=
   ⟨fun l hl => hv ▸ h.has l hl, fun l caps hl => h.keys l caps (hv ▸ hl), fun l caps hl => by
     rw [hv] at hl
     obtain ⟨hsz, hj⟩ := h.vals l caps hl
     exact ⟨hsz, fun j hjl => by
       obtain ⟨e, he, hfv⟩ := hj j hjl
-      exact ⟨e, he, hfv.congr hh hcp⟩⟩⟩
+      exact ⟨e, he, hfv.congr hh hcp hfh⟩⟩⟩
 
 /-- The kind of an operand of the fragment in a frame with views: `copy env.j` of an
 environment local has the kind of field `j` (`envKindB`, a flat kind); another operand

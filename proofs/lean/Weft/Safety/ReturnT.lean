@@ -896,6 +896,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hstdy : Steady s s' :=
     .mk' (sc := s.scopes) (ids := []) (xs := [])
       (by rw [hview]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) hflow
+  have hobR : OthersHoldB s s' := othersHoldB_of_view hinv.own hOS.1 hview
   suffices h0 : StackInv0 env tys B ann s' from
     ⟨⟨h0, hstdy, hcmD⟩, hOS, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
@@ -903,14 +904,14 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
-  · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own
+  · refine chain_keep (hob := hobR) xs g.body g.henv hcr hkx hkc hks h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hlk := fun _ _ _ _ _ => linKeepAt_of_eq hli) (hct := Nat.le_of_eq hcmD.1.symm)
       (hnid := hcmN) (hcs := fun _ _ h => h.keepD hcmD) (hsco := hcmS)
       (hrf := fun h => RootFits.of_eq h (rootOf_of_view hview)) (hsz := hcmZ)
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩
-  · refine ⟨views_keep (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
+  · refine ⟨views_keep (hot := fun _ => hobR) (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog, htk'⟩
 

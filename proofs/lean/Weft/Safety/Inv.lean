@@ -182,6 +182,19 @@ theorem ForkHeld.task {s : State} {b : Addr} (h : ForkHeld s b) :
     · rw [Array.getElem?_eq_none h] at hx; cases hx
   exact ⟨j, hlt, by simp [hj, hx, hw]⟩
 
+/-- A cell of `ForkHeld` is a cell of a frame of another task. -/
+theorem ForkHeld.other {s : State} {b : Addr} (h : ForkHeld s b) :
+    ∃ w ∈ otherTaskFrames s, ∃ l : LocalId, w.cellOf l = some b := by
+  obtain ⟨j, -, x, hj, hx, -, -, w, hw, l, hl⟩ := h
+  refine ⟨w, ?_, l, hl⟩
+  unfold otherTaskFrames
+  simp only [List.mem_flatMap, List.mem_range]
+  have hlt : j < s.tasks.size := by
+    rcases Nat.lt_or_ge j s.tasks.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at hx; cases hx
+  exact ⟨j, hlt, by simp [hj, hx, hw]⟩
+
 /-- Cell `b` can own the buffer of an element reference of local `r` (stage EL): the cell
 of a target of `r` with a heavy shape, a cell of a frame below `f`, or a cell of another
 task that waits at its fork for the running task (stage C2: the parent of an item of a
@@ -396,8 +409,7 @@ def FieldVal (s : State) (a : Addr) : EnvF → Prop
   | .vref k => ∃ (b : Addr) (ps : List Nat), s.heap[a]? = some (some (.ref ⟨b, ps⟩)) ∧
       VecIn s b ps k
   | .vec _ => True
-  | .sref _ => ∃ (c buf : Addr) (lo hi : Nat), s.heap[a]? = some (some (.ref ⟨c, []⟩)) ∧
-      s.capture.getD c false = true ∧ s.heap[c]? = some (some (.slice buf lo hi))
+  | .sref e => ∃ c b : Addr, s.heap[a]? = some (some (.ref ⟨c, []⟩)) ∧ SliceC s c e b
 
 /-- The view cell of a field that is not a `Vec` field has a value. -/
 theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -407,7 +419,7 @@ theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
   | ref k => obtain ⟨b, ps, w, hv, -⟩ := h; exact ⟨_, hv⟩
   | vref k => obtain ⟨b, ps, hv, -⟩ := h; exact ⟨_, hv⟩
   | vec k => cases hn
-  | sref k => obtain ⟨c, buf, lo, hi, hv, -⟩ := h; exact ⟨_, hv⟩
+  | sref k => obtain ⟨c, b, hv, -⟩ := h; exact ⟨_, hv⟩
 
 /-- The view cell of a reference field holds a reference to a cell with a value. -/
 theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -428,14 +440,15 @@ theorem SliceC.congr {s s' : State} {c b : Addr} {e : VTy} (h : SliceC s c e b)
   exact ⟨by rw [hcp]; exact h1, buf, lo, hi, xs, by rw [hh]; exact h2, by rw [hh]; exact h3,
     hfh h4, by rw [hh]; exact h5, h6, h7⟩
 
-/-- `FieldVal` depends only on the heap and the capture flags. -/
+/-- `FieldVal` depends only on the heap, the capture flags and `ForkHeld`. -/
 theorem FieldVal.congr {s s' : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
     (hh : s'.heap = s.heap) (hcp : s'.capture = s.capture := by
-      first | rfl | (unfold withTop; split <;> rfl)) : FieldVal s' a e := by
+      first | rfl | (unfold withTop; split <;> rfl))
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) : FieldVal s' a e := by
   cases e with
   | sref k =>
-    obtain ⟨c, buf, lo, hi, hv, hc, hs⟩ := h
-    exact ⟨c, buf, lo, hi, by rw [hh]; exact hv, by rw [hcp]; exact hc, by rw [hh]; exact hs⟩
+    obtain ⟨c, b, hv, hs⟩ := h
+    exact ⟨c, b, by rw [hh]; exact hv, hs.congr hh hcp (hfh b)⟩
   | _ => first | trivial | simpa only [FieldVal, VecIn, hh] using h
 
 /-- Cell `a` is a capture cell of field `j` of closure `c` that a frame below `f` keeps
@@ -2072,6 +2085,34 @@ theorem othersHoldB_of_eq {s s' : State} (hfh : ∀ b, ForkHeld s b → ForkHeld
     (he : s'.heap = s.heap) : OthersHoldB s s' :=
   fun b hb => ⟨hfh b hb, fun _ => ⟨keeps_of_eq (by rw [he]),
     by unfold BufKeep; rw [he]; exact ⟨rfl, fun _ _ => rfl⟩⟩⟩
+
+/-- The environment of body `bd` has a slice field (stage C2). -/
+def SrefEnv (tys : Tys) (bd : Body) : Prop := ∃ (j : Nat) (e : VTy), envFieldB tys bd j = some (.sref e)
+
+/-- The default proof of `P → OthersHoldB` for a step that keeps the heap and
+`ForkHeld`. -/
+syntax "others_sameB" : tactic
+macro_rules
+  | `(tactic| others_sameB) => `(tactic| exact fun _ => othersHoldB_of_eq (by fork_held) rfl)
+macro_rules
+  | `(tactic| others_sameB) =>
+    `(tactic| exact fun _ => othersHoldB_of_eq (by fork_held) (by assumption))
+
+/-- `OthersHoldB` holds for a state with the same heap and `ForkHeld`. -/
+theorem OthersHoldB.right {s s1 s2 : State} (h : OthersHoldB s s1) (hh : s2.heap = s1.heap)
+    (hfh : ∀ b, ForkHeld s1 b → ForkHeld s2 b) : OthersHoldB s s2 := by
+  intro b hb
+  obtain ⟨h1, h2⟩ := h b hb
+  refine ⟨hfh b h1, fun hlt => ?_⟩
+  obtain ⟨k, bk⟩ := h2 hlt
+  unfold Keeps at k ⊢; unfold BufKeep at bk ⊢; rw [hh]; exact ⟨k, bk⟩
+
+/-- The default proof of `OthersHoldB` for a step that keeps the heap and `ForkHeld`. -/
+syntax "others_heapB" : tactic
+macro_rules
+  | `(tactic| others_heapB) => `(tactic| exact othersHoldB_of_eq (by fork_held) rfl)
+macro_rules
+  | `(tactic| others_heapB) => `(tactic| exact othersHoldB_of_eq (by fork_held) (by assumption))
 
 /-- `OthersHold` and the same buffers at each cell give `OthersHoldB`. -/
 theorem OthersHold.withBufs {s s' : State} (h : OthersHold s s') (hown : OwnInv s)
@@ -4092,6 +4133,46 @@ theorem StillD.scopesLe {s s' : State} (h : StillD s s') : ScopesKeep s s' := by
   refine ⟨hu.1, hv.2.1, fun x sc e => ?_, (TasksKeep.of_map ht.keep).old⟩
   obtain ⟨p, h⟩ := hu.get e
   exact ⟨_, h, rfl, rfl⟩
+
+/-- The same running task and the same frames of each task give the same frames of the
+other tasks. -/
+theorem otherTF_of_frames {s s' : State} (hc : s'.cur = s.cur)
+    (hm : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames) =
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)) :
+    otherTaskFrames s' = otherTaskFrames s := by
+  have hsz : s'.tasks.size = s.tasks.size := by
+    rcases Nat.lt_trichotomy s'.tasks.size s.tasks.size with h | h | h
+    · have e := hm s'.tasks.size
+      rw [Array.getElem?_eq_none (Nat.le_refl _), Array.getElem?_eq_getElem h] at e
+      simp at e
+    · exact h
+    · have e := hm s.tasks.size
+      rw [Array.getElem?_eq_none (Nat.le_refl _), Array.getElem?_eq_getElem h] at e
+      simp at e
+  unfold otherTaskFrames
+  rw [hsz, hc]
+  simp only [hm]
+
+/-- `StillD` keeps the frames of the other tasks. -/
+theorem StillD.otherTF {s s' : State} (h : StillD s s') : otherTaskFrames s' = otherTaskFrames s := by
+  obtain ⟨ids, xs, ⟨hv, -⟩, ht, -⟩ := h
+  simp only [schedView, tmDels, Prod.mk.injEq] at hv
+  refine otherTF_of_frames hv.2.1 fun k => ?_
+  rcases ht k with e | ⟨-, e⟩
+  · rw [e]
+  · rw [e]; cases s.tasks[k]? <;> rfl
+
+/-- `StillD` keeps `ForkHeld` (stage C2): the frames of the tasks stay, and the scopes
+grow. -/
+theorem StillD.forkHeld {s s' : State} (h : StillD s s') : ∀ b, ForkHeld s b → ForkHeld s' b := by
+  intro b hb
+  obtain ⟨ids, xs, ⟨hv, -⟩, ht, hu⟩ := h
+  simp only [schedView, tmDels, Prod.mk.injEq] at hv
+  refine hb.of_tasks hv.2.1 (fun j x _ hx => ?_) hu.grow
+  rcases ht j with e | ⟨-, e⟩
+  · exact ⟨x, by rw [e, hx], rfl⟩
+  · rw [hx] at e
+    exact ⟨_, e, rfl⟩
 
 theorem StillD.trans {s1 s2 s3 : State} (h1 : StillD s1 s2) (h2 : Still s2 s3) : StillD s1 s3 := by
   obtain ⟨ids, xs, ⟨hv, hf⟩, ht, hu⟩ := h1

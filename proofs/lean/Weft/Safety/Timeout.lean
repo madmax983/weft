@@ -349,6 +349,12 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [cellOf_code] at ha ⊢; rw [← hf1c]; exact ha
       · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l', ha⟩
     · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
+  have hotT : otherTaskFrames T = otherTaskFrames s := by
+    rw [← otherTF_of_view hcs.1, ← hT]; rfl
+  have hobT : OthersHoldB s T := othersHoldB_of_kept hinv.own hOS.1
+    (fun w hw => List.mem_append_left _ (by rw [hotT]; exact hw))
+    (fun b hb => (hcs.forkHeld b hb).congr (by rw [← hT]; rfl) (by rw [← hT]; rfl)
+      (.of_eq (by rw [← hT]; rfl)))
   have hTA : TimerAdd s T := by
     refine ⟨s1, ms, hcm1, by rw [← hT]; rfl, ?_, by rw [← hT]; rfl, by rw [← hT]; exact hSnow,
       by rw [← hT]; exact hcS.2.1, hcS.conts.trans hTeq, by rw [hTn]; exact Nat.lt_succ_self _⟩
@@ -428,9 +434,9 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       ⟨⟨bd, blk, fn, ty, d, #[dv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
         htmo⟩, hGh, rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
-      exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
+      exact views_keep (hot := fun _ => hobT) hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
         hcapk
-    · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hownT
+    · exact chain_keep (hob := hobT) _ f.body f.henv hc hbelow hcapk hks hownT
         (fun w hw => .inl (by rw [hTfr]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _
           (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 (by rw [hTl, hlS])

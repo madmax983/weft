@@ -482,9 +482,15 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hlt w (hwr w hw) l a ha) (fun j hn hj => hdf w (hwr w hw) j l a (ownCell_code hn hj) ha)
       (hO1 a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ (hwr w hw), l, ha⟩))
   have hct : s.conts.size ≤ s1.conts.size := Nat.le_of_eq hcm1.conts.size.symm
-  refine .inr ⟨_, g, fs, b', hU2, .inl (waits_keep g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS), hat,
+  have hob : OthersHoldB s s1 := othersHoldB_of_view hinv.own
+    (othersKept_of_foot hfr hO hO1 hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own
+      (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl)) hcm1.1
+  have hobX : ∀ X : State, X.heap = s1.heap → X.tasks = s1.tasks → X.cur = s1.cur →
+      X.scopes = sc' → OthersHoldB s X := fun X h1 h2 h3 h4 =>
+    hob.right h1 fun _ hb => hb.congr h3 h2 (ScopesUp.grow (s := s1) (s' := X) (by rw [h4, hs1sc]; exact hup))
+  refine .inr ⟨_, g, fs, b', hU2, .inl (waits_keep (hob := hobX _ rfl rfl rfl rfl) g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS), hat,
     ?_, hks', htm, hty⟩
-  exact chain_keep fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
+  exact chain_keep (hob := hobX _ rfl rfl rfl rfl) fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ _ h => h.keep hcm1.conts)
     hScS (fun h => h.of_eq hcm1.rootOf)
@@ -558,9 +564,11 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     fun x hx => ⟨keeps_of_eq (hcap x hx), by rw [hcapt]; exact hx⟩
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
-  refine ⟨⟨⟨m, g, fs, b, hU', waitsK_keep g fs b hW hh hkc hks' hown' hsub
+  have hob : OthersHoldB s s' := othersHoldB_of_kept (unwInvR_own hU) hRK.others
+    (fun w hw => List.mem_append_left _ (by rw [hS.otherTF]; exact hw)) hS.forkHeld
+  refine ⟨⟨⟨m, g, fs, b, hU', waitsK_keep (hob := hob) g fs b hW hh hkc hks' hown' hsub
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, hat, ?_, hks', htm, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
-  exact chain_keep fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
+  exact chain_keep (hob := hob) fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ (List.mem_cons_of_mem _ hw)) l a ha) hct (by first | (apply linsUp_of_eq; rw [hnid]; done) | (apply linsUp_of_eq; rw [hnid]; rfl) | (rw [hnid]; exact Nat.le_refl _))
     (fun _ _ h => h.keepD hcs) hS.scopesLe
@@ -700,7 +708,8 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     UnwTH env tys B ann s' := by
   obtain ⟨m, g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   have hU' : UnwInvR env (.fail m g.henv) (.code g :: fs) s' := by
@@ -710,11 +719,11 @@ theorem unwTH_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU' w hw)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
   have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
-  refine ⟨m, g, fs, b, hU', waitsK_keep g fs b hW
+  refine ⟨m, g, fs, b, hU', waitsK_keep (hob := othersHoldB_of_eq hfh hh) g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩
-  exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+  exact chain_keep (hob := othersHoldB_of_eq hfh hh) fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
     (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)

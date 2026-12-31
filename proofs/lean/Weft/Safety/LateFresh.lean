@@ -840,6 +840,11 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       show s.conts.size ≤ (inlK S' s.conts.size rec _).conts.size
       rw [inlK_size, hSc, hRc]; simp
     have hsc : ScopesKeep s V0 := hStill.scopesLe
+    have hobV : OthersHoldB s V0 := by
+      have e := othersHoldB_of_hold (s' := V0) hFU.own
+        (fun b hb => (hStill.forkHeld b hb).congr rfl rfl (.of_eq rfl))
+        fun y hy => by show S'.heap[y]? = _; rw [hSh]; exact (hold y hy).1
+      exact e
     have hrt : RootOf V0 = RootOf s := by
       show RootOf S' = _; rw [hS']; exact rootOf_of_view (s' := R) hRv
     have hcs : ∀ j h, ClauseDone s j h → ClauseDone V0 j h := by
@@ -848,9 +853,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hnid : s.nextId ≤ V0.nextId := by
       show s.nextId ≤ S'.nextId; rw [hLn, hRn]; exact Nat.le_refl _
     exact .inr ⟨_, g2, fs2, b', hU2,
-      .inl (waits_keep g2 fs2 b' hwg hh hkc hks' hown' hsub
+      .inl (waits_keep (hob := hobV) g2 fs2 b' hwg hh hkc hks' hown' hsub
         (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hsc), .inl hat,
-      chain_keep fs2 g2.body g2.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
+      chain_keep (hob := hobV) fs2 g2.body g2.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hnid hcs hsc
         (fun h => h.of_eq hrt), hks', htm, hty⟩
@@ -1133,7 +1138,8 @@ theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     UnwTF0 env tys B ann s' := by
   obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hkr, hst, hnk, hnw, hnc, hX, hv⟩ := h
   obtain ⟨r', hr', hrs⟩ := hct.2.1 k r hkr
@@ -1168,7 +1174,8 @@ theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [hh]; exact hP
   · rcases hv with hv | hv
     · exact .inl (unwT_congr hv hh hk hcp rfl hl hcs (.of hsc hsz))
-    · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt hsz)
+    · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt hsz
+        fun b hb => (hfh b (hb.congr rfl rfl (.of_eq rfl))).congr rfl rfl (.of_eq rfl))
 
 /-- A stack of `UnwTF` is not at the end of an unwinding, and not at the last `Return`. -/
 theorem unwTF0_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}

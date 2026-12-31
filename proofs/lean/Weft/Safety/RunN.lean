@@ -192,7 +192,7 @@ theorem forkTop_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     (e : SchedEq S S') : ForkTop env tys B ann S' :=
   forkTop_congr h e.heap e.kept e.capture e.frames e.lins e.contsSame (Nat.le_of_eq e.nextId.symm)
     (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm)
-    fun x sc h _ => ⟨sc, by rw [e.scopes]; exact h, rfl, rfl, rfl, rfl, rfl⟩
+    (fun x sc h _ => ⟨sc, by rw [e.scopes]; exact h, rfl, rfl, rfl, rfl, rfl⟩) e.forkHeld
 
 theorem unwS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : UnwS env tys B ann S)
@@ -207,7 +207,7 @@ theorem unwS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hW', hC'⟩ := wcK_move (S' := atG S' g fs) hW hC e.heap e.kept e.capture e.lins
     e.contsSame (Nat.le_of_eq e.nextId.symm) hsc
     (e.root.imp id (fun h => h.trans hU.last)) hown (fun w hw => .inl hw)
-    (by simpa [atG] using Nat.le_of_eq e.simsz.symm)
+    (by simpa [atG] using Nat.le_of_eq e.simsz.symm) e.forkHeld
   exact .inr ⟨g, fs, b, after, hU.keep e.frames (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [e.heap]),
       linKeepAt_of_eq e.lins⟩)
     (Nat.le_of_eq (by rw [e.conts])) (.of hsc (Nat.le_of_eq e.simsz.symm)), hW', hC',
@@ -215,7 +215,7 @@ theorem unwS_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
       (wc_move (S' := atG S' g fs) hW1 hC e.heap e.kept e.capture e.lins
         e.contsSame (Nat.le_of_eq e.nextId.symm) hsc
         (e.root.imp id (fun h => h.trans hU.last)) hown (fun w hw => .inl hw)
-        (by simpa [atG] using Nat.le_of_eq e.simsz.symm)).1⟩
+        (by simpa [atG] using Nat.le_of_eq e.simsz.symm) e.forkHeld).1⟩
 
 theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepInv0 env tys B ann S)
@@ -227,6 +227,7 @@ theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     (e.own hinv.own) (by rw [e.kept, e.heap]; exact hinv.ksz) (Nat.le_of_eq (by rw [e.conts]))
     (Nat.le_of_eq e.nextId.symm) (fun _ _ hc => hc.keep e.contsSame)
     (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm)
+    (othersHoldB_of_eq e.forkHeld e.heap)
 
 theorem noFresh_seq {S S' : State} (h : NoFresh S) (e : SchedEq S S') : NoFresh S' :=
   h.keep e.contsSame
@@ -240,7 +241,7 @@ theorem sleepF_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepF env tys B ann S)
     (e : SchedEq S S') : SleepF env tys B ann S' :=
   sleepF_congr h e.heap e.kept e.capture e.frames e.lins e.contsSame (Nat.le_of_eq e.nextId.symm)
-    (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm)
+    (ScopesKeep.of_eqT e.scopes e.cur (.of_map e.tsc)) e.root (Nat.le_of_eq e.simsz.symm) e.forkHeld
 
 theorem SleepAny0.seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepAny0 env tys B ann S)
@@ -2071,7 +2072,7 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
         (by rw [hT]; simp [Ne.symm (hcur ▸ ej : j ≠ s.cur)]) hOK hbg hmf0 h.sep.2.2.1
         (OwnInvF.of_own hown hnu') hks (fun hn => h.one.none h.cur hn (hcur ▸ ej))
         (fun k x hk hx => ⟨x, by rw [hT k]; simp [Ne.symm hk, hx], rfl⟩) (parKeepAll_of_not hnft)
-        fun x sc e _ => hsco.symm ▸ e
+        (fun x sc e _ => hsco.symm ▸ e)
   · have hne : x ≠ s.cur := fun e => hcq (e ▸ hqa ▸ hx)
     rw [hT]; simp only [Ne.symm hne, ↓reduceIte]
     exact h.q.ready x (hqa ▸ hx)
@@ -2565,20 +2566,21 @@ theorem unwS_exp {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨hW', hC'⟩ := wcK_move (S' := atG { S with expired := E, scopes := A } g fs) hW hC rfl rfl rfl rfl
     hcs (Nat.le_refl _) (hA.keep rfl rfl rfl) (.inl rfl)
     (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) hcs) (fun w hw => .inl hw) (Nat.le_refl _)
+    (fun b hb => hb.congr rfl rfl (ScUpd.grow (s := S) (s' := { S with expired := E, scopes := A }) hA))
   exact .inr ⟨g, fs, b, after, hU.keep rfl (fun _ _ _ _ _ => ⟨keeps_of_eq rfl,
       linKeepAt_of_eq rfl⟩) (Nat.le_refl _) (.of (hA.keep rfl rfl rfl) (Nat.le_refl _)), hW', hC', haf, hty,
     hD.imp id fun hW1 =>
       (wc_move (S' := atG { S with expired := E, scopes := A } g fs) hW1 hC rfl rfl rfl rfl
         hcs (Nat.le_refl _) (hA.keep rfl rfl rfl) (.inl rfl)
         (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) hcs) (fun w hw => .inl hw)
-        (Nat.le_refl _)).1⟩
+        (Nat.le_refl _) (fun b hb => hb.congr rfl rfl (ScUpd.grow (s := S) (s' := { S with expired := E, scopes := A }) hA))).1⟩
 
 theorem sleepF_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {S : State} (h : SleepF env tys B ann S) (E : List Nat)
     {A : Array Weft.Sem.ScopeRec} (hA : ScUpd S.scopes A) :
     SleepF env tys B ann { S with expired := E, scopes := A } :=
   sleepF_congr h rfl rfl rfl rfl rfl ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩ (Nat.le_refl _)
-    (hA.keep rfl rfl rfl) (.inl rfl) (Nat.le_refl _)
+    (hA.keep rfl rfl rfl) (.inl rfl) (Nat.le_refl _) (fun b hb => hb.congr rfl rfl (ScUpd.grow (s := S) (s' := { S with expired := E, scopes := A }) hA))
 
 /-- The state of a task that does not run does not read the expired ids, but a woken
 task needs its expired id: more ids keep the state. -/
@@ -2595,13 +2597,13 @@ theorem taskSt_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
         (fun _ hc => ⟨keeps_of_eq rfl, hc⟩)
         (own_eq hinv.own rfl rfl rfl rfl (linsUp_of_eq rfl) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩) hinv.ksz (Nat.le_refl _) (Nat.le_refl _)
         (fun _ _ hc => hc.keep ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl⟩)
-        (hA.keep rfl rfl rfl) (.inl rfl)
+        (hA.keep rfl rfl rfl) (.inl rfl) (Nat.le_refl _) (othersHoldB_of_eq (fun b hb => hb.congr rfl rfl (ScUpd.grow (s := S) (s' := { S with expired := E, scopes := A }) hA)) rfl)
   have hsl' : SleepAny0 env tys B ann S →
       SleepAny0 env tys B ann { S with expired := E, scopes := A } :=
     fun h => h.imp hsl fun h => sleepF_exp h E hA
   have hfk : ForkTop env tys B ann S → ForkTop env tys B ann { S with expired := E, scopes := A } :=
     fun h => forkTop_congr h rfl rfl rfl rfl rfl hcs (Nat.le_refl _) (hA.keep rfl rfl rfl) (.inl rfl)
-      (Nat.le_refl _) (hA.keepP rfl rfl)
+      (Nat.le_refl _) (hA.keepP rfl rfl) (fun b hb => hb.congr rfl rfl (ScUpd.grow (s := S) (s' := { S with expired := E, scopes := A }) hA))
   rcases h with ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5, h6⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5⟩
@@ -3056,7 +3058,7 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
         hcur hcW (.inl (by rw [htk])) hOS.1 hOS.2.2.1 hOS.2.2.2 h.sep.2.2.1 (OwnInvF.of_own' hown.1 hflW) hown.2
         (fun hn => h.one.none h.cur hn (hcur ▸ Ne.symm ej))
         (fun k x _ hx => ⟨x, by rw [htk]; exact hx, rfl⟩) (parKeepAll_of_not hnft)
-        fun x sc e _ => hsco.symm ▸ e
+        (fun x sc e _ => hsco.symm ▸ e)
       refine taskInv_rec hW' (e.view hcW j) fun t1 h1 => ⟨t1, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [hT]; simp only [ej, ↓reduceIte]; rw [htk] at h1; exact h1
@@ -3719,11 +3721,11 @@ theorem runBase_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
         hR.sep.2.2.1 (OwnInvF.of_own' hown (by rw [efr]; exact hF)) hks' (fun hn => absurd hn hns)
         (fun k x hk hx => ⟨x, by rw [htS k (hne k x hx)]; exact hx, rfl⟩)
         (parKeepAll_of_same efr (fun _ _ => by rw [eh]) ecur (scopesGrow_addChild esc))
-        fun x sc0 e ho => by
+        (fun x sc0 e ho => by
           rw [esc, Array.getElem?_modify]
           split
           · rename_i ex; subst ex; rw [hsc] at e; cases e; exact absurd how ho
-          · exact e
+          · exact e)
   · -- QInv
     refine ⟨fun x hx => ?_, ?_, fun j r hj hr => ?_⟩
     · rcases List.mem_append.mp (hq.mem_iff.mp hx) with hx | hx

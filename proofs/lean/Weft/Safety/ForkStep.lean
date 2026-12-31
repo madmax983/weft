@@ -239,7 +239,11 @@ theorem fork_parent {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hot := fun _ => othersHold_of_heap (fun _ hb => hb.congr rfl rfl (.of_push rfl)) (fun _ _ => rfl))
     exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) rfl
       (ScopesKeep.of_eq rfl rfl) rfl
-  refine ⟨views_keep hvw rfl (fun y a h => .inl ⟨y, h⟩)
+  have hobP : OthersHoldB s (forkPar { s with heap := H } f ws ts l n) := othersHoldB_of_kept hinv0.own
+    (othersKept_of_foot hfr hO (notBuf_of_own hinv0.own) hftK (fun _ _ _ => ⟨rfl, rfl⟩) rfl
+      hinv0.own (notTaskBuf_of_own hinv0.own hO) (fun _ _ _ => rfl))
+    (fun w hw => List.mem_append_left _ hw) fun _ hb => hb.congr rfl rfl (.of_push rfl)
+  refine ⟨views_keep (hot := fun _ => hobP) hvw rfl (fun y a h => .inl ⟨y, h⟩)
     (fun w hw y b hb => keeps_of_eq (hHo b (hnf_ws w hw y b hb))) hkc,
     hf1, ?_, ?_, ?_, ?_, ?_, hcs, hownP, ?_, ?_, ?_⟩
   · exact othersKept_of_foot hfr hO (notBuf_of_own hinv0.own) hftK (fun _ _ _ => ⟨rfl, rfl⟩) rfl
@@ -258,7 +262,7 @@ theorem fork_parent {env : Env} {tys : Tys} {B : BodyId → Prop}
           rcases hw with rfl | rfl <;> rfl) rfl rfl
   · exact .of_sc (s.scopes.push { owner := s.cur, henv := f.henv }) rfl
       (.push _ _ ⟨rfl, rfl⟩ rfl) (.inl rfl)
-  · exact chain_keep _ f.body f.henv hc
+  · exact chain_keep (hob := hobP) _ f.body f.henv hc
       (fun w hw y b hb => ⟨keeps_of_eq (hHo b (hnf_ws w hw y b hb)), rfl⟩) hkc
       (show s.kept.size ≤ H.size from hks) hownP
       (fun w hw => .inl (by rw [hframes]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
@@ -336,20 +340,29 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
     hkc (fun _ _ _ => linKeepAt_of_eq hG.lins) (Nat.le_of_eq (congrArg Array.size hG.conts.symm)) hsco
     (fun he => absurd he (erefFree_none (erefFree_args her _)))
     (hot := fun he => absurd he (erefFree_none (erefFree_args her _)))
+  have hobF : OthersHoldB Pf F := by
+    have e := othersHoldB_of_hold (s' := F) hf1.own
+      (fun b hb => ForkHeld.of_tasks hb hG.cur
+        (fun j x _ hx => ⟨x, by rw [hG.tasks j (lt_of_getElem? hx)]; exact hx, rfl⟩)
+        fun x sc h => by
+          obtain ⟨sc', h1, h2, -, -, -, h6⟩ := hG.scopes x sc h
+          exact ⟨sc', h1, h2, h6⟩)
+      fun y hy => hG.heap y hy
+    exact e
   refine ⟨sid, ts, { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }, ws, hfrF,
     ⟨fun bd' hb' => ?_, hB, hfo, ?_, fun bd' blk' c0' i0' hb' hbl' hc' hi' => by
         rw [hb] at hb'; cases hb'; rw [hblk] at hbl'; cases hbl'; rw [hc0] at hc'; cases hc'
         rw [hi0] at hi'; cases hi'; exact her, ⟨bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk,
       hc0, hi0, hcl, hst, hkd, rfl, hch, hkl, hFT, hf1F⟩⟩, ?_, ?_, ?_, ?_⟩
   · rw [hb] at hb'; cases hb'
-    exact views_keep hvw rfl (fun y a h => .inl ⟨y, h⟩)
+    exact views_keep (hot := fun _ => hobF) hvw rfl (fun y a h => .inl ⟨y, h⟩)
       (fun w hw y b hb => hkeep b (hwsl w hw y b hb)) hkc
   · exact topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
       (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl
   · obtain ⟨sc, h1, h2, h3, h4, h5⟩ := hsc
     obtain ⟨sc', h1', h2', h3', h4', h5', -⟩ := hG.scopes sid sc h1
     exact ⟨sc', h1', by rw [h2', h2, hG.cur], by rw [h3', h3], by rw [h4', h4], by rw [h5', h5]⟩
-  · exact chain_keep _ f.body f.henv hC (fun w hw y b hb => ⟨hkeep b (hwsl w hw y b hb), hG.kept b⟩)
+  · exact chain_keep (hob := hobF) _ f.body f.henv hC (fun w hw y b hb => ⟨hkeep b (hwsl w hw y b hb), hG.kept b⟩)
       hkc hks hown (fun w hw => .inl (by
         rw [hfrF]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
       (fun _ _ _ _ _ => linKeepAt_of_eq hG.lins) (Nat.le_of_eq (congrArg Array.size hG.conts.symm))

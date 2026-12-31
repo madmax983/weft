@@ -297,7 +297,10 @@ theorem fork_done_step {env : Env} {tys : Tys} {B : BodyId → Prop}
         (ScopesKeep.refl _) (fun h => h) (Nat.le_refl _)
     refine safe_mono _ _ _ _ (deliver_fork env tys B ann hP { Q with frames := .code g :: fs } g fs
       sid ts rfl hW3 hC3 (by rw [hQf] at hdQ; exact (List.pairwise_cons.mp hdQ).2) hown3
-      hownQ.2 hidQ (hnfQ.keep (contsSame_of_eq rfl rfl)) hP.tyEq) ?_
+      hownQ.2 hidQ (hnfQ.keep (contsSame_of_eq rfl rfl)) hP.tyEq
+      (fun b' hb' l b hc _ => ForkHeld.ne_run (s := Q) hQ.oth
+        (List.mem_append_left _ (by rw [hQf]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..)))
+        ((cellOf_code g l b).mpr hc) hb')) ?_
     rintro _ s' ⟨s4, ⟨⟨h04, hnf4⟩, hPM4, hDO⟩, rfl⟩
     obtain ⟨hOS, hcp⟩ := othersStep_forkDeliv hQf hDO hQ.oth hownQ.1
     have hsd := hcp.steady
