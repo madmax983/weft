@@ -5040,6 +5040,10 @@ P.Main ──► [P.FrameEnd(d)] ──► cleanup copies from P up to H for d �
   W0504), or past the function through `Row(Fail)`. A failure in the body of
   `with_timeout` and a timeout resolve `Fail` the same way at the call (5.31). The old
   lowering has this rule in `raise_here`.
+- A child failure also stops the code of its scope at each other node that can wait: an
+  operation of the runtime (`sleep`), or a call of code that can wait (ADR 0010). The
+  destination is that of `ScopeWait` of the scope. Each scope with a task around the node
+  counts, up to the function or the closure (`frames::open_scopes`, hole hunt round 43).
 
 The fact generator makes one copy of the cleanup chain of each frame between `P` and a
 destination for that destination (`NodeKey::dest`). An abort to `h` never reaches the

@@ -8120,6 +8120,26 @@ fn abort_nodes_of(
     out
 }
 
+/// The nodes of `part`, a part of a clause, and the nodes of the cleanup code
+/// that an abort in the part runs: the locals of the clause end there (hole
+/// hunt round 43).
+fn with_cleanup(
+    gx: &GivenIndex,
+    key_of: &HashMap<NodeId, NodeKey>,
+    part: &HashSet<NodeId>,
+) -> HashSet<NodeId> {
+    let mut out = part.clone();
+    let mut work: Vec<NodeId> = part.iter().copied().collect();
+    while let Some(n) = work.pop() {
+        for &x in gx.succs.get(&n).into_iter().flatten() {
+            if key_of.get(&x).is_some_and(|k| k.dest != NORMAL) && out.insert(x) {
+                work.push(x);
+            }
+        }
+    }
+    out
+}
+
 /// The nodes where an abort leaves the clause body `c` (`b`), for each
 /// destination.
 fn abort_ends(table: &NodeTable, c: BodyId, b: &weft_ir::Body) -> BTreeMap<u32, Vec<NodeId>> {
@@ -8483,6 +8503,7 @@ fn clause_stale_round(
         // at the destination of the abort (hole hunt round 21).
         for (d, ends) in abort_ends(t.table, c, b) {
             for (part, late) in [(&pre, false), (&post, true)] {
+                let part = &with_cleanup(gx, &key_of, part);
                 let refs = stale(facts, part, &ends, first.len() > 1);
                 let gone = ended(facts, part, &ends);
                 if refs.is_empty() && gone.is_empty() {
@@ -9409,7 +9430,7 @@ fn own_rows(
 
 /// The roots of the locals of the component, of their cells and of the frames
 /// of callees that end at a node of `nodes`, with the node: the end of a
-/// scope, and the end of a handler (the frames of its clauses).
+/// scope (on an abort path too, hole hunt round 43), and the end of a handler (the frames of its clauses).
 fn local_ends(
     t: &Tables<'_>,
     facts: &FnFacts,
@@ -9420,6 +9441,7 @@ fn local_ends(
     let mut out: Vec<(NodeId, PlaceId)> = facts
         .scope_end
         .iter()
+        .chain(&facts.unwound_at)
         .filter(|(_, n)| nodes.contains(n))
         .flat_map(|(v, n)| gx.ends.get(v).into_iter().flatten().map(|&r| (*n, r)))
         .collect();

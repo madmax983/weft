@@ -8383,6 +8383,7 @@ c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no
 8e20f5331cf24e0c48066fb2f55f3e1c6720dc1251b18829b4453821461e0cf0	not-runnable	no `main` and no test block	tests/programs/482_clause_stores_its_local.wf
 b168df5a2717c58755c02dfd1486fb2df385dfd4efcc614dd7d381a63c7abc6c	clean		tests/programs/483_clause_locals_in_use.wf
 6c0eb396bbfe7fcb0b595ce47e8867cd9bc9ea1c11c86f3c8d4eca38c9ca8808	clean		tests/programs/484_clause_variables_later.wf
+b045574494f113da9ce90718a793aadce3c413e1f6122c437f6492968b7e080a	clean		tests/programs/485_stopped_code.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf
 e5579bd6bc0fb551a0ac232362cfda93826e11d3898d85ccfeb3820879133222	clean		tests/programs/493_behind_a_callback_result.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf

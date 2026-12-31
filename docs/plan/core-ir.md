@@ -19932,6 +19932,23 @@ Limits: a clause that moves a part of a local (`eat(s.b)`) after it gave away a 
 is refused. `v.push(3); m.push(&v[0])` in a clause is a false W0301 (old). A clause that starts a task with a stored
 closure gives a false W0405 if the clause runs one time only and other code runs another closure after it.
 
+### Code that stops in the middle as built (hole hunt round 43)
+
+Program 485, and `stopped_code.rs` (2,880 programs). `let x = [2]; m.0 = &x; stop(); m.0 = &v`: the clause of `stop` does
+not resume, so the last assignment does not run. About 11,700 systematic programs found two holes, both old:
+
+1. The code is in a clause of another handler, and `m.0` is a part of a variable. An abort runs the cleanup code of the
+   clause, and the local `x` ends there. The facts looked for the locals that end only in the code before the `resume`
+   and in the code after it, not in the cleanup code. Now the parts of the clause have the cleanup code that an abort in
+   them runs (`handlers::with_cleanup`), and `local_ends` has the ends on an abort path (`unwound_at`).
+2. `scope { s => s.spawn(|| fail("x")); v.clear(); sleep(5.ms); m = &w[0] }` in a `handle Fail`. The failure of the task
+   stops the scope body at the `sleep` (ADR 0010). The facts had an abort to the `Fail` handler only at a `join`, at a
+   `fork` and at the end of the scope. Now each node that can wait in a scope with a task has it: an operation of the
+   runtime, a call of code that can wait, a `join` of an inner scope (`frames::open_scopes`, `frames::can_wait`). An
+   operation of a handler of the program is no such node: its clause runs, and a `resume` is no check.
+
+Limit: the facts do not ask if the tasks of the scope can fail.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

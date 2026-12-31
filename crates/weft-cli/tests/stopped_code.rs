@@ -1,0 +1,305 @@
+//! Code that stops in the middle leaves its changes behind (hole hunt round
+//! 43).
+//!
+//! `let x = [2]; m.0 = &x; stop(); m.0 = &v`: `stop` performs an operation
+//! whose clause does not resume. The code after it does not run, so `m` has a
+//! reference to a local that ended. The code can be in a clause, in a closure
+//! or in a task.
+//!
+//! A task that fails stops the other code of its scope too, at a `sleep` or at
+//! a `join`. A `handle Fail` around the scope goes on after it.
+//!
+//! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
+//! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod differential;
+
+use differential::seeded::{assert_sound, outcomes};
+
+/// A part of a program: a name, and its text.
+type Part = (&'static str, &'static str);
+
+/// The effects and the callees of each program.
+const HEAD: &str = "effect Stop { fn stop(k: u64) }
+effect E { fn e(k: u64) }
+effect G { fn g(k: u64) }
+fn put(m: &(&u64, u64), x: &u64) { m.0 = x }
+fn clr(v: &Vec<u64>) { v.clear() }
+fn wrap(f: fn()) -> fn() { || f() }
+fn wait() { sleep(20.ms) }
+";
+
+/// A variable that holds a reference: its declaration, a new value `@` and
+/// the use after the code stopped.
+const HOLDERS: [(&str, &str, &str, &str); 8] = [
+    ("variable", "let m: &u64 = &v[0];", "m = @", "print(m)"),
+    (
+        "tuple",
+        "let m: (&u64, u64) = (&v[0], 1);",
+        "m.0 = @",
+        "print(m.0)",
+    ),
+    (
+        "nested tuple",
+        "let m: ((&u64, u64), u64) = ((&v[0], 1), 1);",
+        "m.0.0 = @",
+        "print(m.0.0)",
+    ),
+    (
+        "element",
+        "let m: Vec<&u64> = [&v[0]];",
+        "m[0] = @",
+        "print(m[0])",
+    ),
+    (
+        "list",
+        "let m: Vec<&u64> = [&v[0]];",
+        "{ m.clear(); m.push(@) }",
+        "print(m[0])",
+    ),
+    (
+        "callee",
+        "let m: (&u64, u64) = (&v[0], 1);",
+        "put(&m, @)",
+        "print(m.0)",
+    ),
+    (
+        "closure",
+        "let m: &u64 = &v[0]; let z = |q: &u64| { m = q };",
+        "z(@)",
+        "print(m)",
+    ),
+    (
+        "function",
+        "let m: fn() = { let q = &v[0]; || print(q) };",
+        "{ let q = @; m = || print(q) }",
+        "m()",
+    ),
+];
+
+/// The code that stops at `#`: `P(..)` is a new value of the holder.
+const CODE: [Part; 9] = [
+    ("local", "let x: Vec<u64> = [2]; P(&x[0]); #; P(&v[0])"),
+    (
+        "reference to a local",
+        "let x: Vec<u64> = [2]; let y = &x; P(&y[0]); #; P(&v[0])",
+    ),
+    (
+        "moved local",
+        "let x: Vec<u64> = [2]; P(&x[0]); let y = x; #; P(&v[0]); print(y.len())",
+    ),
+    ("change", "v.clear(); #; P(&w[0])"),
+    (
+        "change in a closure",
+        "let c = || v.clear(); c(); #; P(&w[0])",
+    ),
+    ("change in a callee", "clr(&v); if n > 0 { # }; P(&w[0])"),
+    (
+        "change of the new value",
+        "P(&w[0]); w.clear(); #; P(&v[0])",
+    ),
+    ("new value", "v = [7]; #; P(&w[0])"),
+    ("clean", "#; v.clear(); P(&w[0])"),
+];
+
+/// How the code stops: the text for `#`, and the handler around the code.
+const STOPS: [(&str, &str, &str); 4] = [
+    (
+        "operation",
+        "stop(1)",
+        "handle Stop { fn stop(k) { () } } in { B }",
+    ),
+    (
+        "failure",
+        "fail(\"x\")",
+        "handle Fail { fn fail(k) { () } } in { B }",
+    ),
+    (
+        "clause of another handler",
+        "g(1)",
+        "handle Stop { fn stop(k) { () } } in { handle G { fn g(k) { stop(k) } } in { B } }",
+    ),
+    (
+        "time limit",
+        "wait()",
+        "handle Fail { fn fail(k) { () } } in { with_timeout(5.ms) { B } }",
+    ),
+];
+
+/// Where the code `C` is.
+const PLACES: [Part; 7] = [
+    ("handled body", "C"),
+    ("closure", "{ let g = || { C }; g() }"),
+    ("made closure", "{ let g = wrap(|| { C }); g() }"),
+    ("clause", "handle E { fn e(k) { C; resume(()) } } in e(1)"),
+    (
+        "clause after its resume",
+        "handle E { fn e(k) { resume(()); C } } in e(1)",
+    ),
+    (
+        "closure of a clause",
+        "handle E { fn e(k) { let g = || { C }; g(); resume(()) } } in e(1)",
+    ),
+    ("scope", "scope { s => C }"),
+];
+
+/// Takes the next part of a program number.
+const fn take(n: &mut usize, len: usize) -> usize {
+    let part = *n % len;
+    *n /= len;
+    part
+}
+
+/// The code `code` with the text `stop` for `#` and the store `put` for `P`.
+fn code_of(code: &str, stop: &str, put: &str) -> String {
+    let mut out = String::new();
+    let code = code.replace('#', stop);
+    let mut rest = code.as_str();
+    while let Some((before, after)) = rest.split_once("P(") {
+        let (value, tail) = after.split_once(')').unwrap();
+        out.push_str(before);
+        out.push_str(&put.replace('@', value));
+        rest = tail;
+    }
+    out + rest
+}
+
+/// The text of the program with the variable `decl`, the code `body` and the
+/// use `read`.
+fn program(decl: &str, body: &str, read: &str) -> String {
+    let start = "let n = 1; let v: Vec<u64> = [1]; let w: Vec<u64> = [3];";
+    format!("{HEAD}fn main() {{ {start} {decl} {body}; {read} }}\n")
+}
+
+/// The program with number `seed` of the first test.
+fn stopped(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
+    let (what, code) = CODE[take(&mut n, CODE.len())];
+    let (how, stop, handler) = STOPS[take(&mut n, STOPS.len())];
+    let (at, form) = PLACES[take(&mut n, PLACES.len())];
+    let code = code_of(code, stop, put);
+    let body = handler.replacen('B', &form.replacen('C', &code, 1), 1);
+    (
+        program(decl, &body, read),
+        format!("{holder}, {how}, {at}, {what}"),
+    )
+}
+
+/// A scope where a task fails (`F`) while other code of the scope (`C`)
+/// waits: the text for `#`, and the scope.
+const SCOPES: [(&str, &str, &str); 12] = [
+    ("scope body", "sleep(20.ms)", "s.spawn(|| { F; () }); C"),
+    (
+        "scope body in a callee",
+        "wait()",
+        "s.spawn(|| { F; () }); C",
+    ),
+    (
+        "scope body at a join",
+        "{ let t = s.spawn(|| { sleep(3.ms); 1 }); print(t.join()) }",
+        "s.spawn(|| { F; () }); C",
+    ),
+    (
+        "closure of the scope body",
+        "wait()",
+        "s.spawn(|| { F; () }); let g = || { C }; g()",
+    ),
+    (
+        "clause",
+        "sleep(20.ms)",
+        "s.spawn(|| { F; () }); handle E { fn e(k) { C; resume(()) } } in e(1)",
+    ),
+    (
+        "handled body",
+        "sleep(20.ms)",
+        "s.spawn(|| { F; () }); handle E { fn e(k) { resume(()) } } in { e(1); C }",
+    ),
+    (
+        "inner handler of the failure",
+        "sleep(20.ms)",
+        "s.spawn(|| { F; () }); handle Fail { fn fail(k) { () } } in { C }",
+    ),
+    (
+        "inner scope",
+        "sleep(20.ms)",
+        "s.spawn(|| { F; () }); scope { q => { C } }",
+    ),
+    (
+        "inner scope at a join",
+        "{ let t = q.spawn(|| { sleep(3.ms); 1 }); print(t.join()) }",
+        "s.spawn(|| { F; () }); scope { q => { C } }",
+    ),
+    (
+        "another task",
+        "sleep(20.ms)",
+        "s.spawn(|| { C; () }); s.spawn(|| { F; () }); ()",
+    ),
+    (
+        "the task that fails",
+        "fail(\"x\")",
+        "s.spawn(|| { C; () }); sleep(1.ms)",
+    ),
+    (
+        "a task while the scope body fails",
+        "sleep(20.ms)",
+        "s.spawn(|| { C; () }); sleep(1.ms); F",
+    ),
+];
+
+/// The program with number `seed` of the second test.
+fn stopped_by_a_task(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
+    let (what, code) = CODE[take(&mut n, CODE.len())];
+    let (at, wait, form) = SCOPES[take(&mut n, SCOPES.len())];
+    let code = code_of(code, wait, put);
+    let body = form.replacen('F', "fail(\"x\")", 1).replacen('C', &code, 1);
+    let body =
+        format!("handle Fail {{ fn fail(k) {{ () }} }} in {{ scope {{ s => {{ {body} }} }} }}");
+    (
+        program(decl, &body, read),
+        format!("{holder}, {at}, {what}"),
+    )
+}
+
+/// Checks that at least one of `per` programs of `results` has a fault, and
+/// that the checker accepts some program with the part `clean`.
+fn assert_useful(
+    results: &[(differential::seeded::Case, differential::seeded::Outcome)],
+    per: usize,
+) {
+    let faults = results.iter().filter(|(_, o)| o.fault.is_some()).count();
+    assert!(
+        faults * per > results.len(),
+        "{faults} of {}",
+        results.len()
+    );
+    let mut clean = results.iter().filter(|(c, _)| c.kind.ends_with(", clean"));
+    assert!(
+        clean.any(|(_, o)| !o.rejected),
+        "each clean program is refused"
+    );
+}
+
+#[test]
+fn stopped_code_leaves_no_invalid_reference() {
+    let all = HOLDERS.len() * CODE.len() * STOPS.len() * PLACES.len();
+    let results = outcomes("STOPPED_CODE", u64::try_from(all).unwrap(), stopped);
+    assert_sound("STOPPED_CODE", &results);
+    assert_useful(&results, 2);
+}
+
+#[test]
+fn code_that_a_failed_task_stops_leaves_no_invalid_reference() {
+    let all = HOLDERS.len() * CODE.len() * SCOPES.len();
+    let results = outcomes(
+        "STOPPED_TASKS",
+        u64::try_from(all).unwrap(),
+        stopped_by_a_task,
+    );
+    assert_sound("STOPPED_TASKS", &results);
+    assert_useful(&results, 2);
+}
