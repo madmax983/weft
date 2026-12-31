@@ -6235,7 +6235,11 @@ fn task_unsafe(cx: &mut Cx<'_>, fv: &FnVal) -> bool {
         | FnVal::CaptureResult(_)
         | FnVal::Unknown => return false,
     };
-    sum.is_none_or(|s| !s.muts.is_empty() || !s.lends.is_empty() || !s.puts.is_empty())
+    // A change of a closure that the callee gives back counts too, as before
+    // the part `row_muts`.
+    sum.is_none_or(|s| {
+        !s.muts.is_empty() || !s.row_muts.is_empty() || !s.lends.is_empty() || !s.puts.is_empty()
+    })
 }
 
 thread_local! {

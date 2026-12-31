@@ -746,6 +746,7 @@ pub(super) fn inert_value(cx: &Cx<'_>, v: &FnVal) -> bool {
 fn inert_summary(s: &Summary) -> bool {
     let own = |r: &IRoot| matches!(r, IRoot::Param(_) | IRoot::Held(_));
     s.muts.is_empty()
+        && s.row_muts.is_empty()
         && s.lends.is_empty()
         && s.code_lends.is_empty()
         && s.puts.is_empty()

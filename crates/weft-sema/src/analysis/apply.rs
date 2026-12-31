@@ -2625,6 +2625,12 @@ pub fn copied_alias(
     for (p, idx) in muts(cx, sum, s)? {
         cx.facts.call_mut.push((n, p, idx));
     }
+    // The changes of a closure that the callee gives back (`Summary::row_muts`).
+    for (m, idx) in &sum.row_muts {
+        for p in places(cx, s, m, Base::Args)? {
+            cx.facts.call_mut.push((n, p, *idx));
+        }
+    }
     for l in &sum.lends {
         if s.local_ops && !sum.code_lends.contains(l) {
             continue;
@@ -2786,12 +2792,26 @@ pub fn main(
         }
     }
     let muts_len = cx.facts.call_mut.len();
-    let changed = muts(cx, sum, s)?;
-    // The changes that are only in the row of the callee: the node does not
-    // change them (`Summary::row_muts`).
-    for (m, _) in &sum.row_muts {
+    let mut changed = muts(cx, sum, s)?;
+    // The changes that are only in the row of the callee (`Summary::row_muts`):
+    // a closure that the callee gives back changes them when it runs. The
+    // node does not change them. A place of a `@ shared` parameter is the
+    // exception: the body must not give back a closure that changes it, so
+    // the node changes it (W0402), as before the part `row_muts`.
+    let mut row_only = Vec::new();
+    for (m, idx) in &sum.row_muts {
         for p in places(cx, s, m, Base::Args)? {
             cx.hx.row_muts_at.insert((n, p));
+            let facts = &*cx.facts;
+            let shared = facts
+                .shared_root
+                .iter()
+                .any(|&r| at_or_below(facts, p, r) || at_or_below(facts, r, p));
+            if shared {
+                changed.push((p, *idx));
+            } else {
+                row_only.push((p, *idx));
+            }
         }
     }
     self_reads(cx, n, sum, s, site)?;
@@ -2817,6 +2837,19 @@ pub fn main(
     for &(p, idx) in &changed {
         writes.push((p, sum.params.iter().position(|x| x.root == idx)));
         eff.changed.push(p);
+        if item || run {
+            let root = if in_env(cx.facts, p) {
+                crate::roots::STORED
+            } else {
+                as_given(idx)
+            };
+            cx.facts.call_mut.push((n, p, root));
+        }
+    }
+    // The changes that are only in the row of the callee are no
+    // `mutates_at`. But the closure can see two arguments as two places: the
+    // alias check of the call (`call_mut`, W0312) keeps them.
+    for &(p, idx) in &row_only {
         if item || run {
             let root = if in_env(cx.facts, p) {
                 crate::roots::STORED
