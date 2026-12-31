@@ -334,7 +334,21 @@ pub fn summarize(
             changed.caller_muts = true;
         }
     }
+    // A closure that a callee gives back changes these places when it
+    // runs. A body that gives the closure on has them in its row too, as
+    // for an effect that is only in the row (issue #187).
+    for &(n, m) in fv.row_muts_at {
+        if n.index() >= nodes {
+            continue;
+        }
+        let base = facts.wild_base(m).unwrap_or(m);
+        if let Some(mp) = interface_place(facts, roots, entry, sig, &owned, base) {
+            changed.row_muts.push(mp);
+        }
+    }
     changed.muts.sort();
+    changed.row_muts.sort();
+    changed.row_muts.dedup();
     changed.muts.dedup();
     if comp.len() == 1 {
         ret_locals(ir, facts, roots, fv, entry, nodes, &mut changed);
@@ -824,6 +838,9 @@ pub struct FnParts<'a> {
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
+    /// The places that a callee changes only in its row
+    /// (`Handlers::row_muts_at`): the row of the body names them too.
+    pub row_muts_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
     /// The site of each node that performs an effect through the row, with
     /// the counts of `Handlers::perform_counts` ([`PerformSites`]).
     pub perform_sites: &'a PerformSites,
@@ -2191,7 +2208,7 @@ fn made_effects(
                             }
                             _ => continue,
                         };
-                        changed.muts.push((ip, idx));
+                        changed.row_muts.push((ip, idx));
                     }
                 }
             }
@@ -2319,6 +2336,7 @@ fn ret_locals(
     changed: &mut Inferred,
 ) {
     let stores = !changed.muts.is_empty()
+        || !changed.row_muts.is_empty()
         || !changed.puts.is_empty()
         || !changed.put_fns.is_empty()
         || !changed.lends.is_empty()

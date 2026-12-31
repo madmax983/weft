@@ -666,8 +666,8 @@ files = [
     "tests/gate/probes/verify/p/v06_ret_paths.wf",
     "tests/programs/44_returned_fns.wf",
 ]
-codes = ["W0301", "W0703"]
-reason = "M1: a closure that an unknown maker gives back has the environment `world..` (the wildcard place of the argument): extra W0301 / W0703 on a line of the maker call. Precision (the environment of a `Made` closure capture by capture is not done, docs/ir.md 6.7); rejected in both"
+codes = ["W0703"]
+reason = "M1: a closure that an unknown maker gives back has the environment `world..` (the wildcard place of the argument): an extra W0703 at the run of the closure (corpus 471 removed the extra W0301 there: the call of a maker does not change the places that its closure changes). Precision (the environment of a `Made` closure capture by capture is not done, docs/ir.md 6.7); rejected in both"
 stage = "F13"
 
 [[entry]]

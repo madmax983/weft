@@ -10381,12 +10381,28 @@ fn apply_value_at(
             }
             // The code of a clause has no operand of its own: a value runs
             // with the operand of the argument that gives it (stage R0h).
+            // A closure that a callee made (`FnVal::Made`) holds its
+            // environment in its value: it runs with the operand of the
+            // argument that holds it, not with the operand of the code. Two
+            // arguments that hold one such value can have two environments,
+            // which one operand does not give.
             let mut src_of: BTreeMap<FnVal, Operand> = BTreeMap::new();
-            if let (Some(_), Given::Args(args)) = (op, given) {
+            if let Given::Args(args) = given {
+                let mut made_args: BTreeMap<FnVal, usize> = BTreeMap::new();
                 for a in args {
                     for f in reach_fns(cx, body, st, a)? {
+                        if matches!(f, FnVal::Made(..)) {
+                            *made_args.entry(f.clone()).or_default() += 1;
+                        } else if op.is_none() {
+                            continue;
+                        }
                         src_of.entry(f).or_insert_with(|| a.clone());
                     }
+                }
+                if made_args.values().any(|&n| n > 1) {
+                    return Err(AlphaError::Later(
+                        "two arguments of code of a caller hold one closure that a callee made: one operand does not give the two environments (corpus 471)",
+                    ));
                 }
             }
             // The code can run what each value gives back too (issue #144):

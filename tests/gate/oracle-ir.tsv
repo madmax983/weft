@@ -8353,7 +8353,7 @@ cc16099574056d6359b7e8f5bb7f5d28d031b0a6dd007d056a73c805d40d7e57	not-runnable	no
 3d322661067b2c8f76e1e66d0af014b4de31b52701b1d1bd5bb0784f79789cb6	clean		tests/programs/444_copied_frame_bindings.wf
 596017474331779bbe3664fd92f8a5514344fbc1164f5e29cc68b503f7221782	clean		tests/programs/445_param_parts_in_linear.wf
 de1f15b2317dc99e08195556ab91e1f87dd0201352e3420e377e4bd084f8a79e	fault	seed 1, workers 1: runtime error: oracle: linear leak: a live linear value goes away with no consume and no `on abort` at tests/programs/446_part_props.wf:250:9	tests/programs/446_part_props.wf
-d5edeef9bfac3181b414f9acda6808d502bc1ba1ab0903dcd0b737a425178ee7	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
+7b2f8239f87d9722f0cabc1b34c6e4c7dcaacd428bbb35e9a0c27b374fcd7ea2	not-runnable	no `main` and no test block	tests/programs/44_returned_fns.wf
 fdc497428c206f76638769b2c00472966226b75304839d56257fa6233415cce7	clean		tests/programs/450_failure_leaves_a_clause.wf
 d755023c8bd7bb3b046e73b403cd7f6de1a74c92b1579ec2bb344653826489b7	clean		tests/programs/451_results_with_stated_places.wf
 a73efa72ec84b1483636ce2b1cb304dc2530c49f38916d624f135f23ead0b909	clean		tests/programs/452_tasks_in_clauses.wf
@@ -8370,6 +8370,7 @@ d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no
 3c64d9f9fd25aea50b9ef9beaad24709c388a8862e2b66818562cfd7d99e1260	not-runnable	no `main` and no test block	tests/programs/462_closure_local_given.wf
 4a354c34e2c6dd1d8ed3c55a22a8df508dcfef70cc36387546f56ccda63c9560	not-runnable	no `main` and no test block	tests/programs/463_kept_then_changed.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
+c663d89ceafca2d7e071caaa6a1ae1e2b2e288521df02044eba2f1b1b09acf4f	clean		tests/programs/471_made_closure_calls.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf

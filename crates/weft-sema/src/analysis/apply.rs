@@ -2787,6 +2787,13 @@ pub fn main(
     }
     let muts_len = cx.facts.call_mut.len();
     let changed = muts(cx, sum, s)?;
+    // The changes that are only in the row of the callee: the node does not
+    // change them (`Summary::row_muts`).
+    for (m, _) in &sum.row_muts {
+        for p in places(cx, s, m, Base::Args)? {
+            cx.hx.row_muts_at.insert((n, p));
+        }
+    }
     self_reads(cx, n, sum, s, site)?;
     // A callee that runs a function value that it does not know: the body
     // runs it too (part `unknown_runs`, plan stage R0i fix). Code of a

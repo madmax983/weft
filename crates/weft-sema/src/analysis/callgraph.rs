@@ -604,6 +604,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 cap_callers: &[],
                                 cap_given: &e.cap_given,
                                 row_only_at: &e.row_only_at,
+                                row_muts_at: &e.row_muts_at,
                                 perform_sites: &e.perform_sites,
                                 joins: &e.joins,
                                 abort_joins: &e.abort_joins,

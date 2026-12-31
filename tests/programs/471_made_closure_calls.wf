@@ -1,0 +1,184 @@
+// A function that makes a closure and gives it back (a maker) does not
+// change the places that the closure changes. The call of the maker only
+// makes the closure. The run of the closure changes them. So a reference
+// into such a place stays valid across the call of the maker, until the
+// closure runs. The row of the maker names the changes of the closure
+// (W0701).
+//
+// Code of a caller (a function parameter) that gets a closure that a callee
+// made can run it: it changes the places of the environment of the closure.
+
+fn cl1(s: &Vec<u64>) -> fn() { || s.clear() }
+fn mk2(s: &Vec<u64>) -> fn() -> fn() { || || s.clear() }
+fn via(s: &Vec<u64>) -> fn() { cl1(s) }
+fn vec_of(s: &Vec<u64>) -> Vec<fn()> {
+    let o = Vec.new()
+    o.push(|| s.clear())
+    o
+}
+fn put(fs: &Vec<fn()>, s: &Vec<u64>) { fs.push(|| s.clear()) }
+fn run(f: fn()) { f() }
+struct H { f: fn() }
+fn run_h(h: &H) { let f = h.f; f() }
+
+// The closure does not run.
+fn made_only() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = cl1(&w)
+    print(a)
+}
+
+// The closure runs after the last read of the reference.
+fn run_after() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = cl1(&w)
+    print(a)
+    z()
+}
+
+fn run_before() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = cl1(&w)
+    z()
+    print(a)   //~ W0301
+}
+
+fn callee_runs_after() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = cl1(&w)
+    print(a)
+    run(z)
+}
+
+fn callee_runs_before() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = cl1(&w)
+    run(z)
+    print(a)   //~ W0301
+}
+
+// A maker that gives back a maker.
+fn nested_ok() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = mk2(&w)
+    let f = m()
+    print(a)
+    f()
+}
+
+fn nested_bad() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = mk2(&w)
+    let f = m()
+    f()
+    print(a)   //~ W0301
+}
+
+// A maker that gives back the closure of another maker.
+fn via_ok() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = via(&w)
+    print(a)
+    z()
+}
+
+fn via_bad() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let z = via(&w)
+    z()
+    print(a)   //~ W0301
+}
+
+// The closure is in a container that the maker gives back.
+fn vec_ok() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let fs = vec_of(&w)
+    print(a)
+    let g = fs[0]
+    g()
+}
+
+fn vec_bad() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let fs = vec_of(&w)
+    let g = fs[0]
+    g()
+    print(a)   //~ W0301
+}
+
+// The maker stores the closure behind a reference parameter.
+fn put_ok() {
+    let w = [1, 2, 3]
+    let fs = Vec.new()
+    let a = &w[0]
+    put(&fs, &w)
+    print(a)
+    let g = fs[0]
+    g()
+}
+
+fn put_bad() {
+    let w = [1, 2, 3]
+    let fs = Vec.new()
+    let a = &w[0]
+    put(&fs, &w)
+    let g = fs[0]
+    g()
+    print(a)   //~ W0301
+}
+
+// Code of a caller gets the closure. The closure was made before the
+// reference. The code can run the closure on another thread too (W0405).
+// The clean twin is `callee_runs_after`.
+fn code_bad(g: fn(fn())) {
+    let w = [1, 2, 3]
+    let z = cl1(&w)
+    let a = &w[0]
+    g(z)   //~ W0405
+    print(a)   //~ W0301
+}
+
+// Code of a caller gets the closure in a field of a value.
+fn field_bad(g: fn(&H)) {
+    let w = [1, 2, 3]
+    let h = H { f: cl1(&w) }
+    let a = &w[0]
+    g(&h)   //~ W0405
+    print(a)   //~ W0301
+}
+
+fn field_ok() {
+    let w = [1, 2, 3]
+    let h = H { f: cl1(&w) }
+    let a = &w[0]
+    print(a)
+    run_h(&h)
+}
+
+// The row of a public maker names the changes of the closure.
+pub fn pub_maker(s: &Vec<u64>) -> fn() { || s.clear() }   //~ W0701
+// A function that gives on the closure of a maker has the changes in its
+// row too.
+pub fn pub_via(s: &Vec<u64>) -> fn() { cl1(s) }   //~ W0701
+
+fn main() {
+    made_only()
+    run_after()
+    callee_runs_after()
+    nested_ok()
+    via_ok()
+    vec_ok()
+    put_ok()
+    field_ok()
+}

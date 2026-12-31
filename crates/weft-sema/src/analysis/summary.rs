@@ -841,6 +841,11 @@ pub struct Summary {
     /// Places that the body changes, each with the callee root index of the
     /// parameter that it names (`call_mut`).
     pub muts: Vec<(IPlace, u32)>,
+    /// Places that a closure that the body gives back or stores changes when
+    /// it runs (issue #187 for `muts`). They are only in the row (W0701,
+    /// `to_effect_sig`): a call of the body does not change them. The run
+    /// of the closure changes them.
+    pub row_muts: Vec<(IPlace, u32)>,
     /// Places that the body reads.
     pub reads: Vec<IPlace>,
     /// Places that the body frees.
