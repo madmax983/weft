@@ -202,6 +202,11 @@ def refCopyOk (tys : Tys) (bd : Body) (i : Cells) : Operand → Bool
   | .Copy ⟨r, p⟩ | .Move ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome
   | _ => false
 
+/-- A move of a whole slice reference local (stage C2): the argument of `Slice.par_item`. -/
+def srefMoveOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Move ⟨t, pt⟩ => pt.isEmpty && (srefOf tys bd t).isSome
+  | _ => false
+
 /-- A copy or a move of a whole receiver local (the first argument of `Vec.push` and
 `Vec.len`, or a reference to a heavy shape as an argument, stage O4). -/
 def vrefArgOk (tys : Tys) (bd : Body) : Operand → Bool
@@ -328,12 +333,16 @@ task handle local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   -- An `assert` (stage A): the condition is a bool. A false condition aborts the task.
   | .Assert o _ _ => opKindM tys bd i o == some .bool
+  -- An item reference local can get the result (stage C2, `Slice.par_item`), and a move
+  -- of a slice reference local can be an argument.
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
-        (ownOf tys bd dest.local).isSome || tskOf tys bd dest.local) &&
+        (ownOf tys bd dest.local).isSome || tskOf tys bd dest.local ||
+        ((refKindOf tys bd dest.local).isSome && irefL tys bd dest.local)) &&
       args.all (fun o => (opKindM tys bd i o).isSome || envCopyArgOk tys bd o || refCopyOk tys bd i o || vrefArgOk tys bd o ||
-        vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o || linArgOk tys bd o)
+        vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o || linArgOk tys bd o ||
+        srefMoveOk tys bd o)
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ (some _) _ =>
     px.isEmpty && fnOf tys bd x && i.has x && dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
