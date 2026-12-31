@@ -6,6 +6,7 @@
 
 mod copies;
 mod corpus;
+mod coverage;
 mod diff_run;
 mod lean;
 mod mutations;
@@ -55,6 +56,19 @@ enum Task {
     Scale,
     /// The line coverage of the workspace (at least 85 %).
     Coverage,
+    /// The line coverage of one part of the tests, as an lcov file.
+    CoveragePart {
+        /// The part, from 1.
+        part: usize,
+        /// The lcov file.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Join the files `part-<n>.lcov` of the parts and check the bound (85 %).
+    CoverageMerge {
+        /// The directory of the files.
+        dir: PathBuf,
+    },
     /// Build Verus from source in a Verus checkout.
     VerusBuild {
         /// The Verus checkout. It must hold `source/`.
@@ -238,6 +252,8 @@ fn run(task: Task) -> Result<()> {
         Task::Agreement => rust::agreement(root),
         Task::Scale => rust::scale(root),
         Task::Coverage => rust::coverage(root),
+        Task::CoveragePart { part, out } => coverage::part(root, part, &out),
+        Task::CoverageMerge { dir } => coverage::merge(&root.join(dir)),
         Task::VerusBuild { dir } => verus::build(&root.join(dir)),
         Task::Verify {
             no_lean,
@@ -370,7 +386,7 @@ mod tests {
 
     #[test]
     fn each_task_parses() {
-        let lines: [&[&str]; 28] = [
+        let lines: [&[&str]; 30] = [
             &["ci", "rust"],
             &["ci", "verus", "--verus-dir", "v"],
             &["fmt"],
@@ -380,6 +396,8 @@ mod tests {
             &["agreement"],
             &["scale"],
             &["coverage"],
+            &["coverage-part", "2", "--out", "part-2.lcov"],
+            &["coverage-merge", "parts"],
             &["verus-build", "--dir", "v"],
             &[
                 "verify",
