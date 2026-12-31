@@ -51,9 +51,15 @@ jobs:
       - name: scale (release, time bounds)
         run: cargo xtask scale
 
-  coverage:
-    name: coverage
+  # All tests under coverage need more than six hours, the limit of a job. So
+  # each part of the tests has its own job, and the job `coverage` joins them.
+  coverage-part:
+    name: coverage, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -64,8 +70,34 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
+      - name: coverage of the part
+        run: cargo xtask coverage-part ${{ matrix.part }} --out part-${{ matrix.part }}.lcov
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-part-${{ matrix.part }}
+          path: part-${{ matrix.part }}.lcov
+          if-no-files-found: error
+
+  coverage:
+    name: coverage
+    needs: coverage-part
+    # Also after a part that failed: then a file is missing, and this job
+    # fails too. A skipped job counts as green.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-part-*
+          path: coverage-parts
+          merge-multiple: true
       - name: coverage
-        run: cargo xtask coverage
+        run: cargo xtask coverage-merge coverage-parts
 
   verus:
     name: verus proofs

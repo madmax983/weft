@@ -267,7 +267,7 @@ pub fn summarize(
     // A result of a type parameter can be a function value too (plan stage
     // F20): a caller gives the type.
     if ret_ty.is_some_and(|t| crate::props::ir_has_fns(tys, t) || tys.mentions_param(t)) {
-        let (fns, places, caps) = ret_fns_of(ir, fv.returns, fv.made, entry, &place);
+        let (fns, places, caps) = ret_fns_of((ir, tys), fv.returns, fv.made, entry, &place);
         made_effects(sums, sig, (&fns, &caps), &mut changed);
         let all: Vec<_> = fns.iter().cloned().collect();
         let sure = ret_sure(ir, tys, fv.returns, entry, &all);
@@ -295,9 +295,16 @@ pub fn summarize(
         .extend(fv.self_read.iter().filter_map(|&q| place(q)));
     // The values that the body puts into the heap slots of interface places
     // (stage F13): the closures there have their effects in the row too.
-    for (into, (fns, places, caps)) in
-        stored_parts_of(ir, facts, roots, fv.returns, fv.made, entry, &place, false)
-    {
+    for (into, (fns, places, caps)) in stored_parts_of(
+        (ir, tys),
+        facts,
+        roots,
+        fv.returns,
+        fv.made,
+        entry,
+        &place,
+        false,
+    ) {
         made_effects(sums, sig, (&fns, &caps), &mut changed);
         if !places.is_empty() {
             changed.puts.entry(into.clone()).or_default().extend(places);
@@ -305,6 +312,12 @@ pub fn summarize(
         if !fns.is_empty() {
             changed.put_fns.entry(into).or_default().extend(fns);
             changed.put_many |= put_many(fv.returns);
+        }
+    }
+    for (into, refs, fns) in generic_puts(ir, tys, roots, entry, fv.runs) {
+        changed.puts.entry(into.clone()).or_default().extend(refs);
+        if !fns.is_empty() {
+            changed.put_fns.entry(into).or_default().extend(fns);
         }
     }
     let own = super::dups::own_dups(
@@ -550,7 +563,11 @@ fn apply_hows(
             .filter(|h| h.param == r.param && h.capture == r.capture)
             .peekable();
         let unknown = r.task && mine.peek().is_none();
-        if unknown || (!r.result && mine.any(|h| h.foreign)) {
+        // Code of a caller that gets the value can run its result too, also in
+        // a task of the body (hole hunt round 38: `s.spawn(|| k(f, a))` with a
+        // `k` that does `f()()`). Such a run has no name (`Run::via`).
+        let code = r.result && r.task && r.via_only && r.via.is_empty();
+        if unknown || code || (!r.result && mine.any(|h| h.foreign)) {
             r.how.foreign = true;
             // The worst way of code of a caller (as the old lowering, stage
             // R0f): on another thread (W0401, W0403), at the same time as
@@ -564,32 +581,33 @@ fn apply_hows(
                 .extend(all.iter().copied().filter(|&j| j != (r.param, r.capture)));
         }
     }
+    // A task can run what a value gives back too (hole hunt round 31:
+    // `s.spawn(|| { let q = m(); q() })`).
+    let runs_of = |h: &crate::analysis::tasks::RawHow, r: &super::summary::Run| {
+        r.param == h.param && r.capture == h.capture && (r.task || !r.result)
+    };
     for h in hows {
-        let Some(r) = runs
-            .iter_mut()
-            .find(|r| r.param == h.param && r.capture == h.capture && !r.result)
-        else {
-            continue;
-        };
-        // A task of a scope of the maker of a closure is a task of the maker
-        // (`TaskHow::tasks`).
-        r.task |= !h.maker;
-        // A task of the body that is no run of the value by its own code
-        // (issue #165).
-        r.self_via &= h.self_via || h.maker;
-        r.how.thread |= h.thread;
-        let more = (h.twice, h.apart.as_ref());
-        super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
-        r.how.with.extend(h.with.iter().copied());
-        r.how.waits.extend(h.waits.iter().cloned());
-        let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
-        let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
-        let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
-        // A value can have a how of the body and one of a maker.
-        for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {
-            have.extend(more);
-            have.sort();
-            have.dedup();
+        for r in runs.iter_mut().filter(|r| runs_of(h, r)) {
+            // A task of a scope of the maker of a closure is a task of the maker
+            // (`TaskHow::tasks`).
+            r.task |= !h.maker;
+            // A task of the body that is no run of the value by its own code
+            // (issue #165).
+            r.self_via &= h.self_via || h.maker;
+            r.how.thread |= h.thread;
+            let more = (h.twice, h.apart.as_ref());
+            super::apart::join(&mut r.how.twice, &mut r.how.apart, more);
+            r.how.with.extend(h.with.iter().copied());
+            r.how.waits.extend(h.waits.iter().cloned());
+            let runs = h.run_writes.iter().filter(|_| h.apart.is_none());
+            let ws: Vec<IPlace> = h.writes.iter().chain(runs).filter_map(iface).collect();
+            let rs: Vec<IPlace> = h.reads.iter().filter_map(iface).collect();
+            // A value can have a how of the body and one of a maker.
+            for (have, more) in [(&mut r.how.writes, ws), (&mut r.how.reads, rs)] {
+                have.extend(more);
+                have.sort();
+                have.dedup();
+            }
         }
     }
 }
@@ -1039,9 +1057,7 @@ fn runs_of(
                         x.param == r.param
                             && x.capture == r.capture
                             && x.result == r.result
-                            && x.via
-                                .iter()
-                                .any(|w| (w.value, w.capture, w.arg) == (v.value, v.capture, v.arg))
+                            && x.via.iter().any(|w| (w.key(), w.arg) == (v.key(), v.arg))
                     })
                     .map(|(x, _)| x.block)
                     .collect();
@@ -1109,8 +1125,9 @@ fn runs_of(
             },
             kept,
             by_arg,
-            ret_changed: r.ret_changed && !r.result,
-            ret_read: r.ret_read && !r.result,
+            ret_changed: r.ret_changed,
+            ret_deep: r.ret_deep,
+            ret_read: r.ret_read,
             ret_dropped: r.ret_dropped,
             ret_local: false,
             from: from(r),
@@ -1977,7 +1994,7 @@ fn returns_without(
 /// captures hold the values of the variables of the maker at the
 /// `Return` and where the body makes the closure (`made`).
 fn ret_fns_of(
-    ir: &weft_ir::Program,
+    (ir, tys): (&weft_ir::Program, &TyTable),
     returns: &[super::State],
     made: Option<&super::State>,
     body: BodyId,
@@ -1990,7 +2007,7 @@ fn ret_fns_of(
         .iter()
         .map(|st| (st, st.value((body, b.ret), &[]).flat()))
         .collect();
-    fn_parts_of(ir, &values, made, body, place)
+    fn_parts_of((ir, tys), &values, made, body, place)
 }
 
 /// The move path of the leading field and variant projections of `proj`.
@@ -2009,7 +2026,7 @@ pub(super) fn field_path(proj: &[weft_ir::Proj]) -> Vec<super::PathStep> {
 /// the environments of their closures point into, and the places of each
 /// capture ([`ret_fns_of`]; stage F13 for the values that a body stores).
 fn fn_parts_of(
-    ir: &weft_ir::Program,
+    (ir, tys): (&weft_ir::Program, &TyTable),
     values: &[(&super::State, super::AbsVal)],
     made: Option<&super::State>,
     body: BodyId,
@@ -2051,6 +2068,7 @@ fn fn_parts_of(
             let (FnVal::Closure(c) | FnVal::Made(c, _)) = f else {
                 continue;
             };
+            places.extend(generic_captures(ir, tys, body, c));
             let Some(decl) = ir.closures.get(c.index()) else {
                 continue;
             };
@@ -2104,6 +2122,182 @@ fn fn_parts_of(
     (fns, places, caps)
 }
 
+/// The root [`IRoot::Result`] of fact place `q`, if it is a place that the
+/// result of a run of a value of the interface points into ([`Role::Gret`],
+/// hole hunt round 35: `m().push(a)`).
+fn result_root(facts: &FnFacts, roots: &Roots, q: PlaceId) -> Option<IPlace> {
+    match roots.role(facts.places.get(q.index())?.root)? {
+        Role::Gret(i, capture) => Some(IPlace::root(IRoot::Result(i, capture))),
+        _ => None,
+    }
+}
+
+/// One entry of [`generic_puts`]: the place, the references and the function
+/// values that it gets.
+type GenericPut = (IPlace, Vec<IPlace>, Vec<super::summary::RetFn>);
+
+/// The values that body `body` can put into what a result of a run points into,
+/// for a result with a type parameter: `fn g<T>(m: fn() -> &Vec<T>, a: T) {
+/// m().push(a) }` (hole hunt round 35).
+///
+/// The body does not see that a value of type `T` can hold a reference or a
+/// function value, so the states have no store. If the body changes the result, each parameter and
+/// capture whose type names a type parameter of the result can be the source.
+fn generic_puts(
+    ir: &weft_ir::Program,
+    tys: &TyTable,
+    roots: &Roots,
+    body: BodyId,
+    runs: &[(super::transfer::RunOf, bool)],
+) -> Vec<GenericPut> {
+    use super::summary::RetFn;
+    let changed: std::collections::BTreeSet<(u32, bool)> = runs
+        .iter()
+        .filter(|(r, _)| r.ret_changed)
+        .map(|(r, _)| (r.param, r.capture))
+        .collect();
+    let names = |t: weft_ir::TyId| {
+        let mut out = std::collections::BTreeSet::new();
+        super::apply::type_params(tys, t, true, &mut out);
+        out
+    };
+    let targets: Vec<_> = roots
+        .grets()
+        .filter(|(k, ..)| changed.contains(k))
+        .map(|(k, _, _, ts)| (k, ts.iter().flat_map(|&t| names(t)).collect::<Vec<u32>>()))
+        .filter(|(_, ns)| !ns.is_empty())
+        .collect();
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let values = generic_values(ir, tys, body);
+    let mut out = Vec::new();
+    for (key, ns) in targets {
+        let (mut refs, mut fns) = (Vec::new(), Vec::new());
+        for v in &values {
+            if (v.index, v.capture) == key || !v.names.iter().any(|n| ns.contains(n)) {
+                continue;
+            }
+            refs.push(v.place.clone());
+            if !matches!(v.place.root, IRoot::Result(..)) {
+                fns.push(if v.capture {
+                    RetFn::Capture(v.index)
+                } else {
+                    RetFn::Param(v.index)
+                });
+            }
+        }
+        if !refs.is_empty() || !fns.is_empty() {
+            out.push((IPlace::root(IRoot::Result(key.0, key.1)), refs, fns));
+        }
+    }
+    out
+}
+
+/// A value of the interface of a body whose type names a type parameter.
+struct GenericValue {
+    /// The parameter or the capture.
+    index: u32,
+    /// True for a capture.
+    capture: bool,
+    /// The type parameters that the type names.
+    names: std::collections::BTreeSet<u32>,
+    /// What the references in its values of a type parameter point into: for
+    /// a function value, what its result points into.
+    place: IPlace,
+}
+
+/// The values of the interface of body `body` whose types name a type
+/// parameter. The states of the body do not have what a value of a type
+/// parameter points into.
+fn generic_values(ir: &weft_ir::Program, tys: &TyTable, body: BodyId) -> Vec<GenericValue> {
+    let mut table = tys.clone();
+    let mut found: Vec<(u32, bool, weft_ir::TyId)> = Vec::new();
+    if let Some(b) = ir.body(body) {
+        for (i, l) in (0u32..).zip(&b.params) {
+            found.extend(b.local(*l).map(|d| (i, false, d.ty)));
+        }
+    }
+    if let Some((c, d)) = ir.closure_of(body) {
+        for (k, cap) in (0u32..).zip(&d.captures) {
+            let t = crate::factgen::alpha::capture_ty(ir, &mut table, c, k);
+            // The value of a `ByRef` capture is the variable.
+            let by_ref = cap.mode == weft_ir::CaptureMode::ByRef;
+            found.extend(t.map(|t| match table.try_get(t) {
+                Some(weft_ir::Ty::Ref(x)) if by_ref => (k, true, *x),
+                _ => (k, true, t),
+            }));
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(index, capture, t)| {
+            let (inner, behind) = match table.try_get(t) {
+                Some(weft_ir::Ty::Ref(x)) => (*x, true),
+                _ => (t, false),
+            };
+            let mut names = std::collections::BTreeSet::new();
+            super::apply::type_params(&table, inner, true, &mut names);
+            let root = if matches!(table.try_get(inner), Some(weft_ir::Ty::Fn(_))) {
+                IRoot::Result(index, capture)
+            } else {
+                match (capture, behind) {
+                    (false, false) => IRoot::Param(index),
+                    (false, true) => IRoot::Held(index),
+                    (true, false) => IRoot::CaptureHeld(index),
+                    (true, true) => IRoot::CaptureDeep(index),
+                }
+            };
+            (!names.is_empty()).then(|| GenericValue {
+                index,
+                capture,
+                names,
+                place: IPlace::root(root),
+            })
+        })
+        .collect()
+}
+
+/// What the captures of closure `c` with a type parameter in their types can
+/// point into, in the interface of body `body` (hole hunt round 35: `fn g<T>(a:
+/// T, m: fn(T)) -> fn() { || m(a) }`).
+fn generic_captures(
+    ir: &weft_ir::Program,
+    tys: &TyTable,
+    body: BodyId,
+    c: weft_ir::ClosureId,
+) -> Vec<IPlace> {
+    let generic = ir.closures.get(c.index()).is_some_and(|d| {
+        let names = |b: &weft_ir::Body| b.locals.iter().any(|l| tys.mentions_param(l.ty));
+        ir.closure_of(d.maker).is_some() || ir.body(d.maker).is_some_and(names)
+    });
+    if !generic {
+        return Vec::new();
+    }
+    let mut table = tys.clone();
+    let mut ns = std::collections::BTreeSet::new();
+    let n = ir.closures.get(c.index()).map_or(0, |d| d.captures.len());
+    for (k, _) in (0u32..).zip(0..n) {
+        if let Some(t) = crate::factgen::alpha::capture_ty(ir, &mut table, c, k) {
+            // A function value does not hold what its result points into.
+            if !matches!(table.try_get(t), Some(weft_ir::Ty::Fn(_))) {
+                super::apply::type_params(&table, t, true, &mut ns);
+            }
+        }
+    }
+    if ns.is_empty() {
+        return Vec::new();
+    }
+    generic_values(ir, tys, body)
+        .into_iter()
+        .filter(|v| v.names.iter().any(|n| ns.contains(n)))
+        .map(|v| match v.place.root {
+            IRoot::Result(..) => IPlace::root(IRoot::Given),
+            _ => v.place,
+        })
+        .collect()
+}
+
 /// The values that body `body` puts into the heap slots of interface places
 /// at its `Return` states `returns` (parts `puts` and `put_fns`, stage F13):
 /// for each slot place that `place` names, the places that the stored
@@ -2113,9 +2307,12 @@ fn fn_parts_of(
 /// and a reference that comes from the parameter that gets it (`b.one =
 /// Some(&b.e[0])`, hole hunt round 19): a function has the part `stores`
 /// from its signature for the references of the other parameters.
+///
+/// What the result of a run of a value of the interface points into is such a
+/// place too ([`IRoot::Result`]).
 #[allow(clippy::too_many_arguments)]
 fn stored_parts_of(
-    ir: &weft_ir::Program,
+    (ir, tys): (&weft_ir::Program, &TyTable),
     facts: &FnFacts,
     roots: &Roots,
     returns: &[super::State],
@@ -2124,6 +2321,7 @@ fn stored_parts_of(
     place: &dyn Fn(PlaceId) -> Option<IPlace>,
     all: bool,
 ) -> Vec<(IPlace, RetParts)> {
+    let in_result = |q: PlaceId| result_root(facts, roots, q);
     let param = |q: PlaceId| match place(q)?.root {
         IRoot::Param(i) | IRoot::Held(i) => Some(i),
         _ => None,
@@ -2137,15 +2335,22 @@ fn stored_parts_of(
                 .places
                 .get(q.index())
                 .is_some_and(|i| matches!(roots.role(i.root), Some(Role::Group)));
-            if !refs.is_empty() && (all || group || refs.iter().any(|&r| own(*q, r))) {
+            if !refs.is_empty()
+                && (all || group || in_result(*q).is_some() || refs.iter().any(|&r| own(*q, r)))
+            {
                 keys.insert(*q);
             }
         }
     }
     let mut out: Vec<(IPlace, RetParts)> = Vec::new();
     for q in keys {
-        let Some(into) = place(q) else {
+        let result = in_result(q);
+        let Some(into) = result.clone().or_else(|| place(q)) else {
             continue;
+        };
+        // What a result points into can get a result too (`m().push(n())`).
+        let named = |r: PlaceId| {
+            place(r).or_else(|| result.as_ref().and_then(|_| result_root(facts, roots, r)))
         };
         let values: Vec<(&super::State, super::AbsVal)> = returns
             .iter()
@@ -2156,7 +2361,7 @@ fn stored_parts_of(
                 (st, v)
             })
             .collect();
-        let parts = fn_parts_of(ir, &values, made, body, place);
+        let parts = fn_parts_of((ir, tys), &values, made, body, &named);
         match out.iter_mut().find(|(k, _)| *k == into) {
             Some((_, have)) => {
                 have.0.extend(parts.0);
@@ -2224,6 +2429,14 @@ fn made_effects(
                         } else {
                             steps.extend(m.steps.iter().cloned());
                         }
+                        // The places that the references behind the
+                        // parameter point into have a root of their own
+                        // (hole hunt round 32: `fn mk(a: &(&N, u64), b: &N) ->
+                        // fn() { || { a.0.kids.clear(); print(b.n) } }`).
+                        let deep = match base.root {
+                            IRoot::Param(i) if wild => Some(IRoot::Held(i)),
+                            _ => None,
+                        };
                         let ip = IPlace::cut(base.root.clone(), steps);
                         let idx = match base.root {
                             IRoot::Param(i) | IRoot::Held(i) => {
@@ -2232,6 +2445,9 @@ fn made_effects(
                             _ => continue,
                         };
                         changed.row_muts.push((ip, idx));
+                        if let Some(root) = deep {
+                            changed.row_muts.push((IPlace::wild(root), idx));
+                        }
                     }
                 }
             }
@@ -3092,6 +3308,10 @@ pub fn closure(
             || (group(&im.root) && outer(&ik.root))
             || (outer(&im.root) && group(&ik.root))
             || one_value(&im, &ik)
+            // A change through the result of an operation of a caller: the
+            // clause can give the place that the reference points into (hole
+            // hunt round 40).
+            || (im.root == IRoot::Caller && outer(&ik.root))
         {
             out.self_kept.push((im, ik, how));
         } else if made && param(&im.root) && param(&ik.root) && im.root != ik.root {
@@ -3185,6 +3405,15 @@ pub fn closure(
     let env = b.params.first().copied();
     for st in returns {
         for (q, refs) in st.behind() {
+            if let Some(into) = result_root(facts, roots, *q) {
+                let named =
+                    |r: PlaceId| result_root(facts, roots, r).or_else(|| value_place(r, true));
+                let rs: Vec<IPlace> = refs.iter().filter_map(|&r| named(r)).collect();
+                if !rs.is_empty() {
+                    puts.entry(into).or_default().extend(rs);
+                }
+                continue;
+            }
             let Some((into, _)) = closure_place(ir, facts, roots, body, *q, false) else {
                 continue;
             };
@@ -3214,7 +3443,7 @@ pub fn closure(
         }
     }
     let iface = |q: PlaceId| closure_place(ir, facts, roots, body, q, false).map(|x| x.0);
-    let (fns, places, _) = ret_fns_of(ir, returns, fv.made, body, &iface);
+    let (fns, places, _) = ret_fns_of((ir, tys), returns, fv.made, body, &iface);
     out.ret.fns = fns.into_iter().collect();
     out.ret.many = ret_many(ir, returns, body);
     out.ret.sure = ret_sure(ir, tys, returns, body, &out.ret.fns);
@@ -3223,15 +3452,28 @@ pub fn closure(
     out.self_read = fv.self_read.iter().filter_map(|&q| iface(q)).collect();
     // The function values that the body puts into the heap slots of
     // interface places, with the places of their environments (stage F13).
-    for (into, (fs, ps, _)) in
-        stored_parts_of(ir, facts, roots, returns, fv.made, body, &iface, true)
-    {
+    for (into, (fs, ps, _)) in stored_parts_of(
+        (ir, tys),
+        facts,
+        roots,
+        returns,
+        fv.made,
+        body,
+        &iface,
+        true,
+    ) {
         if !ps.is_empty() {
             puts.entry(into.clone()).or_default().extend(ps);
         }
         if !fs.is_empty() {
             out.put_fns.push((into, fs.into_iter().collect()));
             out.put_many |= put_many(returns);
+        }
+    }
+    for (into, refs, fns) in generic_puts(ir, tys, roots, body, fv.runs) {
+        puts.entry(into.clone()).or_default().extend(refs);
+        if !fns.is_empty() {
+            out.put_fns.push((into, fns));
         }
     }
     let own = super::dups::own_dups(

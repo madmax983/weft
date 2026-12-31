@@ -1,0 +1,283 @@
+// Hole hunt round 35: a function uses the place that a callback gives back. It
+// stores a value there, or it runs a function value from there. Also: a closure
+// of a generic function keeps a value of type `T`, references deep in an argument,
+// and a task that changes such a place.
+
+// The function puts its parameter into the list that the callback gives
+// back.
+mod stores_a_parameter {
+    fn put(m: fn() -> &Vec<&u64>, a: &u64) { m().push(a) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        put(|| &l, &w[0])
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        put(|| &l, &w[0])
+        print(l[0])
+        w.clear()
+    }
+}
+
+// The function gives back a closure that does the store.
+mod stores_in_a_closure {
+    fn mk(m: fn() -> &Vec<&u64>, a: &u64) -> fn() { || m().push(a) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        let c = mk(|| &l, &w[0])
+        c()
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        let c = mk(|| &l, &w[0])
+        c()
+        print(l[0])
+        w.clear()
+    }
+}
+
+// The stored value is a closure.
+mod stores_a_closure {
+    fn put(m: fn() -> &Vec<fn()>, k: fn()) { m().push(k) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<fn()> = []
+        put(|| &l, || w.clear())
+        let p = &w[0]
+        let c = l[0]
+        c()
+        print(p) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<fn()> = []
+        put(|| &l, || w.clear())
+        print(w[0])
+        let c = l[0]
+        c()
+    }
+}
+
+// The closure of a generic function keeps a value of type `T`.
+mod keeps_a_generic_value {
+    fn mk<T>(a: T, m: fn() -> &Vec<T>) -> fn() { || m().push(a) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        let c = mk(&w[0], || &l)
+        w.clear()
+        c() //~ W0301
+        print(l.len())
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        let c = mk(&w[0], || &l)
+        c()
+        print(l[0])
+        w.clear()
+    }
+}
+
+// The function runs a closure of the list that the callback gives back.
+mod runs_an_element {
+    fn exec(l: &Vec<fn()>) { let f = l[0]; f() }
+    fn run(m: fn() -> &Vec<fn()>) { exec(m()) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<fn()> = [|| w.clear()]
+        let p = &w[0]
+        run(|| &l)
+        print(p) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<fn()> = [|| w.clear()]
+        print(w[0])
+        run(|| &l)
+    }
+}
+
+// The same with a struct that holds the closure.
+mod runs_a_field {
+    struct Step { f: fn() }
+    fn exec(l: &Step) { let f = l.f; f() }
+    fn run(m: fn() -> &Step) { exec(m()) }
+
+    fn bad() {
+        let w = [1]
+        let l = Step { f: || w.clear() }
+        let p = &w[0]
+        run(|| &l)
+        print(p) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l = Step { f: || w.clear() }
+        print(w[0])
+        run(|| &l)
+    }
+}
+
+// A task of the function runs the closure.
+mod runs_in_a_task {
+    fn exec(l: &Vec<fn()>) { let f = l[0]; f() }
+    fn run(m: fn() -> &Vec<fn()>) {
+        scope { s => s.spawn(|| exec(m())); () }
+    }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<fn()> = [|| w.clear()]
+        let p = &w[0]
+        run(|| &l)
+        print(p) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<fn()> = [|| w.clear()]
+        print(w[0])
+        run(|| &l)
+    }
+}
+
+// The callback is in a list, and two functions pass the list on.
+mod stores_through_a_list {
+    fn put(ms: &Vec<fn() -> &Vec<&u64>>, a: &u64) { let m = ms[0]; m().push(a) }
+    fn pass(ms: &Vec<fn() -> &Vec<&u64>>, a: &u64) { put(ms, a) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        pass(&[|| &l], &w[0])
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        pass(&[|| &l], &w[0])
+        print(l[0])
+        w.clear()
+    }
+}
+
+// The place of the callback can be a place behind the references of the
+// other parameter.
+mod clears_a_place {
+    fn bad_use(m: fn() -> &Vec<u64>, l: &Vec<&u64>) { m().clear(); print(l[0]) }
+    fn ok_use(m: fn() -> &Vec<u64>, l: &Vec<&u64>) { print(l[0]); m().clear() }
+
+    fn bad() {
+        let w = [1]
+        bad_use(|| &w, &[&w[0]]) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        ok_use(|| &w, &[&w[0]])
+    }
+}
+
+// A parameter by value holds references two levels deep.
+mod references_by_value {
+    fn bad_use(l: Vec<&Vec<&u64>>, v: &Vec<u64>) { v.clear(); print(l[0][0]) }
+    fn ok_use(l: Vec<&Vec<&u64>>, v: &Vec<u64>) { print(l[0][0]); v.clear() }
+
+    fn bad() {
+        let w = [1]
+        let l = [&w[0]]
+        bad_use([&l], &w) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let l = [&x[0]]
+        ok_use([&l], &w)
+    }
+}
+
+// A closure is behind four references.
+mod a_deep_closure {
+    fn run(l: &Vec<&Vec<&Vec<&Vec<fn()>>>>) { let f = l[0][0][0][0]; f() }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<fn()> = [|| w.clear()]
+        let p = &w[0]
+        run(&[&[&[&l]]])
+        print(p) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<fn()> = [|| w.clear()]
+        print(w[0])
+        run(&[&[&[&l]]])
+    }
+}
+
+// A task changes the place, and the function reads after it.
+mod a_task_changes_the_place {
+    fn bad_use(m: fn() -> &Vec<u64>, a: &u64) {
+        scope { s => s.spawn(|| m().clear()); () }
+        print(a)
+    }
+    fn ok_use(m: fn() -> &Vec<u64>, a: &u64) {
+        print(a)
+        scope { s => s.spawn(|| m().clear()); () }
+    }
+
+    fn bad() {
+        let w = [1]
+        bad_use(|| &w, &w[0]) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        ok_use(|| &w, &w[0])
+    }
+}
+
+// A clause stores into the place that a parameter of the operation gives back.
+mod a_clause_stores {
+    effect Put { fn put(m: fn() -> &Vec<&u64>, a: &u64) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        handle Put { fn put(m, a) { m().push(a); resume(()) } } in { put(|| &l, &w[0]) }
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        handle Put { fn put(m, a) { m().push(a); resume(()) } } in { put(|| &l, &w[0]) }
+        print(l[0])
+        w.clear()
+    }
+}

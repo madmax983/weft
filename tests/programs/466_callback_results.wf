@@ -1,0 +1,318 @@
+// Hole hunt round 31: the results of callbacks. The caller knows what a
+// callback gives back, and the function changes, reads, holds or runs it. The
+// last two parts are from reviews.
+
+// A callback gives back a callback, and the function changes what that one
+// gives back.
+mod deep_result {
+    fn g(m: fn() -> fn() -> &Vec<u64>) { let q = m(); let r = q(); r.clear() }
+
+    fn bad() {
+        let w = [1]
+        let a = w.get(0)
+        g(|| || &w)
+        print(a) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let a = w.get(0)
+        g(|| || &x)
+        print(a)
+    }
+}
+
+// The function reads what the second callback gives back.
+mod deep_read {
+    fn g(m: fn() -> fn() -> &Vec<u64>) -> u64 { let q = m(); let r = q()[0]; r }
+
+    fn bad() {
+        let w = [1]
+        scope { s =>
+            s.spawn(|| w.push(1))
+            print(g(|| || &w)) //~ W0405
+        }
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        scope { s =>
+            s.spawn(|| w.push(1))
+            print(g(|| || &x))
+        }
+    }
+}
+
+// The result has a function value next to the reference.
+mod next_to_a_function {
+    fn g(m: fn() -> (fn(), &Vec<u64>)) { let q = m(); q.1.clear() }
+
+    fn bad() {
+        let w = [1]
+        let a = w.get(0)
+        g(|| (|| (), &w))
+        print(a) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let a = w.get(0)
+        g(|| (|| (), &x))
+        print(a)
+    }
+}
+
+// The body holds the result while it changes a parameter.
+mod kept_result {
+    fn mk(m: fn() -> &u64, u: &Vec<u64>) -> fn() { || { let r = m(); u.clear(); print(r) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(|| &w[0], &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(|| &w[0], &x)
+        z()
+    }
+}
+
+// The body changes the result while it holds a part of a parameter.
+mod changed_result {
+    fn mk(m: fn() -> &Vec<u64>, u: &Vec<u64>) -> fn() { || { let e = u.get(0); m().clear(); print(e) } }
+
+    fn bad() {
+        let w = [1]
+        let z = mk(|| &w, &w)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let z = mk(|| &x, &w)
+        z()
+    }
+}
+
+// The body reads the result while its task changes a parameter.
+mod body_reads {
+    fn g(m: fn() -> &Vec<u64>, u: &Vec<u64>) { scope { s => s.spawn(|| u.push(1)); print(m()[0]) } }
+
+    fn bad() {
+        let w = [1]
+        g(|| &w, &w) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        g(|| &w, &x)
+    }
+}
+
+// The body reads the result while its task runs another callback.
+mod body_reads_code {
+    fn g(m: fn() -> &Vec<u64>, h: fn()) { scope { s => s.spawn(|| h()); print(m()[0]) } }
+
+    fn bad() {
+        let w = [1]
+        g(|| &w, || w.push(1)) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        g(|| &w, || x.push(1))
+    }
+}
+
+// A task reads the result while the body runs another callback.
+mod task_reads {
+    fn g(m: fn() -> &Vec<u64>, h: fn()) { scope { s => s.spawn(|| print(m()[0])); h() } }
+
+    fn bad() {
+        let w = [1]
+        g(|| &w, || w.push(1)) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        g(|| &w, || print(w[0]))
+    }
+}
+
+// A task changes the result while the body reads a parameter.
+mod task_changes {
+    fn g(m: fn() -> &Vec<u64>, u: &Vec<u64>) { scope { s => s.spawn(|| m().push(1)); print(u[0]) } }
+
+    fn bad() {
+        let w = [1]
+        g(|| &w, &w) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        g(|| &w, &x)
+    }
+}
+
+// Two tasks change the result of one callback.
+mod two_tasks {
+    fn g(m: fn() -> &Vec<u64>) { scope { s => s.spawn(|| m().push(1)); s.spawn(|| m().push(1)); () } }
+    fn one(m: fn() -> &Vec<u64>) { scope { s => s.spawn(|| m().push(1)); () } }
+
+    fn bad() {
+        let w = [1]
+        g(|| &w) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        one(|| &w)
+    }
+}
+
+// Each parallel step changes the result.
+mod each_step {
+    fn g(m: fn(&u64) -> &Vec<u64>, u: &Vec<u64>) { u.par_iter().for_each(|x| m(x).push(1)) }
+    fn read(m: fn(&u64) -> &Vec<u64>, u: &Vec<u64>) { u.par_iter().for_each(|x| print(m(x)[0])) }
+
+    fn bad() {
+        let w = [1]
+        let y = [1, 2, 3]
+        g(|x| &w, &y) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let y = [1, 2, 3]
+        read(|x| &w, &y)
+    }
+}
+
+// A task runs what the callback gives back, and the body changes a
+// parameter.
+mod task_runs_result {
+    fn g(m: fn() -> fn(), u: &Vec<u64>) { scope { s => s.spawn(|| { let q = m(); q() }); u.push(1) } }
+
+    fn bad() {
+        let w = [1]
+        g(|| || print(w[0]), &w) //~ W0405
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        g(|| || print(w[0]), &x)
+    }
+}
+
+// Two tasks run what the callback gives back.
+mod two_tasks_run_result {
+    fn g(m: fn() -> fn()) {
+        scope { s => s.spawn(|| { let q = m(); q() }); s.spawn(|| { let q = m(); q() }); () }
+    }
+
+    fn bad() {
+        let w = [1]
+        g(|| || w.push(1)) //~ W0405
+    }
+
+    fn ok() {
+        let w = [1]
+        g(|| || print(w[0]))
+    }
+}
+
+// A closure of the body reads the result and runs another callback at one
+// node.
+mod read_in_a_run {
+    fn call(f: fn()) { f() }
+
+    fn bad() {
+        let w = [1]
+        let m = || &w
+        let n = || 3
+        let z = || { let r = m(); call(|| { n(); print(r.len()) }) }
+        scope { s =>
+            s.spawn(|| z())
+            w.push(1) //~ W0405
+        }
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let m = || &w
+        let n = || 3
+        let z = || { let r = m(); call(|| { n(); print(r.len()) }) }
+        scope { s =>
+            s.spawn(|| z())
+            x.push(1)
+        }
+    }
+}
+
+// A callback gets two callbacks and runs them in a task. It can run them in
+// each order.
+mod one_code_runs_both {
+    fn g(k: fn(fn(), fn()), p: fn(), q: fn()) { scope { s => s.spawn(|| k(p, q)); () } }
+
+    fn bad() {
+        let v = [1]
+        let x = [5]
+        let o = x.get(0)
+        g(|p, q| { p(); q() }, || { o = v.get(0) }, || v.push(2)) //~ W0301
+        print(o) //~ W0301
+    }
+
+    fn ok() {
+        let v = [1]
+        let x = [5]
+        let y = [6]
+        let o = x.get(0)
+        g(|p, q| { p(); q() }, || { o = v.get(0) }, || y.push(2))
+        print(o)
+    }
+}
+
+// A type that has itself as a part next to a reference holds more than one
+// reference.
+mod list_of_references {
+    struct Node { kids: Vec<Node>, n: u64 }
+    enum Refs { End, More(&Node, Vec<Refs>) }
+    fn cut(l: Refs) {
+        match l {
+            More(a, r) => match r[0] {
+                More(b, q) => { a.kids.clear(); print(b.n) }
+                End => ()
+            }
+            End => ()
+        }
+    }
+    fn leaf(x: u64) -> Node { let k = Vec.new(); Node { kids: k, n: x } }
+    fn tree() -> Node { let k = Vec.new(); k.push(leaf(1)); Node { kids: k, n: 2 } }
+
+    fn bad() {
+        let t = tree()
+        let w = Vec.new()
+        w.push(More(&t.kids[0], Vec.new()))
+        cut(More(&t, w)) //~ W0312
+    }
+
+    fn ok() {
+        let t = tree()
+        let u = tree()
+        let w = Vec.new()
+        w.push(More(&u.kids[0], Vec.new()))
+        cut(More(&t, w))
+    }
+}

@@ -1,0 +1,82 @@
+// The place that the result of a callback points into, and the places behind
+// the references in it. A function that clears the list which a callback gives
+// back does not change the lists that this list has references to.
+fn clears(m: fn() -> &Vec<&Vec<u64>>) { m().clear() }
+
+fn clears_ok() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    clears(|| &v)
+    print(a)
+    print(v.len())
+}
+
+// A second function on the way.
+fn clear_list(x: &Vec<&Vec<u64>>) { x.clear() }
+
+fn passes(m: fn() -> &Vec<&Vec<u64>>) { clear_list(m()) }
+
+fn passes_ok() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    passes(|| &v)
+    print(a)
+}
+
+// Bad: the function clears a list behind the result.
+fn clears_behind(m: fn() -> &Vec<&Vec<u64>>) {
+    let q = m()
+    q[0].clear()
+}
+
+fn clears_behind_bad() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    clears_behind(|| &v)
+    print(a) //~ W0301
+}
+
+// Bad: the function takes the reference out of the list, clears the list, and
+// then changes what the reference points to. The function does not know that
+// the second result is not a place above `r`.
+fn takes_out(m: fn() -> &Vec<&Vec<u64>>) {
+    let r = m()[0]
+    m().clear()
+    r.push(2) //~ W0301
+}
+
+fn takes_out_bad() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    takes_out(|| &v)
+    print(a) //~ W0301
+}
+
+// Bad: code of a caller gets the callback and changes a list behind its result.
+fn gives(k: fn(fn() -> &Vec<&Vec<u64>>), m: fn() -> &Vec<&Vec<u64>>) { k(m) }
+
+fn gives_bad() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    gives(|m| clears_behind(m), || &v)
+    print(a) //~ W0301
+}
+
+fn gives_ok() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    gives(|m| clears(m), || &v)
+    print(a)
+}
+
+fn main() {
+    clears_ok()
+    passes_ok()
+    gives_ok()
+}

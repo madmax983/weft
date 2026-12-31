@@ -7792,8 +7792,8 @@ files = [
     "tests/gate/probes/verify/s5/S5a/x/p/b1m_p_local_closure_copy.wf",
     "tests/gate/probes/verify/s5/S5c/p/b3_param_value_first.wf",
 ]
-codes = ["W0204", "W0301", "W0312", "W0313", "W0403", "W0405", "W0601", "W0602"]
-reason = "stage R0f: these programs come into scope (a value that code of a caller or a foreign function can run as a task). The `ir` pipeline runs a value as plain code where it knows the code of the caller (`or3_variants` `via_hof_unknown`: W0301 and W0312 of the second run of `twice` in place of the W0403 and W0405 of the worst way), gives W0314 without W0313 for a closure of a local handler that code of a caller can keep (`e3_apply`, `b1*`: the task of the call is W0314; `b1*` also get W0601 and W0602 for the linear capture of a closure that the unknown value in `keep` can drop), W0204 in place of W0312 for `hof_bad` (`hof2`), and W0405 in place of W0312 in `b3_param_value_first`. `f4_alias` loses the W0312 of an item callee that runs a value that changes what an argument points into (an older hole of the `ir` pipeline, in scope at R0e fix 4 in the form without the foreign call; the program is rejected by W0312 and W0405 at other lines). Rejected in both"
+codes = ["W0204", "W0301", "W0312", "W0313", "W0403", "W0405", "W0601", "W0602", "W0805"]
+reason = "stage R0f: these programs come into scope (a value that code of a caller or a foreign function can run as a task). The `ir` pipeline runs a value as plain code where it knows the code of the caller (`or3_variants` `via_hof_unknown`: W0301 and W0312 of the second run of `twice` in place of the W0403 and W0405 of the worst way), gives W0314 without W0313 for a closure of a local handler that code of a caller can keep (`e3_apply`, `b1*`: the task of the call is W0314; `b1*` also get W0601 and W0602 for the linear capture of a closure that the unknown value in `keep` can drop), W0204 in place of W0312 for `hof_bad` (`hof2`), and W0405 in place of W0312 in `b3_param_value_first`. `f4_alias` loses the W0312 of an item callee that runs a value that changes what an argument points into (an older hole of the `ir` pipeline, in scope at R0e fix 4 in the form without the foreign call; the program is rejected by W0312 and W0405 at other lines). Hole hunt round 38: `b1_more`, `b1m_*` get their W0313 back (the caller sees what the code stores), and `b1m_p_apply` a W0805 of `main`, because the closure performs after its handler is gone (the run of the program shows it). Rejected in both"
 stage = "R0f"
 
 [[entry]]
@@ -11737,3 +11737,20 @@ codes = ["W0502"]
 reason = "A value that the caller gives to other code of the caller is now a run of the callee (`transfer::via_up`, hole hunt round 26), so the callee is no longer refused with W0708, and the facts count one run of `k`. The old W0502 was not correct"
 signed_by = "Track P thread (independent reviewer), 2026-12-29: oracle clean for seeds 1, 2, 3, 7, 42 (k runs one time through f = |x| x() and run1); the twin h2_f03_foreign_code_twice_once_bad.wf faults at 8:30 and keeps W0502"
 stage = "Soundness hunt, round 26"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/r0z9b/w19_inner_closure_bad.wf",
+    "tests/gate/probes/fixes/r0z9cb/b06_cap_in_closure_body_bad.wf",
+]
+codes = ["W0312", "W0405"]
+reason = "The program has a race and keeps its W0405. A task of a closure next to a run of a capture that changes the place is now W0312 at the node that runs the closure too (`templates::during_check`, hole hunt round 30)"
+stage = "Soundness hunt, round 30"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/r3/oracle/probes/p9_opref_closure_store.wf"]
+codes = ["W0312"]
+reason = "The program performs an operation with no handler and stores the reference that it gets: it keeps its W0301 and W0805. The clause of a caller can give back a place that the closure stores into, so the run of the closure is now W0312 too (`clause::given_again`, hole hunt round 40)"
+stage = "Soundness hunt, round 40"

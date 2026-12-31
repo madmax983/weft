@@ -1144,7 +1144,7 @@ pub fn own_clause_handlers(
 /// The handlers of the maker that the capabilities that a closure captures
 /// can reach, if `body` is code of a closure: a call there can run a clause
 /// of each one.
-fn captured_handlers(p: &Program, tys: &TyTable, body: BodyId) -> Vec<HandlerId> {
+pub(crate) fn captured_handlers(p: &Program, tys: &TyTable, body: BodyId) -> Vec<HandlerId> {
     let c = super::alpha::unit_closure(p, body).and_then(|cb| p.closure_of(cb));
     let Some((c, decl)) = c else {
         return Vec::new();
