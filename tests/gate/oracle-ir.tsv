@@ -8197,7 +8197,7 @@ ccdf20dddf880974b2f92d5ff5937dd78b3dc807ed43754988d8fdd1431325e0	clean		tests/pr
 52d2a359af808174d27fd079aec42c41c2c062c737db3050c33d5c8ac8f97e17	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/225_generic_fn_values.wf:33:15	tests/programs/225_generic_fn_values.wf
 695c758a6340cc683827281c55b3979e8134222bc4ee46a35bb040e23fe8f145	clean		tests/programs/226_returned_fn_args.wf
 85ca8ba107df38b4a098d6bb9c2d4d0c23302c2ca973110e006e2ef139a7bdc4	clean		tests/programs/227_generic_arg_results.wf
-e1fa3bc8814858418af935648d93daba4a94bf2ebc84fed9c86f5a03e66aa6d9	clean		tests/programs/228_plain_param_runs.wf
+4fae1ff9b5907ba9f60fbc8cbbb0d84120a8da5727e660e71a24ace576dec959	clean		tests/programs/228_plain_param_runs.wf
 0d74b1c76b3ea96511ec49f86ac7b0ccd1759b32ccbcecbf423fee940e146f98	clean		tests/programs/229_capture_runs.wf
 6ecea747c8892ccd0e05e79d597fe9172a25dc916c6c861d68f8561aa9a3acaa	not-runnable	no `main` and no test block	tests/programs/22_control.wf
 deacc5dd23d6557dac52853c127fe2b9757725845b7fc4d6172fba578aaae944	clean		tests/programs/230_fn_values_in_results.wf
@@ -8377,7 +8377,7 @@ e113999d2de731fbcaf9b6c6603a9b1845d742253cc1b053348284b5f937e019	not-runnable	no
 9ae1e4bf21c619854a2b0b1f63b5d90a51f2f2ee3f682569b75aa748bdfc0055	not-runnable	no `main` and no test block	tests/programs/469_callbacks_of_callbacks.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 201eba0d9c0e191dad137897cf1a3f72955e77a304b79b1c963538fbaa42c0a2	clean		tests/programs/470_callback_result_places.wf
-5eade2a1e015b93042e4ddfc14f59e744027176e0dad6df8a4d82006bc037ea2	clean		tests/programs/471_made_closure_calls.wf
+398b80df95be69d1b29ad3673d2273306eeb87827b92328f63ac0823578b3866	clean		tests/programs/471_made_closure_calls.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
 653d640b8d15e556f7772f50991ecafaf7d7841d89ca97cacc3302487f3a8685	not-runnable	no `main` and no test block	tests/programs/480_results_of_operations.wf
 1633dffd6bf14b16c617cf596182c9147058bf8a64fef0c6df214815993ca73a	not-runnable	no `main` and no test block	tests/programs/481_operation_chains.wf

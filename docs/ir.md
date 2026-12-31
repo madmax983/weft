@@ -7104,7 +7104,13 @@ to its own `row_muts`. So the changes stay row-only through a function that give
 closure on. Code of a caller that gets a closure that a callee made (`FnVal::Made`)
 runs it with the operand of the argument that holds it: the value of the closure holds
 its environment. If two arguments hold one such closure, one operand does not give the
-two environments, and the fact generator does not support the run (W0708).
+two environments, and the fact generator does not support the run (W0708). The values of
+an argument include what their runs give back (`with_results`, `arg_all` in
+`transfer::apply_value_at`). Each one gets the operand of the argument, and, when the
+code runs values as tasks, the task of the argument (`task_run`, `task_how`). So the
+changes of a closure that the code can get from a run of an argument are in the tasks of
+the call (W0405). Only a value that the argument holds itself gets `via`: a caller that
+knows the code keeps the worst way for the other runs.
 
 As built (plan stage R0i, part a): the `ir` pipeline reads no part of the old inference
 and no fact of the old lowering, but the exports of a body with no IR
