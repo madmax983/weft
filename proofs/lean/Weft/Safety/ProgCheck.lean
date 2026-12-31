@@ -296,7 +296,7 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
       | _, _ => false) && o.moved.all (fun y => !prot.contains y) &&
         argsTypedB tys bd cb prot (i.run o.initOps) os ls) ||
     (match refArgOf tys bd cb i prot o l with
-     | some r => !erefL bd r &&
+     | some r => !erefL bd r && !irefL tys bd r &&
        argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
      | none => false) ||
     (match o with
@@ -376,7 +376,7 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
       · rename_i r hr
         obtain ⟨k, ho, hi, hp, hk, hl⟩ := refArgOf_sound hr
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-        exact Or.inr (Or.inl ⟨r, k, ho, hi, hp, h.1, hk, hl,
+        exact Or.inr (Or.inl ⟨r, k, ho, hi, hp, ⟨h.1.1, h.1.2⟩, hk, hl,
           argsTypedB_sound tys bd cb os ls _ _ h.2⟩)
       · cases h
     · split at h

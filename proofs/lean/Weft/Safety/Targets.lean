@@ -321,6 +321,46 @@ def erefL (bd : Body) (d : LocalId) : Bool :=
 theorem erefL_kept {bd : Body} {d : LocalId} (h : keptL bd d = true) : erefL bd d = false := by
   simp [erefL, h]
 
+/-- Local `p` is a parameter that body `bd` only reads (stage C2): no assignment writes
+through it or to it, no rvalue borrows from it, and each terminator of the body is flat
+(`flatTerm`: no call and no other code runs). -/
+def roP (bd : Body) (p : LocalId) : Bool :=
+  (match bd.locals[p]?.map (·.kind) with
+    | some (LocalKind.Param _) => true
+    | _ => false) &&
+  bd.blocks.all fun blk =>
+    flatTerm blk.term.kind &&
+    blk.stmts.all fun st => match st.kind with
+      | .Assign ⟨l, _⟩ rv => l != p && (match rv with
+        | .Ref ⟨x, _⟩ => x != p
+        | _ => true)
+      | _ => true
+
+/-- The sources of item references in body `bd` (stage C2): the destinations of the calls of
+function items (the checks take only `par_item` there), and the parameters of a reference
+shape that the body only reads (`roP`). -/
+def irefSrc (tys : Tys) (bd : Body) : List LocalId :=
+  (bd.blocks.toList.filterMap fun blk => match blk.term.kind with
+    | .Call (.Fn _ _) _ ⟨d, _⟩ _ _ _ => some d
+    | _ => none) ++
+  (List.range bd.locals.size).filter fun p => (refKindOf tys bd p).isSome && roP bd p
+
+/-- Local `d` can hold an item reference (stage C2): a reference into a buffer of a cell of
+a parent task that waits at its `fork` mark (`ForkHeld`). It is a source of `irefSrc`, or
+it gets a copy of such a local, and it is not a kept capture or an upvar local. No step of
+this task changes that buffer, so an item reference can have a value at a call. -/
+def irefL (tys : Tys) (bd : Body) (d : LocalId) : Bool :=
+  (erefReach (copyEdges bd) bd.locals.size (irefSrc tys bd)).contains d && !keptL bd d &&
+    !upvarL bd d
+
+theorem irefL_kept {tys : Tys} {bd : Body} {d : LocalId} (h : keptL bd d = true) :
+    irefL tys bd d = false := by
+  simp [irefL, h]
+
+theorem irefL_upvar {tys : Tys} {bd : Body} {d : LocalId} (h : upvarL bd d = true) :
+    irefL tys bd d = false := by
+  simp [irefL, h]
+
 theorem erefL_upvar {bd : Body} {d : LocalId} (h : upvarL bd d = true) : erefL bd d = false := by
   simp [erefL, h]
 

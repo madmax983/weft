@@ -192,6 +192,12 @@ def ELoc (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (b : Addr
     ((∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
       ((∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) ∨ ForkHeld s b))
 
+/-- The cell `b` of an element reference of local `r` (`ELoc`). If `r` can hold an item
+reference (`irefL`, stage C2), `b` is a cell of a parent task at its `fork` mark only. -/
+def ELocI (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (b : Addr) : Prop :=
+  ELoc tys bd s f r b ∧
+    (irefL tys bd r = true → (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧ ForkHeld s b)
+
 /-- A cell with a buffer is an address of the heap. -/
 theorem lt_of_mem_bufsAt {h : Array (Option Val)} {b y : Addr} (hy : y ∈ bufsAt h b) :
     b < h.size := by
@@ -213,12 +219,13 @@ a buffer of cell `b`, it holds a list with the tag `k`, the target shape of `r`,
 element at `j` has shape `k`. Cell `b` is the cell of a target `x` of `r` in frame `f` with
 a heavy shape (a `Vec` local or an owning local), or a cell of a frame below `f` (as for an
 iterator, `ItrAt`). Only a local that the next step of an iterator sets holds one
-(`erefL`). -/
+(`erefL`), or a local that can hold an item reference (`irefL`, stage C2). -/
 def ERefAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Val) : Prop :=
-  ∃ (k : VTy) (b buf : Addr) (j : Nat) (xs : List Val) (y : Val), erefL bd r = true ∧
+  ∃ (k : VTy) (b buf : Addr) (j : Nat) (xs : List Val) (y : Val),
+    (erefL bd r = true ∨ irefL tys bd r = true) ∧
     refKindOf tys bd r = some k ∧ v = .ref ⟨buf, [j]⟩ ∧ buf ∈ bufsAt s.heap b ∧
     s.heap[buf]? = some (some (.list (some k) xs)) ∧ xs[j]? = some y ∧ ValOk k y ∧
-    ELoc tys bd s f r b
+    ELocI tys bd s f r b
 
 /-- Reference local `r` holds a good reference: a reference to a part of a cell
 (`RefAtC`), or an element reference (`ERefAt`, stage EL). -/
@@ -228,17 +235,23 @@ def RefAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v : Val
 /-- A reference local that no next step of an iterator sets holds a reference to a part of
 a cell. -/
 theorem RefAt.cell {tys : Tys} {bd : Body} {s : State} {f : Frame} {r : LocalId} {v : Val}
-    (h : RefAt tys bd s f r v) (he : erefL bd r = false) : RefAtC tys bd s f r v :=
-  h.resolve_right fun ⟨_, _, _, _, _, _, h1, _⟩ => by rw [he] at h1; cases h1
+    (h : RefAt tys bd s f r v) (he : erefL bd r = false) (hi : irefL tys bd r = false) :
+    RefAtC tys bd s f r v :=
+  h.resolve_right fun ⟨_, _, _, _, _, _, h1, _⟩ => by
+    rcases h1 with h1 | h1
+    · rw [he] at h1; cases h1
+    · rw [hi] at h1; cases h1
 
 theorem refAt_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {r : LocalId} {v : Val}
     (hh : s'.heap = s.heap) (htl : s'.frames.tail = s.frames.tail) (hc : g.cells = f.cells)
-    (hfh : erefL bd r = true → ∀ b, ForkHeld s b → ForkHeld s' b)
+    (hfh : (erefL bd r = true ∨ irefL tys bd r = true) → ∀ b, ForkHeld s b → ForkHeld s' b)
     (h : RefAt tys bd s f r v) : RefAt tys bd s' g r v := by
   rcases h with h | ⟨k, b, buf, j, xs, y, he, hk, hv, hbuf, hxs, hy, hyk, hl⟩
   · left; unfold RefAtC at h ⊢; rw [hh, hc, htl]; exact h
   · refine .inr ⟨k, b, buf, j, xs, y, he, hk, hv, by rw [hh]; exact hbuf, by rw [hh]; exact hxs,
       hy, hyk, ?_⟩
+    obtain ⟨hl, hli⟩ := hl
+    refine ⟨?_, fun hi => ⟨fun x => by rw [hc]; exact (hli hi).1 x, hfh he b (hli hi).2⟩⟩
     rcases hl with ⟨x, hxt, hxb, hxh⟩ | ⟨hl1, hl⟩
     · exact .inl ⟨x, hxt, by rw [hc]; exact hxb, hxh⟩
     · exact .inr ⟨fun x => by rw [hc]; exact hl1 x, hl.imp (fun h => by rw [htl]; exact h) (hfh he b)⟩
@@ -1891,8 +1904,10 @@ theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : Local
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy) (w : Val),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → s.heap[a]? = some (some w) →
       ValOk k w → ∃ w', s'.heap[a]? = some (some w') ∧ ValOk k w')
-    (hbk : erefL bd r = true → ∀ b, ELoc tys bd s f r b → b < s.heap.size → BufKeep s s' b)
-    (hfh : erefL bd r = true → ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
+    (hbk : (erefL bd r = true ∨ irefL tys bd r = true) → ∀ b, ELocI tys bd s f r b →
+      b < s.heap.size → BufKeep s s' b)
+    (hfh : (erefL bd r = true ∨ irefL tys bd r = true) → ∀ b, ForkHeld s b → ForkHeld s' b := by
+      intro _; fork_held) :
     RefAt tys bd s' f r v := by
   rcases h with ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ |
     ⟨k, b, buf, j, xs, y, he, hk, hv, hbuf, hxs, hy, hyk, hl⟩
@@ -1902,8 +1917,9 @@ theorem refAt_heap {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {r : Local
   · obtain ⟨w', hw', hwk'⟩ := keeps_valOk (hout b ⟨ps, hv⟩ (lt_of_getElem? hw) hx.1 hx.2) hw hwk
     exact .inl ⟨k, b, ps, w', k0, hk, hv, hw', hwk', hpk, hu, Or.inr ⟨hx.1, htl _ hx.2⟩⟩
   · obtain ⟨e1, e2⟩ := hbk he b hl (lt_of_mem_bufsAt hbuf)
+    obtain ⟨hl, hli⟩ := hl
     refine .inr ⟨k, b, buf, j, xs, y, he, hk, hv, by rw [e1]; exact hbuf, by rw [e2 buf hbuf]; exact hxs,
-      hy, hyk, ?_⟩
+      hy, hyk, ?_, fun hi => ⟨(hli hi).1, hfh he b (hli hi).2⟩⟩
     rcases hl with hl | ⟨hl1, hl | hl⟩
     · exact .inl hl
     · exact .inr ⟨hl1, .inl (htl _ hl)⟩
@@ -2038,6 +2054,17 @@ theorem ELoc.ne {tys : Tys} {bd : Body} {s : State} {f : Frame} {r l : LocalId} 
     subst this
     exact hl hxt hxh
   · exact hn l ha
+
+theorem ELocI.ne {tys : Tys} {bd : Body} {s : State} {f : Frame} {r l : LocalId} {a b : Addr}
+    (h : ELocI tys bd s f r b) (ha : f.cells[l]? = some (some a))
+    (hd : ∀ x y, f.cells[x]? = some (some y) → f.cells[l]? = some (some y) → x = l)
+    (hl : l ∈ (targets tys bd).getD r [] → (vecOf tys bd l).isSome = true ∨ (ownOf tys bd l).isSome = true → False) :
+    a ≠ b :=
+  h.1.ne ha hd hl
+
+theorem ELocI.isCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {r : LocalId} {b : Addr}
+    (h : ELocI tys bd s f r b) (ht : TopIs s f) : IsCell s b :=
+  h.1.isCell ht
 
 /-- A store to the cell of a local that is not a `Vec` keeps the `Vec` locals. -/
 theorem vecs_storeCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i i' : Cells}
@@ -2493,8 +2520,10 @@ theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : L
       (∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some b) → Keeps s s' b)
     (hin : ∀ x ∈ (targets tys bd).getD r [], ∀ (a : Addr) (k : VTy),
       f.cells[x]? = some (some a) → kindOf tys bd x = some k → Keeps s s' a)
-    (hbk : erefL bd r = true → ∀ b, ELoc tys bd s f r b → b < s.heap.size → BufKeep s s' b)
-    (hfh : erefL bd r = true → ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
+    (hbk : (erefL bd r = true ∨ irefL tys bd r = true) → ∀ b, ELocI tys bd s f r b →
+      b < s.heap.size → BufKeep s s' b)
+    (hfh : (erefL bd r = true ∨ irefL tys bd r = true) → ∀ b, ForkHeld s b → ForkHeld s' b := by
+      intro _; fork_held) :
     RefAt tys bd s' f' r v := by
   rcases h with ⟨k, b, ps, w, k0, hk, hv, hw, hwk, hpk, hu, hx | hx⟩ |
     ⟨k, b, buf, j, xs, y, he, hk, hv, hbuf, hxs, hy, hyk, hl⟩
@@ -2509,8 +2538,13 @@ theorem refAt_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {r : L
     · exact hx.1 x h1
     · exact absurd (lt_of_getElem? hw) (Nat.not_lt.mpr h1)
   · obtain ⟨e1, e2⟩ := hbk he b hl (lt_of_mem_bufsAt hbuf)
+    obtain ⟨hl, hli⟩ := hl
     refine .inr ⟨k, b, buf, j, xs, y, he, hk, hv, by rw [e1]; exact hbuf, by rw [e2 buf hbuf]; exact hxs,
-      hy, hyk, ?_⟩
+      hy, hyk, ?_, fun hi => ⟨fun x hxb => ?_, hfh he b (hli hi).2⟩⟩
+    rotate_right
+    · rcases hnew x b hxb with h1 | h1
+      · exact (hli hi).1 x h1
+      · exact absurd (lt_of_mem_bufsAt hbuf) (Nat.not_lt.mpr h1)
     rcases hl with ⟨x, hxt, hxb, hxh⟩ | hl
     · exact .inl ⟨x, hxt, by rw [htg x hxt]; exact hxb, hxh⟩
     · refine .inr ⟨fun x hxb => ?_, hl.2.imp (htl _) (hfh he b)⟩
@@ -2546,6 +2580,19 @@ theorem itrFree_eref {tys : Tys} {bd : Body} {i : Cells} {l : LocalId}
     (hv : erefL bd r = true) (hm : l ∈ (targets tys bd).getD r []) : False :=
   itrFree_spec' h r hr (by simp [hv]) hm
 
+/-- The cell of an element reference of `r` is not the cell of `l`, if no iterator and no
+element reference that can point to `l` has a value (stages EL and C2). -/
+theorem ELocI.ne_itr {tys : Tys} {bd : Body} {s : State} {f : Frame} {i : Cells} {r l : LocalId}
+    {a b : Addr} (h : ELocI tys bd s f r b) (ha : f.cells[l]? = some (some a))
+    (hd : ∀ x y, f.cells[x]? = some (some y) → f.cells[l]? = some (some y) → x = l)
+    (hit : itrFree tys bd i l = true) (hr : i.has r = true)
+    (hre : erefL bd r = true ∨ irefL tys bd r = true) : a ≠ b := by
+  cases hi : irefL tys bd r
+  · exact h.ne ha hd fun hm _ =>
+      itrFree_eref hit r hr (hre.resolve_right (by rw [hi]; simp)) hm
+  · rintro rfl
+    exact (h.2 hi).1 l ha
+
 theorem itrFree_mono {tys : Tys} {bd : Body} {i i' : Cells} {l : LocalId}
     (h : itrFree tys bd i l = true) (hi : ∀ r, i'.has r = true → i.has r = true) :
     itrFree tys bd i' l = true := by
@@ -2558,35 +2605,47 @@ theorem itrFree_mono {tys : Tys} {bd : Body} {i i' : Cells} {l : LocalId}
     simp only [Bool.and_eq_true] at hc
     exact (itrFree_spec' h r (hi r hc.1.1) hc.1.2 (List.contains_iff_mem.mp hc.2)).elim
 
-/-- No element reference has a value in init state `i` (stage EL): the check of a change of
-a buffer (by `Vec.push` or `Vec.clear`), and of a terminator that is not flat (`flatTerm`),
-such as a call. -/
+/-- No element reference and no item reference has a value in init state `i` (stages EL
+and C2): the check of a change of a buffer (by `Vec.push` or `Vec.clear`), and of a
+terminator that is not flat (`flatTerm`), such as a call. -/
 def erefFree (tys : Tys) (bd : Body) (i : Cells) : Bool :=
-  (List.range i.size).all fun r => !(i.has r && erefL bd r && (refKindOf tys bd r).isSome)
+  (List.range i.size).all fun r =>
+    !(i.has r && (erefL bd r || irefL tys bd r) && (refKindOf tys bd r).isSome)
 
-theorem erefFree_spec {tys : Tys} {bd : Body} {i : Cells} (h : erefFree tys bd i = true)
+theorem erefFree_spec2 {tys : Tys} {bd : Body} {i : Cells} (h : erefFree tys bd i = true)
     (r : LocalId) (hr : i.has r = true) (hk : (refKindOf tys bd r).isSome = true) :
-    erefL bd r = false := by
+    erefL bd r = false ∧ irefL tys bd r = false := by
   simp only [erefFree, List.all_eq_true, List.mem_range] at h
   have := h r (lt_of_has hr)
   rw [hr, hk] at this
   simpa using this
 
+theorem erefFree_spec {tys : Tys} {bd : Body} {i : Cells} (h : erefFree tys bd i = true)
+    (r : LocalId) (hr : i.has r = true) (hk : (refKindOf tys bd r).isSome = true) :
+    erefL bd r = false :=
+  (erefFree_spec2 h r hr hk).1
+
 /-- With no element reference in `i`, no local of `i` with a reference shape is an element
-reference local. -/
+reference local or an item reference local. -/
 theorem erefFree_none {tys : Tys} {bd : Body} {i : Cells} (h : erefFree tys bd i = true) :
-    ¬ ∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true :=
-  fun ⟨r, hr, hk, he⟩ => by rw [erefFree_spec h r hr hk] at he; cases he
+    ¬ ∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true) :=
+  fun ⟨r, hr, hk, he⟩ => by
+    obtain ⟨h1, h2⟩ := erefFree_spec2 h r hr hk
+    rcases he with he | he
+    · rw [h1] at he; cases he
+    · rw [h2] at he; cases he
 
 theorem erefFree_mono {tys : Tys} {bd : Body} {i i' : Cells} (h : erefFree tys bd i = true)
     (hi : ∀ r, i'.has r = true → i.has r = true) : erefFree tys bd i' = true := by
   simp only [erefFree, List.all_eq_true, List.mem_range, Bool.not_eq_true']
   intro r _
-  cases hc : i'.has r && erefL bd r && (refKindOf tys bd r).isSome with
+  cases hc : i'.has r && (erefL bd r || irefL tys bd r) && (refKindOf tys bd r).isSome with
   | false => rfl
   | true =>
     simp only [Bool.and_eq_true] at hc
-    rw [erefFree_spec h r (hi r hc.1.1) hc.2] at hc; cases hc.1.2
+    obtain ⟨h1, h2⟩ := erefFree_spec2 h r (hi r hc.1.1) hc.2
+    rw [h1, h2] at hc; cases hc.1.2
 
 theorem has_kill_of {u : Cells} {l j : LocalId} (h : (u.run [.kill l]).has j = true) :
     u.has j = true := by
@@ -4473,11 +4532,13 @@ theorem inv_keepTG {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cel
       lin_keep)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
     (hsc : ScopesKeep s s' := by scopes_le)
-    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       ∀ (a y : Addr), ((∃ x : LocalId, f.cells[x]? = some (some a)) ∨
         ∃ w ∈ s.frames.tail, ∃ l : LocalId, w.cellOf l = some a) →
         y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]?)
-    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       OthersHoldB s s') :
     FrameInv tys bd s' f c i := by
   refine ⟨ht, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_, hks, h.fsz, h.csz, hown, fun l hl hv0 => ?_,
@@ -4509,13 +4570,17 @@ theorem inv_keepTG {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cel
       exact hout w hw l' b hl'
     · intro x _ b _ hxb _
       exact (hh x b hxb).1
-    · intro hre b hel hblt
+    · intro hre b ⟨hel, hli⟩ hblt
+      cases hi : irefL tys bd l
+      rotate_left
+      · exact (((hot ⟨l, hl, hr, hre⟩) b (hli hi).2).2 hblt).2
+      have hre' := hre
       have hbc := hel.isCell h.top
       rcases hel with ⟨x, -, hxb, -⟩ | ⟨-, ⟨w, hw, l', hl'⟩ | hfb⟩
       · exact keeps_bufKeep h.own hbc (hh x b hxb).1
-          (fun y hy => hbs ⟨l, hl, hr, hre⟩ b y (.inl ⟨x, hxb⟩) hy)
+          (fun y hy => hbs ⟨l, hl, hr, hre'⟩ b y (.inl ⟨x, hxb⟩) hy)
       · exact keeps_bufKeep h.own hbc (hout w hw l' b hl')
-          (fun y hy => hbs ⟨l, hl, hr, hre⟩ b y (.inr ⟨w, hw, l', hl'⟩) hy)
+          (fun y hy => hbs ⟨l, hl, hr, hre'⟩ b y (.inr ⟨w, hw, l', hl'⟩) hy)
       · exact (((hot ⟨l, hl, hr, hre⟩) b hfb).2 hblt).2
   · obtain ⟨a, b, ha, hv⟩ := h.vecs l hl hv0
     exact ⟨a, b, ha, keeps_vec (hh l a ha).1 hv⟩
@@ -4547,10 +4612,12 @@ theorem inv_keepT {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cell
       lin_keep)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
     (hsc : ScopesKeep s s' := by scopes_le)
-    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       ∀ (a y : Addr), IsCell s a → y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]? := by
       bufs_same)
-    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       OthersHold s s' := by others_same) :
     FrameInv tys bd s' f c i :=
   inv_keepTG h ht hh hks htl hout hown hkc hlk hct hsc
@@ -4575,10 +4642,12 @@ theorem inv_keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Cells
       lin_keep)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
     (hsc : ScopesKeep s s' := by scopes_le)
-    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hbs : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       ∀ (a y : Addr), IsCell s a → y ∈ bufsAt s.heap a → s'.heap[y]? = s.heap[y]? := by
       bufs_same)
-    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hot : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       OthersHold s s' := by others_same) :
     FrameInv tys bd s' f c i :=
   inv_keepT h ht hh hks (.of_eq htl) hout hown hkc hlk hct hsc hbs hot

@@ -6471,8 +6471,9 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         obtain ⟨a', v', ha', hv', hra⟩ := hinv1.refs y hyi1 (by simp [hyk])
         rw [hya] at ha'; cases ha'
         obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk, hpk, hu, hx⟩ :=
-          hra.cell (erefFree_spec (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl)) y hyi
-            (by simp [hyk]))
+          hra.cell (erefFree_spec2 (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl)) y hyi
+            (by simp [hyk])).1 (erefFree_spec2 (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl)) y hyi
+            (by simp [hyk])).2
         rw [hyk] at hk'; cases hk'
         subst hvb
         have hbl : b < s1.heap.size := lt_of_getElem? hw

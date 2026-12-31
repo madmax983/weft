@@ -198,8 +198,7 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
   · intro hre b' hl _
     exact bufKeep_storeCell hinv.own (isCell_top hinv.top ha) (hl.isCell hinv.top)
-      (hl.ne ha (fun x y h1 h2 => hinv.distinct x l y h1 h2) fun hm _ =>
-        itrFree_eref hit r hr hre hm)
+      (hl.ne_itr ha (fun x y h1 h2 => hinv.distinct x l y h1 h2) hit hr hre)
 
 /-- A value of an owning shape is not a continuation. -/
 theorem kontV_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {s : State} {r : Val}

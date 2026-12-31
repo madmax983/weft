@@ -48,7 +48,8 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
     (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq)
-    (hfh : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hfh : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
+      (erefL bd r = true ∨ irefL tys bd r = true)) →
       ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha))
@@ -172,7 +173,7 @@ def iterNextOk (tys : Tys) (bd : Body) (x d : LocalId) : Bool :=
   (kindOf tys bd x == some .rng && kindOf tys bd d == some .int) ||
     match itrOf tys bd x with
     | some e => (scalarK e && kindOf tys bd d == some e) ||
-      (!scalarK e && refKindOf tys bd d == some e && erefL bd d &&
+      (!scalarK e && refKindOf tys bd d == some e && erefL bd d && !irefL tys bd d &&
         ((targets tys bd).getD x []).all fun y => ((targets tys bd).getD d []).contains y)
     | none => false
 
@@ -893,6 +894,7 @@ theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (x d : LocalId) (n m : BlockId) (e : VTy)
     (hx : i.has x = true) (hkx : itrOf tys bd x = some e) (hux : upvarL bd x = false)
     (hsc : scalarK e = false) (hkd : refKindOf tys bd d = some e) (hre : erefL bd d = true)
+    (hri : irefL tys bd d = false)
     (htg : ∀ y ∈ (targets tys bd).getD x [], y ∈ (targets tys bd).getD d [])
     (hud : upvarL bd d = false) (hcd : c.has d = true) :
     StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
@@ -947,8 +949,8 @@ theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
     obtain ⟨-, old, ho, -⟩ := h1.live d b2 hb
     have hra : RefAt tys bd (storeCell s a (.iter (.elems buf (j + 1) hi))) f d
         (.ref ⟨buf, [j]⟩) := by
-      refine .inr ⟨e, b, buf, j, xs, y, hre, hkd, rfl, by rw [hbk.1]; exact hab,
-        by rw [hbk.2 buf hab]; exact hxs, hy, hyk, ?_⟩
+      refine .inr ⟨e, b, buf, j, xs, y, .inl hre, hkd, rfl, by rw [hbk.1]; exact hab,
+        by rw [hbk.2 buf hab]; exact hxs, hy, hyk, ?_, fun h => by rw [hri] at h; cases h⟩
       rcases hor with ⟨y', hy', hyb, hh⟩ | ⟨hn, w', hw', l, hl⟩
       · exact .inl ⟨y', htg y' hy', hyb, hh⟩
       · exact .inr ⟨hn, .inl ⟨w', hw', l, hl⟩⟩
@@ -975,9 +977,9 @@ theorem iterNextOk_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
     · rename_i e he
       simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
         List.all_eq_true, List.contains_iff_mem] at hok
-      rcases hok with hok | ⟨⟨⟨hsc, hkd⟩, hre⟩, htg⟩
+      rcases hok with hok | ⟨⟨⟨⟨hsc, hkd⟩, hre⟩, hri⟩, htg⟩
       · exact itrNext_run env hinv x d n m e hx he hux hok.1 hok.2 hud hcd
-      · exact itrNextRef_run env hinv x d n m e hx he hux hsc hkd hre htg hud hcd
+      · exact itrNextRef_run env hinv x d n m e hx he hux hsc hkd hre (by simpa using hri) htg hud hcd
     · cases hok
 
 /-- A terminator of the fragment changes no cell state. -/

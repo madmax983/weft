@@ -95,8 +95,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       exact keeps_of_eq (hcell x a hx nx)
     · intro hre b' hl _
       exact bufKeep_drop h.own hcb (hl.isCell h.top)
-        (Ne.symm (hl.ne hb (fun x y h1 h2 => h.distinct x l y h1 h2) fun hm _ =>
-          itrFree_eref hit r hr hre hm)) hSo
+        (Ne.symm (hl.ne_itr hb (fun x y h1 h2 => h.distinct x l y h1 h2) hit hr hre)) hSo
   · rw [hSk, hSz]; exact h.ksz
   · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none rfl) hfx
   · intro x hx hvx
