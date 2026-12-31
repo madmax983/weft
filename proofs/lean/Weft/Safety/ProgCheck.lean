@@ -322,7 +322,15 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
     (match vrefArgOf tys bd cb i prot o l with
      | some r => argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
      | none => false) ||
-    (envArgB tys bd cb o l && argsTypedB tys bd cb prot (i.run o.initOps) os ls)
+    (envArgB tys bd cb o l && argsTypedB tys bd cb prot (i.run o.initOps) os ls) ||
+    -- A copy of a local that can hold an item reference, for a parameter that can hold
+    -- one (stage C2).
+    (match o with
+     | .Copy ⟨r, pr⟩ =>
+       pr.isEmpty && i.has r && irefL tys bd r && irefL tys cb l && (refKindOf tys bd r).isSome &&
+         refKindOf tys bd r == refKindOf tys cb l &&
+         argsTypedB tys bd cb (prot ++ [r]) (i.run o.initOps) os ls
+     | _ => false)
   | _, _, _, _ => false
 
 theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
@@ -333,11 +341,22 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
   | _ :: _, [], _, _, h => by simp [argsTypedB] at h
   | o :: os, l :: ls, prot, i, h => by
     simp only [argsTypedB, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with (((((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩) | h) | h) | ⟨he, ht⟩
+    rcases h with ((((((⟨⟨h1, hm⟩, h2⟩ | h) | h) | ⟨hf, ht⟩) | h) | h) | ⟨he, ht⟩) | h
+    rotate_right
+    · split at h
+      · rename_i r pr
+        simp only [Bool.and_eq_true, beq_iff_eq] at h
+        obtain ⟨⟨⟨⟨⟨⟨hp, hr⟩, hir⟩, hil⟩, hs⟩, he⟩, ht⟩ := h
+        have hp' : pr = #[] := by simpa using hp
+        subst hp'
+        obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hs
+        exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨r, k, rfl, hr, hir, hk,
+          by rw [← he, hk], hil, argsTypedB_sound tys bd cb os ls _ _ ht⟩))))))
+      · cases h
     rotate_right
     · obtain ⟨x, j, k, ho, hx, hk, hl⟩ := envArgB_sound he
-      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨x, j, k, ho, hx, hk, hl,
-        argsTypedB_sound tys bd cb os ls _ _ ht⟩)))))
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨x, j, k, ho, hx, hk, hl,
+        argsTypedB_sound tys bd cb os ls _ _ ht⟩))))))
     rotate_right
     · split at h
       · rename_i r hr
