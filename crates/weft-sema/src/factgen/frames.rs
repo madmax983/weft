@@ -1451,6 +1451,32 @@ fn open_scopes(p: &Program, body: BodyId) -> impl Iterator<Item = BodyId> + '_ {
         })
 }
 
+/// The scope bodies that a failure of a task can stop while terminator `t` of
+/// body `body` waits, each with the local handler whose clause of `Fail`
+/// runs then.
+///
+/// The code of the scope body unwinds first, and the clause runs after that,
+/// outside the scope (hole hunt round 46).
+pub fn stopped_by(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    t: &TermKind,
+) -> Vec<(BodyId, HandlerId)> {
+    if t.unwind().is_none() || !can_wait(p, tys, sums, body, t) {
+        return Vec::new();
+    }
+    let to = |sb: BodyId| {
+        let env = site_env_of(p, sb)?;
+        match resolve(p, tys, env, FAIL, true) {
+            Dest::Handler { handler, .. } => Some((sb, handler)),
+            Dest::Past => None,
+        }
+    };
+    open_scopes(p, body).filter_map(to).collect()
+}
+
 /// True if terminator `t` of body `body` can wait, so that a failure of a
 /// task can stop the code there: a `join`, an operation of the runtime such as
 /// `sleep`, or a call of code that can do so.

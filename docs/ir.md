@@ -5044,6 +5044,8 @@ P.Main ──► [P.FrameEnd(d)] ──► cleanup copies from P up to H for d �
   operation of the runtime (`sleep`), or a call of code that can wait (ADR 0010). The
   destination is that of `ScopeWait` of the scope. Each scope with a task around the node
   counts, up to the function or the closure (`frames::open_scopes`, hole hunt round 43).
+- The clause of `Fail` for a child failure runs after the code of the scope unwinds: its uses are also uses at the last
+  node of the unwinding of the scope body (`Handlers::stop_uses`, hole hunt round 46).
 
 The fact generator makes one copy of the cleanup chain of each frame between `P` and a
 destination for that destination (`NodeKey::dest`). An abort to `h` never reaches the

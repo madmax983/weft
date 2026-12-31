@@ -19949,6 +19949,25 @@ not resume, so the last assignment does not run. About 11,700 systematic program
 
 Limit: the facts do not ask if the tasks of the scope can fail.
 
+### The clause of a task that failed as built (hole hunt round 46)
+
+Program 486, and the third test of `stopped_code.rs` (864 programs). `handle Fail { fn fail(e) { print(m.0) } } in { scope
+{ s => s.spawn(|| fail("x")); let x = [2]; m.0 = &x[0]; sleep(5.ms); m.0 = &v[0] } }`: when a task fails, the runtime
+first unwinds the code of the scope, and then it runs the clause of `Fail`. The facts ran the clause at the node that
+stops, where `x` is alive. This hole is old. Two sets of 18,938 systematic programs had 268 programs with it.
+
+- `Handlers::stop_uses` has the last nodes of the unwinding of each scope body that a failure of a task can stop, for each
+  run node of the clause (`handlers::stop_uses`, `frames::stopped_by`). `project` gives these nodes the uses of the clause that see the
+  value of the site. The end of the locals is before these nodes, so W0301 comes.
+- The nodes are at the end of the scope, not at the `handle`: a local between them is alive when the clause runs.
+- A `fail` of the scope body itself runs the clause before the unwinding: it gets no such use.
+- A `with_timeout` that ends has the same order, but its code is a closure, and the frame of the closure ends at the call:
+  11,270 programs had no hole.
+
+Limit: a clause that waits, changes a list and then gives a part of a variable a new reference (`sleep(..); v.clear();
+m.0 = &w[0]`) gives W0301 at the use in the clause of `Fail`: the node of the call has the change and the old value (14 of
+the 18,938 programs).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

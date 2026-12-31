@@ -602,6 +602,12 @@ pub struct Handlers {
     /// its uses of the values of the site are uses at that node too
     /// (`project`).
     pub land_uses: BTreeMap<(weft_facts::NodeId, HandlerId), weft_facts::NodeId>,
+    /// For a node that a failure of a task can stop and the handler whose
+    /// clause of `Fail` runs then: the last nodes of the unwinding of the
+    /// scope bodies. The uses of the clause are uses at these nodes too
+    /// (`project`, hole hunt round 46).
+    pub stop_uses:
+        BTreeMap<(weft_facts::NodeId, HandlerId), std::collections::BTreeSet<weft_facts::NodeId>>,
     /// The pairs of handlers `(n, g, h)` whose clauses run at the `Main`
     /// node `n` of one call, where the callee can perform the effect of `h`
     /// after the effect of `g`. The nodes are the ones that follow `n`: a

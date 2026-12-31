@@ -1615,6 +1615,7 @@ pub fn emit_parts(
         &fn_inherited,
         &clause_task_ids(&hx.wait_tasks),
     );
+    hx.stop_uses = handlers::stop_uses(p, &tys, sums, &table, &hx.runs);
     let late = handlers::project(
         &handlers::Tables {
             p,
@@ -4263,6 +4264,7 @@ fn closure_summary(
         // The clauses of the handlers outside the closure run at the node
         // that runs the closure: not in these facts.
         hx.runs.retain(|r| comp.contains(&r.clause));
+        hx.stop_uses = handlers::stop_uses(p, &tys, sums, &table, &hx.runs);
         let late = handlers::project(
             &handlers::Tables {
                 p,
@@ -5142,6 +5144,7 @@ fn merge_handlers(
     into.early_aborts.append(&mut from.early_aborts);
     into.ret_aborts.append(&mut from.ret_aborts);
     into.land_uses.append(&mut from.land_uses);
+    into.stop_uses.append(&mut from.stop_uses);
     into.after_runs.append(&mut from.after_runs);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);

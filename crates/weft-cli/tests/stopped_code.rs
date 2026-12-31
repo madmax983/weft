@@ -7,7 +7,8 @@
 //! or in a task.
 //!
 //! A task that fails stops the other code of its scope too, at a `sleep` or at
-//! a `join`. A `handle Fail` around the scope goes on after it.
+//! a `join`. A `handle Fail` around the scope goes on after it. Its clause runs
+//! after the locals of the scope ended (round 46).
 //!
 //! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
 //! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
@@ -251,14 +252,31 @@ const SCOPES: [(&str, &str, &str); 12] = [
 
 /// The program with number `seed` of the second test.
 fn stopped_by_a_task(seed: u64) -> (String, String) {
+    a_task_fails(seed, false)
+}
+
+/// The program with number `seed` of the third test.
+fn read_by_the_clause(seed: u64) -> (String, String) {
+    a_task_fails(seed, true)
+}
+
+/// A program where a task fails. The use of the holder is in the clause of
+/// `Fail` (`in_clause`), or it is after the handler.
+fn a_task_fails(seed: u64, in_clause: bool) -> (String, String) {
     let mut n = usize::try_from(seed).unwrap();
     let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
     let (what, code) = CODE[take(&mut n, CODE.len())];
     let (at, wait, form) = SCOPES[take(&mut n, SCOPES.len())];
     let code = code_of(code, wait, put);
     let body = form.replacen('F', "fail(\"x\")", 1).replacen('C', &code, 1);
-    let body =
-        format!("handle Fail {{ fn fail(k) {{ () }} }} in {{ scope {{ s => {{ {body} }} }} }}");
+    let (clause, read) = if in_clause {
+        (read, "()")
+    } else {
+        ("()", read)
+    };
+    let body = format!(
+        "handle Fail {{ fn fail(k) {{ {clause} }} }} in {{ scope {{ s => {{ {body} }} }} }}"
+    );
     (
         program(decl, &body, read),
         format!("{holder}, {at}, {what}"),
@@ -302,4 +320,16 @@ fn code_that_a_failed_task_stops_leaves_no_invalid_reference() {
     );
     assert_sound("STOPPED_TASKS", &results);
     assert_useful(&results, 2);
+}
+
+#[test]
+fn the_clause_of_a_failed_task_reads_no_invalid_reference() {
+    let all = HOLDERS.len() * CODE.len() * SCOPES.len();
+    let results = outcomes(
+        "STOPPED_CLAUSES",
+        u64::try_from(all).unwrap(),
+        read_by_the_clause,
+    );
+    assert_sound("STOPPED_CLAUSES", &results);
+    assert_useful(&results, 8);
 }

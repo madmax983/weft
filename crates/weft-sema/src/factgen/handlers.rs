@@ -5134,6 +5134,9 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // (`Handlers::land_uses`), and the moves of each run at its node.
     let mut land_cands: Vec<(VarId, NodeId, NodeId, HandlerId)> = Vec::new();
     let mut run_moves: Vec<(VarId, NodeId, HandlerId)> = Vec::new();
+    // The uses of the clauses that run after a task failed, at the end of
+    // the unwinding of the scope (`Handlers::stop_uses`).
+    let mut stop_cands: BTreeSet<(VarId, NodeId)> = BTreeSet::new();
     // For `Handlers::after_runs`: the uses of the runs of each second
     // handler, and the moves of each run that a path of the run ends with.
     let mut after_uses: BTreeSet<(NodeId, HandlerId, VarId)> = BTreeSet::new();
@@ -5534,6 +5537,23 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                     .map(|(v, x, _)| (v, x, av, r.handler)),
             );
         }
+        // The clause of `Fail` for a task that failed runs after the code of
+        // the scope unwinds: its uses are uses after the end of the locals of
+        // the scope body, too (`Handlers::stop_uses`).
+        if let Some(ends) = hx.stop_uses.get(&(r.node, r.handler)).filter(|_| !r.post) {
+            let site_uses: Vec<(VarId, NodeId)> = new
+                .uses
+                .iter()
+                .filter(|&&(v, x)| x == r.node && !own.contains(&v))
+                .copied()
+                .collect();
+            let preds = clause_preds
+                .entry((r.clause, r.post))
+                .or_insert_with(|| preds_in(&all_preds, nodes));
+            for (v, _, _) in clause_uses((part, nodes, preds), &site_uses) {
+                stop_cands.extend(ends.iter().map(|&x| (v, x)));
+            }
+        }
         for (v, n, rest) in left {
             new.moved_at.push((v, n));
             if rest {
@@ -5873,6 +5893,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     // A use of a clause that ends the call with no resume, of a value that
     // a run of another handler at the node moves: the clause runs after
     // that run, so the use is a use on the path of its abort (W0302).
+    facts.uses.extend(stop_cands);
     for &(v, x, av, h) in &land_cands {
         if run_moves
             .iter()
@@ -8147,6 +8168,54 @@ fn abort_ends(table: &NodeTable, c: BodyId, b: &weft_ir::Body) -> BTreeMap<u32, 
     for (k, &n) in table.nodes_at(c, b.unwind_exit, TERM) {
         if k.dest != NORMAL {
             out.entry(k.dest).or_default().push(n);
+        }
+    }
+    out
+}
+
+/// The last nodes of the scope bodies that a failure of a task stops
+/// ([`Handlers::stop_uses`], hole hunt round 46).
+///
+/// The key is a run node of a clause of `Fail` that can run for that failure.
+/// The locals of the scope body ended before these nodes.
+pub fn stop_uses(
+    p: &Program,
+    tys: &TyTable,
+    sums: &crate::analysis::Summaries,
+    table: &NodeTable,
+    runs: &[ClauseRun],
+) -> BTreeMap<(NodeId, HandlerId), BTreeSet<NodeId>> {
+    let mut out: BTreeMap<(NodeId, HandlerId), BTreeSet<NodeId>> = BTreeMap::new();
+    let sites: BTreeSet<(NodeId, HandlerId)> = (runs.iter().filter(|r| !r.post))
+        .map(|r| (r.node, r.handler))
+        .collect();
+    if p.scopes.is_empty() || sites.is_empty() {
+        return out;
+    }
+    // The last nodes of each scope body, by the destination of the abort.
+    let mut last: HashMap<BodyId, BTreeMap<u32, Vec<NodeId>>> = HashMap::new();
+    for (k, &n) in table.iter() {
+        if k.at != TERM || k.dest != NORMAL {
+            continue;
+        }
+        let block = p.body(k.body).and_then(|b| b.blocks.get(k.block.index()));
+        let Some(block) = block else { continue };
+        let here = sites.range((n, HandlerId(0))..=(n, HandlerId(u32::MAX)));
+        let here: Vec<HandlerId> = here.map(|x| x.1).collect();
+        if here.is_empty() {
+            continue;
+        }
+        for (sb, h) in super::frames::stopped_by(p, tys, sums, k.body, &block.term.kind) {
+            if !here.contains(&h) {
+                continue;
+            }
+            let ends = last.entry(sb).or_insert_with(|| {
+                let ends = p.body(sb).map(|b| abort_ends(table, sb, b));
+                ends.unwrap_or_default()
+            });
+            let dest = super::frames::FIRST_HANDLER.saturating_add(h.0);
+            let ends = ends.get(&dest).into_iter().flatten();
+            out.entry((n, h)).or_default().extend(ends.copied());
         }
     }
     out
