@@ -512,18 +512,39 @@ impl Roots {
         if self.handles.contains(&q) {
             return false;
         }
+        self.types_at(p, tys, facts, q, Some(step))
+            .is_none_or(|at| !at.is_empty())
+    }
+
+    /// The types that the value at place `q`, or at the step `step` below it,
+    /// can have. `None` if the types on the way do not tell.
+    fn types_at(
+        &self,
+        p: &Program,
+        tys: &mut TyTable,
+        facts: &FnFacts,
+        q: PlaceId,
+        step: Option<Step>,
+    ) -> Option<Vec<At>> {
         let info = facts.place(q);
-        let Some(types) = self.root_types(p, tys, info.root) else {
+        let types = self.root_types(p, tys, info.root)?;
+        let mut at: Vec<At> = types.into_iter().map(At::Ty).collect();
+        for s in info.steps.iter().copied().chain(step) {
+            at = steps_from(tys, &at, s)?;
+        }
+        Some(at)
+    }
+
+    /// True if a read of place `q` can give a copy of a reference: a type
+    /// that the value there can have holds one, or the types do not tell.
+    pub fn gives_refs(&self, p: &Program, tys: &mut TyTable, facts: &FnFacts, q: PlaceId) -> bool {
+        let Some(at) = self.types_at(p, tys, facts, q, None) else {
             return true;
         };
-        let mut at: Vec<At> = types.into_iter().map(At::Ty).collect();
-        for s in info.steps.iter().copied().chain([step]) {
-            match steps_from(tys, &at, s) {
-                Some(next) => at = next,
-                None => return true,
-            }
-        }
-        !at.is_empty()
+        at.iter().any(|a| match *a {
+            At::Ty(t) => crate::props::ir_props(tys, t).holds_refs,
+            At::Variant(..) => true,
+        })
     }
 
     /// The `Held` root of parameter `i` of body `body`, if α made it.

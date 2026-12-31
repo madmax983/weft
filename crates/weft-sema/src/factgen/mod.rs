@@ -3300,23 +3300,53 @@ fn uses_of(facts: &FnFacts, root: PlaceId) -> std::collections::BTreeSet<weft_fa
     .collect()
 }
 
+/// The nodes that read a reference out of the value at root `value`: the
+/// body has a copy of the reference after the node, and gives it back or
+/// stores it (hole hunt round 62). What the reference points into has a root
+/// of its own ([`uses_of`]).
+fn copies_from(
+    (p, tys): (&weft_ir::Program, &mut weft_ir::TyTable),
+    (facts, roots): (&FnFacts, &alpha::Roots),
+    value: PlaceId,
+) -> Vec<weft_facts::NodeId> {
+    let of = |q: PlaceId| facts.places.get(q.index()).map(|x| x.root);
+    let mut known = std::collections::BTreeMap::new();
+    facts
+        .reads_at
+        .iter()
+        .filter(|&&(_, q)| of(q) == of(value))
+        .filter(|&&(_, q)| {
+            *known
+                .entry(q)
+                .or_insert_with(|| roots.gives_refs(p, tys, facts, q))
+        })
+        .map(|&(n, _)| n)
+        .collect()
+}
+
 /// The reads of the references in the captures of closure body `cb`. A new
 /// value of the capture ends the reference that it had at the entry. The
 /// references behind a captured reference have a root of their own.
 fn capture_reads(
     p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
     (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
 ) -> Vec<LateReads> {
     let part = |q: PlaceId| roots.env_part(facts, cb, q);
     let held = capture_roots(p, roots, cb);
-    let deep = held
-        .iter()
-        .filter_map(|&(k, _)| roots.capture_deep_at(cb, k))
-        .map(|root| LateReads {
+    let mut deep = Vec::new();
+    for &(k, value) in &held {
+        let Some(root) = roots.capture_deep_at(cb, k) else {
+            continue;
+        };
+        let mut reads = uses_of(facts, root);
+        reads.extend(copies_from((p, tys), (facts, roots), value));
+        deep.push(LateReads {
             root,
-            reads: uses_of(facts, root),
+            reads,
             ends: std::collections::BTreeSet::new(),
         });
+    }
     held.iter()
         .map(|&(k, root)| LateReads {
             root,
@@ -3364,9 +3394,13 @@ fn param_reads(
         if !crate::analysis::apply::many_refs(tys, inner, false) {
             continue;
         }
+        let mut reads = uses_of(facts, root);
+        if let Some(value) = roots.param_of(b, i) {
+            reads.extend(copies_from((p, tys), (facts, roots), value));
+        }
         out.push(LateReads {
             root,
-            reads: uses_of(facts, root),
+            reads,
             ends: std::collections::BTreeSet::new(),
         });
     }
@@ -4346,7 +4380,7 @@ fn closure_summary(
     let mut self_kept = self_kept(&facts, &closure_run_lends);
     self_kept.extend(task_pairs(&facts));
     self_kept.extend(call_pairs(&facts));
-    let mut late_reads = capture_reads(p, (&facts, &roots, cb));
+    let mut late_reads = capture_reads(p, &mut tys, (&facts, &roots, cb));
     late_reads.extend(param_reads(p, &mut tys, (&facts, &roots, cb)));
     let waiting = Waiting {
         p,

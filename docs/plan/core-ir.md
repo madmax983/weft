@@ -20177,6 +20177,37 @@ random generator (makers, callees, handlers and clauses; 12,000 programs) finds
 no hole. The checker accepts 432 of 9,000 of these programs that it refused
 before, and none of them has a fault.
 
+### Copies of old references as built (hole hunt round 62)
+
+Hole. `let h = &k; let f = |w: &Vec<u64>| { w.push(1); h.r }; let y = f(&v); print(y)`
+with `k.r` in `v` was accepted, and `y` is a dangling reference. The same for a plain
+function whose parameter holds both: `fn f(k: &K) { k.v.push(1); k.r }`. The reference
+can also go into a captured variable or into a new value.
+
+Cause. The body sees the change and the reference as separate places, so a pair of the
+two goes to the caller (`Summary::self_kept`), which checks it (W0312). A reference in a
+variable makes a pair while the variable is live. A reference behind a capture or a
+parameter is in no variable, so its reads are its uses (`LateReads`). The uses were the
+nodes that use a place behind the reference (`uses_of`). A node that only copies the
+reference reads the value that holds it, not a place behind it.
+
+Fix (`factgen::copies_from`). A read of a place whose type holds a reference
+(`Roots::gives_refs`) is a use too, for the references of a captured reference
+(`CaptureDeep`) and of a parameter (`Held`). A read of a part with no reference (`h.n`)
+is not. If the types do not tell, the read is a use.
+
+Limits. The places behind one value have one root. So a closure that takes `h.s` after a
+change of the list that `h.r` points into is refused too, as a read of `h.s` was before.
+A new value for `h.r` before the copy does not help.
+
+No rule of the spec changes.
+
+Tests: program 498 (`tests/programs/498_copies_of_old_references.wf`) and
+`kept_copies.rs` (1,600 programs: 8 ways to get the list and the value, 5 values, 4
+changes, 5 uses, 2 lists; the old checker accepts 240 of the 800 programs with a
+fault). A random generator found the hole (one body as a function, as a closure with
+parameters or captures, and as a closure of a maker).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

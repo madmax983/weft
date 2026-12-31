@@ -4212,7 +4212,8 @@ As built (hole hunt round 14, one value with two references into one place).
   W0312. The same for one capture of a closure (`one_value_pairs`).
 - The references behind a parameter or behind a captured reference are in no variable. Each
   node that uses a place of their root is a use (`kept_by_reads`, `param_reads`): a read, a
-  change or a move.
+  change or a move. A node that reads such a reference out of the value that holds it has a
+  copy of it, so it is a use too (`copies_from`, hole hunt round 62).
 - `Sigma::twins` compares a value of two type parameters with itself
   (`fn f<A, B>(g: fn(A, B), t: (A, B))`). The place itself counts only if two parts of the
   argument can point into it (`Sigma::twice`).
