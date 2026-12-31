@@ -7037,7 +7037,7 @@ fn emit_block(
                 main: n,
                 ret: table.get(at(Phase::Ret, NORMAL)),
                 frame_end: None,
-                aborts: Vec::new(),
+                aborts,
                 may_abort: !dests.is_empty(),
                 values,
                 local_code: true,

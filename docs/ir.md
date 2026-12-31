@@ -3424,7 +3424,8 @@ pub struct NodeKey {
 | --- | --- | --- |
 | `Call`, `Resume` | `Main` → `Ret` → `FrameEnd` → next | `Main` → [`AbortValue(d)` if `d` is a local handler whose clause gives a value] → `FrameEnd(d)` → the cleanup copy for `d` |
 | `Perform` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)`] → the cleanup copy for `d` |
-| `Join`, `Fork` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
+| `Join` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
+| `Fork` | `Main` → a node for each branch → `Ret` → next | as `Join`, with `FrameEnd(d)` (the frames of the branches) before the cleanup copy for `d` |
 | `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next; [`Landing` → `Post` if other clauses can wait at their `resume`] |
 | `Scope` | `Main` → (the spliced scope body) → `Exit` → `FrameEnd` → next | through the chain of the scope body to the cleanup copy of the `Scope` |
 | `ScopeWait` | `Main` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler] → the cleanup copy for `d` |
@@ -5046,7 +5047,8 @@ P.Main ──► [P.FrameEnd(d)] ──► cleanup copies from P up to H for d �
   counts, up to the function or the closure (`frames::open_scopes`, hole hunt round 43).
 - The clause of `Fail` for a child failure runs after the code of the scope unwinds: its uses are also uses at the last
   node of the unwinding of the scope body (`Handlers::stop_uses`, hole hunt round 46) or, if the scope is in
-  a callee, at the first node of the cleanup code after the call (round 47).
+  a callee, at the first node of the cleanup code after the call (round 47). A `fork` is as a call here: its abort path
+  has a `FrameEnd` node, where the frames of the branches end (round 48).
 
 The fact generator makes one copy of the cleanup chain of each frame between `P` and a
 destination for that destination (`NodeKey::dest`). An abort to `h` never reaches the

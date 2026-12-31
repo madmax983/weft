@@ -431,16 +431,15 @@ pub fn abort_phases(t: &TermKind, value: bool) -> Vec<Phase> {
     use Phase::{AbortValue, FrameEnd, Main};
     let mut v = vec![Main];
     match t {
-        TermKind::Call { .. } | TermKind::Resume { .. } => {
+        // The frames of the branches of a `fork` end before its abort goes on
+        // (hole hunt round 48).
+        TermKind::Call { .. } | TermKind::Resume { .. } | TermKind::Fork { .. } => {
             if value {
                 v.push(AbortValue);
             }
             v.push(FrameEnd);
         }
-        TermKind::Perform { .. }
-        | TermKind::Join { .. }
-        | TermKind::Fork { .. }
-        | TermKind::ScopeWait { .. } => {
+        TermKind::Perform { .. } | TermKind::Join { .. } | TermKind::ScopeWait { .. } => {
             if value {
                 v.push(AbortValue);
             }

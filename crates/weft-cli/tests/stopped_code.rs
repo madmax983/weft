@@ -8,7 +8,8 @@
 //!
 //! A task that fails stops the other code of its scope too, at a `sleep` or at
 //! a `join`. A `handle Fail` around the scope goes on after it. Its clause runs
-//! after the locals of the scope ended (round 46), also if the scope is in a callee (round 47).
+//! after the locals of the scope ended (round 46), also if the scope is in a callee (round 47), and if a branch of a
+//! `fork` fails (round 48).
 //!
 //! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
 //! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
@@ -288,7 +289,7 @@ fn a_task_fails(seed: u64, in_clause: bool) -> (String, String) {
 
 /// Where the scope of the task that fails is: the code `C` can be in a closure
 /// or in a value that a callee runs in its own scope.
-const CALLS: [Part; 9] = [
+const CALLS: [Part; 11] = [
     ("closure", "{ let g = || { SCOPE }; g() }"),
     ("made closure", "{ let g = wrap(|| { SCOPE }); g() }"),
     ("argument", "app(|| { SCOPE })"),
@@ -307,6 +308,14 @@ const CALLS: [Part; 9] = [
         "handle E { fn e(k) { SCOPE; resume(()) } } in e(1)",
     ),
     ("loop", "for i in [1, 2] { SCOPE }"),
+    (
+        "fork",
+        "{ fork(|| { C; () }, || { sleep(1.ms); fail(\"x\"); () }); () }",
+    ),
+    (
+        "fork of a clause",
+        "handle E { fn e(k) { fork(|| { C; () }, || { sleep(1.ms); fail(\"x\"); () }); resume(()) } } in e(1)",
+    ),
 ];
 
 /// The program with number `seed` of the fourth test: the scope is in a

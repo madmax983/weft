@@ -19970,7 +19970,7 @@ the 18,938 programs).
 
 ### The clause of a task that failed in a callee as built (hole hunt round 47)
 
-Program 487, and the fourth test of `stopped_code.rs` (1,296 programs). The scope of round 46 is in a callee: `fn
+Program 487, and the fourth test of `stopped_code.rs` (1,584 programs, with round 48). The scope of round 46 is in a callee: `fn
 beside(f: fn()) { scope { s => s.spawn(|| fail("x")); f() } }`, and `beside(|| { let x = [2]; m = &x[0]; sleep(5.ms); m =
 &v[0] })` in a `handle Fail` whose clause reads `m`. The caller has only the node of the call. The frames of the callee end
 before the clause of `Fail` runs, but the facts had the clause only before them. 104 of 2,275 systematic programs had this
@@ -19990,6 +19990,17 @@ Limits:
 - The facts of a call have no order of the changes in the callee: `beside(|| { sleep(5.ms); n.clear(); m = &v[0] })` gives
   W0301 at a read of `m` in the clause, as a read after the `handle` does.
 - `--fact-oracle` reports a false "task start" if the clause of a handler runs another clause while a task runs.
+
+### A branch of a `fork` that fails as built (hole hunt round 48)
+
+Program 488. `fork(|| { let x = [2]; m = &x[0]; sleep(5.ms); m = &v[0] }, || fail("x"))` in a clause, in a `handle Fail`
+whose clause reads `m`. The branch that fails stops the other branch, and the frames of the branches end before the clause of
+`Fail` runs. The abort edge of a `fork` came from its `Main` node with no end of these frames. In a handled body W0405
+refused the program; in a clause nothing did. The hole is old (4 of 1,428 programs with `fork`, parallel iterators and
+`sim.run`; the other programs had no hole).
+
+- The abort path of a `fork` has a `FrameEnd` node, as a call has: the frames of the branches end there.
+- `frames::fails_inside` is true for a `fork`: the uses of the clause are at the first node of the cleanup code after it.
 
 ### The copy of the frame that holds a reference as built (track P)
 

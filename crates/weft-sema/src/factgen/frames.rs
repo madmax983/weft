@@ -1493,7 +1493,8 @@ pub fn fails_inside(p: &Program, sums: &Summaries, t: &TermKind) -> bool {
                 intrinsic || !sum.runs.is_empty() || sum.aborts.contains(&Abort::Raises)
             })
         }
-        TermKind::Call { .. } => true,
+        // A branch of a `fork` is a task: its frames end first too (round 48).
+        TermKind::Call { .. } | TermKind::Fork { .. } => true,
         _ => false,
     }
 }

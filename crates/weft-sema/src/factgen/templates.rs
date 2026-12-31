@@ -10065,6 +10065,7 @@ pub fn fork(
     let body = em.body;
     let main = nodes.main;
     let mut tasks = Vec::new();
+    let old_frames = em.task_frames.len();
     for (i, (site, br)) in sites.iter().zip(branches).enumerate() {
         let n = branch_nodes.get(i).copied().unwrap_or(main);
         if n != main {
@@ -10077,6 +10078,11 @@ pub fn fork(
         task_start(em, (n, None), st, block, *site, br, at)?;
         tasks.extend(em.hx.task_ids.get(site).copied());
     }
+    // A branch that fails stops the other branches: the frames of all of them
+    // end before the clause of `Fail` runs (hole hunt round 48).
+    let new_frames = em.task_frames.iter().skip(old_frames);
+    let new_frames: Vec<VarId> = new_frames.map(|x| x.1).collect();
+    end_frames(em, nodes, &new_frames);
     em.facts.escapes_at.push((main, "Par".to_string()));
     if nodes.may_abort {
         em.facts.may_abort.push(main);
