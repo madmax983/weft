@@ -8933,24 +8933,35 @@ impl CopyCx {
     }
 }
 
+/// The locals that start at each node (`Live`).
+fn starts(t: &Tables<'_>) -> HashMap<NodeId, Vec<crate::analysis::Key>> {
+    let mut out: HashMap<NodeId, Vec<crate::analysis::Key>> = HashMap::new();
+    for (k, &n) in t.table.iter() {
+        let block = t.p.body(k.body).and_then(|b| b.blocks.get(k.block.index()));
+        let stmt = block.and_then(|b| b.stmts.get(usize::try_from(k.at).ok()?));
+        if let Some(weft_ir::StmtKind::Live(l)) = stmt.map(|s| &s.kind) {
+            out.entry(n).or_default().push((k.body, *l));
+        }
+    }
+    out
+}
+
 /// The locals of clause `c` that start only after a `resume` of the clause.
-/// They are not there while the clause waits.
-fn locals_after_resume(t: &Tables<'_>, ix: &Index, c: BodyId) -> HashSet<crate::analysis::Key> {
+/// They are not there while the clause waits. `starts` is [`starts`]: one map
+/// for all clauses, because a look at each node for each clause is quadratic.
+fn locals_after_resume(
+    t: &Tables<'_>,
+    ix: &Index,
+    starts: &HashMap<NodeId, Vec<crate::analysis::Key>>,
+    c: BodyId,
+) -> HashSet<crate::analysis::Key> {
     let (pre, post) = clause_nodes(t.p, ix, c);
-    let starts = |part: &HashSet<NodeId>| -> HashSet<crate::analysis::Key> {
-        let keys = t.table.iter().filter(|(_, n)| part.contains(n));
-        keys.filter_map(|(k, _)| {
-            let b = t.p.body(k.body)?.blocks.get(k.block.index())?;
-            let at = usize::try_from(k.at).ok()?;
-            match b.stmts.get(at)?.kind {
-                weft_ir::StmtKind::Live(l) => Some((k.body, l)),
-                _ => None,
-            }
-        })
-        .collect()
+    let of = |part: &HashSet<NodeId>| -> HashSet<crate::analysis::Key> {
+        let keys = part.iter().filter_map(|n| starts.get(n));
+        keys.flatten().copied().collect()
     };
-    let before = starts(&pre);
-    let mut out = starts(&post);
+    let before = of(&pre);
+    let mut out = of(&post);
     out.retain(|k| !before.contains(k));
     out
 }
@@ -9031,13 +9042,14 @@ fn abort_changes(
     // handler ends its frame too (hole hunt round 57). Such an abort leaves the
     // handled body at its unwind exit.
     let waits: BTreeSet<BodyId> = hx.resumes.iter().map(|x| x.2).collect();
+    let starts = starts(t);
     for (h, decl) in t.p.handlers.iter().enumerate() {
         let own = u32::try_from(h).map_or(NORMAL, |h| super::frames::FIRST_HANDLER + h);
         let clauses = decl.clauses.iter().map(|x| x.1);
         let clauses = clauses.filter(|c| waits.contains(c));
         let mut rs: Vec<PlaceId> = Vec::new();
         for c in clauses {
-            let later = locals_after_resume(t, ix, c);
+            let later = locals_after_resume(t, ix, &starts, c);
             let role = |q: &PlaceId| t.roots.role(facts.place(*q).root);
             rs.extend(of_clause(c).into_iter().filter(|q| match role(q) {
                 Some(Role::Local(k)) => !later.contains(&k),
