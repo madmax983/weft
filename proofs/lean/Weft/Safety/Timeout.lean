@@ -424,7 +424,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
         .inr ⟨hdb, x, _, by simp, hm, _, hcd, hGb.symm⟩⟩),
-      hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by
+      hP.erefWL hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by
         rw [hk]; exact itemTerm_fn fun t px hargs => by simp at hargs),
       bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,

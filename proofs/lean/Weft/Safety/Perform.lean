@@ -1190,7 +1190,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         .inl (topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
           (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) hf1b
           (by show pendNext f1 = n; simp [pendNext, hf1p])),
-        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl),
+        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by rw [hkd]; rfl),
         bd, blk, c0, i0, cap,
         op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
@@ -1490,7 +1490,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [hRc', Array.getElem?_push] at hr'
       simp only [hj, ↓reduceIte] at hr'
       exact hnfr j r' hr'
-    · exact dropT_keep gT _ hT hkeep hcapk E1.ksz E1.own hsubW
+    · exact dropT_keep (hob := hobR) gT _ hT hkeep hcapk E1.ksz E1.own hsubW
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR hscR
     · exact chain_keep (hob := hobR) _ gT.body gT.henv hC
         (fun w hw l' a ha => hkeep w (List.mem_cons_of_mem _ hw) l' a ha)
@@ -2340,7 +2340,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · -- The frame `f1` is parked at the `perform`.
       refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
         .inr ⟨k, .code g :: (Qv ++ SFrame.handle id' c' o' :: SFrame.code g' :: fs'), by rw [← hQf]; rfl, hfk⟩,
-        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl),
+        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by rw [hkd]; rfl),
         bd, blk, c0, i0, cap, op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, by rw [← hwsQ]; exact hpkF⟩, fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn⟩

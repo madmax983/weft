@@ -446,6 +446,12 @@ def itemTerm (tys : Tys) (bd : Body) : TermKind → Bool
     | _ => false
   | _ => false
 
+/-- A call of a function value (stage C2): the frame can wait at it with an item
+reference that has a value (`erefFreeL`). -/
+def valueTerm : TermKind → Bool
+  | .Call (.Value _) .. => true
+  | _ => false
+
 /-- A call is no `itemTerm` if its one moved argument is no slice reference local. -/
 theorem itemTerm_fn {tys : Tys} {bd : Body} {fn : FnId} {ty : Array TyId} {args : Array Operand}
     {dest : Place} {caps : CapArgs} {n u : Option BlockId}
@@ -474,7 +480,9 @@ def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   /- No element reference has a value at a terminator that is not flat (stage EL): a callee,
   a handler or another task can change each buffer. -/
   (flatTerm blk.term.kind = true ∨ itemTerm tys bd blk.term.kind = true ∨
-    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true)
+    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true ∨
+    (valueTerm blk.term.kind = true ∧
+      erefFreeL tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true))
 
 /-- The cell ops `ops` with no use of an environment local (M7 part 2). A frame has no
 cell and no value for its environment local: it has a view, and a statement of the
@@ -1468,13 +1476,19 @@ def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
     | some b' => !b'.cleanup
     | none => false) &&
   (flatTerm blk.term.kind || itemTerm tys bd blk.term.kind ||
-    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)))
+    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) ||
+    valueTerm blk.term.kind && erefFreeL tys bd (i0.run (stmtsInit blk blk.stmts.size)))
 
 theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
     (h : blockFragB tys bd c0 i0 blk = true) : BlockFrag tys bd c0 i0 blk := by
   simp only [blockFragB, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨hs, ht⟩, hn⟩, he⟩ := h
-  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, he.elim (fun h => h.elim .inl fun h => .inr (.inl h)) fun h => .inr (.inr h)⟩
+  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, by
+    rcases he with ((h | h) | h) | ⟨h1, h2⟩
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr ⟨h1, h2⟩))⟩
   · rcases ht with (ht | ht) | ht
     · left
       revert ht
