@@ -11580,8 +11580,21 @@ fn apply_value_at(
                 data_places.dedup();
             }
             let gets_places = !data_places.is_empty();
+            // The values that each argument holds, and what their runs give
+            // back (`with_results`): the code can run each one, so each one
+            // is a value of the argument (its operand, its task, `via`). A
+            // closure that a callee made, also one that a run of such a
+            // value gives back, has the environment of the argument.
+            let mut arg_all: Vec<BTreeSet<FnVal>> = Vec::new();
+            if let Given::Args(args) = given {
+                for a in args {
+                    let own = reach_fns(cx, body, st, a)?;
+                    let a_env: Vec<PlaceId> = reach_refs(cx, body, st, a)?.into_iter().collect();
+                    arg_all.push(with_results(cx, Run0 { env: &a_env, ..r }, own)?);
+                }
+            }
             let mut as_tasks = false;
-            for g in &reach {
+            for g in reach.iter().chain(arg_all.iter().flatten()) {
                 if matches!(g, FnVal::Unknown) {
                     continue;
                 }
@@ -11598,11 +11611,11 @@ fn apply_value_at(
             let mut fn_args: BTreeSet<u32> = BTreeSet::new();
             let mut all_places: Vec<PlaceId> = Vec::new();
             if let (true, Given::Args(args)) = (as_tasks, given) {
-                for (k, a) in args.iter().enumerate() {
+                for (k, all) in arg_all.iter().enumerate().take(args.len()) {
                     let k = u32::try_from(k).unwrap_or(u32::MAX);
-                    for f in reach_fns(cx, body, st, a)? {
+                    for f in all {
                         fn_args.insert(k);
-                        arg_of.entry(f).or_insert(k);
+                        arg_of.entry(f.clone()).or_insert(k);
                     }
                 }
                 all_places.clone_from(&data_places);
@@ -11623,24 +11636,19 @@ fn apply_value_at(
                 }
             }
             let env: Vec<PlaceId> = env.into_iter().collect();
-            // The values that each argument holds, and what their runs give
-            // back (`with_results`): a closure that a callee made, also one
-            // that a run of such a value gives back, has the environment of
-            // the argument.
+            // The operand of each value (`arg_all`).
             let mut src_of: BTreeMap<FnVal, Operand> = BTreeMap::new();
             if let Given::Args(args) = given {
                 let mut made_args: BTreeMap<FnVal, usize> = BTreeMap::new();
-                for a in args {
+                for (a, all) in args.iter().zip(&arg_all) {
                     let own = reach_fns(cx, body, st, a)?;
-                    let a_env: Vec<PlaceId> = reach_refs(cx, body, st, a)?.into_iter().collect();
-                    let all = with_results(cx, Run0 { env: &a_env, ..r }, own.clone())?;
                     for f in all {
                         if matches!(f, FnVal::Made(..)) {
                             *made_args.entry(f.clone()).or_default() += 1;
-                        } else if op.is_none() || !own.contains(&f) {
+                        } else if op.is_none() || !own.contains(f) {
                             continue;
                         }
-                        src_of.entry(f).or_insert_with(|| a.clone());
+                        src_of.entry(f.clone()).or_insert_with(|| a.clone());
                     }
                 }
                 if made_args.values().any(|&n| n > 1) {
@@ -11696,6 +11704,9 @@ fn apply_value_at(
                     FnVal::CaptureResult(i) => Some((*i, true, true)),
                     _ => None,
                 };
+                // Only a value that the argument holds itself: a value that a
+                // run of it gives back (`arg_all`) has no `via`, so a caller
+                // that knows the code keeps the worst way for its runs.
                 if let (Some((value, capture, result)), Given::Args(args)) = (code, given) {
                     for (k, a) in args.iter().enumerate() {
                         if reach_fns(cx, body, st, a)?.contains(g) {

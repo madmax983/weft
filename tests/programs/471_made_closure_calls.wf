@@ -227,7 +227,7 @@ fn code_result_bad(g: fn(fn() -> fn())) {
     let w = [1, 2, 3]
     let a = &w[0]
     let m = outer(&w)
-    g(m)
+    g(m)   //~ W0405
     print(a)   //~ W0301
 }
 
@@ -235,7 +235,7 @@ fn code_result_field_bad(g: fn(&R)) {
     let w = [1, 2, 3]
     let a = &w[0]
     let r = R { f: outer(&w) }
-    g(&r)
+    g(&r)   //~ W0405
     print(a)   //~ W0301
 }
 
@@ -243,8 +243,42 @@ fn code_result_two_bad(g: fn(fn() -> fn() -> fn())) {
     let w = [1, 2, 3]
     let a = &w[0]
     let m = mk3(&w)
-    g(m)
+    g(m)   //~ W0405
     print(a)   //~ W0301
+}
+
+// Code of a caller can run on other threads the closure that a run of an
+// argument gives back: the changes of that closure are in the tasks of the
+// call (W0405), also with no reference after the call. A closure that only
+// reads the place can run on two threads at once.
+fn rd1(s: &Vec<u64>) -> fn() { || print(s.len()) }
+fn rd_outer(s: &Vec<u64>) -> fn() -> fn() { || rd1(s) }
+
+fn run_r(r: &R) { let m = r.f; let z = m(); z() }
+
+fn task_result_bad(g: fn(fn() -> fn())) {
+    let w = [1, 2, 3]
+    g(outer(&w))   //~ W0405
+}
+
+fn task_result_field_bad(g: fn(&R)) {
+    let w = [1, 2, 3]
+    g(&R { f: outer(&w) })   //~ W0405
+}
+
+fn task_result_ok(g: fn(fn() -> fn())) {
+    let w = [1, 2, 3]
+    g(rd_outer(&w))
+}
+
+fn task_result_field_ok(g: fn(&R)) {
+    let w = [1, 2, 3]
+    g(&R { f: rd_outer(&w) })
+}
+
+fn task_result_known_ok() {
+    let w = [1, 2, 3]
+    run_result(outer(&w))
 }
 
 // The row of a function names the changes of a closure that a closure
@@ -268,4 +302,7 @@ fn main() {
     stated_ok()
     outer_ok()
     code_result_ok()
+    task_result_ok(run_result)
+    task_result_field_ok(run_r)
+    task_result_known_ok()
 }
