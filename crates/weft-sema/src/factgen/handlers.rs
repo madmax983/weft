@@ -8173,6 +8173,14 @@ fn abort_ends(table: &NodeTable, c: BodyId, b: &weft_ir::Body) -> BTreeMap<u32, 
     out
 }
 
+/// True if handler `h` is a handler of `Fail`.
+fn fails(p: &Program, tys: &TyTable, h: HandlerId) -> bool {
+    p.handlers
+        .get(h.index())
+        .and_then(|d| tys.effects().get(d.effect.index()))
+        .is_some_and(|e| e.identity == super::frames::FAIL)
+}
+
 /// The last nodes of the scope bodies that a failure of a task stops
 /// ([`Handlers::stop_uses`], hole hunt round 46).
 ///
@@ -8189,7 +8197,7 @@ pub fn stop_uses(
     let sites: BTreeSet<(NodeId, HandlerId)> = (runs.iter().filter(|r| !r.post))
         .map(|r| (r.node, r.handler))
         .collect();
-    if p.scopes.is_empty() || sites.is_empty() {
+    if sites.is_empty() {
         return out;
     }
     // The last nodes of each scope body, by the destination of the abort.
@@ -8216,6 +8224,17 @@ pub fn stop_uses(
             let dest = super::frames::FIRST_HANDLER.saturating_add(h.0);
             let ends = ends.get(&dest).into_iter().flatten();
             out.entry((n, h)).or_default().extend(ends.copied());
+        }
+        // The frames of a callee end before the cleanup code of the caller.
+        let unwind = block.term.kind.unwind();
+        if let Some(u) = unwind.filter(|_| super::frames::fails_inside(p, sums, &block.term.kind)) {
+            for h in here {
+                let dest = super::frames::FIRST_HANDLER.saturating_add(h.0);
+                if fails(p, tys, h) {
+                    let first = table.first(k.body, u, dest);
+                    out.entry((n, h)).or_default().extend(first);
+                }
+            }
         }
     }
     out

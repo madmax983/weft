@@ -5045,7 +5045,8 @@ P.Main ──► [P.FrameEnd(d)] ──► cleanup copies from P up to H for d �
   destination is that of `ScopeWait` of the scope. Each scope with a task around the node
   counts, up to the function or the closure (`frames::open_scopes`, hole hunt round 43).
 - The clause of `Fail` for a child failure runs after the code of the scope unwinds: its uses are also uses at the last
-  node of the unwinding of the scope body (`Handlers::stop_uses`, hole hunt round 46).
+  node of the unwinding of the scope body (`Handlers::stop_uses`, hole hunt round 46) or, if the scope is in
+  a callee, at the first node of the cleanup code after the call (round 47).
 
 The fact generator makes one copy of the cleanup chain of each frame between `P` and a
 destination for that destination (`NodeKey::dest`). An abort to `h` never reaches the

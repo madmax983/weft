@@ -19968,6 +19968,29 @@ Limit: a clause that waits, changes a list and then gives a part of a variable a
 m.0 = &w[0]`) gives W0301 at the use in the clause of `Fail`: the node of the call has the change and the old value (14 of
 the 18,938 programs).
 
+### The clause of a task that failed in a callee as built (hole hunt round 47)
+
+Program 487, and the fourth test of `stopped_code.rs` (1,296 programs). The scope of round 46 is in a callee: `fn
+beside(f: fn()) { scope { s => s.spawn(|| fail("x")); f() } }`, and `beside(|| { let x = [2]; m = &x[0]; sleep(5.ms); m =
+&v[0] })` in a `handle Fail` whose clause reads `m`. The caller has only the node of the call. The frames of the callee end
+before the clause of `Fail` runs, but the facts had the clause only before them. 104 of 2,275 systematic programs had this
+hole, and it is old.
+
+- A call that can fail in this way (`frames::fails_inside`) gives the uses of the clause to the first node of the cleanup
+  code of the caller too. The callee has a scope with a task that can fail (`Abort::Raises`), it runs a function value, or
+  it has no summary (`with_timeout`). A callee that only performs `fail` itself runs the clause first.
+- That node can end a local of the caller. The mirror of the borrowing proof then has a new node right before it with the
+  use (`embed`, `late_calls`).
+- 1,620 programs with a task that changes a value while the clause of `Fail` reads it had no hole (W0405).
+
+Limits:
+
+- The function value of a call that performs `fail` itself has the use too: `app(|| { let x = [2]; m = &x[0]; fail("x") })`
+  gives W0301 at a read of `m` in the clause.
+- The facts of a call have no order of the changes in the callee: `beside(|| { sleep(5.ms); n.clear(); m = &v[0] })` gives
+  W0301 at a read of `m` in the clause, as a read after the `handle` does.
+- `--fact-oracle` reports a false "task start" if the clause of a handler runs another clause while a task runs.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

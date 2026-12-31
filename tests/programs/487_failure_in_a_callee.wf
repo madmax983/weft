@@ -1,0 +1,60 @@
+// Hole hunt round 47: the scope of the task that fails is in a callee. The
+// frames of the callee end before the clause of `Fail` runs.
+fn beside(f: fn()) {
+    scope { s =>
+        s.spawn(|| { fail("x"); () })
+        f()
+    }
+}
+
+mod the_code_runs_in_the_scope_of_a_callee {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { print(m) } } in {
+            beside(|| { //~ W0301
+                let x: Vec<u64> = [2]
+                m = &x[0]
+                sleep(5.ms)
+                m = &v[0]
+            })
+        }
+    }
+
+    // The list is outside the closure.
+    pub fn ok() / clock {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { print(m) } } in {
+            beside(|| {
+                m = &x[0]
+                sleep(5.ms)
+                m = &v[0]
+            })
+        }
+    }
+}
+
+mod the_scope_is_in_a_closure {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let m: (&u64, u64) = (&v[0], 1)
+        handle Fail { fn fail(e) { print(m.0) } } in {
+            let run = || {
+                scope { s =>
+                    s.spawn(|| { fail("x"); () })
+                    let x: Vec<u64> = [2]
+                    m.0 = &x[0]
+                    sleep(5.ms)
+                    m.0 = &v[0]
+                }
+            }
+            run() //~ W0301
+        }
+    }
+}
+
+fn main() {
+    the_code_runs_in_the_scope_of_a_callee.ok()
+}

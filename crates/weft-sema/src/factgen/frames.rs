@@ -1477,6 +1477,27 @@ pub fn stopped_by(
     open_scopes(p, body).filter_map(to).collect()
 }
 
+/// True if the code of a callee of call `t` can unwind before the clause of
+/// `Fail` runs: a task of a scope of the callee fails, or a time limit ends
+/// (hole hunt round 47).
+///
+/// A callee that performs `fail` itself runs the clause first.
+pub fn fails_inside(p: &Program, sums: &Summaries, t: &TermKind) -> bool {
+    match t {
+        TermKind::Call {
+            callee: Callee::Fn(f, _),
+            ..
+        } => {
+            let intrinsic = p.fns.get(f.index()).is_some_and(|d| d.intrinsic.is_some());
+            sums.get(*f).map_or(true, |sum| {
+                intrinsic || !sum.runs.is_empty() || sum.aborts.contains(&Abort::Raises)
+            })
+        }
+        TermKind::Call { .. } => true,
+        _ => false,
+    }
+}
+
 /// True if terminator `t` of body `body` can wait, so that a failure of a
 /// task can stop the code there: a `join`, an operation of the runtime such as
 /// `sleep`, or a call of code that can do so.

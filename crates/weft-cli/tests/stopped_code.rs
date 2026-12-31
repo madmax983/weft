@@ -8,7 +8,7 @@
 //!
 //! A task that fails stops the other code of its scope too, at a `sleep` or at
 //! a `join`. A `handle Fail` around the scope goes on after it. Its clause runs
-//! after the locals of the scope ended (round 46).
+//! after the locals of the scope ended (round 46), also if the scope is in a callee (round 47).
 //!
 //! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
 //! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
@@ -30,6 +30,9 @@ fn put(m: &(&u64, u64), x: &u64) { m.0 = x }
 fn clr(v: &Vec<u64>) { v.clear() }
 fn wrap(f: fn()) -> fn() { || f() }
 fn wait() { sleep(20.ms) }
+fn app(f: fn()) { f() }
+fn beside(f: fn()) { scope { s => { s.spawn(|| { fail(\"x\"); () }); f() } } }
+fn limit(f: fn()) { with_timeout(5.ms, || f()) }
 ";
 
 /// A variable that holds a reference: its declaration, a new value `@` and
@@ -283,6 +286,58 @@ fn a_task_fails(seed: u64, in_clause: bool) -> (String, String) {
     )
 }
 
+/// Where the scope of the task that fails is: the code `C` can be in a closure
+/// or in a value that a callee runs in its own scope.
+const CALLS: [Part; 9] = [
+    ("closure", "{ let g = || { SCOPE }; g() }"),
+    ("made closure", "{ let g = wrap(|| { SCOPE }); g() }"),
+    ("argument", "app(|| { SCOPE })"),
+    ("scope of a callee", "beside(|| { C })"),
+    (
+        "made closure in the scope of a callee",
+        "{ let g = wrap(|| { C }); beside(g) }",
+    ),
+    (
+        "clause in the scope of a callee",
+        "beside(|| handle E { fn e(k) { C; resume(()) } } in e(1))",
+    ),
+    ("time limit of a callee", "limit(|| { C })"),
+    (
+        "clause around the scope",
+        "handle E { fn e(k) { SCOPE; resume(()) } } in e(1)",
+    ),
+    ("loop", "for i in [1, 2] { SCOPE }"),
+];
+
+/// The program with number `seed` of the fourth test: the scope is in a
+/// callee, and the clause of `Fail` or the code after it uses the holder.
+fn stopped_in_a_call(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
+    let (what, code) = CODE[take(&mut n, CODE.len())];
+    let (at, form) = CALLS[take(&mut n, CALLS.len())];
+    let in_clause = take(&mut n, 2) == 0;
+    let code = code_of(code, "wait()", put);
+    let form = form.replacen(
+        "SCOPE",
+        "scope { s => { s.spawn(|| { fail(\"x\"); () }); C } }",
+        1,
+    );
+    let (clause, read) = if in_clause {
+        (read, "()")
+    } else {
+        ("()", read)
+    };
+    let body = format!(
+        "handle Fail {{ fn fail(k) {{ {clause} }} }} in {{ {} }}",
+        form.replacen('C', &code, 1)
+    );
+    (
+        program(decl, &body, read),
+        format!("{holder}, {at}, {in_clause}, {what}"),
+    )
+}
+
 /// Checks that at least one of `per` programs of `results` has a fault, and
 /// that the checker accepts some program with the part `clean`.
 fn assert_useful(
@@ -332,4 +387,16 @@ fn the_clause_of_a_failed_task_reads_no_invalid_reference() {
     );
     assert_sound("STOPPED_CLAUSES", &results);
     assert_useful(&results, 8);
+}
+
+#[test]
+fn a_failure_in_a_callee_leaves_no_invalid_reference() {
+    let all = 2 * HOLDERS.len() * CODE.len() * CALLS.len();
+    let results = outcomes(
+        "STOPPED_CALLS",
+        u64::try_from(all).unwrap(),
+        stopped_in_a_call,
+    );
+    assert_sound("STOPPED_CALLS", &results);
+    assert_useful(&results, 4);
 }
