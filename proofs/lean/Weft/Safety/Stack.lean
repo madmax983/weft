@@ -7,6 +7,7 @@ to a waiting frame.
 -/
 import Weft.Safety.EntryMove
 import Weft.Safety.Push
+import Weft.Safety.ItemCall
 import Weft.Safety.Clause
 import Weft.Safety.KontRule
 import Weft.Safety.Scope
@@ -89,6 +90,14 @@ def AnyCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args : 
     d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
     d.name = "Vec.par_any" ∧ AnyOk tys bd i args dest.local
 
+/-- A call of the native function `Slice.par_item` on a slice reference local (stage C2):
+the item of a task of a parallel chain goes to an item reference local. -/
+def ItemCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args : Array Operand)
+    (dest : Place) (n : Option BlockId) : Prop :=
+  ∃ d nn, n = some nn ∧ dest.proj = #[] ∧ env.prog.fns[fn]? = some d ∧
+    d.body = none ∧ d.intrinsic = none ∧ env.externs.find? (·.f == fn) = none ∧
+    d.name = "Slice.par_item" ∧ ItemOk tys bd i args dest.local
+
 /-- The program declares `Clock` as a standard effect with an operation `sleep`, that no
 handler of the program takes, or it does not declare `Clock` (M10 part 1). -/
 def SleepEnv (env : Env) : Prop :=
@@ -112,7 +121,8 @@ def NativeCall (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (args
     (dest : Place) (n : Option BlockId) : Prop :=
   NewCall env tys bd fn args dest n ∨ PushCall env tys bd i fn args dest n ∨
     LenCall env tys bd i fn args dest n ∨ SleepCall env tys bd i fn args dest n ∨
-    ClearCall env tys bd i fn args dest n ∨ AnyCall env tys bd i fn args dest n
+    ClearCall env tys bd i fn args dest n ∨ AnyCall env tys bd i fn args dest n ∨
+    ItemCall env tys bd i fn args dest n
 
 /-- A native function has no body. -/
 theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
@@ -120,7 +130,8 @@ theorem NativeCall.noBody {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : 
     (h : NativeCall env tys bd i fn args dest n) :
     ∃ d, env.prog.fns[fn]? = some d ∧ d.body = none := by
   rcases h with ⟨d, -, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ |
-    ⟨d, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩
+    ⟨d, -, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ | ⟨d, -, -, -, hd, hb, -⟩ |
+    ⟨d, -, -, -, hd, hb, -⟩
   all_goals exact ⟨d, hd, hb⟩
 
 /-- A native function of the fragment is no intrinsic (U5a). -/
@@ -130,7 +141,7 @@ theorem NativeCall.noIntr {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : 
     ∃ d, env.prog.fns[fn]? = some d ∧ d.intrinsic = none := by
   rcases h with ⟨d, -, -, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, hd, -, hi, -⟩ |
     ⟨d, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, hd, -, hi, -⟩ |
-    ⟨d, -, -, -, hd, -, hi, -⟩
+    ⟨d, -, -, -, hd, -, hi, -⟩ | ⟨d, -, -, -, hd, -, hi, -⟩
   all_goals exact ⟨d, hd, hi⟩
 
 /-- The result of body `cb` can go to local `l` of body `bd`: both have one kind, or
@@ -3921,10 +3932,10 @@ theorem ProgFrag.erefAt {env : Env} {tys : Tys} {B : BodyId → Prop}
     {k : BlockId} {blk : Block} {c0 i0 : Cells} (hB : B b) (hb : env.prog.bodies[b]? = some bd)
     (hblk : bd.blocks[k]? = some blk) (hc0 : (ann b).1[k]? = some (some c0))
     (hi0 : (ann b).2[k]? = some (some i0)) (hcl : blk.cleanup = false)
-    (hnf : flatTerm blk.term.kind = false) :
+    (hnf : flatTerm blk.term.kind = false) (hni : itemTerm tys bd blk.term.kind = false) :
     erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true :=
-  ((frag_unique hP b bd hB hb).1.blocks k blk c0 i0 hblk hc0 hi0 hcl).2.2.2.resolve_left
-    fun h => by rw [hnf] at h; cases h
+  (((frag_unique hP b bd hB hb).1.blocks k blk c0 i0 hblk hc0 hi0 hcl).2.2.2.resolve_left
+    fun h => by rw [hnf] at h; cases h).resolve_left fun h => by rw [hni] at h; cases h
 
 /-- `ProgFrag.erefAt` in the form of the field `eref` of a waiting frame. -/
 theorem ProgFrag.erefW {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -3932,7 +3943,7 @@ theorem ProgFrag.erefW {env : Env} {tys : Tys} {B : BodyId → Prop}
     {k : BlockId} {blk : Block} {c0 i0 : Cells} (hB : B b) (hb : env.prog.bodies[b]? = some bd)
     (hblk : bd.blocks[k]? = some blk) (hc0 : (ann b).1[k]? = some (some c0))
     (hi0 : (ann b).2[k]? = some (some i0)) (hcl : blk.cleanup = false)
-    (hnf : flatTerm blk.term.kind = false) :
+    (hnf : flatTerm blk.term.kind = false) (hni : itemTerm tys bd blk.term.kind = false) :
     ∀ bd' blk' c0' i0', env.prog.bodies[b]? = some bd' → bd'.blocks[k]? = some blk' →
       (ann b).1[k]? = some (some c0') → (ann b).2[k]? = some (some i0') →
       erefFree tys bd' (i0'.run (stmtsInit blk' blk'.stmts.size)) = true := by
@@ -3941,7 +3952,7 @@ theorem ProgFrag.erefW {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [hblk] at hblk'; cases hblk'
   rw [hc0] at hc0'; cases hc0'
   rw [hi0] at hi0'; cases hi0'
-  exact hP.erefAt hB hb hblk hc0 hi0 hcl hnf
+  exact hP.erefAt hB hb hblk hc0 hi0 hcl hnf hni
 
 theorem lins_callState (b : BodyId) (cb : Body) (henv : HEnv) (f : Frame) (dest : Place)
     (next : Option BlockId) (vs : List Val) (s : State) (caps : Array Addr := #[]) :
@@ -6045,6 +6056,7 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (⟨d, nn, e, rfl, hproj, hargs, hd', hdb, hi, hx, hnm, he⟩ |
       ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ |
       hsl | ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ |
+      ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩ |
       ⟨d, nn, rfl, hproj, hd', hdb, hi, hx, hnm, hok⟩) | htc :=
     hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps n u hk
   rotate_right
@@ -6127,6 +6139,17 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (any_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
         hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok)
         fun a h x hx => ⟨a, h, hx⟩)
+  · -- A call of `Slice.par_item`: one step of the frame (stage C2).
+    obtain ⟨l, pj⟩ := dest
+    simp only at hproj
+    subst hproj
+    have hfrag := (frag_unique hP f.body bd hB hb).1
+    exact stack_frame env tys B ann s f ws bd hfr hB hb hat1 hch hc hd hvw (hlite ⟨d, hd', hdb⟩) hid hfo hO
+      (frag_unique hP f.body bd hB hb).1.entry htk.1
+      (.inl (notRegion_of_term htk hb hblk (by rw [hk]; simp [RegionTerm])))
+      (fun h => absurd (h blk hblk) (by omega))
+      (item_step env tys bd _ _ s f hfrag hat1 blk hblk hend fn ty args l caps nn u hk d hd' hdb hi
+        hx hnm hch (fun i1 hi1 => by rw [hi0] at hi1; cases hi1; exact hok))
   obtain ⟨l, pj⟩ := dest
   simp only at hproj
   subst hproj
@@ -6232,7 +6255,12 @@ theorem stack_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
         .inl (hGb ▸ hdb)⟩),
-        hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl), bd, blk, c0, i0, args, l, nn, cb, hb,
+        hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by
+          rw [hk]
+          refine itemTerm_fn fun t px hargs => ?_
+          rcases hty with hty | ⟨-, x, j, e, rest, l0, ls, hargs', -⟩
+          · rw [hargs] at hty; exact .inr hty.noSref1
+          · rw [hargs] at hargs'; cases hargs'; exact .inl rfl), bd, blk, c0, i0, args, l, nn, cb, hb,
       hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' hnb => by rw [hd'] at hd''; cases hd''; rw [hdb] at hnb; cases hnb⟩,
         fun fn' ty' d' bb e hd'' hbb => by
@@ -6430,7 +6458,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       edge_of hb hblk (hk ▸ .inr (.inl
         ⟨_, _, _, _, _, _, _, rfl, hsm, hGb ▸ hsb⟩)),
-        hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl), bd, blk, c0, i0, args, l, nn, cb, hb, hblk, hc0, hi0,
+        hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl), bd, blk, c0, i0, args, l, nn, cb, hb, hblk, hc0, hi0,
       hcl, hend, .inl ⟨.Value (.Copy ⟨x, #[]⟩), caps, u, hk, .inr ⟨x, rfl⟩,
         fun _ _ _ _ e => by cases e⟩, rfl, hch,
       hGb ▸ he.body, hro, ?_⟩, by rw [← hGdef]; rfl, ?_⟩
@@ -6557,8 +6585,8 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         obtain ⟨a', v', ha', hv', hra⟩ := hinv1.refs y hyi1 (by simp [hyk])
         rw [hya] at ha'; cases ha'
         obtain ⟨k', b, ps, w, k0, hk', hvb, hw, hwk, hpk, hu, hx⟩ :=
-          hra.cell (erefFree_spec2 (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl)) y hyi
-            (by simp [hyk])).1 (erefFree_spec2 (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl)) y hyi
+          hra.cell (erefFree_spec2 (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl)) y hyi
+            (by simp [hyk])).1 (erefFree_spec2 (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl)) y hyi
             (by simp [hyk])).2
         rw [hyk] at hk'; cases hk'
         subst hvb
@@ -7484,9 +7512,9 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a hc => hcapk a hc)
       (fun _ _ _ => linKeepAt_of_eq h6)
       (hbs := fun he => absurd he
-        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
+        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl))))
       (hot := fun he => absurd he
-        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
+        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl))))
     have h1'' := inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
       rfl rfl rfl rfl rfl rfl rfl
     exact h1''
@@ -7502,7 +7530,7 @@ theorem stack_handle (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       edge_of hb hblk (hk ▸ .inr (.inr (.inl
         ⟨h, hd', _, _, _, rfl, hh, hb'.imp (fun e => (e.trans hGb).symm) id⟩))),
-      hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl),
+      hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl),
       bd, blk, c0, i0, #[], l, n, cb', hb, hblk, hc0, hi0, hcl, hend,
       .inr (.inl ⟨h, hd', u, hk, hh, hb'.imp (fun e => (e.trans hGb).symm) id, rfl⟩), rfl, hch, hcb', hro',
       hf1inv⟩
@@ -7706,9 +7734,9 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun a hc => hcapk a hc)
       (fun _ _ _ => linKeepAt_of_eq h6) (hct := by rw [hRc]; exact Nat.le_refl _) (hsc := hsco)
       (hbs := fun he => absurd he
-        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
+        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl))))
       (hot := fun he => absurd he
-        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl))))
+        (erefFree_none (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl))))
     exact inv_move h1' (s' := { R with frames := .code f1 :: ws }) (g := f1) ⟨ws, rfl⟩ rfl
       rfl rfl rfl rfl rfl rfl rfl (hsc := ScopesKeep.of_eq rfl rfl)
   have hW : Waits env tys B ann R f1 ws G.body := by
@@ -7716,7 +7744,7 @@ theorem stack_scope (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       edge_of hb hblk (hk ▸ .inr (.inr (.inr (.inr
         ⟨sc, sd, _, _, _, rfl, hsd, hGb.symm⟩)))),
-      hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl),
+      hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by rw [hk]; rfl),
       bd, blk, c0, i0, #[], l, n, cb, hb, hblk, hc0, hi0, hcl, hend,
       .inr (.inr (.inr ⟨sc, sd, u, hk, hsd, hGb.symm, rfl⟩)), rfl, hch, hGb ▸ hok.body, hro,
       hf1inv⟩
@@ -9205,7 +9233,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hterm]; exact .inr (.inr (.inr (.inl
         ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
           ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))),
-      by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hterm]; rfl),
+      by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hterm]; rfl) (by rw [hterm]; rfl),
       bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,

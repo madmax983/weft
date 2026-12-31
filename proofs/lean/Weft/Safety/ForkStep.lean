@@ -531,7 +531,7 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact forkSpawns_kids s.scopes.size pt (pSim s.frames pt) vs
         (forkPar { s with heap := H } f ws (forkIds s.tasks.size vs.length) dl n) hvsC hcs
         ⟨_, Array.getElem?_push_size⟩ sc' hsc' j hj)
-    (hbf.2.2.2.resolve_left (by rw [hkd]; simp [flatTerm]))
+    ((hbf.2.2.2.resolve_left (by rw [hkd]; simp [flatTerm])).resolve_left (by rw [hkd]; simp [itemTerm]))
   simp only [forkIds, List.getElem?_map] at hj
   cases hr : (List.range vs.length)[j]? with
   | none => rw [hr] at hj; cases hj

@@ -1707,6 +1707,40 @@ def ArgsTyped (tys : Tys) (bd cb : Body) :
         ArgsTyped tys bd cb prot (i.run o.initOps) os ls)
   | _, _, _, _ => False
 
+/-- A moved argument of a typed call is no slice reference local (stage C2). -/
+theorem ArgsTyped.noSref1 {tys : Tys} {bd cb : Body} {prot : List LocalId} {i : Cells}
+    {t : LocalId} {px : Array Proj} {ls : List LocalId}
+    (h : ArgsTyped tys bd cb prot i [.Move ⟨t, px⟩] ls) : srefOf tys bd t = none := by
+  cases ls with
+  | nil => simp [ArgsTyped] at h
+  | cons l ls =>
+    simp only [ArgsTyped] at h
+    rcases h with ⟨⟨k, hk, -⟩, -⟩ | ⟨r, k, ho, -, -, -, hk, -⟩ | ⟨x, e, ho, -, -, he, -⟩ |
+        ⟨x, ho, -, -, hf, -⟩ | ⟨x, k, ho, -, -, hk, -⟩ | ⟨r, k, ho, -, -, hk, -⟩ | ⟨x, j, k, ho, -⟩
+    · simp only [opKindM] at hk
+      split at hk
+      · exact srefOf_of_kind hk
+      · cases hk
+    · rcases ho with ho | ⟨ho, -⟩ <;> cases ho; exact srefOf_of_ref hk
+    · cases ho; exact srefOf_of_vec he
+    · rcases ho with ho | ⟨ho, -⟩ <;> cases ho; exact srefOf_of_fn hf
+    · cases ho; exact srefOf_of_own hk
+    · rcases ho with ho | ⟨ho, -⟩ <;> cases ho; exact srefOf_of_vref hk
+    · cases ho
+
+/-- A moved operand with a value shape is no slice reference local (stage C2). -/
+theorem opsKindM_noSref1 {tys : Tys} {bd : Body} {i : Cells} {t : LocalId}
+    {px : Array Proj} {ks : List VTy}
+    (h : opsKindM tys bd i [.Move ⟨t, px⟩] = some ks) : srefOf tys bd t = none := by
+  simp only [opsKindM] at h
+  split at h
+  · rename_i k _ hk _
+    simp only [opKindM] at hk
+    split at hk
+    · exact srefOf_of_kind hk
+    · cases hk
+  · cases h
+
 /-- A value argument: the value has the kind, and the cells of the locals in `prot`
 keep their values. -/
 theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}

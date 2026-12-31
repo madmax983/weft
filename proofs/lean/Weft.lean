@@ -52,6 +52,7 @@ import Weft.Safety.Loose
 import Weft.Safety.OwnAgg
 import Weft.Safety.ItrStmt
 import Weft.Safety.SRefStmt
+import Weft.Safety.ItemCall
 import Weft.Safety.Stmt
 import Weft.Safety.Block
 import Weft.Safety.Return

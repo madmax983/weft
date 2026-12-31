@@ -437,6 +437,26 @@ frame of the fragment does not unwind, so it does not come to a cleanup block. -
 def NormalOk (bd : Body) (blk : Block) : Prop :=
   ∀ k ∈ blk.term.kind.normalSuccs, ∃ b', bd.blocks[k]? = some b' ∧ b'.cleanup = false
 
+/-- A call of a function with one argument, a move of a whole slice reference local
+(stage C2). Only a native `par_item` call of the fragment has this shape: it gives an item
+reference of the slice and runs no code, so the slice reference can have a value at it. -/
+def itemTerm (tys : Tys) (bd : Body) : TermKind → Bool
+  | .Call (.Fn _ _) args _ _ _ _ => match args.toList with
+    | [.Move ⟨t, px⟩] => px.isEmpty && (srefOf tys bd t).isSome
+    | _ => false
+  | _ => false
+
+/-- A call is no `itemTerm` if its one moved argument is no slice reference local. -/
+theorem itemTerm_fn {tys : Tys} {bd : Body} {fn : FnId} {ty : Array TyId} {args : Array Operand}
+    {dest : Place} {caps : CapArgs} {n u : Option BlockId}
+    (h : ∀ t px, args.toList = [.Move ⟨t, px⟩] → px.isEmpty = false ∨ srefOf tys bd t = none) :
+    itemTerm tys bd (.Call (.Fn fn ty) args dest caps n u) = false := by
+  simp only [itemTerm]
+  split
+  · rename_i t px hargs
+    rcases h t px hargs with e | e <;> simp [e]
+  · rfl
+
 /-- A block of the fragment from the cell state `c0` and the init state `i0`: each
 statement is of the fragment in the states before it (or reads an index that is checked
 right before it), the terminator is a
@@ -453,7 +473,8 @@ def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   NormalOk bd blk ∧
   /- No element reference has a value at a terminator that is not flat (stage EL): a callee,
   a handler or another task can change each buffer. -/
-  (flatTerm blk.term.kind = true ∨ erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true)
+  (flatTerm blk.term.kind = true ∨ itemTerm tys bd blk.term.kind = true ∨
+    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true)
 
 /-- The cell ops `ops` with no use of an environment local (M7 part 2). A frame has no
 cell and no value for its environment local: it has a view, and a statement of the
@@ -1446,13 +1467,14 @@ def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
   blk.term.kind.normalSuccs.all (fun k => match bd.blocks[k]? with
     | some b' => !b'.cleanup
     | none => false) &&
-  (flatTerm blk.term.kind || erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)))
+  (flatTerm blk.term.kind || itemTerm tys bd blk.term.kind ||
+    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)))
 
 theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
     (h : blockFragB tys bd c0 i0 blk = true) : BlockFrag tys bd c0 i0 blk := by
   simp only [blockFragB, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨hs, ht⟩, hn⟩, he⟩ := h
-  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, he⟩
+  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, he.elim (fun h => h.elim .inl fun h => .inr (.inl h)) fun h => .inr (.inr h)⟩
   · rcases ht with (ht | ht) | ht
     · left
       revert ht

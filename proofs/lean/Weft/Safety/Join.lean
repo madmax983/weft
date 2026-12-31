@@ -443,7 +443,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine safe_mono _ _ _ _ (fail_live_moved hP (haa.tmOk hns) (s := s1) hfr hB hb hnr hfo hc2 hd2
       hvw2 (hnf.keep (contsSame_of_eq rfl hR0.taskFrames))
       (by unfold Others at hO ⊢; rw [hR0.taskFrames]; exact hO) hinv1
-      (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl)) htys
+      (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl)) htys
       (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) pt hpt1
       x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux (some ⟨⟨d, #[]⟩, some n⟩) m sc'
       (by rw [scopes_withTop, cur_withTop] at hup; exact hup)) ?_
