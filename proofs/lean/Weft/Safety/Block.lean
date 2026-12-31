@@ -48,7 +48,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
     (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq)
-    (hfh : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+    (hfh : ERefIn tys bd i →
       ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha))
@@ -78,14 +78,17 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     lent_mono h.lent (.of_eq htl) hle (fun l _ => by rw [hc]),
     fun l a v k ha hv hk hf => h.flatv l a v k (by rw [← hc]; exact ha) (by rw [← hh]; exact hv) hk hf,
     itrs_keep h hc (fun _ hr => hr) (fun _ _ _ => keeps_of_eq (by rw [hh])) (.of_eq htl)
-      fun _ _ _ _ _ => keeps_of_eq (by rw [hh])⟩
+      fun _ _ _ _ _ => keeps_of_eq (by rw [hh]),
+    srefs_keep h hc (fun _ hr => hr) (fun _ _ _ => keeps_of_eq (by rw [hh]))
+      (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩)
+      (fun _ _ _ _ _ => ⟨by rw [hh], fun _ _ => by rw [hh]⟩) hfh⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr hsr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr hsr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc (fun he => hfh ⟨l, hl, hr, he⟩) hra⟩
+    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc (fun he => hfh ⟨l, hl, .inl ⟨hr, he⟩⟩) hra⟩
   · rw [hh, hk]; exact h.ksz
   · rw [hc]; exact h.fsz
 
@@ -117,7 +120,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
     fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk,
     ⟨fun l hl hk => h.tsks.1 l (has_of_sub hi l hl) hk,
       fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent, h.flatv,
-    fun r hr => h.itrs r (has_of_sub hi r hr)⟩
+    fun r hr => h.itrs r (has_of_sub hi r hr), fun r e hr => h.srefs r e (has_of_sub hi r hr)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -172,7 +175,7 @@ def iterNextOk (tys : Tys) (bd : Body) (x d : LocalId) : Bool :=
   (kindOf tys bd x == some .rng && kindOf tys bd d == some .int) ||
     match itrOf tys bd x with
     | some e => (scalarK e && kindOf tys bd d == some e) ||
-      (!scalarK e && refKindOf tys bd d == some e && erefL bd d &&
+      (!scalarK e && refKindOf tys bd d == some e && erefL bd d && !irefL tys bd d &&
         ((targets tys bd).getD x []).all fun y => ((targets tys bd).getD d []).contains y)
     | none => false
 
@@ -197,6 +200,11 @@ def termFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
 reference parameter. -/
 def refCopyOk (tys : Tys) (bd : Body) (i : Cells) : Operand → Bool
   | .Copy ⟨r, p⟩ | .Move ⟨r, p⟩ => p.isEmpty && i.has r && (refKindOf tys bd r).isSome
+  | _ => false
+
+/-- A move of a whole slice reference local (stage C2): the argument of `Slice.par_item`. -/
+def srefMoveOk (tys : Tys) (bd : Body) : Operand → Bool
+  | .Move ⟨t, pt⟩ => pt.isEmpty && (srefOf tys bd t).isSome
   | _ => false
 
 /-- A copy or a move of a whole receiver local (the first argument of `Vec.push` and
@@ -325,12 +333,16 @@ task handle local, and that returns to a block. -/
 def callFrag (tys : Tys) (bd : Body) (i : Cells) : TermKind → Bool
   -- An `assert` (stage A): the condition is a bool. A false condition aborts the task.
   | .Assert o _ _ => opKindM tys bd i o == some .bool
+  -- An item reference local can get the result (stage C2, `Slice.par_item`), and a move
+  -- of a slice reference local can be an argument.
   | .Call (.Fn _ _) args dest _ (some _) _ =>
     dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome ||
-        (ownOf tys bd dest.local).isSome || tskOf tys bd dest.local) &&
+        (ownOf tys bd dest.local).isSome || tskOf tys bd dest.local ||
+        ((refKindOf tys bd dest.local).isSome && irefL tys bd dest.local)) &&
       args.all (fun o => (opKindM tys bd i o).isSome || envCopyArgOk tys bd o || refCopyOk tys bd i o || vrefArgOk tys bd o ||
-        vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o || linArgOk tys bd o)
+        vecArgOk tys bd o || fnArgOk tys bd o || envVecArgOk tys bd o || linArgOk tys bd o ||
+        srefMoveOk tys bd o)
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ (some _) _ =>
     px.isEmpty && fnOf tys bd x && i.has x && dest.proj.isEmpty &&
       ((kindOf tys bd dest.local).isSome || (vecOf tys bd dest.local).isSome) &&
@@ -434,6 +446,32 @@ frame of the fragment does not unwind, so it does not come to a cleanup block. -
 def NormalOk (bd : Body) (blk : Block) : Prop :=
   ∀ k ∈ blk.term.kind.normalSuccs, ∃ b', bd.blocks[k]? = some b' ∧ b'.cleanup = false
 
+/-- A call of a function with one argument, a move of a whole slice reference local
+(stage C2). Only a native `par_item` call of the fragment has this shape: it gives an item
+reference of the slice and runs no code, so the slice reference can have a value at it. -/
+def itemTerm (tys : Tys) (bd : Body) : TermKind → Bool
+  | .Call (.Fn _ _) args _ _ _ _ => match args.toList with
+    | [.Move ⟨t, px⟩] => px.isEmpty && (srefOf tys bd t).isSome
+    | _ => false
+  | _ => false
+
+/-- A call of a function value (stage C2): the frame can wait at it with an item
+reference that has a value (`erefFreeL`). -/
+def valueTerm : TermKind → Bool
+  | .Call (.Value _) .. => true
+  | _ => false
+
+/-- A call is no `itemTerm` if its one moved argument is no slice reference local. -/
+theorem itemTerm_fn {tys : Tys} {bd : Body} {fn : FnId} {ty : Array TyId} {args : Array Operand}
+    {dest : Place} {caps : CapArgs} {n u : Option BlockId}
+    (h : ∀ t px, args.toList = [.Move ⟨t, px⟩] → px.isEmpty = false ∨ srefOf tys bd t = none) :
+    itemTerm tys bd (.Call (.Fn fn ty) args dest caps n u) = false := by
+  simp only [itemTerm]
+  split
+  · rename_i t px hargs
+    rcases h t px hargs with e | e <;> simp [e]
+  · rfl
+
 /-- A block of the fragment from the cell state `c0` and the init state `i0`: each
 statement is of the fragment in the states before it (or reads an index that is checked
 right before it), the terminator is a
@@ -450,7 +488,10 @@ def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   NormalOk bd blk ∧
   /- No element reference has a value at a terminator that is not flat (stage EL): a callee,
   a handler or another task can change each buffer. -/
-  (flatTerm blk.term.kind = true ∨ erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true)
+  (flatTerm blk.term.kind = true ∨ itemTerm tys bd blk.term.kind = true ∨
+    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true ∨
+    (valueTerm blk.term.kind = true ∧
+      erefFreeL tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true))
 
 /-- The cell ops `ops` with no use of an environment local (M7 part 2). A frame has no
 cell and no value for its environment local: it has a view, and a statement of the
@@ -858,7 +899,7 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
   obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init x hx (refKindOf_of_kind hkx)
     (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx)
+    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx) (srefOf_of_kind hkx)
   rw [hkx] at hk; cases hk
   obtain ⟨p, q, rfl⟩ := valOk_rng.mp hvk
   unfold execTerm
@@ -893,6 +934,7 @@ theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
     {c i : Cells} (hinv : FrameInv tys bd s f c i) (x d : LocalId) (n m : BlockId) (e : VTy)
     (hx : i.has x = true) (hkx : itrOf tys bd x = some e) (hux : upvarL bd x = false)
     (hsc : scalarK e = false) (hkd : refKindOf tys bd d = some e) (hre : erefL bd d = true)
+    (hri : irefL tys bd d = false)
     (htg : ∀ y ∈ (targets tys bd).getD x [], y ∈ (targets tys bd).getD d [])
     (hud : upvarL bd d = false) (hcd : c.has d = true) :
     StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
@@ -947,8 +989,8 @@ theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
     obtain ⟨-, old, ho, -⟩ := h1.live d b2 hb
     have hra : RefAt tys bd (storeCell s a (.iter (.elems buf (j + 1) hi))) f d
         (.ref ⟨buf, [j]⟩) := by
-      refine .inr ⟨e, b, buf, j, xs, y, hre, hkd, rfl, by rw [hbk.1]; exact hab,
-        by rw [hbk.2 buf hab]; exact hxs, hy, hyk, ?_⟩
+      refine .inr ⟨e, b, buf, j, xs, y, .inl hre, hkd, rfl, by rw [hbk.1]; exact hab,
+        by rw [hbk.2 buf hab]; exact hxs, hy, hyk, ?_, fun h => by rw [hri] at h; cases h⟩
       rcases hor with ⟨y', hy', hyb, hh⟩ | ⟨hn, w', hw', l, hl⟩
       · exact .inl ⟨y', htg y' hy', hyb, hh⟩
       · exact .inr ⟨hn, .inl ⟨w', hw', l, hl⟩⟩
@@ -975,9 +1017,9 @@ theorem iterNextOk_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
     · rename_i e he
       simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
         List.all_eq_true, List.contains_iff_mem] at hok
-      rcases hok with hok | ⟨⟨⟨hsc, hkd⟩, hre⟩, htg⟩
+      rcases hok with hok | ⟨⟨⟨⟨hsc, hkd⟩, hre⟩, hri⟩, htg⟩
       · exact itrNext_run env hinv x d n m e hx he hux hok.1 hok.2 hud hcd
-      · exact itrNextRef_run env hinv x d n m e hx he hux hsc hkd hre htg hud hcd
+      · exact itrNextRef_run env hinv x d n m e hx he hux hsc hkd hre (by simpa using hri) htg hud hcd
     · cases hok
 
 /-- A terminator of the fragment changes no cell state. -/
@@ -1090,6 +1132,7 @@ theorem stmt_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame)
   have hvr1 : ViewRefs tys bd (withTop s { f with stmt := f.stmt + 1 })
       { f with stmt := f.stmt + 1 } :=
     viewRefs_congr hvr rfl rfl (heap_withTop _ _) (tail_withTop' _ _)
+      fun _ hb => hb.congr (cur_withTop _ _).symm (tasks_withTop _ _).symm (.of_eq (scopes_withTop _ _).symm)
   have hlt1 : ∀ a, IsCell (withTop s { f with stmt := f.stmt + 1 }) a →
       a < (withTop s { f with stmt := f.stmt + 1 }).heap.size := fun a ha => by
     rw [heap_withTop]
@@ -1441,13 +1484,20 @@ def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
   blk.term.kind.normalSuccs.all (fun k => match bd.blocks[k]? with
     | some b' => !b'.cleanup
     | none => false) &&
-  (flatTerm blk.term.kind || erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)))
+  (flatTerm blk.term.kind || itemTerm tys bd blk.term.kind ||
+    erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) ||
+    valueTerm blk.term.kind && erefFreeL tys bd (i0.run (stmtsInit blk blk.stmts.size)))
 
 theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
     (h : blockFragB tys bd c0 i0 blk = true) : BlockFrag tys bd c0 i0 blk := by
   simp only [blockFragB, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
   obtain ⟨⟨⟨hs, ht⟩, hn⟩, he⟩ := h
-  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, he⟩
+  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, by
+    rcases he with ((h | h) | h) | ⟨h1, h2⟩
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr ⟨h1, h2⟩))⟩
   · rcases ht with (ht | ht) | ht
     · left
       revert ht

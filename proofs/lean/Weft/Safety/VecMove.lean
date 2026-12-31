@@ -61,7 +61,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
-    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_⟩
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_, ?_⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -71,11 +71,11 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       rw [hb] at hx; cases hx
       exact ⟨hk, .vec a0 (some e), hSb, .inr (.inl ⟨hvl, a0, _, rfl⟩)⟩
     · exact ⟨hk, v, by rw [hcell x a hx ex]; exact hv, hcv⟩
-  · intro x hx hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro x hx hn hvn hvr ho hf hkt hsct htkt hitr hsr
     have ne : x ≠ l := fun e' => by subst e'; rw [he] at hvn; cases hvn
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn hvr ho hf hkt hsct htkt hitr
+    obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init x hx hn hvn hvr ho hf hkt hsct htkt hitr hsr
     exact ⟨a, v, k, ha, by rw [hcell x a ha ne]; exact hv, hk, hvk⟩
   · intro r hr hrk
     have ne : r ≠ l := fun e' => by
@@ -95,8 +95,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       exact keeps_of_eq (hcell x a hx nx)
     · intro hre b' hl _
       exact bufKeep_drop h.own hcb (hl.isCell h.top)
-        (Ne.symm (hl.ne hb (fun x y h1 h2 => h.distinct x l y h1 h2) fun hm _ =>
-          itrFree_eref hit r hr hre hm)) hSo
+        (Ne.symm (hl.ne_itr hb (fun x y h1 h2 => h.distinct x l y h1 h2) hit hr hre)) hSo
   · rw [hSk, hSz]; exact h.ksz
   · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none rfl) hfx
   · intro x hx hvx
@@ -189,6 +188,18 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     simp only [Ne.symm ne, ↓reduceIte] at hr
     exact ⟨hr, rfl, fun a ha => keeps_of_eq (hcell r a ha ne), fun x hx => ⟨rfl, fun a ha _ =>
       keeps_of_eq (hcell x a ha fun e' => itrFree_spec hit r hr hv (e' ▸ hx))⟩⟩
+  · refine srefs_frame h (fun r hr hv => ?_) (fun _ _ hx => .inl hx) (fun x hx => ?_)
+      (fun _ b' hb' hnf _ => bufKeep_drop h.own hcb hb'.isCell (fun e' => hnf l (e' ▸ hb)) hSo)
+      (fun _ b' hb' => by simpa only [forkHeld_storeCell, forkHeld_dropBufs] using hb')
+    · have ne : r ≠ l := fun e' => by subst e'; rw [srefOf_of_vec he] at hv; cases hv
+      rw [has_setOps i l r hsz] at hr
+      simp only [Ne.symm ne, ↓reduceIte] at hr
+      exact ⟨hr, rfl, fun a ha => keeps_of_eq (hcell r a ha ne)⟩
+    · have hxb : x ≠ b := fun e' => by rw [e', h.own.capC b hcb] at hx; cases hx
+      have hxB : x ∉ bufsAt s.heap b := fun hm => by rw [h.own.capB b x hcb hm] at hx; cases hx
+      refine ⟨keeps_of_eq (hSo x hxb hxB), ?_⟩
+      show (dropBufs s.heap s b).capture.getD x false = true
+      rw [hfr.1]; exact hx
 
 /-- The drop of the buffers of a cell, with the buffers in `O`, has the footprint of
 each frame. -/
@@ -427,7 +438,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       (by rw [hvb0]; intro _ e; cases e) (.inl (tskOf_of_vref hrv)), h.lent,
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_vref hrv] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_vref hrv)
-      fun _ _ _ _ => not_heavyL (vecOf_of_vref hrv) (ownOf_of_vref hrv)⟩
+      fun _ _ _ _ => not_heavyL (vecOf_of_vref hrv) (ownOf_of_vref hrv),
+    srefs_set h ha hasz hsz (srefOf_of_vref hrv)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -437,12 +449,12 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       subst hvb0
       exact ⟨.ref ⟨b0, ps0⟩, by simp, cellVal_ref _⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     have hne : r ≠ l' := by
       intro e; subst e; rw [hvr] at hrv; cases hrv
     rw [has_setOps i r l' hsz] at hl'
     simp only [hne, ↓reduceIte] at hl'
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' v hasz]
     simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'

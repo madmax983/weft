@@ -231,7 +231,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl, hksh⟩ |
       ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb) (srefOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)
@@ -578,17 +578,39 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub
   rw [Body.initBlockOps, run_append, ← stmtsInit_all, hedge] at hsub'
+  -- A cell of a parent task at its `fork` mark keeps its value and its buffers (stage C2).
+  have hobT : OthersHoldB s T := by
+    intro b hb
+    have hbT : ForkHeld T b :=
+      hb.congr (eTcur.trans hPcur) (eTtk.trans hPtk) (.of_eq (eTsc.trans hPsc))
+    refine ⟨hbT, fun _ => ?_⟩
+    have hbc : IsCell s b := hb.isCell
+    have hmf : SFrame.code f ∈ s.frames ++ contFrames s := by
+      rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)
+    have hyc : ∀ y ∈ ownList (storeCell s a .moved) bd f, IsCell s y := fun y hy => by
+      obtain ⟨j, hj⟩ := mem_ownList hy; exact isCell_top ⟨_, hfr⟩ hj
+    have hnb : b ∉ ownList (storeCell s a .moved) bd f := fun hm => by
+      obtain ⟨j, hj⟩ := mem_ownList hm
+      exact ForkHeld.ne_run hO hmf ((cellOf_code f j b).mpr hj) hb rfl
+    have hba : b ≠ a := ForkHeld.ne_run hO hmf ((cellOf_code f _ a).mpr ha) hb
+    have e1 : T.heap[b]? = s.heap[b]? :=
+      hQh b (.inl hbT.isCell) hnb hba fun y hy hm => (hown1.out y b (hcl1 y hy) hm).1 hbc
+    refine ⟨keeps_of_eq e1, bufKeep_of_same hinv.own hbc e1 fun x hx =>
+      hQh' x (hinv.own.out b x hbc hx).1 ?_ ?_ ?_⟩
+    · exact fun hm => (hinv.own.out b x hbc hx).1 (hyc x hm)
+    · exact fun e => (hinv.own.out b x hbc hx).1 (e ▸ hca)
+    · intro y hy _ hm
+      exact hinv.own.disj b y hbc (hyc y hy) (fun e => hnb (e ▸ hy)) x hx hm
   have h1 : FrameInv tys bdg T g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
-    refine inv_keep (s' := T) (hsc := ScopesKeep.of_eq (eTsc.trans hPsc) (eTcur.trans hPcur)
+    refine inv_keepB (s' := T) (hsc := ScopesKeep.of_eq (eTsc.trans hPsc) (eTcur.trans hPcur)
       (.of_eq (eTtk.trans hPtk))) hinvg ⟨xs, eTf⟩ ?_
       (by rw [eTk', hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq (eTsz.trans hPs).symm))
       (by rw [eTf] <;> rfl) ?_ hownT ?_ (hlk := fun _ _ _ => linKeepAt_of_eq (eTl'.trans hPl))
       (hct := Nat.le_of_eq hcsT.1.symm)
-      (hbs := fun he => absurd he
-        (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
-      (hot := fun he => absurd he
-        (erefFree_none (erefFree_args (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) _)))
+      (hbs := fun he => absurd he (erefFreeL_none (erefFreeL_mono
+        (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) fun x hx => has_of_initOps _ _ x hx)))
+      (hot := fun _ => hobT)
     rotate_left 2
     · -- A capture cell is not a cell, nor a buffer of a cell: it keeps its value.
       intro x hx
@@ -896,6 +918,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hstdy : Steady s s' :=
     .mk' (sc := s.scopes) (ids := []) (xs := [])
       (by rw [hview]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) hflow
+  have hobR : OthersHoldB s s' := othersHoldB_of_view hinv.own hOS.1 hview
   suffices h0 : StackInv0 env tys B ann s' from
     ⟨⟨h0, hstdy, hcmD⟩, hOS, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
@@ -903,14 +926,14 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
-  · refine chain_keep xs g.body g.henv hcr hkx hkc hks h4.own
+  · refine chain_keep (hob := hobR) xs g.body g.henv hcr hkx hkc hks h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hlk := fun _ _ _ _ _ => linKeepAt_of_eq hli) (hct := Nat.le_of_eq hcmD.1.symm)
       (hnid := hcmN) (hcs := fun _ _ h => h.keepD hcmD) (hsco := hcmS)
       (hrf := fun h => RootFits.of_eq h (rootOf_of_view hview)) (hsz := hcmZ)
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩
-  · refine ⟨views_keep (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
+  · refine ⟨views_keep (hot := fun _ => hobR) (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc, .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog, htk'⟩
 

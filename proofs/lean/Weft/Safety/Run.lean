@@ -37,7 +37,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (List.mem_append.mp hw).elim (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
       (fun h => .inr (by rw [hcfe]; exact h))
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_below hwg hcg hkk hrst hoth hpk hcq
+    fresh_below (hob := othersHoldB_of_eq hfh hh) hwg hcg hkk hrst hoth hpk hcq
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
       (by rw [hh, hk]; exact hinv.ksz) hown'
@@ -48,7 +48,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     rcases List.mem_append.mp hw with hw | hw
     · rw [hcf]; exact List.mem_append_right _ hw
     · rw [hws]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
-  have hNW' := NestW.keep n hNW (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+  have hNW' := NestW.keep (hob := othersHoldB_of_eq hfh hh) n hNW (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) hown' (fun w hw => hsub w (hNs w hw))
     (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct.grow hn hsc (.inl hrt) hsz
@@ -57,7 +57,7 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)
         (hfh := fun _ => hfh)⟩, htys,
     fun blk' h' g hg => by rw [hh]; exact hgd blk' h' g hg⟩, hch,
-    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+    views_keep (hot := fun _ => othersHoldB_of_eq hfh hh) hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, by rw [hcfe]; exact hd, hra, hwg',
@@ -87,7 +87,7 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)
         (hfh := fun _ => hfh)⟩, htys,
     fun blk' h' g hg => by rw [hh]; exact hgd blk' h' g hg⟩, hch, ?_, hf ▸ hd,
-    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+    views_keep (hot := fun _ => othersHoldB_of_eq hfh hh) hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
     hpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo,
@@ -96,7 +96,7 @@ theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw))
-    (hsco := hsc) (hrf := rootFits_re hc (hfr ▸ hro))
+    (hsco := hsc) (hrf := rootFits_re hc (hfr ▸ hro)) (hob := othersHoldB_of_eq hfh hh)
 
 /-- `ForkTop` does not depend on the parts of the state that the scheduler changes
 (stage FK). -/
@@ -106,7 +106,8 @@ theorem forkTop_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
     (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
-    (hsz : s.sims.size ≤ s'.sims.size) (hsp : ScopesKeepP s s') :
+    (hsz : s.sims.size ≤ s'.sims.size) (hsp : ScopesKeepP s s')
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     ForkTop env tys B ann s' := by
   have ho := forkTop_own h
   exact forkTop_keep h hf
@@ -114,6 +115,7 @@ theorem forkTop_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (own_eq ho.1 hh hk hcp hf (by apply linsUp_of_eq; rw [hli]) hct)
     (by rw [hh, hk]; exact ho.2) hct.le hn (fun _ _ hd => hd.keep hct) hsc hrt hsz hsp
+    (hob := othersHoldB_of_eq hfh hh)
 
 /-- The stack invariant does not depend on the parts of the state that the scheduler
 changes. -/
@@ -131,11 +133,11 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt) (hfh := hfh), hnc.keep hct⟩
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct (.of hsc hsz), h.2⟩))
-  · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt))))
+  · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))))
   · exact .inr (.inr (.inr (.inr (.inl (unwT_congr h hh hk hcp hf hli hct (.of hsc hsz))))))
-  · exact .ofT (.inr (unwTH_congr h hh hk hcp hf hli hct hn hsc hrt))
-  · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt)
-  · exact .ofFork (forkTop_congr h hh hk hcp hf hli hct hn hsc (.inl hrt) hsz hsp) (hnf.keep hct)
+  · exact .ofT (.inr (unwTH_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))
+  · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh))
+  · exact .ofFork (forkTop_congr h hh hk hcp hf hli hct hn hsc (.inl hrt) hsz hsp hfh) (hnf.keep hct)
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
 state of `I`, a round that stops gives a state of `Q`. -/

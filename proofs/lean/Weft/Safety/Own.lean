@@ -888,6 +888,25 @@ theorem bufsAt_alloc_lt {s : State} {v : Val} {a : Addr} (h : OwnInv s)
   · exact absurd hlt0 (Nat.not_lt.mpr hge)
 
 
+/-- A heap that is the same below the old heap size keeps the buffers of a cell (stage C2). -/
+theorem bufsAt_of_lt {s : State} {h' : Array (Option Val)} {a : Addr} (h : OwnInv s)
+    (ha : IsCell s a) (hlt : a < s.heap.size) (hget : ∀ b, b < s.heap.size → h'[b]? = s.heap[b]?) :
+    bufsAt h' a = bufsAt s.heap a := by
+  cases hv' : s.heap[a]? with
+  | none => simp only [bufsAt, hget a hlt, hv']
+  | some o =>
+    cases o with
+    | none => simp only [bufsAt, hget a hlt, hv']
+    | some w =>
+      rcases h.treeC a ha w hv' with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+      rotate_left
+      · subst htk; simp [bufsAt, hget a hlt, hv', treeDepth, treeBufs]
+      have hb0 := bufsAt_some hv' hbs
+      rw [hb0]
+      refine bufsAt_some (by rw [hget a hlt]; exact hv') ?_
+      exact treeBufs_congr _ _ _ _ _ hbs fun b hb =>
+        hget b (h.out a b ha (hb0 ▸ hb)).2.1
+
 theorem getD_set_other (xs : Array Bool) (n b : Nat) (x : Bool) (h : b ≠ n) :
     (xs.set! n x).getD b false = xs.getD b false := by
   simp only [Array.set!_eq_setIfInBounds, Array.getD_eq_getD_getElem?,

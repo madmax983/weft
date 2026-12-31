@@ -113,7 +113,7 @@ theorem wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       run_load s a _ hv, run_derefVal_scope, run_get, hsc, Option.map_some, Option.getD_some,
       run_allM_isDone, all_isDone hnd', ↓reduceIte, hm, hp, Bool.not_false, run_modify, how.2]
     have h := fail_live_sc hP (haa.tmOk hns) hfr hB hb hat.noRegion hfo hc hd hnf hO hinv
-      (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl)) hat.tyEq
+      (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by rw [hkd]; rfl)) hat.tyEq
       (fun w hw => hac.noU w (by rw [hfr]; exact List.mem_cons_of_mem _ hw)) t ht m _
       (ScopesUp.prop s.scopes sid sc hsc how.1)
     have esc : ({ sc with propagated := true } : ScopeRec) =

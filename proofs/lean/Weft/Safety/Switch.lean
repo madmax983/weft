@@ -383,18 +383,23 @@ theorem StackInv0.own {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
   exact hinv.own
 
+/-- `BufKeep` does not read the frames of its first state. -/
+theorem BufKeep.ofFrames {X Y : State} {W : List SFrame} {b : Addr}
+    (h : BufKeep { X with frames := W } Y b) : BufKeep X Y b := h
+
 /-- In the view of task `i`, which does not run, a step of the running task keeps
 `OthersHoldB` (stage C2). A cell of another task at its `fork` keeps its value and its
 buffers: for the running task by `ParKeep`, and for a task that does not run by
 `OthersKept`. -/
-theorem othersHoldB_sw {s s' : State} {i : Nat} (h : OwnInv (swState s i))
+theorem othersHoldB_swW {s s' : State} {i : Nat} {W : List SFrame}
+    (h : OwnInv { swState s i with frames := W })
     (hcur : s'.cur = s.cur) (hc' : s'.cur < s'.tasks.size)
     (htkA : TasksFr s s') (hOK : OthersKept s s') (hpar : ParKeep i s s')
     (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
       s'.scopes[x]? = some sc) :
     OthersHoldB (swState s i) (swState s' i) := by
   intro b hb
-  have hbc : IsCell (swState s i) b := by
+  have hbc : IsCell { swState s i with frames := W } b := by
     obtain ⟨w, hw, l, hl⟩ := hb.task
     exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
   obtain ⟨k, sid, x, hk, hx, hft, ⟨sc, hsc, ho, hch⟩, w, hw, l, hl⟩ := hb
@@ -410,7 +415,8 @@ theorem othersHoldB_sw {s s' : State} {i : Nat} (h : OwnInv (swState s i))
       ⟨_, Array.getElem?_eq_getElem hc'⟩
     refine ⟨⟨s.cur, sid', { y with frames := s'.frames }, hk, ?_, h1,
       ⟨sc', hsc', by rw [ho', hcur], hch'⟩, w', hw', l', hl'⟩,
-      fun hlt => ⟨keeps_of_eq (h3 b hlt), bufKeep_of_same h hbc (h3 b hlt) fun z hz => h3 z ?_⟩⟩
+      fun hlt => ⟨keeps_of_eq (h3 b hlt), BufKeep.ofFrames (bufKeep_of_same (s' := swState s' i) h hbc (h3 b hlt)
+        fun z hz => h3 z ?_)⟩⟩
     · change (swTasks s')[s.cur]? = _
       rw [swTasks_get, hcur]
       simp only [↓reduceIte]
@@ -429,9 +435,18 @@ theorem othersHoldB_sw {s s' : State} {i : Nat} (h : OwnInv (swState s i))
       exact hx'
     · obtain ⟨h1, -, -, h4⟩ := hOK w (task_mem_taskFrames (Ne.symm e) hx hw)
         (task_mem_taskFrames (Ne.symm e') hx' (hxf ▸ hw)) l b hl
-      exact ⟨h1, keeps_bufKeep h hbc h1 fun z hz =>
-        keeps_eq_of_bufV (h4 z hz) (bufV_of_mem_bufsAt hz)⟩
+      exact ⟨h1, BufKeep.ofFrames (keeps_bufKeep (s' := swState s' i) h hbc h1 fun z hz =>
+        keeps_eq_of_bufV (h4 z hz) (bufV_of_mem_bufsAt hz))⟩
 
+
+/-- `othersHoldB_swW` with the frames of the state. -/
+theorem othersHoldB_sw {s s' : State} {i : Nat} (h : OwnInv (swState s i))
+    (hcur : s'.cur = s.cur) (hc' : s'.cur < s'.tasks.size)
+    (htkA : TasksFr s s') (hOK : OthersKept s s') (hpar : ParKeep i s s')
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
+    OthersHoldB (swState s i) (swState s' i) :=
+  othersHoldB_swW (W := (swState s i).frames) h hcur hc' htkA hOK hpar hoth
 /-- The frame rule for a stack (M10 part 2): a stack with `StackInv0` and the strong
 `PreMove` keeps `StackInv0` in a state with the same frames where its cells keep their
 values (`hK`), and the rest of the state keeps the facts of `BgKeep`. -/
@@ -459,14 +474,14 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨f, ws, bd, hfr'.trans hfr, hB, hb,
     ⟨hat.body, hat.noRegion, ⟨blk, c0, i0, h1, h2, h3, h4, h5, ?_⟩, hat.tyEq,
       (hpm f ws bd hfr hb).2.guard _ _⟩, hch,
-    chain_keep ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
+    chain_keep (hob := hot) ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
       (rootFits_re hC (hfr ▸ hro)) hsz,
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
-      hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo,
+      hkc (fun _ => hot), ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo,
       topKont_keep htk fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).1⟩
   · refine inv_keepTG hinv ⟨ws, hfr'.trans hfr⟩
       (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
