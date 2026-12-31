@@ -68,6 +68,10 @@ pub enum IRoot {
     /// with `f: fn() -> T`). It names no place: the run node knows what the
     /// value gives back (`apply::Sigma::gives`).
     Given,
+    /// What the results of the runs of value `i` of the interface point into
+    /// (true: capture `i`): only the target of the part `puts` (`m().push(a)`,
+    /// hole hunt round 35). The run node knows it (`apply::Sigma::gives`).
+    Result(u32, bool),
     /// The `rc` group of a type definition.
     Group(AdtId),
 }
@@ -356,6 +360,11 @@ pub struct Run {
     /// that place: it is a place of the value. A caller changes the places
     /// that each value that it gives for the run gives back.
     pub ret_changed: bool,
+    /// The change of `ret_changed` can be behind a reference in the place that
+    /// the result points into (`m()[0].clear()` with `m: fn() -> &Vec<&Vec<u64>>`).
+    /// If not, the changes are at or below that place only (`m().clear()`), and
+    /// the places behind it stay as they are.
+    pub ret_deep: bool,
     /// The body reads a place that a result of the run points into (issue
     /// #156). A caller reads the places that its values give back.
     pub ret_read: bool,
@@ -458,11 +467,22 @@ pub struct Via {
     pub value: u32,
     /// True if `value` is a capture of the closure.
     pub capture: bool,
+    /// True if the code is a result of `value` (`let c = z(); c(f)`, hole
+    /// hunt round 38).
+    pub result: bool,
     /// The index of the argument of that run that gets the value.
     pub arg: u32,
     /// The body can give the value there more than once (two run nodes, or
     /// a run node in a loop).
     pub again: bool,
+}
+
+impl Via {
+    /// The key of the runs of the code (`Run::param`, `capture`, `result`).
+    #[must_use]
+    pub const fn key(&self) -> RunKey {
+        (self.value, self.capture, self.result)
+    }
 }
 
 /// How a body runs a function value of its interface as a task.
@@ -1130,6 +1150,38 @@ pub struct HeldResult {
     /// operation of a handler of a caller, a task, or code of a caller that
     /// is no value of the interface.
     pub other: bool,
+    /// What other threads do while a thread changes the result.
+    pub threads: Threads,
+}
+
+/// The values of the interface that other threads use while one thread changes a
+/// result (hole hunt round 31).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Threads {
+    /// The values that can run on another thread: what they read must not
+    /// overlap the result, too.
+    pub reads: BTreeSet<(u32, bool)>,
+    /// The values whose results another thread uses
+    /// (`s.spawn(|| m().push(1)); print(n()[0])`).
+    pub with: BTreeSet<(u32, bool)>,
+    /// Two tasks use the result of the value itself, and one changes it. The two
+    /// runs can get separate places (`TaskHow::apart`, a parallel step).
+    pub twice: bool,
+}
+
+impl Threads {
+    /// True if no other thread uses a value.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reads.is_empty() && self.with.is_empty() && !self.twice
+    }
+
+    /// Adds the values of `more`.
+    pub fn join(&mut self, more: &Self) {
+        self.reads.extend(more.reads.iter().copied());
+        self.with.extend(more.with.iter().copied());
+        self.twice |= more.twice;
+    }
 }
 
 /// One step of the path of a row bound (ADR 0014).

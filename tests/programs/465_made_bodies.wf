@@ -1,0 +1,233 @@
+// Hole hunt round 30: a function gives its body back in a closure. The node
+// that runs the closure has the errors of the body.
+
+struct Buf { items: Vec<u64> }
+
+fn eat(b: Buf) { print(b.items.len()) }
+fn call(f: fn()) { f() }
+
+// The closure holds the result of `f` while it runs `g`.
+mod held_result {
+    fn mk<T>(f: fn() -> T, g: fn(), u: fn(T)) -> fn() { || { let r = f(); g(); u(r) } }
+
+    fn bad() {
+        let b = [1]
+        let z = mk(|| b.get(0), || { b.clear(); b.push(2) }, |r| print(r))
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let b = [1]
+        let c = [5]
+        let z = mk(|| b.get(0), || { c.clear(); c.push(2) }, |r| print(r))
+        z()
+        // The result is no reference.
+        let y = mk(|| b.len(), || { b.clear(); b.push(2) }, |r| print(r))
+        y()
+    }
+}
+
+// One value runs two times, and the closure keeps a reference across the
+// second run only.
+mod second_run {
+    fn mk(b: &Vec<u64>, f: fn(), g: fn()) -> fn() { || { f(); let r = &b[0]; g(); print(r) } }
+
+    fn bad() {
+        let b = [1]
+        let h = || { b.clear(); b.push(2) }
+        let z = mk(&b, h, h)
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let b = [1]
+        let c = [5]
+        let h = || c.push(2)
+        let z = mk(&b, h, h)
+        z()
+    }
+}
+
+// The closure runs `g` while its task reads `b`.
+mod task_race {
+    fn mk(b: &Vec<u64>, g: fn()) -> fn() { || { scope { s => s.spawn(|| print(b.len())); g(); () } } }
+
+    fn bad() {
+        let b = [1]
+        let z = mk(&b, || { b.clear(); b.push(2) })
+        z() //~ W0312
+    }
+
+    fn ok() {
+        let b = [1]
+        let c = [5]
+        let z = mk(&b, || c.push(b[0]))
+        z()
+    }
+}
+
+// The closure changes a place three references behind its capture.
+mod three_references {
+    fn mk(s: &Vec<&Vec<&Vec<u64>>>) -> fn() { || { s[0][0].clear() } }
+
+    fn bad() {
+        let w = [1]
+        let s = [&w]
+        let t = [&s]
+        let a = w.get(0)
+        let z = mk(&t)
+        z()
+        print(a) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let s = [&w]
+        let t = [&s]
+        let a = x.get(0)
+        let z = mk(&t)
+        z()
+        print(a)
+    }
+}
+
+// The closure holds a `once` closure two times.
+mod once_two_times {
+    fn both(f: fn(), g: fn()) -> fn() { || { f(); g() } }
+    fn outer(h: fn()) -> fn() { both(h, h) }
+    fn inner(h: fn()) { call(both(|| h(), || h())) }
+    fn apart(h: fn()) -> fn() { both(h, || print(1)) }
+
+    fn bad() {
+        let b = Buf { items: [1] }
+        let z = outer(|| eat(b)) //~ W0502
+        z()
+    }
+
+    fn bad_inner() {
+        let b = Buf { items: [1] }
+        inner(|| eat(b)) //~ W0502
+    }
+
+    fn bad_value() {
+        let b = Buf { items: [1] }
+        let c = || eat(b)
+        let t = both
+        let z = t(c, c) //~ W0502
+        z()
+    }
+
+    fn ok() {
+        let b = Buf { items: [1] }
+        let z = apart(|| eat(b))
+        z()
+    }
+}
+
+// A closure gives a list with the reference `u` to code of a caller, and
+// another closure runs it.
+mod two_closures {
+    fn one(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) -> fn() { || { let s = [u]; f(&s) } }
+    fn two(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) -> fn() { || { let z = one(u, f); z() } }
+
+    fn bad() {
+        let x = [3]
+        let e = &x[0]
+        let z = two(&x, |s| s[0].clear())
+        z()
+        print(e) //~ W0301
+    }
+
+    fn ok() {
+        let x = [3]
+        let e = &x[0]
+        let z = two(&x, |s| print(s[0].len()))
+        z()
+        print(e)
+    }
+}
+
+// A callback gives back a closure or a reference, and the body changes a
+// place behind it.
+mod given_back {
+    fn clear(s: &Vec<&Vec<u64>>) -> fn() { || { s[0].clear() } }
+    fn show(s: &Vec<&Vec<u64>>) -> fn() { || { print(s[0].len()) } }
+    fn call(f: fn()) { f() }
+    fn run(m: fn(&Vec<&Vec<u64>>) -> fn(), s: &Vec<&Vec<u64>>) { let q = m(s); q() }
+    fn own(m: fn(&Vec<&Vec<u64>>) -> fn(), u: &Vec<u64>) -> fn() { || { let s = [u]; call(m(&s)) } }
+    fn first(m: fn() -> &Vec<&Vec<u64>>) { let q = m(); q[0].clear() }
+
+    fn bad() {
+        let w = [1]
+        let s = [&w]
+        let a = w.get(0)
+        run(clear, &s)
+        print(a) //~ W0301
+    }
+
+    fn bad_local() {
+        let w = [1]
+        let a = w.get(0)
+        let z = own(clear, &w)
+        z()
+        print(a) //~ W0301
+    }
+
+    fn bad_ref() {
+        let w = [1]
+        let s = [&w]
+        let a = w.get(0)
+        first(|| &s)
+        print(a) //~ W0301
+    }
+
+    fn keep(u: &Vec<u64>, m: fn(&Vec<&Vec<u64>>) -> fn(), v: &Vec<&Vec<u64>>) {
+        let k = u.get(0)
+        let q = m(v)
+        q()
+        print(k)
+    }
+
+    fn bad_caller() {
+        let w = [1]
+        let s = [&w]
+        keep(&w, clear, &s) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        let s = [&w]
+        let a = w.get(0)
+        let b = x.get(0)
+        run(show, &s)
+        print(a)
+        run(clear, &s)
+        keep(&x, clear, &s)
+        print(b)
+    }
+}
+
+// Code of a caller puts a reference into a list and gives the list to a
+// callback. Two functions are on the way.
+mod list_of_code {
+    fn slot(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) { let s = [u]; f(&s) }
+    fn call(f: fn()) { f() }
+    fn inner(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) { let v = slot; call(|| v(u, f)) }
+    fn outer(u: &Vec<u64>, f: fn(&Vec<&Vec<u64>>)) { inner(u, f) }
+
+    fn bad() {
+        let x = [3]
+        let e = &x[0]
+        outer(&x, |s| s[0].clear())
+        print(e) //~ W0301
+    }
+
+    fn ok() {
+        let x = [3]
+        let e = &x[0]
+        outer(&x, |s| print(s[0].len()))
+        print(e)
+    }
+}

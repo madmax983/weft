@@ -1225,6 +1225,7 @@ pub fn emit_parts(
     let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
     let fn_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
+    let fn_run_reads: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_inherited: Vec<crate::analysis::tasks::Inherited>;
     let fn_turn_at: Vec<crate::analysis::tasks::TurnAt>;
     let mut task_effects: std::collections::BTreeSet<String>;
@@ -1261,6 +1262,7 @@ pub fn emit_parts(
             run_multi: Vec::new(),
             own_lends: Vec::new(),
             run_lends: Vec::new(),
+            run_reads: Vec::new(),
             value_lends: Vec::new(),
             copy_lends: Vec::new(),
             run_writes: std::collections::BTreeSet::new(),
@@ -1328,6 +1330,7 @@ pub fn emit_parts(
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
         fn_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
+        fn_run_reads = only_runs(&em.facts.reads_at, &std::mem::take(&mut em.run_reads));
         fn_inherited = std::mem::take(&mut em.run_during);
         fn_turn_at = std::mem::take(&mut em.turn_at);
         fn_then = then_runs(em.facts, &fn_run_at, &em.then_runs);
@@ -1401,6 +1404,7 @@ pub fn emit_parts(
     // before the closures: a closure that a clause makes starts from the
     // states of the clause.
     let task_ids_all = hx.task_ids.clone();
+    let mut closure_diags: Vec<Diagnostic> = Vec::new();
     let mut clause_entries = Vec::new();
     let mut clause_stored: Vec<(weft_ir::BodyId, templates::Stored)> = Vec::new();
     // A clause inside a closure body is a part of the facts of the closure
@@ -1449,6 +1453,7 @@ pub fn emit_parts(
                 runs: &mut closure_runs,
                 escapes: &mut closure_escapes,
                 w0314: &mut w0314,
+                late: &mut closure_diags,
                 task_ends: &mut task_end_list,
                 task_frames: &mut task_frames,
                 waits: &mut fn_waits,
@@ -1512,6 +1517,7 @@ pub fn emit_parts(
                 runs: &mut closure_runs,
                 escapes: &mut closure_escapes,
                 w0314: &mut w0314,
+                late: &mut closure_diags,
                 task_ends: &mut task_end_list,
                 task_frames: &mut task_frames,
                 waits: &mut fn_waits,
@@ -1666,8 +1672,21 @@ pub fn emit_parts(
         .filter_map(|x| x.vars.first().map(|&v| (v, x.vars.clone())))
         .collect();
     let handled_entries = handled_entries(p, &comp, &table);
-    let mut diags = stored_behind(p, &tys, facts, &roots, body, &stored);
-    diags.extend(kept_escapes(p, &tys, facts, &roots, entry, &returns));
+    let mut diags = stored_behind(p, &tys, facts, &roots, (entry, body), &stored);
+    let own_bodies: Vec<weft_ir::BodyId> = std::iter::once(entry)
+        .chain(comp.iter().copied().filter(|&b| {
+            b != entry && p.closure_of(b).is_none() && alpha::unit_closure(p, b).is_none()
+        }))
+        .collect();
+    diags.extend(kept_escapes(
+        p,
+        &tys,
+        facts,
+        &roots,
+        &own_bodies,
+        (&returns, &hx.clause_returns),
+    ));
+    diags.append(&mut closure_diags);
     // The run nodes of rule D, form 3 (plan stage R0z Q01), from the tables
     // of the last run of the analysis: the caller of the emit takes them.
     crate::analysis::clause::sink_kept(crate::analysis::clause::kept_nodes(p, &hx));
@@ -1684,7 +1703,7 @@ pub fn emit_parts(
     diags.extend(checks::w0314(&w0314));
     // The rest of the handled body at each `resume` of a clause: it needs
     // the owners of the roots.
-    handlers::continuations(
+    let rests = handlers::continuations(
         &handlers::Tables {
             p,
             tys: &tys,
@@ -1772,9 +1791,15 @@ pub fn emit_parts(
     );
     // The places that the body changes while it holds a result of a value of
     // its interface (`Run::over`).
+    let inner_uses = gret::inner_uses(&runs);
     let fn_during = crate::analysis::tasks::add_over(
         fn_during,
-        gret::held_over(facts, &roots, (&fn_after, &returns), &hx.gret_puts),
+        gret::held_over(
+            facts,
+            &roots,
+            (&fn_after, &returns),
+            (&hx.gret_puts, &inner_uses, &table.instructions()),
+        ),
     );
     generic::item_values(p, &tys, sums, &comp, &names, facts);
     // The parts `drops` and `holds` of a generic body.
@@ -1792,14 +1817,36 @@ pub fn emit_parts(
     };
     // The runs whose results the body changes (issue #156).
     mark_ret_changed(
-        gret::changed_keys(facts, &roots, (&fn_run_at, &fn_run_lends)),
+        &gret::changed_keys(facts, &roots, (&fn_run_reads, &fn_run_lends)),
         &mut runs,
     );
     // The part `held_results` (plan stage R0z GENERIC).
+    // The closures and the clauses of the component run values of the
+    // interface too (hole hunt round 29).
+    let mut more: Vec<gret::RunAt> = hx.inner_run_at.clone();
+    more.extend(handlers::clause_run_at(p, &table, &hx, &hx.inner_clause_at));
+    // The body of a clause can hold the result itself: its own nodes.
+    more.extend(fn_clause_at.iter().chain(&hx.inner_clause_at).map(|x| x.1));
+    // A task that runs a value: the nodes where it starts and ends.
+    let mut in_tasks: Vec<gret::RunAt> = Vec::new();
+    for &(t, param, capture, _) in fn_task_runs.iter().chain(&hx.inner_task_runs) {
+        let at = facts.spawned_at.iter().chain(&facts.joined_at);
+        in_tasks.extend(at.filter(|x| x.0 == t).map(|x| (param, capture, x.1)));
+    }
+    // A `resume` runs each value that the rest of the handled body runs.
+    rest_runs(&rests, &fn_run_at, &in_tasks, &mut more);
+    let calls = table.instructions();
     let held_results = gret::finish(
         facts,
         &roots,
         (&fn_run_at, &returns),
+        &gret::More {
+            runs: &more,
+            tasks: &in_tasks,
+            inner_uses: &inner_uses,
+            aparts: &fn_aparts,
+            nodes: &calls,
+        },
         (&hx.gret_puts, &hx.gret_up),
     );
     facts.normalize();
@@ -2301,19 +2348,14 @@ fn read_after(
     out
 }
 
-/// Sets `RunOf::ret_changed` and `RunOf::ret_read` of each run of a key of
-/// `changed` and `read` (issue #156).
-fn mark_ret_changed(
-    (changed, read): gret::RetKeys,
-    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
-) {
+/// Sets `RunOf::ret_changed`, `RunOf::ret_deep` and `RunOf::ret_read` of each
+/// run of a key of `keys` (issue #156).
+fn mark_ret_changed(keys: &gret::RetKeys, runs: &mut [(crate::analysis::transfer::RunOf, bool)]) {
     for (r, _) in runs.iter_mut() {
-        if r.result {
-            continue;
-        }
         let key = (r.param, r.capture);
-        r.ret_changed |= changed.contains(&key);
-        r.ret_read |= read.contains(&key);
+        r.ret_changed |= keys.changed.contains(&key);
+        r.ret_deep |= keys.deep.contains(&key);
+        r.ret_read |= keys.read.contains(&key);
     }
 }
 
@@ -3202,14 +3244,22 @@ fn only_run_lends(
     facts: &FnFacts,
     run_lends: &[(weft_facts::NodeId, PlaceId)],
 ) -> std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)> {
+    only_runs(&facts.lends_mut, run_lends)
+}
+
+/// The rows of `runs` whose copies in `all` are all of `runs`.
+fn only_runs(
+    all: &[(weft_facts::NodeId, PlaceId)],
+    runs: &[(weft_facts::NodeId, PlaceId)],
+) -> std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)> {
     let mut left: std::collections::BTreeMap<(weft_facts::NodeId, PlaceId), usize> =
         std::collections::BTreeMap::new();
-    for r in run_lends {
+    for r in runs {
         let e = left.entry(*r).or_default();
         *e = e.saturating_add(1);
     }
     let mut out: std::collections::BTreeSet<_> = left.keys().copied().collect();
-    for r in &facts.lends_mut {
+    for r in all {
         if let Some(e) = left.get_mut(r) {
             if *e == 0 {
                 out.remove(r);
@@ -3286,9 +3336,9 @@ fn capture_reads(
         .collect()
 }
 
-/// The reads through the references behind each reference parameter of body
-/// `b`, if it can have two of them (`fn f(a: &(&T, &U)) { change(a.0);
-/// read(a.1) }`): the value behind the parameter has them, not a variable.
+/// The reads through the references behind each parameter of body `b`, if it
+/// can have two of them (`fn f(a: &(&T, &U)) { change(a.0); read(a.1) }`):
+/// the value behind the parameter has them, not a variable.
 fn param_reads(
     p: &weft_ir::Program,
     tys: &mut weft_ir::TyTable,
@@ -3303,8 +3353,12 @@ fn param_reads(
             continue;
         };
         let ty = body.locals.get(l.index()).map(|x| x.ty);
-        let Some(&weft_ir::Ty::Ref(inner)) = ty.and_then(|t| tys.try_get(t)) else {
+        let Some(ty) = ty else {
             continue;
+        };
+        let inner = match tys.try_get(ty) {
+            Some(&weft_ir::Ty::Ref(inner)) => inner,
+            _ => ty,
         };
         if !crate::analysis::apply::many_refs(tys, inner, false) {
             continue;
@@ -3674,6 +3728,9 @@ struct ClosureOut<'a, 'b> {
     /// The capabilities that leave their handler that a closure body found
     /// (W0313, plan stage F17).
     escapes: &'b mut Vec<(weft_ir::HandlerId, crate::analysis::clause::Escape)>,
+    /// The W0204 errors of the closures that leave a closure body
+    /// ([`kept_escapes`]).
+    late: &'b mut Vec<Diagnostic>,
     /// W0314 of the bodies (plan stage F19).
     w0314: &'b mut Vec<(weft_ir::Span, String)>,
     /// The ends of the tasks of the bodies (`templates::task_end_lends`).
@@ -3998,6 +4055,7 @@ fn closure_summary(
     let closure_opaque: Vec<weft_facts::TaskId>;
     let closure_made_kept: Vec<crate::analysis::apply::Pair>;
     let closure_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
+    let closure_run_reads: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let closure_unknown: bool;
     param_slots(p, &mut tys, &mut facts, &mut roots, &mut holders, cb);
     let (returns, aborts, runs, made, (run_nodes, own_lends, started, mut closure_task_effects)) = {
@@ -4028,6 +4086,7 @@ fn closure_summary(
             run_multi: Vec::new(),
             own_lends: Vec::new(),
             run_lends: Vec::new(),
+            run_reads: Vec::new(),
             value_lends: Vec::new(),
             copy_lends: Vec::new(),
             run_writes: std::collections::BTreeSet::new(),
@@ -4098,6 +4157,7 @@ fn closure_summary(
         closure_turn_at = std::mem::take(&mut em.turn_at);
         closure_made_kept = std::mem::take(&mut em.made_kept);
         closure_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
+        closure_run_reads = only_runs(&em.facts.reads_at, &std::mem::take(&mut em.run_reads));
         closure_opaque = std::mem::take(&mut em.code_opaque);
         closure_then = then_runs(em.facts, &em.run_at, &em.then_runs);
         closure_waits = waits_of_calls(std::mem::take(&mut em.waits), &table);
@@ -4128,6 +4188,7 @@ fn closure_summary(
     let mut clause_hows: Vec<crate::analysis::tasks::RawHow> = Vec::new();
     let mut clause_turns = Vec::new();
     let mut clause_at: Vec<(weft_ir::BodyId, (u32, bool, weft_facts::NodeId))> = Vec::new();
+    let mut rests = handlers::Rests::new();
     let mut clause_inherited: Vec<crate::analysis::tasks::Inherited> = Vec::new();
     // The clauses inside the closure body (stage R0d): their facts, then the
     // code of each clause at the nodes that run it, as in [`emit_parts`].
@@ -4144,6 +4205,8 @@ fn closure_summary(
         clauses.sort();
         let (mut stored, mut cruns, mut escs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut w0314, mut ends, mut frames_of) = (Vec::new(), Vec::new(), Vec::new());
+        // The facts of the item report them.
+        let mut late_diags = Vec::new();
         for c in clauses {
             let (_, _, u, r, (st, (c_at, c_during))) = emit_clause(
                 &ClosureCx {
@@ -4167,6 +4230,7 @@ fn closure_summary(
                     runs: &mut cruns,
                     escapes: &mut escs,
                     w0314: &mut w0314,
+                    late: &mut late_diags,
                     task_ends: &mut ends,
                     task_frames: &mut frames_of,
                     waits: &mut closure_waits,
@@ -4209,7 +4273,7 @@ fn closure_summary(
         );
         hx.op_places.clause_changes = late.clause_changes();
         owned_locals(&mut facts, &roots, &vars);
-        handlers::continuations(
+        rests = handlers::continuations(
             &handlers::Tables {
                 p,
                 tys: &tys,
@@ -4269,8 +4333,9 @@ fn closure_summary(
         &slot_changes(&facts),
     );
     let self_read = slot_holds.self_read(&facts, en, &facts.mutates_at, &hx.self_reads);
+    let inner_uses = gret::inner_uses(&runs);
     mark_ret_changed(
-        gret::changed_keys(&facts, &roots, (&closure_run_at, &closure_run_lends)),
+        &gret::changed_keys(&facts, &roots, (&closure_run_reads, &closure_run_lends)),
         &mut runs,
     );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
@@ -4369,6 +4434,7 @@ fn closure_summary(
     ));
     crate::analysis::tasks::add_inner(&mut closure_hows, &closure_inner_hows);
     closure_hows.append(&mut clause_hows);
+    let own_run_at = closure_run_at.len();
     let closure_run_at: Vec<(u32, bool, weft_facts::NodeId)> = closure_run_at
         .into_iter()
         .chain(closure_clause_run_at)
@@ -4391,6 +4457,35 @@ fn closure_summary(
         // No node of the entry block: hold each value that the body runs
         // (fail closed).
         None => closure_run_at.iter().map(|&(j, c, _)| (j, c)).collect(),
+    };
+    // The results that the closure holds across the values that it runs (hole
+    // hunt round 30), as in the function.
+    let held_results = {
+        let mut more: Vec<gret::RunAt> = closure_run_at.iter().skip(own_run_at).copied().collect();
+        more.extend(&hx.inner_run_at);
+        more.extend(handlers::clause_run_at(p, &table, &hx, &hx.inner_clause_at));
+        more.extend(clause_at.iter().chain(&hx.inner_clause_at).map(|x| x.1));
+        let mut in_tasks: Vec<gret::RunAt> = Vec::new();
+        for &(t, param, capture, _) in closure_task_runs.iter().chain(&hx.inner_task_runs) {
+            let at = facts.spawned_at.iter().chain(&facts.joined_at);
+            in_tasks.extend(at.filter(|x| x.0 == t).map(|x| (param, capture, x.1)));
+        }
+        let own: Vec<gret::RunAt> = closure_run_at.iter().take(own_run_at).copied().collect();
+        rest_runs(&rests, &own, &in_tasks, &mut more);
+        let calls = table.instructions();
+        gret::held_results(
+            &facts,
+            &roots,
+            (&own, &returns),
+            &gret::More {
+                runs: &more,
+                tasks: &in_tasks,
+                inner_uses: &inner_uses,
+                aparts: &closure_aparts,
+                nodes: &calls,
+            },
+            (&hx.gret_puts, &hx.gret_up),
+        )
     };
     // The nodes of the clauses too: a task that the clause starts runs while
     // the clause runs the value, and the rest of the clause is code after it.
@@ -4428,7 +4523,12 @@ fn closure_summary(
     );
     let closure_during = crate::analysis::tasks::add_over(
         closure_during,
-        gret::held_over(&facts, &roots, (&closure_after, &returns), &hx.gret_puts),
+        gret::held_over(
+            &facts,
+            &roots,
+            (&closure_after, &returns),
+            (&hx.gret_puts, &inner_uses, &table.instructions()),
+        ),
     );
     let ret_linear = crate::analysis::summarize::ret_linear(p, &tys, &returns, cb);
     let mut made_kept: Vec<crate::analysis::apply::Pair> = closure_made_kept
@@ -4482,6 +4582,7 @@ fn closure_summary(
         },
     );
     sum.ret.linear = ret_linear;
+    sum.held_results = held_results;
     let mut closure_turn_at = closure_turn_at;
     closure_turn_at.extend(handlers::clause_turns(
         p,
@@ -4568,6 +4669,25 @@ fn closure_summary(
         .collect();
     sum.tasks = started;
     Ok(sum)
+}
+
+/// Adds to `more` the runs of `own`, `more` and `in_tasks` that the rest of a
+/// handled body does (`rests`), at its `Resume` node: a `resume` runs each
+/// value that the rest runs.
+fn rest_runs(
+    rests: &handlers::Rests,
+    own: &[gret::RunAt],
+    in_tasks: &[gret::RunAt],
+    more: &mut Vec<gret::RunAt>,
+) {
+    for (r, nodes) in rests {
+        let at = own.iter().chain(more.iter()).chain(in_tasks);
+        let in_rest: Vec<gret::RunAt> = at
+            .filter(|x| nodes.contains(&x.2))
+            .map(|x| (x.0, x.1, *r))
+            .collect();
+        more.extend(in_rest);
+    }
 }
 
 /// The spawn sites of `started` (part `tasks` of a closure body) whose
@@ -4800,6 +4920,7 @@ fn emit_closure(
         run_multi: Vec::new(),
         own_lends: Vec::new(),
         run_lends: Vec::new(),
+        run_reads: Vec::new(),
         value_lends: Vec::new(),
         copy_lends: Vec::new(),
         run_writes: std::collections::BTreeSet::new(),
@@ -4850,6 +4971,9 @@ fn emit_closure(
     out.task_ends.append(&mut em.task_end_list);
     out.task_frames.append(&mut em.task_frames);
     out.stored.append(&mut em.stored);
+    let returns = std::mem::take(&mut em.returns);
+    fhx.inner_run_at.append(&mut em.run_at);
+    fhx.inner_task_runs.append(&mut em.task_runs);
     let union = em.union.take().unwrap_or_default();
     // The clauses of the handlers inside the closure body (stage R0d), from
     // the states of the analysis of the closure body. A clause has a lower
@@ -4875,8 +4999,9 @@ fn emit_closure(
                 escapes: &[],
                 task_ids: cx.task_ids,
             };
-            let (entry, stored, union, _runs, _started) =
+            let (entry, stored, union, _runs, (_started, (at, _during))) =
                 emit_clause(&ccx, out, (&mut hx, &frames, &splices), c)?;
+            fhx.inner_clause_at.extend(at.into_iter().map(|x| (c, x)));
             inner.push(InnerClause {
                 body: c,
                 entry,
@@ -4885,6 +5010,14 @@ fn emit_closure(
             });
         }
     }
+    out.late.extend(kept_escapes(
+        p,
+        out.tys,
+        out.facts,
+        out.roots,
+        unit,
+        (&returns, &hx.clause_returns),
+    ));
     // The runs of clauses at the performs of the body through a captured
     // capability (plan stage F16): `handlers::project` of the component
     // gives them the code of the clause.
@@ -4919,8 +5052,13 @@ fn emit_closure(
     fhx.frame_refs.append(&mut hx.frame_refs);
     fhx.frame_vars.append(&mut hx.frame_vars);
     // What the callees of this body change before an operation: a clause of
-    // the function that runs at a node of this body sees it.
+    // the function that runs at a node of this body sees it. The same for
+    // the places that a callee gives to an operation, and the references that
+    // it keeps across one (hole hunt round 29).
     let ops = std::mem::take(&mut hx.op_places);
+    fhx.inner_ops.at.extend(ops.at);
+    fhx.inner_ops.kept.extend(ops.kept);
+    fhx.inner_ops.read.extend(ops.read);
     fhx.inner_ops.first.extend(ops.first);
     fhx.inner_ops.run_changes.extend(ops.run_changes);
     // The parameter seeds that the runs in this body give (stage RCODE-P1).
@@ -5005,6 +5143,9 @@ fn merge_handlers(
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
     into.cap_runs.append(&mut from.cap_runs);
+    into.gret_up.append(&mut from.gret_up);
+    into.inner_task_runs.append(&mut from.inner_task_runs);
+    into.gret_puts.append(&mut from.gret_puts);
 }
 
 /// The bodies of each closure body of the component `comp` (stage R0d):
@@ -5313,6 +5454,7 @@ fn emit_clause(
         run_multi: Vec::new(),
         own_lends: Vec::new(),
         run_lends: Vec::new(),
+        run_reads: Vec::new(),
         value_lends: Vec::new(),
         copy_lends: Vec::new(),
         run_writes: std::collections::BTreeSet::new(),
@@ -5364,6 +5506,10 @@ fn emit_clause(
     // onto the places of the arguments after the projection
     // (`handlers::map_stored`).
     let stored = std::mem::take(&mut em.stored);
+    let returns = std::mem::take(&mut em.returns);
+    em.hx.clause_returns.insert(cb, returns);
+    let task_runs = std::mem::take(&mut em.task_runs);
+    em.hx.inner_task_runs.extend(task_runs);
     let union = em.union.take().unwrap_or_default();
     let waits = waits_of_calls(std::mem::take(&mut em.waits), out.table);
     out.waits.add(waits);
@@ -6033,7 +6179,7 @@ fn stored_behind(
     tys: &weft_ir::TyTable,
     facts: &FnFacts,
     roots: &alpha::Roots,
-    body: &weft_ir::Body,
+    (entry, body): (weft_ir::BodyId, &weft_ir::Body),
     stored: &[templates::Stored],
 ) -> Vec<Diagnostic> {
     use weft_syntax::diag::Code;
@@ -6054,6 +6200,19 @@ fn stored_behind(
                     .get(into_root.index())
                     .map_or_else(String::new, |r| r.name.clone());
                 format!("into an `rc` object of type `{name}`")
+            }
+            // `fn f(m: fn() -> &Vec<&u64>) { let w = [1]; m().push(&w[0]) }`
+            // (hole hunt round 35). For the result of a parameter of a clause,
+            // the code that performs the operation has the place.
+            Some(alpha::Role::Gret(i, capture)) => {
+                if !crate::analysis::transfer::gives_refs(p, tys, entry, (i, capture)) {
+                    continue;
+                }
+                let name = p.closure_of(entry).filter(|_| capture).map_or_else(
+                    || crate::analysis::transfer::param_name(p, entry, i),
+                    |(c, _)| alpha::capture_name(p, c, i),
+                );
+                format!("behind the result of `{name}`")
             }
             _ => continue,
         };
@@ -6147,6 +6306,17 @@ fn stored_behind(
     out
 }
 
+/// Where a closure that leaves a body is ([`kept_escapes`]).
+#[derive(Clone, Copy)]
+enum Into {
+    /// In the result.
+    Result,
+    /// Behind a place of the interface.
+    Place(PlaceId),
+    /// In a variable of the maker.
+    Var(crate::analysis::Key),
+}
+
 /// The W0204 check of the `Kept` captures of a closure that leaves the
 /// body (stage F13, the `late_stores` of the old lowering): a closure that
 /// the function gives back, or puts into a heap slot of an interface place,
@@ -6162,14 +6332,51 @@ fn kept_escapes(
     tys: &weft_ir::TyTable,
     facts: &FnFacts,
     roots: &alpha::Roots,
-    entry: weft_ir::BodyId,
-    returns: &[crate::analysis::State],
+    unit: &[weft_ir::BodyId],
+    (returns, clause_returns): (
+        &[crate::analysis::State],
+        &std::collections::BTreeMap<weft_ir::BodyId, Vec<crate::analysis::State>>,
+    ),
 ) -> Vec<Diagnostic> {
     use crate::analysis::FnVal;
     use weft_syntax::diag::Code;
     let mut out = Vec::new();
-    let Some(body) = p.body(entry) else {
+    let Some((&entry, body)) = unit.first().and_then(|b| Some((b, p.body(*b)?))) else {
         return out;
+    };
+    // The locals of the maker of a closure body stay at the return: a
+    // closure in one of them leaves the body too.
+    let closure = p.closure_of(entry).is_some();
+    let of_maker = |b: weft_ir::BodyId| closure && !unit.contains(&b);
+    // The variables of the makers that the closure body captures.
+    let captured = |k: crate::analysis::Key| {
+        let Some((c, d)) = p.closure_of(entry) else {
+            return false;
+        };
+        (0..d.captures.len()).any(|j| {
+            crate::analysis::apply::made_capture_source(p, c, j, k.0)
+                .and_then(|q| alpha::owner_local(p, k.0, q.local).ok())
+                == Some(k)
+        })
+    };
+    // The clause that a body of the unit is in: its locals have their last
+    // values at the return of the clause, not at the return of the unit.
+    let clause_of = |b: weft_ir::BodyId| {
+        let mut at = b;
+        for _ in 0..=p.bodies.len() {
+            let x = p.body(at)?;
+            match x.kind {
+                weft_ir::BodyKind::Clause(..) => return Some(at),
+                weft_ir::BodyKind::Handled(_) | weft_ir::BodyKind::Scope(_) => at = x.parent?,
+                _ => return None,
+            }
+        }
+        None
+    };
+    let who = if closure {
+        format!("a closure of `{}`", facts.name)
+    } else {
+        format!("`{}`", facts.name)
     };
     let ret_span = body
         .blocks
@@ -6186,21 +6393,28 @@ fn kept_escapes(
                         | alpha::Role::Held(..)
                         | alpha::Role::Group
                         | alpha::Role::Caller
+                        | alpha::Role::Gret(..)
                 )
-            )
+            ) || matches!(roots.role(i.root), Some(alpha::Role::Local(k)) if of_maker(k.0))
         })
     };
     for st in returns {
         // The closures that leave: the result, and the heap slots of the
         // places of the callers, each with the references that it holds.
-        let mut leaving: Vec<(Option<PlaceId>, crate::analysis::AbsVal)> = Vec::new();
-        leaving.push((None, st.value((entry, body.ret), &[]).flat()));
+        let mut leaving: Vec<(Into, crate::analysis::AbsVal)> = Vec::new();
+        leaving.push((Into::Result, st.value((entry, body.ret), &[]).flat()));
         for (q, fns) in st.behind_fns() {
             if interface(*q) {
                 let mut v = crate::analysis::AbsVal::none();
                 v.fns.clone_from(fns);
                 v.refs = st.behind().get(q).cloned().unwrap_or_default();
-                leaving.push((Some(*q), v));
+                leaving.push((Into::Place(*q), v));
+            }
+        }
+        for (k, t) in st.trees().filter(|(k, _)| of_maker(k.0)) {
+            let v = t.flat();
+            if !v.fns.is_empty() && captured(*k) {
+                leaving.push((Into::Var(*k), v));
             }
         }
         for (into, v) in leaving {
@@ -6230,14 +6444,14 @@ fn kept_escapes(
                     if cap.mode != weft_ir::CaptureMode::Kept {
                         continue;
                     }
-                    // The variable of the entry body that the capture shares,
-                    // through the `Kept` and `ByRef` captures of the makers (a
+                    // The variable of a body of the unit that the capture
+                    // shares, through the `Kept` and `ByRef` captures of the makers (a
                     // capture of a capture, `env.j`, has a projection).
-                    let Some(src) = crate::analysis::apply::made_capture_source(p, c, j, entry)
-                    else {
-                        continue;
-                    };
-                    let Ok(k) = alpha::owner_local(p, entry, src.local) else {
+                    let found = unit.iter().find_map(|&b| {
+                        let src = crate::analysis::apply::made_capture_source(p, c, j, b)?;
+                        Some((alpha::owner_local(p, b, src.local).ok()?, src))
+                    });
+                    let Some((k, src)) = found else {
                         continue;
                     };
                     let path: Vec<crate::analysis::PathStep> = src
@@ -6251,7 +6465,16 @@ fn kept_escapes(
                             _ => None,
                         })
                         .collect();
-                    let src = st.value(k, &path).flat();
+                    let src = clause_of(k.0).map_or_else(
+                        || st.value(k, &path).flat(),
+                        |c| {
+                            let mut v = crate::analysis::AbsVal::none();
+                            for st in clause_returns.get(&c).into_iter().flatten() {
+                                v.join(&st.value(k, &path).flat());
+                            }
+                            v
+                        },
+                    );
                     work.extend(src.fns.iter().cloned());
                     for &r in &src.refs {
                         let Some(root) = facts.places.get(r.index()).map(|i| i.root) else {
@@ -6263,10 +6486,14 @@ fn kept_escapes(
                         let Some(alpha::Role::Local(key)) = roots.role(root) else {
                             continue;
                         };
-                        if seen.contains(&(into.is_some(), root)) {
+                        if of_maker(key.0) {
                             continue;
                         }
-                        seen.push((into.is_some(), root));
+                        let stored = !matches!(into, Into::Result);
+                        if seen.contains(&(stored, root)) {
+                            continue;
+                        }
+                        seen.push((stored, root));
                         let d = p
                             .bodies
                             .get(key.0.index())
@@ -6281,19 +6508,27 @@ fn kept_escapes(
                         };
                         let shown = facts.place(r).display.clone();
                         let (msg, sp) = match into {
-                            None => (
+                            Into::Result => (
                                 format!(
-                                    "the returned closure captures `{shown}`: {what} of `{}` goes out of scope at the return",
-                                    facts.name
+                                    "the returned closure captures `{shown}`: {what} of {who} goes out of scope at the return",
                                 ),
                                 ret_span,
                             ),
-                            Some(q) => {
-                                let place = match facts
-                                    .places
-                                    .get(q.index())
-                                    .and_then(|i| roots.role(i.root))
-                                {
+                            Into::Place(_) | Into::Var(_) => {
+                                let role = match into {
+                                    Into::Place(q) => {
+                                        facts.places.get(q.index()).and_then(|i| roots.role(i.root))
+                                    }
+                                    Into::Var(k) => Some(alpha::Role::Local(k)),
+                                    Into::Result => None,
+                                };
+                                let place = match role {
+                                    Some(alpha::Role::Local(k)) => {
+                                        let d = p.body(k.0).and_then(|b| b.locals.get(k.1.index()));
+                                        let name = d
+                                            .map_or_else(String::new, |d| alpha::local_text(tys, d));
+                                        format!("into the captured variable `{name}`")
+                                    }
                                     Some(alpha::Role::Param(b, i) | alpha::Role::Held(b, i)) => {
                                         format!(
                                             "behind the parameter `{}`",
@@ -6305,8 +6540,7 @@ fn kept_escapes(
                                 let lit = p.body(decl.body).map_or(ret_span, |b| b.origin.span);
                                 (
                                     format!(
-                                        "`{}` puts a closure that captures `{shown}` {place}: {what} goes out of scope at the return",
-                                        facts.name
+                                        "{who} puts a closure that captures `{shown}` {place}: {what} goes out of scope at the return",
                                     ),
                                     lit,
                                 )
@@ -6551,17 +6785,18 @@ fn emit_block(
     let Some(n) = table.get(at(Phase::Main, dest)) else {
         return Ok(st);
     };
-    // The state at a `Return` of the function or closure body (a handled
-    // body and a clause give their value to the `handle`, a scope body to
-    // the `scope`).
-    let own_return = em.p.body(bid).is_some_and(|b| {
-        !matches!(
-            b.kind,
-            weft_ir::BodyKind::Handled(_)
-                | weft_ir::BodyKind::Clause(..)
-                | weft_ir::BodyKind::Scope(_)
-        )
-    });
+    // The state at a `Return` of the function, the closure or the clause of
+    // these facts (a handled body gives its value to the `handle`, a scope
+    // body to the `scope`).
+    let own_return = bid == em.body
+        || em.p.body(bid).is_some_and(|b| {
+            !matches!(
+                b.kind,
+                weft_ir::BodyKind::Handled(_)
+                    | weft_ir::BodyKind::Clause(..)
+                    | weft_ir::BodyKind::Scope(_)
+            )
+        });
     if matches!(blk.term.kind, weft_ir::TermKind::Return) && dest == NORMAL && own_return {
         em.returns.push(st.clone());
     }

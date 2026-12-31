@@ -1,0 +1,276 @@
+// Hole hunt round 38: a function gives a callback to code of the caller that is a
+// callback too. The code uses, changes, stores into or passes on what the callback
+// gives back. The caller knows both values, the function knows none of them.
+
+// The code of the caller changes what the callback gives back.
+mod uses_the_result {
+    fn code(f: fn() -> &Vec<u64>) { f().clear() }
+    fn pass(k: fn(fn() -> &Vec<u64>), f: fn() -> &Vec<u64>) { k(f) }
+
+    fn bad() {
+        let w = [1]
+        let r = &w[0]
+        pass(code, || &w)
+        print(r) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        print(w[0])
+        pass(code, || &w)
+        print(w.len())
+    }
+}
+
+// The function keeps a reference while the code of the caller runs.
+mod keeps_a_reference {
+    fn code(f: fn() -> &Vec<u64>) { f().push(1) }
+    fn pass(k: fn(fn() -> &Vec<u64>), a: &u64, f: fn() -> &Vec<u64>) { k(f); print(a) }
+
+    fn bad() {
+        let w = [1]
+        pass(code, &w[0], || &w) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        pass(code, &x[0], || &w)
+    }
+}
+
+// The code of the caller stores a reference in what the callback gives back.
+mod stores_in_the_result {
+    fn code(f: fn() -> &Vec<&u64>, a: &u64) { f().push(a) }
+    fn pass(k: fn(fn() -> &Vec<&u64>, &u64), f: fn() -> &Vec<&u64>, a: &u64) { k(f, a) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        pass(code, || &l, &w[0])
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        pass(code, || &l, &w[0])
+        print(l[0])
+        w.clear()
+    }
+}
+
+// The function gives a closure of its own to the code of the caller.
+mod a_closure_of_the_function {
+    fn code(f: fn() -> &Vec<&u64>, a: &u64) { f().push(a) }
+    fn pass(k: fn(fn() -> &Vec<&u64>, &u64), l: &Vec<&u64>, a: &u64) { k(|| l, a) }
+
+    fn bad() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        pass(code, &l, &w[0])
+        w.clear()
+        print(l[0]) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let l: Vec<&u64> = []
+        pass(code, &l, &w[0])
+        print(l[0])
+        w.clear()
+    }
+}
+
+// A callback gives the code back.
+mod a_result_is_the_code {
+    fn code(f: fn() -> &Vec<u64>) { f().clear() }
+    fn pass(k: fn() -> fn(fn() -> &Vec<u64>), f: fn() -> &Vec<u64>) { let c = k(); c(f) }
+
+    fn bad() {
+        let w = [1]
+        let r = &w[0]
+        pass(|| code, || &w)
+        print(r) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        print(w[0])
+        pass(|| code, || &w)
+        print(w.len())
+    }
+}
+
+// Two functions pass the callbacks on, and one puts a closure around the
+// callback.
+mod two_functions {
+    fn code(f: fn() -> &Vec<u64>, a: &u64) { print(a); f().clear() }
+    fn code_bad(f: fn() -> &Vec<u64>, a: &u64) { f().clear(); print(a) }
+    fn pass(k: fn(fn() -> &Vec<u64>, &u64), f: fn() -> &Vec<u64>, a: &u64) { k(|| f(), a) }
+    fn far(k: fn(fn() -> &Vec<u64>, &u64), f: fn() -> &Vec<u64>, a: &u64) { pass(k, f, a) }
+
+    fn bad() {
+        let w = [1]
+        far(code_bad, || &w, &w[0]) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        far(code, || &w, &x[0])
+    }
+}
+
+// The function also runs the callback itself.
+mod runs_it_too {
+    fn code(f: fn() -> &Vec<u64>) { f().clear() }
+    fn pass(k: fn(fn() -> &Vec<u64>), f: fn() -> &Vec<u64>) { k(f); print(f().len()) }
+    fn far(k: fn(fn() -> &Vec<u64>), f: fn() -> &Vec<u64>) { pass(k, f) }
+
+    fn bad() {
+        let w = [1]
+        let q = &w
+        let r = &w[0]
+        far(code, || q)
+        print(r) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let q = &w
+        print(w[0])
+        far(code, || q)
+    }
+}
+
+// The code of the caller gives the result of one callback to another one.
+mod one_result_to_another {
+    fn code(f: fn(&Vec<u64>), g: fn() -> &Vec<u64>) { f(g()) }
+    fn pass(k: fn(fn(&Vec<u64>), fn() -> &Vec<u64>), f: fn(&Vec<u64>), g: fn() -> &Vec<u64>) { k(f, g) }
+
+    fn bad() {
+        let w = [1]
+        let r = &w[0]
+        pass(code, |v| v.clear(), || &w)
+        print(r) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        print(w[0])
+        pass(code, |v| v.clear(), || &w)
+    }
+}
+
+// An operation gets the callbacks, and its clause gives one of them to the
+// code of the caller.
+mod an_operation {
+    effect E { fn op(f: fn() -> &Vec<u64>, g: fn()) }
+    fn code(f: fn() -> &Vec<u64>, g: fn()) { f().clear(); g() }
+    fn pass(k: fn(fn() -> &Vec<u64>, fn()), f: fn() -> &Vec<u64>, g: fn()) {
+        handle E {
+            fn op(f, g) { k(f, || g()); resume(()) }
+        } in { op(f, g) }
+    }
+
+    fn bad() {
+        let w = [1]
+        let q = &w
+        let r = &w[0]
+        pass(code, || q, || print(1))
+        print(r) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let q = &w
+        print(w[0])
+        pass(code, || q, || print(1))
+    }
+}
+
+// The code runs the result of the callback, and the operation has two
+// callbacks.
+mod a_result_in_a_clause {
+    effect E { fn op(f: fn() -> fn(), g: fn()) }
+    fn code(f: fn() -> fn()) { let c = f(); c() }
+    fn pass(k: fn(fn() -> fn()), f: fn() -> fn(), g: fn()) {
+        handle E {
+            fn op(f, g) { k(f); g(); resume(()) }
+        } in { op(f, g) }
+    }
+
+    fn bad() {
+        let w = [1]
+        let q = &w
+        let r = &w[0]
+        pass(code, || || q.clear(), || print(1)) //~ W0403
+        print(r) //~ W0301
+    }
+
+    fn ok() {
+        let w = [1]
+        let q = &w
+        pass(code, || || print(q[0]), || print(1))
+        w.clear()
+    }
+}
+
+// The function runs the code in a task, and the code runs the result of the
+// callback.
+mod a_result_in_a_task {
+    fn code(f: fn() -> fn(), a: &u64) { let c = f(); c(); print(a) }
+    fn pass(k: fn(fn() -> fn(), &u64), f: fn() -> fn(), a: &u64) {
+        scope { s => s.spawn(|| k(f, a)); () }
+    }
+
+    fn bad() {
+        let w = [1]
+        let q = &w
+        pass(code, || || q.clear(), &w[0]) //~ W0403 W0405
+    }
+
+    fn ok() {
+        let w = [1]
+        let q = &w
+        pass(code, || || print(q.len()), &w[0])
+    }
+}
+
+// The code gives the callback a closure over its own local, and the
+// callback stores it.
+mod a_local_of_the_code {
+    fn code(f: fn(fn())) { let u = [1]; f(|| print(u[0])) }
+    fn pass(k: fn(fn(fn())), f: fn(fn())) { k(f) }
+
+    fn bad() {
+        let l: Vec<fn()> = []
+        pass(code, |h: fn()| l.push(h)) //~ W0301 W0312
+        let c = l[0]
+        c()
+    }
+
+    fn ok() {
+        pass(code, |h: fn()| h())
+    }
+}
+
+// A closure moves a list of functions in and gives it back.
+mod moved_functions {
+    fn run(m: fn() -> Vec<fn()>) { let l = m(); let f = l[0]; f() }
+    fn change(p: Vec<fn()>, r: &u64) { run(|| p); print(r) }
+    fn read(p: Vec<fn()>, r: &u64) { print(r); run(|| p) }
+
+    fn bad() {
+        let w = [1]
+        change([|| w.clear()], &w[0]) //~ W0312
+    }
+
+    fn ok() {
+        let w = [1]
+        let x = [2]
+        read([|| w.clear()], &x[0])
+    }
+}

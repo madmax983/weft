@@ -15221,7 +15221,10 @@ Test: `a_change_below_one_wildcard_group_is_in_when_the_mirror_holds`
 `gen` fact of `b` at the change. Mutation: without that fact, the check
 of the embedding fails (`EmbedError::Gen`). The guard: `read_after` reads
 `b` after the change; the checker accepts it, and the body stays out
-("a place that is not a group path"). `clear_picked` is in
+("a place that is not a group path"). (Later, track P, "The places of a
+callback result as built": the change has `writes_via` of `b`, so `b` is a
+mutable argument of the call too, and `read_after` is in. The guard of the
+test is now the change through the temporary only.) `clear_picked` is in
 (`split_sides_and_inline_fields_have_groups_of_their_own`), and `count`
 (`one_place_wildcards_are_wildcard_groups_when_the_mirror_holds`).
 
@@ -19618,6 +19621,284 @@ references from them. It found two holes.
 
 A run of 12,000 programs has 2,077 with a fault, and the checker accepts none of them.
 
+### Bodies that move into other code as built (hole hunt round 29)
+
+`moved_bodies.rs` puts the body of a function, or a part of `main`, into closures, handlers, clauses,
+scopes and branches that give the value of the block back. The program does the same as before, so a
+fault stays a fault. The same change of each program of the repository (`fn f() { let z = || { .. }; z()
+}`) found the first holes. Program 464.
+
+- **A reference that a callee keeps across an operation.** In `handle Log { .. b.items.push(2) .. } in {
+  holds(b.clone()) }`, the callee `holds` keeps a reference into the `rc` object across `log()`. In a
+  closure, the check of the clause (W0312) did not see `OpNodes::kept`, `OpNodes::read` and
+  `OpNodes::at` of the closure body. `Handlers::inner_ops` has them now.
+- **A closure that leaves with a dead reference.** `let r = &a[0]; let f = || print(r); let w = [1]; r =
+  &w[0]; f`: `f` shares the cell of `r`, and `w` is gone after the return (W0204,
+  `factgen::kept_escapes`). The check read only the return of a function, and only the variables of the
+  function body itself. Now it also reads the return of each closure, and the variables of handled
+  bodies, scope bodies and clauses. A variable of a clause has its value at the return of the clause
+  (`Handlers::clause_returns`). A closure in a captured variable of the maker leaves the closure body too.
+- **A result of a type parameter that a closure holds.** `|| { let r = k(); let q = k(); u(r) }` with `k: fn()
+  -> T`: `factgen::gret` did not know which values the nodes of the closure run. So the part
+  `held_results` did not say that `k` runs again (`Handlers::inner_run_at`, `Handlers::inner_clause_at`).
+- **A result of a type parameter in a clause, across a `resume`, or across a task.** The same part did not
+  know the values that a clause runs at its own nodes, that the rest of the handled body runs while the
+  clause waits at its `resume` (`handlers::Rests`), and that a task of the body runs
+  (`Handlers::inner_task_runs`). `gret::finish` adds them to `across`. They do not say that no other code
+  runs at the node, so `other` stays true there.
+- **The places behind an argument of code of a caller.** `h(|| f(r))`, where `r` points into a local of a
+  closure and the local has a reference `u`: `h` can use `u` through its argument. For a local of a function,
+  the part `frame_held` says it. For a local of a closure, only `Run::held_by_arg` says it, and an app
+  that is code of a caller did not take it. Two tasks of `h` could change `u` with no error (W0405).
+
+Limits: with code `f` that only reads, and `h` a parameter of the caller too, the call gets a false W0405.
+The function form had it before. A clause that holds a result across its `resume` gets W0312 also if the
+handled body runs `k` only before the operation: the facts say that `k` can perform it. The form with `k:
+fn() -> &u64` had this error before (W0301).
+
+### Bodies that a function gives back in a closure as built (hole hunt round 30)
+
+`made_bodies.rs` changes `fn f(..) { B }` into `fn f(..) -> fn() { || { B } }`, or adds a second function
+that makes a closure with the call. Each call runs the closure at once, so a fault stays a fault. The
+same change of 4,900 programs of the repository found the last four groups. The maker is another
+function, so the check of the body does not know the values of the captures. The node that runs the
+closure has only its summary. Program 465.
+
+- **A second run of a value lost the references that the closure keeps.** `|| { f(); let r = &b[0]; g();
+  print(r) }` with one value for `f` and `g`: the node applies the value one time, and the app did not get
+  the part `kept` of the second run (W0312, `Apps::add_kept`).
+- **A task of the closure next to a run of a capture.** `|| { scope { s => s.spawn(|| print(r)); g(); () } }`:
+  `templates::during_check` compared the places of the task only with the values of parameters. It now
+  gives W0312 for each pair of a write and an access of a capture. A pair that does not overlap gives no
+  error, which was a false W0312 before.
+- **A result that the closure holds.** The summary of a closure had no part `held_results`. Now
+  `gret::held_results` makes it, and `transfer::held_of` compares what the value of `from` gives back with
+  what the values of `across` change (`Applied::held`, `templates::held_runs`). A value of the interface
+  goes to the part of the body that runs the closure.
+- **A place three references behind a capture.** `s[0][0].clear()` with `s: &Vec<&Vec<&Vec<u64>>>`:
+  σ of `CaptureDeep` had one step only. It now has each step (`apply::held_closure`), as `Held` of a
+  parameter.
+- **A `once` closure that a closure holds two times.** `fn f(h: fn()) -> fn() { both(h, h) }`: a result
+  that is a closure can hold the value in two captures (`Summary::dups`). `zc(both(|| h(), || h()))`: two
+  runs reach `h` through values that the node applied before (`apply_runs`). `let t = both; t(c, c)`: a call
+  of a function value did not compare its arguments (`templates::dup_moves`).
+- **The places behind an argument, from two values at one run.** If the lists `Run::held_by_arg` had
+  different lengths, the join dropped both. It now keeps the places of both.
+- **A value that two parameters reach.** `again(h, || h())` with `let r = f(); g(); u(r)`: the node applies
+  `h` one time, and its app named only the first parameter. The check of `held_results` now uses the runs of
+  each parameter (`transfer::ran_by`).
+- **What a callback gives back.** `fn g(m, s) { let q = m(s); q() }`: the node that calls `g` applied the
+  closure `q` with an empty environment, so a change behind the argument (`s[0].clear()`) had no error. The
+  runs of a result now get what the earlier runs of the value gave back (`RunOrder::keeps`,
+  `apply::Holds`). The body of `g` knows these places, so they are no conflict with the argument `s`
+  (`Sigma::known`). `let q = m(); q[0].clear()` changes each place behind the result too.
+- **A list that code of a caller makes.** `fn inner(u, f) { let v = slot; call(|| v(u, f)) }`: the run of `f`
+  comes from code that the body does not know, and that code can put `u` into a list. The part
+  `Run::held_by_arg` of such a run was not known, and it is now the places of the run. A second function
+  on the way (`fn outer(u, f) { inner(u, f) }`) hid the change before.
+- **Runs with no end.** A closure that runs what it gives back got `a`, `a[]`, `a[][]` and so on
+  (`transfer::add_above` stops it). `transfer::result_refs` walked a chain of captures with two values
+  each in all orders; a value counts one time now.
+
+Limits: the value of a made closure does not say which capture has which function value. With two
+captures of one function type, each one can be each value. So `mk(&b, || b.push(1), || c.push(2))` is a
+false W0312 if the closure keeps a reference into `b` across the second run, and `both(|| h(), || print(1))` in
+a function with the parameter `h` can be a false W0502. The second one was there before for a closure
+that the function runs itself. 
+The places of a result were all one place in the body, so `q.clear()` with `q: &Vec<&Vec<u64>>` from a callback
+also counted as a change of the inner lists (a false W0301, which program 470 of track P showed). Now a
+reference that the body reads out of the result points into a place of its own below the root
+(`Roots::gret_behind`). `Run::ret_deep` tells the caller that a change is behind a reference in the result
+(`q[0].clear()`). Program 493. Two levels behind the result are still one place.
+
+### Results of callbacks as built (hole hunt round 31)
+
+`callback_results.rs` makes random bodies that get callbacks with a result (`fn() -> &Vec<u64>`, `fn() ->
+fn()`) and change, read, hold or run what they give back: in a function, in a made closure, in two
+functions, or in a closure of `main`. Program 466.
+
+- **A result of a result.** `let q = m(); q().clear()`: the body has a root for the result of `m`, but it had
+  none for the result of `q`, nor for a result with a function value next to a reference. Each one
+  now has the key of its value (`transfer::gret_key`).
+- **A held result of a type with no parameter.** The part `held_results` was only for a result type that
+  names a type parameter. It now has each result with a reference (`gret::held_over`), and the places that
+  the body itself changes while it holds the result (`Run::over`).
+- **Two tasks, or a task and the body, with a result.** `scope { s => s.spawn(|| m().push(1)); print(n()[0])
+  }`: the facts of the body have two roots, so they did not overlap. `HeldResult::threads` gives them to
+  the caller, which compares the places. The steps of a parallel loop get separate places
+  (`Applied::over_apart`). A use in a closure of the body counts too (`gret::inner_uses`).
+- **A task that runs a result.** `s.spawn(|| { let q = m(); q() })`: the part `how` of a run named only the
+  runs of the value itself. It now goes to the runs of its result too (`summarize::apply_hows`).
+- **A read next to a run.** `let r = m(); call(|| { n(); print(r.len()) })`: no read of a node that runs a
+  callback counted as a read of a result. Now only the reads that the runs make do not count
+  (`Em::run_reads`, `gret::changed_keys`).
+- **Two callbacks that code of a caller gets in a task** (review of PR 446). `s.spawn(|| k(p, q))`: the body
+  does not know the order of `p` and `q`. If `p` keeps a reference and `q` changes its place, the reference
+  is invalid after the call (`transfer::by_one_code`).
+- **A type that has itself as a part next to a reference.** `enum L { End, More(&N, Vec<L>) }` counted as one
+  reference, so `f(More(&t, w))` with a second reference in `w` had no W0312. `apply::many_refs` is a least
+  fixpoint now.
+- **Types that share parts** (review of PR 432). `enum E1 { A(E0), B(E0) }`, `enum E2 { A(E1), B(E1) }` and so on: four
+  walks over the parts of a type followed each way, so 30 enums took minutes. Each type counts one time now
+  (`apply::refs_held`, `apply::fn_depth`, `apply::several_fns`, `templates::refs_to_refs`).
+
+Limits: a made closure whose callback gives back `(fn(), &T)` gets a false W0312 if another capture points
+to a value of the same type. `call(|| n(r))` with a callback `n` that does not read `r` counts as a read of `r`,
+as it did for a reference to a known place.
+
+### References that a made closure captures as built (hole hunt round 32)
+
+`reference_holders.rs` makes random values that hold references (pairs, lists, options, enums, closures) and
+gives two of them to a function, a made closure or a closure of `main`. The body changes a place through one
+and reads the other. Program 467.
+
+- **A change two references deep in a made closure.** `fn mk(a: &(&N, u64), r: &N) -> fn() { || { a.0.kids.clear();
+  print(r.n) } }`: the row of the maker had the change of what the argument points to, but not of what a
+  reference inside it points to. `summarize::made_effects` now adds the places that the parameter holds.
+- **A changed result and a captured reference.** `fn mk(a: &u64, m: fn() -> &Vec<u64>) -> fn() { || { m().clear();
+  print(a) } }`: a capture is no variable, so the check of the live variables did not see that the closure
+  uses `a` after the change. `gret::held_over` now counts each read behind a capture after the change, and
+  each variable that gets the reference and is live after it (the closure gives `a` back, or gives a
+  closure back that captures `a`).
+
+Limits: as for a function, `|| { m().push(1); print(a.len()) }` with `a` and the result at one place is a W0312,
+although the push does not make `a` invalid.
+
+### Places of callback results and deep references as built (hole hunt round 35)
+
+`callback_stores.rs` gives a function callbacks that give references back, and the function stores a value
+there or runs a function value from there. `nested_arguments.rs` gives a function references and callbacks in up
+to three shapes, one in the other (`Vec<&Vec<&u64>>`, `(fn() -> &Vec<&u64>, u64)`). Program 468.
+
+- **A store through the result of a callback.** `fn put(m: fn() -> &Vec<&u64>, a: &u64) { m().push(a) }`: the
+  summary had no place for the store. The new interface root `IRoot::Result(i, capture)` is what the results of
+  value `i` point into. The parts `puts` and `put_fns` can name it, and the caller stores into the places that
+  the runs of its value give back (`apply::result_puts`, `Give::from`, `Sigma::result_fns`).
+- **The callback is in a list, a struct or a captured variable.** `fn up(c: &Vec<fn() -> &Vec<&u64>>, b: &u64) {
+  put(c, b) }`: the type of the operand is not the function type. The result root now comes from the type of
+  the parameter or of the capture (`transfer::interface_ty`, `results_in`).
+- **A generic body.** `fn mk<T>(a: T, m: fn() -> &Vec<T>) -> fn() { || m().push(a) }`: a value of type `T` has no
+  references in the body. The summary now names each parameter and capture whose type has the same type
+  parameter (`summarize::generic_puts`, `generic_captures`).
+- **A closure out of a place that a callback gives back.** `exec(m())` with `m: fn() -> &Vec<fn()>` runs a closure
+  of the list. A function value behind a result root is `ParamResult` or `CaptureResult`
+  (`transfer::fns_of_role`).
+- **A reference behind a parameter after a change of a result.** `m().clear(); print(l[0])` with `l: &Vec<&u64>`,
+  also when a task does the change: `gret::held_over` counts the reads behind the root `Held`, and the nodes
+  that start such a task.
+- **References two levels deep in an argument by value.** `Vec<&Vec<&u64>>`: the interface has the root `Held`
+  for such a parameter too, for arguments, stores, tasks and closures (`apply::refs_behind`).
+- **A function value behind three or more references.** The walks stop at the depth of the type, at most
+  `transfer::FN_LEVELS` (8), not at 3.
+
+One false W0312 is gone: a callee that lends a parameter to a callback no longer lends what the references
+behind the parameter point into at the same root.
+
+The summary oracle (A3) of the interpreter had false alarms for an old reference behind a parameter
+(`c[0].push(b)` with `c: &Vec<&Vec<&u64>>`): it needs no new version, because the interface has one root for all the
+references behind the parameter.
+
+Limits: `m().clear(); print(a.len())` with the result and `a` at one place is a W0312, although the read is
+correct (as in round 32).
+
+### Callbacks that get callbacks as built (hole hunt round 38)
+
+`given_callbacks.rs` gives a function `pass` callbacks and code that gets them: `fn pass(k: fn(fn() -> &Vec<u64>), f: fn()
+-> &Vec<u64>) { k(f) }`. The function knows neither value. The run node of `main` knows both, and it must join
+what the code does with its parameter with what the callback does. `Run::via` names the code and the argument.
+Program 469. Before the fixes, 7 of 700 programs of the test had a fault that the checker accepted.
+
+- **The result of the callback.** `|f| f().clear()`, `|f| f().push(a)`: the run of `f` gets `Run::ret_changed` and
+  `ret_read` from the summary of the code (`transfer::via_ret`). The code gets what `f` gives back
+  (`Sigma::gives`, `transfer::via_gives`), so its stores and its result name these places.
+- **A closure that `pass` makes.** `k(|| c, a)`: the code gets the places at the position of the parameter
+  (`apply::given_at`).
+- **The code is a result.** `let k = z(); k(f)`: `Via` has the flag `result`.
+- **The result of one callback goes to another one.** `|f, g| f(g())`: `Run::from` gets the entry
+  (`transfer::via_from`).
+- **The callback or the code stores a function value.** `|f, g| f().push(g)`, and `|f| f(|| print(u[0]))` with a
+  local `u` and an `f` that keeps its argument: the place gets the values and the places of their environments
+  (`transfer::put_param`).
+- **More than one function.** `Run::via` goes up also if the body also runs the value itself (`k(f); f()`), if a
+  closure of the body runs it (`k(|| f())`), and if the node applied the value before for another argument
+  (`k(|| f(), f)`).
+- **The result of a callback in a task.** `s.spawn(|| k(f, a))` with a `k` that does `f()()`: a run of a result has no
+  name, so it is the worst way (`summarize::apply_hows`).
+- **A clause with parameters.** `fn op(a, b) { k(a) }` in a function `fn zap(k, a, b)`: `FnVal::Param(1)` in a clause is
+  parameter 1 of the function, not of the clause. The analysis read the type of the wrong parameter, and it
+  missed the runs of the results (`transfer::iface_body`). Some closures that escape a handler this way have
+  their W0313 now.
+- **Moved values.** `z(|| p)` with `p: Vec<fn()>`: a closure that moved a value in gives back the functions that
+  the value holds (`transfer::results_of`).
+
+Limits: a callback that changes a place and goes to code of the caller, also behind its result, is often a W0403
+or a W0405, although no task runs it (the worst way of `Run::how`).
+
+### The results of operations in closures as built (hole hunt round 39)
+
+`|| { let q = get(); v.clear(); print(q) }` with a clause `fn get() { resume(&v[0]) }` had no error. In a closure body, a
+perform through a captured capability is an operation of a caller (`unknown::op_of_caller`): its result pointed into the
+parameters and into `Caller..`, but not into the variables of the maker. The body of the closure names these
+variables itself. Program 480 and `operation_results.rs`: 8 ways to hold the reference, 7 changes and 12 places of
+the code. Before the fix, about 1 of 7 of the combinations was a hole.
+
+- The instantiated facts of a closure start from the state of the maker, so they know what the clause can name. The
+  result points into these places (`clause::captured_back`): the variables that the clause names, what their
+  references point into, and the `rc` groups of their types.
+- If a reference or a function value can stay in one of these variables, the result can also point into each
+  variable that the closure captures: an operation before this one can put a reference there.
+- An operation with a result `&T` can give back a whole variable of type `T`, and no place below it, if no part
+  of `T` is a `T` (`clause::whole_result`). So `let q = list(); v.push(1); print(q.len())` stays clean.
+
+### References through a chain of operations as built (hole hunt round 40)
+
+A reference can go through more than one operation, or through an operation and a function value. Program 481
+and `operation_chains.rs` (1,224 programs). Systematic programs (hold, change, giver and place of the code, or
+store, source and place) found these holes:
+
+- `let k = || get(); let c = || { let q = k(); v.clear(); print(q) }`. The body of `c` gets the reference from a value
+  that it runs, not from its own perform. The result of a call of a function value now points into the places that the
+  clauses of the captured handlers give back (`clause::captured_call_back`), if an applied summary performs their effect.
+- `fn via() { resume(get()) }`. A clause can pass on the result of another operation (`clause::ops_through_clauses`).
+- `both(|x| put(x), || &v[0])` with `fn both(f, g) { f(g()) }`. The callee gives the result of one value to another
+  value, and a clause stores it. The call gives the clause the places that the environment of the value points into, not
+  only its cells (`clause::handed_out`), if a run of the value can hand them out (`clause::hands_out`). Such a value is
+  no closed literal for `Given::exact`.
+- `fn copy() / E { put(get()) }`, and a callback `|| get()`. The callee gives the result of one clause to another clause.
+  The call gives the clause the places that the clauses give back (`clause::given_again`).
+- `let c = wrap(|| keep(|| print(e)))` with a clause `fn keep(k) { m.push(k); resume(()) }`. The clause gets a function
+  value that it does not know. The state of the list had its references, but the facts did not (`templates::fn_stores`).
+  The code of a caller that a perform runs no longer counts as a frame of the body (`Summary::gives_frame`).
+
+The places that a clause gives back are now only those that a `resume` can get (`clause::resumed_locals`). The check
+ignores the order of the code: two variables that one statement names are connected. For `fn get() { w.clear();
+resume(&v[0]) }` the result points into `v` and not into `w`. If a clause inside the clause gets a reference, or a scope
+is there, each variable that the clause names counts, as before.
+
+Limit: a callee that gets a reference can change its referent. So a store through such a callee and a later read of
+the list is W0301, also for a correct program, as for `two(|x| put(x), &v[0])`.
+
+### Stores of a clause behind a parameter as built (hole hunt round 41)
+
+Program 482 and `escaping_locals.rs` (1,944 programs). Systematic programs about shared handles, `multi` operations,
+tasks, `linear` values and references that leave their scope (about 80,000) found one hole, from the notes of issue #78:
+
+- `fn g(h: &Vec<&u64>) { handle E { fn e() { let x = [5]; h.push(&x[0]); resume(()) } } in { e() } }`. The clause puts a
+  reference to its own local behind a parameter of the function. The local ends with the clause. The store check (W0204)
+  got only the places that the function knows, so it did not see the local. Now it gets the locals of the clause too
+  (`handlers::map_stored`).
+
+The check of some of these programs did not end. The environment of a closure has one set of places for all captures. So
+a path of one capture (`h.l`) went below a place of another one, and then below itself (`h.l.l.l`). Two changes stop it:
+
+- A path that starts at more than one place leaves out a place that cannot have the part, if the types of the place are
+  known (`Roots::fits`).
+- The handle place of a handle place is the same place (`Roots::handle_place`). Before, `h.*.*` had no end.
+
+Limits: `fn(l, a) { l.push(a); resume(()) }` as a clause that gets two arguments of a clause of another handler gives a
+false W0312. The type of a local that is a function value says nothing about its captures, so paths below it can still
+grow to the widening limit; such a check takes some seconds.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
@@ -20143,3 +20424,70 @@ and outside the `handle` still gets W0503 next to its W0602. A clause that
 fails at a later run at `Ret` (the handled body performs `mtwo` after
 `mone`, `after` of `MULTI_CALLEES` with `lout`) still gets W0602: the run at
 `Ret` has no spares, and the mirror sees no abort edge there.
+
+### The places of a callback result as built (track P)
+
+A function keeps the result of a callback in a local and changes the value
+through it more than once: `let q = m(); q.push(a); q.push(a)` with
+`m: fn() -> &Vec<&u64>`. The result points into `Caller..` and into the
+wildcard place of the result root. The first push changes `Caller..`, and the
+wildcard rules of W0301 then invalidate `q`. At run time `q` points to one
+place, and the push changes that place, so `q` stays valid (rule 4). The
+checker gave a false W0301. `m().push(a); m().push(a)` was clean.
+
+Cause. `writes_via` at a method call (`via_receiver`) needed a receiver of type
+`&X` with no reference in `X`. The holder of the result holds the references
+of `*q` too, so a reference in `X` that points into `*q` is invalid after the
+change, and only the holder tells it. A `Vec<&u64>` cannot hold such a
+reference: a `&u64` points to a `u64`, and a `Vec<&u64>` holds no `u64`.
+
+Fix in the facts (`factgen/templates.rs`, `via_receiver`): the node gets
+`writes_via(n, S(r))` for a receiver whose pointee holds references, if all
+of these hold:
+
+- the callee changes and lends only places of the root `Param(0)` (not
+  `Held(0)`): the changes are below the receiver, not behind it;
+- the receiver is `r` itself, or a borrow of `(*r).q` with no other
+  dereference in `q` (`receiver_ref`). A copy of `(*r).q` is a reference
+  that `*r` holds, and it can point to another place;
+- `props::ir_refs_apart(X)`: no type that `X` holds by value is a pointee
+  type of a reference in `X` (also behind other references), or a type that
+  such a pointee holds by value. So no reference in the value points into
+  the value, and no target of a reference holds the value. A type parameter,
+  a function value, an `rc` handle, a `!Move` type, a place field and an
+  extern type other than `Vec`, `Box` and `String` with type arguments make
+  it false.
+
+No rule of the spec changes.
+
+Fix in the glue (`factgen/embed.rs`). The call uses the receiver temporary,
+not `q`. B1m changes each group of the temporary, and with a wildcard group
+it kills `q` (`q` is not an explicit argument, so rule 4 does not keep it).
+The body was out with "a change of one place of a reference with more
+places". This was already so for `m: fn() -> &Vec<u64>`, with no reference
+in `X`. Now, if the node has `writes_via` for a reference `w` that the node
+does not use and that has the same groups as the argument, `w` is a mutable
+argument of the call too, and the temporary is an argument that does not
+change. Each change at the node is at or below the place of `w` in the run,
+as for `widen_mut`. The mirror uses more than the facts, and `refines`
+permits that. B1m keeps `w` (rule 4), and `embed_errors` and `accepts`
+decide the body as before. A variable below the groups that the checker does
+not invalidate makes the change `coarse`.
+
+Tests: program 470 (`tests/programs/470_callback_result_places.wf`): three
+clean functions (two pushes, two clears, a clear and a push), each proved,
+and three bad twins: a reference into the list of the result after a push
+(W0301 on the reference), a value that holds a reference into a part of
+itself (W0301 on the result: `ir_refs_apart` is false), and a callback
+result into a list that the function clears through another parameter (W0301
+and W0312 at the caller). The oracle (`run --unchecked --oracle`) finds a
+dangling read in each bad twin, and none in `main`, which runs the clean
+cases. `props::tests::references_apart_from_their_value` and
+`a_change_through_the_source_of_a_receiver_keeps_the_source`
+(`crates/weft-check/tests/embed.rs`, with a mutation: a change through the
+temporary only kills the result).
+
+Not changed. `m().push(a); m().push(a)` is clean and still out of the
+borrowing fragment ("a kill that is not a binding or the end of a version").
+An assignment through `q` (`q.n = 1`, `*q = x`) still needs a pointee with no
+reference.

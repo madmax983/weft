@@ -209,7 +209,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
         if is_ref(tys, t) || byval_refs(tys, t) {
             args.push(IPlace::wild(IRoot::Param(u(i))));
         }
-        if super::apply::pointee_refs(tys, t) {
+        if super::apply::refs_behind(tys, t) {
             args.push(IPlace::wild(IRoot::Held(u(i))));
         }
     }
@@ -298,6 +298,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         handled: std::collections::BTreeSet::new(),
                         kept: Vec::new(),
                         ret_changed: false,
+                        ret_deep: false,
                         ret_read: false,
                         ret_dropped: false,
                         ret_local: false,
@@ -532,6 +533,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 handled: std::collections::BTreeSet::new(),
                 kept: Vec::new(),
                 ret_changed: false,
+                ret_deep: false,
                 ret_read: false,
                 ret_dropped: false,
                 ret_local: false,
@@ -1221,7 +1223,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (x.kept.len(), x.lost.len()),
             x.by_arg.clone(),
             (
-                x.ret_changed,
+                (x.ret_changed, x.ret_deep),
                 x.ret_read,
                 x.ret_dropped,
                 x.ret_local,
@@ -1309,6 +1311,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     }
     x.lost.sort();
     x.ret_changed |= r.ret_changed;
+    x.ret_deep |= r.ret_deep;
     x.ret_read |= r.ret_read;
     x.ret_dropped &= r.ret_dropped;
     x.ret_local &= r.ret_local;
@@ -1350,7 +1353,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
                 (x.kept.len(), x.lost.len()),
                 x.by_arg.clone(),
                 (
-                    x.ret_changed,
+                    (x.ret_changed, x.ret_deep),
                     x.ret_read,
                     x.ret_dropped,
                     x.ret_local,
@@ -1361,26 +1364,31 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         )
 }
 
-/// Joins two lists of places by position (`Run::held_by_arg`): `None` if
-/// one is `None` or their lengths differ.
+/// Joins two lists of places by position (`Run::held_by_arg`).
+///
+/// A list with fewer positions is of another value at the same run node, or
+/// of a run that the body does not know: the places of the other list stay
+/// (hole hunt round 30). A caller only adds these places to the run.
 fn join_positions(
     x: Option<Vec<Vec<IPlace>>>,
     r: Option<&Vec<Vec<IPlace>>>,
 ) -> Option<Vec<Vec<IPlace>>> {
-    match (x, r) {
-        (Some(mut a), Some(b)) if a.len() == b.len() => {
-            for (have, more) in a.iter_mut().zip(b) {
-                for q in more {
-                    if !have.contains(q) {
-                        have.push(q.clone());
-                    }
-                }
-                have.sort();
-            }
-            Some(a)
-        }
-        _ => None,
+    let Some(b) = r else {
+        return x;
+    };
+    let mut a = x.unwrap_or_default();
+    if a.len() < b.len() {
+        a.resize(b.len(), Vec::new());
     }
+    for (have, more) in a.iter_mut().zip(b) {
+        for q in more {
+            if !have.contains(q) {
+                have.push(q.clone());
+            }
+        }
+        have.sort();
+    }
+    Some(a)
 }
 
 /// Joins the parts `via_only` and `via` of run `r` into run `x` (stage R0e
@@ -1393,7 +1401,7 @@ fn join_via(x: &mut Run, r: &Run) {
         match x
             .via
             .iter_mut()
-            .find(|w| (w.value, w.capture, w.arg) == (v.value, v.capture, v.arg))
+            .find(|w| (w.key(), w.arg) == (v.key(), v.arg))
         {
             Some(w) => w.again |= v.again,
             None => x.via.push(v.clone()),

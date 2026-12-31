@@ -324,10 +324,10 @@ pub struct Handlers {
     /// `crate::factgen::handlers::frame_vars` gives the nodes where each one
     /// gets a new value.
     pub frame_vars: Vec<crate::factgen::handlers::FrameVar>,
-    /// The parts `first` and `run_changes` of [`OpNodes`] of the closure
-    /// bodies of the component. A clause runs at these nodes too, but they
-    /// are no part of the summary of the function: the summary of the
-    /// closure has them.
+    /// The parts `at`, `kept`, `read`, `first` and `run_changes` of
+    /// [`OpNodes`] of the closure bodies of the component. A clause runs at
+    /// these nodes too, but they are no part of the summary of the function:
+    /// the summary of the closure has them.
     pub inner_ops: OpNodes,
     /// The variables of the versions of each part, by the variable that the
     /// templates use (`crate::factgen::holders::Holders::finish`).
@@ -544,6 +544,10 @@ pub struct Handlers {
     /// run node of the call (stage R0h, D3 form R, [`back_places`]): σ of
     /// `Caller` at the call has them too (`super::apply`).
     pub back: BTreeMap<u32, Vec<weft_facts::PlaceId>>,
+    /// The places of [`Self::back`] that an operation can really give, by the
+    /// run node (hole hunt round 40): those in the variables that the clauses
+    /// name, and each place if a clause gets a reference or a function value.
+    pub back_sure: BTreeMap<u32, Vec<weft_facts::PlaceId>>,
     /// The function values that the clauses of the local handlers of a call
     /// give back to the callee with `resume`, and the places that their
     /// values point into, by the body and the block of the call (stage R0h,
@@ -580,6 +584,17 @@ pub struct Handlers {
     /// place that is no local of the body (part `stores`, plan stage R0z
     /// GENERIC): the body holds the result after the node.
     pub gret_puts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The states at the `Return` nodes of each clause of the facts.
+    pub clause_returns: BTreeMap<BodyId, Vec<State>>,
+    /// The nodes where the closure bodies of the component run a value of the
+    /// interface, with the value (`factgen::gret::finish`).
+    pub inner_run_at: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The same for the clauses inside the closure bodies, with the clause:
+    /// the value runs at each node that runs the clause.
+    pub inner_clause_at: Vec<(BodyId, (u32, bool, weft_facts::NodeId))>,
+    /// The tasks that run a value of the interface in the closure bodies and
+    /// the clauses of the component (`Em::task_runs`).
+    pub inner_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>,
     /// A clause of a handler of the body runs a function value that it
     /// does not know (`templates::Em::code_unknown` of the clause, plan stage
     /// R0i-b): the body runs it where the clause runs.
@@ -4828,7 +4843,7 @@ pub fn given(
         ..
     } = t
     {
-        return given_value(cx, (body, block), st, f, args);
+        return given_value(cx, (body, block), st, t, (f, args));
     }
     let TermKind::Call {
         callee: weft_ir::Callee::Fn(f, targs),
@@ -4911,6 +4926,22 @@ pub fn given(
         roots.push((q, crate::roots::STORED));
         exact.push(q);
     }
+    // A run of a closure that can hand out a place of its environment
+    // (`both(|x| put(x), || &v[0])`) gives the callee the places that the
+    // environment points into, not only its cells (hole hunt round 40).
+    // The callee can also perform the two operations itself.
+    let mut runs = performs_row(cx, *f);
+    for a in args {
+        for q in handed_out(cx, body, st, a)? {
+            roots.push((q, crate::roots::STORED));
+            exact.push(q);
+        }
+        runs |= has_giver(cx, body, a)? || is_performer(cx, body, st, a)?;
+    }
+    for q in given_again(cx, body, st, (t, runs))? {
+        roots.push((q, crate::roots::STORED));
+        exact.push(q);
+    }
     roots.sort();
     roots.dedup();
     let others: Vec<weft_facts::PlaceId> = groups
@@ -4959,7 +4990,7 @@ fn closure_literal(
         Operand::Copy(q) | Operand::Move(q) => transfer::place_ty(cx, body, q)?,
         Operand::Const(_) => return Ok(false),
     };
-    if !crate::props::ir_props(cx.tys, ty).callable {
+    if !crate::props::ir_props(cx.tys, ty).callable || hands_out(cx.tys, ty) {
         return Ok(false);
     }
     let fns = transfer::operand(cx, body, st, op)?.flat().fns;
@@ -4985,14 +5016,21 @@ fn given_value(
     cx: &mut Cx<'_>,
     (body, block): (BodyId, BlockId),
     st: &State,
-    f: &Operand,
-    args: &[Operand],
+    t: &TermKind,
+    (f, args): (&Operand, &[Operand]),
 ) -> Result<Given, AlphaError> {
     let inst = transfer::run_inst(body, block);
     let mut roots: Vec<(weft_facts::PlaceId, u32)> = Vec::new();
     // The places that the environments of the arguments reach.
     let mut known: BTreeSet<weft_facts::PlaceId> = BTreeSet::new();
     let app = cap_given(cx, (body, block), st)?;
+    let mut runs = app.row;
+    for a in args {
+        runs |= has_giver(cx, body, a)? || is_performer(cx, body, st, a)?;
+    }
+    for q in given_again(cx, body, st, (t, runs))? {
+        roots.push((q, crate::roots::STORED));
+    }
     for (i, a) in args.iter().enumerate() {
         let root = crate::roots::param(i);
         for q in transfer::reach_refs(cx, body, st, a)? {
@@ -5008,7 +5046,17 @@ fn given_value(
     // places that the references there point into, as for a call of a
     // function ([`given`]).
     let params = transfer::value_params(cx, body, f);
+    let mut plain = BTreeSet::new();
     let n = params.len().min(args.len());
+    // As for a call of a function ([`given`], hole hunt round 40).
+    for (i, a) in args.iter().enumerate() {
+        for q in handed_out(cx, body, st, a)? {
+            roots.push((q, crate::roots::param(i)));
+            if !known.contains(&q) {
+                plain.insert(q);
+            }
+        }
+    }
     let s = super::apply::sigma_with(
         cx,
         body,
@@ -5017,7 +5065,6 @@ fn given_value(
         args.get(..n).unwrap_or_default(),
         inst,
     )?;
-    let mut plain = BTreeSet::new();
     let mut groups = Vec::new();
     for (q, root) in app.args {
         roots.push((q, root));
@@ -5239,6 +5286,159 @@ fn sealed_run(s: &super::summary::Summary) -> bool {
         && s.ret.flows.is_empty()
         && s.ret.fns.is_empty()
         && !s.ret.given
+}
+
+/// True if argument `a` is or holds a function value whose run can hand out
+/// a reference ([`hands_out`]).
+fn has_giver(cx: &mut Cx<'_>, body: BodyId, a: &Operand) -> Result<bool, AlphaError> {
+    let ty = match a {
+        Operand::Copy(q) | Operand::Move(q) => transfer::place_ty(cx, body, q)?,
+        Operand::Const(weft_ir::Const::Fn(..)) => return Ok(true),
+        Operand::Const(_) => return Ok(false),
+    };
+    Ok(crate::props::ir_has_fns(cx.tys, ty) && hands_out(cx.tys, ty))
+}
+
+/// The places that a clause of call `t` gives back and that the callee can
+/// give to a clause again (hole hunt round 40): `both(|x| put(x), || get())`
+/// runs the second value and gives its result to the first one. `runs` is
+/// true if an argument of the call can hand out a reference, or if the callee
+/// performs operations itself (`fn copy() / E { put(get()) }`). A closure that
+/// calls such a function counts too ([`passes_result`]).
+fn given_again(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    (t, runs): (&TermKind, bool),
+) -> Result<Vec<weft_facts::PlaceId>, AlphaError> {
+    let p = cx.p;
+    let hs = call_handlers(cx, body, t);
+    let ops: Vec<_> = hs.iter().flat_map(|&h| ref_ops(p, cx.tys, h)).collect();
+    if ops.is_empty() || !hs.iter().any(|&h| op_gets_refs(p, cx.tys, h)) {
+        return Ok(Vec::new());
+    }
+    if !runs && !passes_result(cx, &hs)? {
+        return Ok(Vec::new());
+    }
+    clauses_back(cx, st, body, ops, None)
+}
+
+/// True if function `f` performs operations through its row.
+fn performs_row(cx: &Cx<'_>, f: weft_ir::FnId) -> bool {
+    cx.sums.get(f).map_or(true, |x| {
+        x.performs
+            .iter()
+            .any(|pf| matches!(pf.cap, super::summary::CapIface::Row))
+    })
+}
+
+/// True if operand `o` names a function that performs operations through its
+/// row.
+fn performer(cx: &Cx<'_>, o: &Operand) -> bool {
+    matches!(o, Operand::Const(weft_ir::Const::Fn(f, _)) if performs_row(cx, *f))
+}
+
+/// True if argument `a` can be a function that performs (`app(copy)`).
+fn is_performer(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    a: &Operand,
+) -> Result<bool, AlphaError> {
+    let fns = transfer::operand(cx, body, st, a)?.flat().fns;
+    Ok(fns
+        .iter()
+        .any(|f| matches!(f, super::FnVal::Item(f, _) if performs_row(cx, *f))))
+}
+
+/// True if a closure that captures the capability of a handler of `hs` calls a
+/// function that can give the result of one operation to another one: a
+/// function that performs, or one that gets a function value that can hand out
+/// a reference ([`has_giver`]).
+fn passes_result(cx: &mut Cx<'_>, hs: &[HandlerId]) -> Result<bool, AlphaError> {
+    let p = cx.p;
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        if !crate::factgen::frames::captured_handlers(p, cx.tys, bid)
+            .iter()
+            .any(|h| hs.contains(h))
+        {
+            continue;
+        }
+        for blk in &b.blocks {
+            // The closure can give such a function to a callee (`app(copy)`).
+            let names = blk.stmts.iter().any(|x| match &x.kind {
+                weft_ir::StmtKind::Assign(_, weft_ir::Rvalue::Use(o)) => performer(cx, o),
+                weft_ir::StmtKind::Assign(_, weft_ir::Rvalue::Aggregate(_, os)) => {
+                    os.iter().any(|o| performer(cx, o))
+                }
+                _ => false,
+            });
+            if names {
+                return Ok(true);
+            }
+            let TermKind::Call { callee, args, .. } = &blk.term.kind else {
+                continue;
+            };
+            if matches!(callee, weft_ir::Callee::Fn(f, _) if performs_row(cx, *f)) {
+                return Ok(true);
+            }
+            for a in args {
+                if has_giver(cx, bid, a)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The wildcard places that the environment of argument `a` points into, if
+/// a run of the argument can hand them out ([`hands_out`]).
+fn handed_out(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    a: &Operand,
+) -> Result<BTreeSet<weft_facts::PlaceId>, AlphaError> {
+    let mut out = BTreeSet::new();
+    let ty = match a {
+        Operand::Copy(q) | Operand::Move(q) => transfer::place_ty(cx, body, q)?,
+        Operand::Const(_) => return Ok(out),
+    };
+    if !crate::props::ir_has_fns(cx.tys, ty) || !hands_out(cx.tys, ty) {
+        return Ok(out);
+    }
+    let env: Vec<weft_facts::PlaceId> =
+        transfer::reach_refs(cx, body, st, a)?.into_iter().collect();
+    // A `ByRef` capture points to the cell of a variable: the places are
+    // those of the value of the variable now.
+    let (cells, held) = transfer::cell_values(cx, st, &env)?;
+    let mut at: Vec<weft_facts::PlaceId> = env;
+    at.extend(cells);
+    at.extend(held);
+    at.extend(super::apply::held_closure(cx, st, &at));
+    for q in at {
+        out.insert(cx.facts.wildcard(q));
+    }
+    Ok(out)
+}
+
+/// Returns true if a run of a function value of type `ty` can hand a place of
+/// its environment to the code that runs it: the result can hold a reference
+/// or a function value, or a parameter has a container of them (`|t| t.push(&v[0])`).
+fn hands_out(tys: &weft_ir::TyTable, ty: weft_ir::TyId) -> bool {
+    let carries = |t: weft_ir::TyId| {
+        crate::props::ir_props(tys, t).holds_refs || crate::props::ir_has_fns(tys, t)
+    };
+    let Some(weft_ir::Ty::Fn(f)) = tys.try_get(ty) else {
+        return true;
+    };
+    carries(f.ret)
+        || f.params.iter().any(|&t| match tys.try_get(t) {
+            Some(weft_ir::Ty::Ref(inner)) => carries(*inner),
+            _ => crate::props::ir_has_fns(tys, t) || super::sig::byval_refs(tys, t),
+        })
 }
 
 /// The places that a call gives to the clauses that it runs ([`given`]).
@@ -5730,6 +5930,21 @@ fn op_gives_refs(p: &Program, tys: &weft_ir::TyTable, h: HandlerId, op: weft_ir:
         .is_some_and(|o| crate::props::ir_props(tys, o.ret).holds_refs)
 }
 
+/// True if an operation of the effect of handler `h` gives its clause a
+/// reference or a function value: the clause can keep it and give it back.
+fn op_gets_refs(p: &Program, tys: &weft_ir::TyTable, h: HandlerId) -> bool {
+    let e = p
+        .handlers
+        .get(h.index())
+        .and_then(|hd| tys.effects().get(hd.effect.index()));
+    e.is_some_and(|e| {
+        e.ops.iter().flat_map(|o| &o.params).any(|&t| {
+            let pr = crate::props::ir_props(tys, t);
+            pr.holds_refs || pr.callable || crate::props::ir_has_fns(tys, t)
+        })
+    })
+}
+
 /// True if a clause of handler `h` can give a reference back to the callee:
 /// the result of its operation holds a reference and the clause resumes
 /// (stage R0h, D3 form R).
@@ -5785,6 +6000,7 @@ pub fn back_places(
     // The places after this index are the places that the clauses name
     // themselves (not the places that the call gives).
     let given_len = out.len();
+    let gets = hs.iter().any(|&h| op_gets_refs(p, cx.tys, h));
     let unit = crate::factgen::alpha::unit_root(p, body);
     let mut keys: BTreeSet<super::Key> = BTreeSet::new();
     for h in hs {
@@ -5794,59 +6010,15 @@ pub fn back_places(
             .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
             .unwrap_or_default();
         for cb in clauses {
-            for (bi, b) in p.bodies.iter().enumerate() {
-                let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
-                if !inside(p, bid, cb) {
-                    continue;
+            for k in outer_locals(p, cb)? {
+                if crate::factgen::alpha::unit_root(p, k.0) != unit {
+                    return Ok(None);
                 }
-                for (li, d) in b.locals.iter().enumerate() {
-                    if !matches!(d.kind, weft_ir::LocalKind::Upvar(_)) {
-                        continue;
-                    }
-                    let l = weft_ir::LocalId(u32::try_from(li).unwrap_or(u32::MAX));
-                    let k = transfer::key(p, bid, l)?;
-                    if inside(p, k.0, cb) {
-                        continue;
-                    }
-                    if crate::factgen::alpha::unit_root(p, k.0) != unit {
-                        return Ok(None);
-                    }
-                    keys.insert(k);
-                }
+                keys.insert(k);
             }
         }
     }
-    for (ob, ol) in keys {
-        let place = Place {
-            local: ol,
-            proj: Vec::new(),
-        };
-        for q in transfer::alpha(cx, ob, st, &place)?.places {
-            out.push(cx.facts.wildcard(q));
-        }
-        let refs: Vec<weft_facts::PlaceId> = transfer::place_value(cx, ob, st, &place)?
-            .flat()
-            .refs
-            .into_iter()
-            .collect();
-        for &q in &refs {
-            out.push(cx.facts.wildcard(q));
-            for d in transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)? {
-                out.push(cx.facts.wildcard(d));
-            }
-        }
-        if let Some(ty) = p
-            .bodies
-            .get(ob.index())
-            .and_then(|b| b.locals.get(ol.index()))
-            .map(|d| d.ty)
-        {
-            for inner in transfer::rc_inners(cx.tys, ty) {
-                let g = cx.roots.group(cx.tys, cx.facts, inner);
-                out.push(cx.facts.wildcard(g));
-            }
-        }
-    }
+    named_places(cx, st, &keys, None, &mut out)?;
     // What the values of the clauses at `resume` point into (the runs of
     // the call so far): a local of a clause too.
     let recorded: Vec<weft_facts::PlaceId> = cx
@@ -5868,7 +6040,475 @@ pub fn back_places(
         .collect();
     out.sort();
     out.dedup();
-    Ok(Some(BackPlaces { places: out, named }))
+    Ok(Some(BackPlaces {
+        places: out,
+        named,
+        gets,
+    }))
+}
+
+/// Adds the places that code which names the locals `keys` can reach, in state
+/// `st`, to `out`: the wildcard place of each local, of what its references
+/// point into (also behind them), and of the `rc` groups of its type.
+///
+/// With `whole`, the code gives back a reference to a whole value of that type
+/// ([`whole_result`]): a local of the type, and a local that is a reference to
+/// the type, give that place itself and no place below it.
+fn named_places(
+    cx: &mut Cx<'_>,
+    st: &State,
+    keys: &BTreeSet<super::Key>,
+    whole: Option<weft_ir::TyId>,
+    out: &mut Vec<weft_facts::PlaceId>,
+) -> Result<(), AlphaError> {
+    let p = cx.p;
+    for &(ob, ol) in keys {
+        let place = Place {
+            local: ol,
+            proj: Vec::new(),
+        };
+        let ty = p
+            .bodies
+            .get(ob.index())
+            .and_then(|b| b.locals.get(ol.index()))
+            .map(|d| d.ty);
+        let own = whole.is_some() && ty == whole;
+        let behind = whole.is_some()
+            && matches!(ty.and_then(|t| cx.tys.try_get(t)), Some(weft_ir::Ty::Ref(x)) if Some(*x) == whole);
+        for q in transfer::alpha(cx, ob, st, &place)?.places {
+            out.push(if own { q } else { cx.facts.wildcard(q) });
+        }
+        let refs: Vec<weft_facts::PlaceId> = transfer::place_value(cx, ob, st, &place)?
+            .flat()
+            .refs
+            .into_iter()
+            .collect();
+        for &q in &refs {
+            out.push(if behind { q } else { cx.facts.wildcard(q) });
+            for d in transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)? {
+                out.push(cx.facts.wildcard(d));
+            }
+        }
+        if let Some(ty) = ty {
+            for inner in transfer::rc_inners(cx.tys, ty) {
+                let g = cx.roots.group(cx.tys, cx.facts, inner);
+                out.push(cx.facts.wildcard(g));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The type `T` of a result of type `&T` that can only be a reference to a
+/// whole variable or element: no value of the type has a value of the type
+/// below it. A nested value of the same `struct` or `enum` counts as one, and
+/// so does a type parameter.
+fn whole_result(tys: &weft_ir::TyTable, ret: weft_ir::TyId) -> Option<weft_ir::TyId> {
+    let Some(weft_ir::Ty::Ref(t)) = tys.try_get(ret) else {
+        return None;
+    };
+    let adt = |x: weft_ir::TyId| match tys.try_get(x) {
+        Some(weft_ir::Ty::Adt(a, _)) => Some(*a),
+        _ => None,
+    };
+    let mut work = transfer::parts_of(tys, *t);
+    let mut seen = BTreeSet::new();
+    while let Some(x) = work.pop() {
+        if !seen.insert(x) {
+            continue;
+        }
+        let same = x == *t || (adt(x).is_some() && adt(x) == adt(*t));
+        if same || matches!(tys.try_get(x), Some(weft_ir::Ty::Param(_))) {
+            return None;
+        }
+        work.extend(transfer::parts_of(tys, x));
+    }
+    Some(*t)
+}
+
+/// The locals outside clause `cb` that the clause and the bodies inside it
+/// name.
+fn outer_locals(p: &Program, cb: BodyId) -> Result<BTreeSet<super::Key>, AlphaError> {
+    let mut keys = BTreeSet::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        if !inside(p, bid, cb) {
+            continue;
+        }
+        for (li, d) in b.locals.iter().enumerate() {
+            if !matches!(d.kind, weft_ir::LocalKind::Upvar(_)) {
+                continue;
+            }
+            let k = transfer::key(
+                p,
+                bid,
+                weft_ir::LocalId(u32::try_from(li).unwrap_or(u32::MAX)),
+            )?;
+            if !inside(p, k.0, cb) {
+                keys.insert(k);
+            }
+        }
+    }
+    Ok(keys)
+}
+
+/// True if the value that statement `s` makes can point to a variable that the
+/// statement names: `&x`, an iterator or a closure.
+const fn takes_places(s: &weft_ir::StmtKind) -> bool {
+    use weft_ir::{AggKind, Rvalue, StmtKind};
+    matches!(
+        s,
+        StmtKind::Assign(
+            _,
+            Rvalue::Ref(_) | Rvalue::Iter(_) | Rvalue::Aggregate(AggKind::Closure(_), _)
+        )
+    )
+}
+
+/// The locals outside clause `cb` that can give a place to a `resume` of the
+/// clause (hole hunt round 40): a part of [`outer_locals`].
+///
+/// The check ignores the order of the code. Two locals that one statement or
+/// one terminator names are connected. All locals that can hold more than a
+/// plain reference (a list of references, a closure) are connected too,
+/// because two of them can name one object. The result has the locals that
+/// are connected to the argument of a `resume`. For `w.clear(); resume(&v[0])`
+/// it has `v` and not `w`.
+///
+/// If a clause inside `cb` gets a reference, or a scope inside `cb` runs tasks,
+/// the result is [`outer_locals`].
+fn resumed_locals(
+    p: &Program,
+    tys: &weft_ir::TyTable,
+    cb: BodyId,
+) -> Result<BTreeSet<super::Key>, AlphaError> {
+    let all = outer_locals(p, cb)?;
+    let carries = |t: weft_ir::TyId| {
+        crate::props::ir_props(tys, t).holds_refs || crate::props::ir_has_fns(tys, t)
+    };
+    let plain = |t: weft_ir::TyId| match tys.try_get(t) {
+        Some(weft_ir::Ty::Ref(x)) => !carries(*x),
+        _ => !carries(t),
+    };
+    // A copy of plain data is a new object: it connects nothing.
+    let data = |t: weft_ir::TyId| {
+        let x = crate::props::ir_props(tys, t);
+        x.copy && !x.generic && !carries(t)
+    };
+    // Each group of connected locals. The first one starts with the arguments
+    // of the `resume`s.
+    let mut to: BTreeSet<super::Key> = BTreeSet::new();
+    let mut groups: Vec<BTreeSet<super::Key>> = Vec::new();
+    for (bi, b) in p.bodies.iter().enumerate() {
+        let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+        if !inside(p, bid, cb) {
+            continue;
+        }
+        let ty = |l: weft_ir::LocalId| b.local(l).map(|d| d.ty);
+        let gets = bid != cb && b.params.iter().any(|&l| ty(l).is_none_or(carries));
+        match b.kind {
+            weft_ir::BodyKind::Clause(..) if gets => return Ok(all),
+            weft_ir::BodyKind::Scope(_) => return Ok(all),
+            _ => {}
+        }
+        for li in 0..b.locals.len() {
+            let l = weft_ir::LocalId(u32::try_from(li).unwrap_or(u32::MAX));
+            // The first local of a body inside is its result.
+            if !ty(l).is_some_and(plain) || (bid != cb && li == 0) {
+                to.insert(transfer::key(p, bid, l)?);
+            }
+        }
+        for blk in &b.blocks {
+            let t = &blk.term.kind;
+            let mut named = Vec::new();
+            for x in &blk.stmts {
+                let mut places = Vec::new();
+                crate::factgen::instantiate::stmt_places_of(x, &mut places);
+                if !takes_places(&x.kind) {
+                    places.retain(|q| !ty(q.local).is_some_and(data));
+                }
+                named.push(places);
+            }
+            let mut places = Vec::new();
+            crate::factgen::instantiate::term_places_of(t, &mut places);
+            let joins = matches!(
+                t,
+                TermKind::Resume { .. } | TermKind::Handle { .. } | TermKind::Perform { .. }
+            );
+            named.push(places);
+            let last = named.len() - 1;
+            for (i, places) in named.into_iter().enumerate() {
+                let mut g = BTreeSet::new();
+                for q in places {
+                    g.insert(transfer::key(p, bid, q.local)?);
+                }
+                if joins && i == last {
+                    to.extend(g);
+                } else if g.len() > 1 {
+                    groups.push(g);
+                }
+            }
+        }
+    }
+    loop {
+        let n = to.len();
+        for g in &groups {
+            if !g.is_disjoint(&to) {
+                to.extend(g.iter().copied());
+            }
+        }
+        if to.len() == n {
+            break;
+        }
+    }
+    Ok(all.intersection(&to).copied().collect())
+}
+
+/// The places that a perform of operation `op` in a closure body can get in
+/// its reference result from a clause of a handler outside the closure (hole
+/// hunt round 39).
+///
+/// `cap` is the captured capability. The body of the closure sees the
+/// variables of its maker, so `{ let q = get(); v.clear(); print(q) }` with a
+/// clause `resume(&v[0])` must know that `q` can point into `v`. The places
+/// are those that the clause can name. If a reference can stay in one of
+/// them, they are also the places that the closure captures: an operation
+/// before this one can put a reference to them there.
+///
+/// Only the instantiated facts have the state of the maker: the result is
+/// empty in the generic facts of a closure.
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn captured_back(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    cap: &Place,
+    op: weft_ir::OpIdx,
+) -> Result<Vec<weft_facts::PlaceId>, AlphaError> {
+    let p = cx.p;
+    let Some(cb) = crate::factgen::alpha::unit_closure(p, body) else {
+        return Ok(Vec::new());
+    };
+    if !cx.roots.is_instantiated(cb) {
+        return Ok(Vec::new());
+    }
+    let k = captured_cap(p, cx.tys, body, cap)
+        .map(|x| x.0)
+        .or_else(|| passes_to_capture(p, body, cap, op).map(|x| x.0));
+    let (Some(k), Some((c, _))) = (k, p.closure_of(cb)) else {
+        return Ok(Vec::new());
+    };
+    let Some(h) = capture_handler(p, c, k).and_then(|h| serving(p, h, op)) else {
+        return Ok(Vec::new());
+    };
+    if !op_gives_refs(p, cx.tys, h, op) {
+        return Ok(Vec::new());
+    }
+    let whole = p
+        .handlers
+        .get(h.index())
+        .and_then(|d| cx.tys.effects().get(d.effect.index()))
+        .and_then(|e| e.ops.get(op.index()))
+        .and_then(|o| whole_result(cx.tys, o.ret));
+    clauses_back(cx, st, body, vec![(h, op)], whole)
+}
+
+/// As [`captured_back`], for the result of type `ret` of a call of a function
+/// value in a closure body (hole hunt round 40).
+///
+/// `apps` are the summaries that the node applies. A value that performs an
+/// operation of a handler outside the closure can give back what the clause
+/// gives it (`|| { let q = k(); v.clear(); print(q) }` with `k = || get()`).
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn captured_call_back(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+    apps: &[super::transfer::Applied],
+    ret: weft_ir::TyId,
+) -> Result<Vec<weft_facts::PlaceId>, AlphaError> {
+    let p = cx.p;
+    let unit =
+        crate::factgen::alpha::unit_closure(p, body).filter(|&cb| cx.roots.is_instantiated(cb));
+    if unit.and_then(|cb| p.closure_of(cb)).is_none() {
+        return Ok(Vec::new());
+    }
+    if !crate::props::ir_props(cx.tys, ret).holds_refs {
+        return Ok(Vec::new());
+    }
+    let mut ops = Vec::new();
+    for h in crate::factgen::frames::captured_handlers(p, cx.tys, body) {
+        let Some(e) = p
+            .handlers
+            .get(h.index())
+            .and_then(|d| cx.tys.effects().get(d.effect.index()))
+        else {
+            continue;
+        };
+        let performs = |a: &super::transfer::Applied| {
+            a.code || a.summary.performs.iter().any(|pf| pf.effect == e.identity)
+        };
+        if apps.iter().any(performs) {
+            ops.extend(ref_ops(p, cx.tys, h));
+        }
+    }
+    if ops.is_empty() {
+        return Ok(Vec::new());
+    }
+    let whole = whole_result(cx.tys, ret);
+    clauses_back(cx, st, body, ops, whole)
+}
+
+/// The places that the clauses of the handlers outside a closure can give
+/// back to a callee of the closure.
+///
+/// The state is `st`, and the closure is that of body `body` (hole hunt
+/// round 40). Empty in a function, and in the generic facts of a closure.
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn captured_all_back(
+    cx: &mut Cx<'_>,
+    body: BodyId,
+    st: &State,
+) -> Result<Vec<weft_facts::PlaceId>, AlphaError> {
+    let p = cx.p;
+    let unit =
+        crate::factgen::alpha::unit_closure(p, body).filter(|&cb| cx.roots.is_instantiated(cb));
+    if unit.and_then(|cb| p.closure_of(cb)).is_none() {
+        return Ok(Vec::new());
+    }
+    let ops: Vec<_> = crate::factgen::frames::captured_handlers(p, cx.tys, body)
+        .into_iter()
+        .flat_map(|h| ref_ops(p, cx.tys, h))
+        .collect();
+    if ops.is_empty() {
+        return Ok(Vec::new());
+    }
+    clauses_back(cx, st, body, ops, None)
+}
+
+/// The operations of handler `h` that have a clause and give a reference back.
+fn ref_ops(p: &Program, tys: &weft_ir::TyTable, h: HandlerId) -> Vec<(HandlerId, weft_ir::OpIdx)> {
+    p.handlers
+        .get(h.index())
+        .into_iter()
+        .flat_map(|d| &d.clauses)
+        .map(|&(op, _)| (h, op))
+        .filter(|&(h, op)| op_gives_refs(p, tys, h, op))
+        .collect()
+}
+
+/// The operations `ops`, and each operation that gives a reference back and
+/// that a clause of one of them can perform: the clause can pass the reference
+/// on (`fn via() { resume(get()) }`). The value is true for an operation with
+/// such a clause.
+fn ops_through_clauses(
+    cx: &Cx<'_>,
+    ops: Vec<(HandlerId, weft_ir::OpIdx)>,
+) -> BTreeMap<(HandlerId, weft_ir::OpIdx), bool> {
+    let p = cx.p;
+    let mut seen = BTreeMap::new();
+    let mut work = ops;
+    while let Some((h, op)) = work.pop() {
+        if seen.contains_key(&(h, op)) {
+            continue;
+        }
+        let mut more = Vec::new();
+        let clauses = p
+            .handlers
+            .get(h.index())
+            .into_iter()
+            .flat_map(|d| &d.clauses);
+        for &(_, cb) in clauses.filter(|(o, _)| *o == op) {
+            for (bi, b) in p.bodies.iter().enumerate() {
+                let bid = BodyId(u32::try_from(bi).unwrap_or(u32::MAX));
+                if !inside(p, bid, cb) {
+                    continue;
+                }
+                for blk in &b.blocks {
+                    let t = &blk.term.kind;
+                    if !matches!(t, TermKind::Perform { .. } | TermKind::Call { .. }) {
+                        continue;
+                    }
+                    let to = crate::factgen::frames::clause_handlers(cx.p, cx.tys, cx.sums, bid, t);
+                    let inner = crate::factgen::frames::captured_handlers(p, cx.tys, bid);
+                    for x in to.into_iter().chain(inner) {
+                        more.extend(ref_ops(p, cx.tys, x));
+                    }
+                }
+            }
+        }
+        seen.insert((h, op), !more.is_empty());
+        work.extend(more);
+    }
+    seen
+}
+
+/// The places that the clauses of the operations `ops` can give back to code
+/// in body `body`, in state `st` ([`captured_back`]). Empty in the generic facts
+/// of a closure if a clause names a local outside the closure. `whole` is the type of
+/// [`whole_result`].
+fn clauses_back(
+    cx: &mut Cx<'_>,
+    st: &State,
+    body: BodyId,
+    ops: Vec<(HandlerId, weft_ir::OpIdx)>,
+    whole: Option<weft_ir::TyId>,
+) -> Result<Vec<weft_facts::PlaceId>, AlphaError> {
+    let p = cx.p;
+    let mut keys = BTreeSet::new();
+    for ((h, op), through) in ops_through_clauses(cx, ops) {
+        let clauses = p
+            .handlers
+            .get(h.index())
+            .into_iter()
+            .flat_map(|d| &d.clauses);
+        for &(_, cb) in clauses.filter(|(o, _)| *o == op) {
+            keys.extend(if through {
+                outer_locals(p, cb)?
+            } else {
+                resumed_locals(p, cx.tys, cb)?
+            });
+        }
+    }
+    let unit = crate::factgen::alpha::unit_closure(p, body);
+    if unit.is_some_and(|cb| !cx.roots.is_instantiated(cb)) {
+        let root = crate::factgen::alpha::unit_root(p, body);
+        if keys
+            .iter()
+            .any(|k| crate::factgen::alpha::unit_root(p, k.0) != root)
+        {
+            return Ok(Vec::new());
+        }
+    }
+    let keeps = keys.iter().any(|k| {
+        p.body(k.0)
+            .and_then(|b| b.locals.get(k.1.index()))
+            .is_some_and(|d| {
+                crate::props::ir_props(cx.tys, d.ty).holds_refs
+                    || crate::props::ir_has_fns(cx.tys, d.ty)
+            })
+    });
+    if let Some((_, decl)) = unit.and_then(|cb| p.closure_of(cb)).filter(|_| keeps) {
+        for cap in &decl.captures {
+            if cap.mode != weft_ir::CaptureMode::Cap {
+                keys.insert(transfer::key(p, decl.maker, cap.source.local)?);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    named_places(cx, st, &keys, whole, &mut out)?;
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// What [`back_places`] gives: the places that the clauses can give back,
@@ -5880,6 +6520,9 @@ pub struct BackPlaces {
     pub places: Vec<weft_facts::PlaceId>,
     /// The roots of the places that a clause names itself.
     pub named: BTreeSet<weft_facts::RootId>,
+    /// A clause gets a reference or a function value, so it can give back each
+    /// place of the call.
+    pub gets: bool,
 }
 
 /// Why the facts do not model a `resume` in a closure or in a body inside

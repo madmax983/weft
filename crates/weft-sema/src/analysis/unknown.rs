@@ -19,9 +19,9 @@
 //! after a perform and its facts agree.
 
 use weft_facts::PlaceId;
-use weft_ir::{BodyId, EffectId, OpIdx, Operand, Ty, TyId, TyTable};
+use weft_ir::{BodyId, EffectId, OpIdx, Operand, TyId, TyTable};
 
-use super::apply::pointee_refs;
+use super::apply::refs_behind;
 use super::domain::{AbsVal, State, Tree};
 use super::sig::{byval_refs, holds_refs, is_ref};
 use super::summary::{Abort, IPlace, IRoot, ParamIface, Summary};
@@ -52,6 +52,8 @@ pub struct OpOut {
 /// capability of a caller, with the arguments `args`, in state `st` of body
 /// `body` (map N1).
 ///
+/// `cap` is the capability, if a local of the body holds it.
+///
 /// # Errors
 ///
 /// Returns [`AlphaError::BadPlace`] for an effect or an operation that the
@@ -60,8 +62,7 @@ pub fn op_of_caller(
     cx: &mut Cx<'_>,
     body: BodyId,
     st: &State,
-    e: EffectId,
-    op: OpIdx,
+    (cap, e, op): (Option<&weft_ir::Place>, EffectId, OpIdx),
     args: &[Operand],
 ) -> Result<OpOut, AlphaError> {
     let decl = cx
@@ -105,6 +106,12 @@ pub fn op_of_caller(
         top.refs.extend(wild);
         top.refs.extend(param_places(cx, body)?);
         top.refs.insert(out.caller);
+        // The clause of a handler outside a closure can give back a place of
+        // the maker that the closure names too (hole hunt round 39).
+        if let Some(cap) = cap {
+            top.refs
+                .extend(super::clause::captured_back(cx, body, st, cap, op)?);
+        }
     }
     out.ret = Tree::leaf(top);
     Ok(out)
@@ -165,7 +172,7 @@ pub(super) fn own_param_places(
             let r = cx.roots.param(cx.facts, body, i, &name);
             out.push(cx.facts.wildcard(r));
         }
-        if matches!(cx.tys.try_get(t), Some(Ty::Ref(_))) && pointee_refs(cx.tys, t) {
+        if refs_behind(cx.tys, t) {
             let r = cx.roots.held(cx.facts, body, i, &name);
             out.push(cx.facts.wildcard(r));
         }
@@ -212,7 +219,7 @@ pub fn code_of_caller(
         if is_ref(tys, t) || byval_refs(tys, t) {
             given.push(IRoot::Param(k));
         }
-        if matches!(tys.try_get(t), Some(Ty::Ref(_))) && pointee_refs(tys, t) {
+        if refs_behind(tys, t) {
             given.push(IRoot::Held(k));
         }
         s.reads
