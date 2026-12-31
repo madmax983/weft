@@ -410,7 +410,8 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
             continue;
         };
         if let Some(i) = decl.intrinsic {
-            out.sums.insert(f, Ok(sig::intrinsic(decl, tys, i)));
+            let sig = prog.fns.get(sema.index()).map(|d| &d.sig);
+            out.sums.insert(f, Ok(sig::intrinsic(decl, sig, tys, i)));
             continue;
         }
         let entry =

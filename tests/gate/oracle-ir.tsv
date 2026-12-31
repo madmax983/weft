@@ -8395,6 +8395,7 @@ afc7162bce541637d375e1706b5d78a3183caf548a021b16e5885e693fa77320	clean		tests/pr
 e5579bd6bc0fb551a0ac232362cfda93826e11d3898d85ccfeb3820879133222	clean		tests/programs/493_behind_a_callback_result.wf
 0308a401e541e12397e95dd0943a0495e93e3f6425e2e1e623a098c90a652e54	clean		tests/programs/494_parts_and_waiting_clauses.wf
 43ded4a415ca4c6e84f7fce26569c54f71e6bce675306662b4838a273e535fe6	clean		tests/programs/495_operations_of_a_callback.wf
+28df5f0e97925263735e5647e2beda84a718a1fe96149cec7c2465ccdd299b2b	clean		tests/programs/496_results_of_a_timeout.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf

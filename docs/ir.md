@@ -2239,7 +2239,8 @@ and the call applies no summary of the block.
 ### 5.31 `with_timeout` [2.30]
 
 A call. Its summary runs the closure exactly once; the call can abort and perform `fail`
-through the capabilities at the call. A block that resumes the continuation of the clause
+through the capabilities at the call. The result is the result of the closure: it holds
+the places and the function values that the closure gives back (part `ret` of 6.7). A block that resumes the continuation of the clause
 around the call is a runtime resume node (plan stage R0z Z4b, 6.1); the deadline then
 cuts the rest of the handled body at a wait, or holds when the `resume` returns (ADR
 0010), and the call fails.

@@ -512,7 +512,17 @@ fn reached_groups(tys: &TyTable, ts: &[TyId]) -> BTreeSet<weft_ir::AdtId> {
 /// of the simulation: the call node gives the facts of these handlers
 /// (`crate::factgen::templates`), and its abort edges are those of a call
 /// of an intrinsic (`crate::factgen::frames`).
-pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary {
+///
+/// The result of `with_timeout` is the result of the block, as for `fn id<T>(f:
+/// fn() -> T) -> T { f() }`: it points into the places that the block gives
+/// back, and it can hold the function values that the block gives back (hole
+/// hunt round 60).
+pub fn intrinsic(
+    decl: &FnDecl,
+    sig: Option<&FnSig>,
+    tys: &TyTable,
+    i: weft_ir::Intrinsic,
+) -> Summary {
     let mut s = Summary {
         params: decl
             .params
@@ -585,6 +595,9 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
         // The block runs before this `Fail`: the clause sees what the block
         // changed.
         s.op_places.run_first = true;
+        s.ret = sig.map_or_else(Ret::default, |sig| ret_of(sig, decl, tys));
+        s.ret.given = true;
+        s.ret.fns = s.runs.iter().map(|r| RetFn::Param(r.param)).collect();
     }
     s
 }

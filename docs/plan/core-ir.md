@@ -20111,6 +20111,31 @@ Two findings of the review of PR 450 are here too:
   R(E<(bool, T)>) }` has two new types for each type of a level, so the check did not end. The limit is now 1024 types, and the
   answer after it is the careful one.
 
+### The result of `with_timeout` as built (hole hunt round 60)
+
+The hole. `let y = with_timeout(5.ms, || &w[0]); w.clear(); print(y)` was
+accepted, and the read of `y` is a dangling read. The same call of `fn id<T>(f:
+fn() -> T) -> T { f() }` was refused (W0301). A result with a reference in a
+struct, a function value (`with_timeout(5.ms, || || print(w[0]))`) and a race
+through the result were accepted too.
+
+Cause. `with_timeout` is an intrinsic, so it has a summary with no body
+(`analysis/sig.rs`, `intrinsic`). That summary had the run of the block, but no
+part `ret`. So the result had no places and no function values.
+
+Fix. The summary of `with_timeout` has the part `ret` of the summary of `id`:
+the flows of the signature (`ret_of`), `given` (the result is the result of a
+value that the callee runs) and the function values of the block
+(`RetFn::Param`). `sim.run` gives nothing back, so its summary does not change.
+No rule of the spec changes.
+
+Tests: program 496 (`tests/programs/496_results_of_a_timeout.wf`) and
+`timeout_results.rs` (1,680 programs: 14 values, 5 forms of the call, 6 orders,
+2 changes, and each program with `id` as the callee). The test compares the two
+callees: they get the same verdict. A larger run (6,240 programs) and 3,000
+random programs that move a reference through the functions of the library find
+no hole.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
