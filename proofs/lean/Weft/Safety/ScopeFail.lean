@@ -38,7 +38,7 @@ theorem fail_live {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨⟨idx, cl, outer⟩, hfs⟩ := Option.ne_none_iff_exists'.mp hfh
   rw [hfr] at hfs hd
   obtain ⟨R, _, _, _, _, _, _, _, _, _, _, hrun, hF, hS, hOS, -⟩ :=
-    failWith_clause hP m (gT := f) (fs := ws) ⟨hB, hfo, bd, c, i, hb, hre, hse.symm ▸ hinv⟩ hc hnf
+    failWith_clause hP m (gT := f) (fs := ws) ⟨hB, hfo, bd, c, i, hb, erefFreeL_of hre, hse.symm ▸ hinv⟩ hc hnf
       (hse.symm ▸ hinv.own) hd hinv.ksz hO (fun w hw => hfr ▸ hw) htm.tmH hty hfe hfs
   rw [hse] at hrun
   unfold Safe; rw [hrun]
@@ -69,7 +69,8 @@ theorem fail_live_sc {env : Env} {tys : Tys} {B : BodyId → Prop}
       (hot := fun _ => othersHold_of_heap (fun _ hb => hb.congr rfl rfl (ScopesUp.grow (s' := Y) hup))
         (fun _ _ => rfl))
   have hcY : Chain env tys B ann Y f.body f.henv ws :=
-    chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
+    chain_keep (hob := othersHoldB_of_eq (fun _ hb => hb.congr rfl rfl (ScopesUp.grow (s' := Y) hup)) rfl)
+      ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl⟩)
       (fun _ hx => ⟨keeps_of_eq rfl, hx⟩) hinv.ksz hown
       (fun w hw => .inl (by show w ∈ s.frames; rw [hfr]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _) (Nat.le_refl _)
@@ -124,7 +125,10 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact inv_move hinvK ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl (by show ws = s.frames.tail; rw [hfr]; rfl)
   have hcm : Calm s S1 := hft.2.2.2.1
   have hnew : NewCells f f1 s := fun l b hl => .inl ⟨l, hl, id⟩
-  obtain ⟨hc1, hd1, -⟩ := frame_keepP hfr hfr1 hinv.own hinv1.own hinv1.ksz hc hd hvw hnew
+  have hob1 : OthersHoldB s S1 := othersHoldB_of_view hinv.own
+    (othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own
+      (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl)) hcm.1
+  obtain ⟨hc1, hd1, -⟩ := frame_keepP (hob := hob1) hfr hfr1 hinv.own hinv1.own hinv1.ksz hc hd hvw hnew
     ⟨rfl, rfl⟩ hft.p
   have hOS : OthersStep s S1 := ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
       (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl), cellsFrom_top hfr hfr1 hnew hcm.conts.frames,

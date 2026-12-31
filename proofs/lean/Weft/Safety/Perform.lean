@@ -141,7 +141,7 @@ theorem perform_cap_run {tys : Tys} (env : Env) (bd : Body) (s : State) (f : Fra
   · exact ⟨none, run_perform_row env bd s e op args _ n u, hinv⟩
   · obtain ⟨a, v, k0, ha, hv, hk0, hvk⟩ := hinv.init x hix (refKindOf_of_kind hkx)
       (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx)
+      (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx) (srefOf_of_kind hkx)
     rw [hkx] at hk0; cases hk0
     obtain ⟨id, rfl⟩ : ∃ id, v = .cap e id := by
       cases v <;> simp [ValOk] at hvk
@@ -613,6 +613,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
         (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft.p, markFrom_top hfr hxs hcfe _hcm.expired⟩
   suffices h0 : FreshInv env tys B ann s' from ⟨⟨h0, _hcm⟩, hOS⟩
   -- A cell of a frame below or of a parked frame keeps its value or its shape.
+  have hob : OthersHoldB s s' := othersHoldB_of_view hinv.own hOS.1 _hcm.1
   have hbelow : ∀ w ∈ xs ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false := by
     intro w hw l a ha
@@ -633,7 +634,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)
     · exact .inr (by rw [hcfe]; exact hw)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_below hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
+    fresh_below (hob := hob) hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe
       (.inl _hcm.rootOf)
   have hNs : ∀ w ∈ N ++ r.frames ++ SFrame.code g :: fs, w ∈ xs ++ contFrames s := by
@@ -641,12 +642,12 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases List.mem_append.mp hw with hw | hw
     · rw [hcf]; exact List.mem_append_right _ hw
     · rw [hws]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
-  have hW' := NestW.keep n0 hW (fun w hw => hbelow w (hNs w hw)) hcap hks hown'
+  have hW' := NestW.keep (hob := hob) n0 hW (fun w hw => hbelow w (hNs w hw)) hcap hks hown'
     (fun w hw => hsubW w (hNs w hw)) (fun w hw => hlk w (hNs w hw)) hcs.grow _hcm.nextId
     _hcm.scopesLe (.inl _hcm.rootOf) _hcm.simsLe
   refine ⟨g', xs, bd, k, r', f0, Q, i, c, o, g, fs, vk, N, ids, n0, hxs, hws, hgb ▸ hB, hgb ▸ hb,
     hgb ▸ hat', hgc ▸ hch,
-    views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
+    views_keep (hot := fun _ => hob) hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
     hgv.2.1.trans hfo, ?_, hnext.imp (fun ⟨P, hp, hpr⟩ => ⟨P, hp, by rw [hgb]; exact hpr⟩) id,
     hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
@@ -1050,6 +1051,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           · simp only [List.mem_singleton] at hw
             subst hw
             exact .inl ⟨_, hIn _ (List.mem_append_right _ (List.mem_cons_self ..)), y, hy⟩
+    have hobR : OthersHoldB s R := othersHoldB_of_view hinv.own hOS.1
+      (hRS.2.2.1.trans (hSn.2.1.trans _hcm1.1))
     have hFM : od.multi = false ∨
         FreshMulti env tys ann G.body vk (.code f1 :: (Q ++ [.handle id' c o'])) := by
       rcases hmm with ⟨h0, -⟩ | ⟨h1, -, S, hS, hHd, hRA⟩
@@ -1158,13 +1161,13 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp [SFrame.ownCell] at h₁
     · -- The frame `g` waits for the clause body.
       rw [hGb]
-      exact waits_keep g fs cl.body hWg
+      exact waits_keep (hob := hobR) g fs cl.body hWg
         (fun w hw l' a ha => hbelow w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)) l' a ha)
         hcapk hksR E1.own
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)) l' a ha)
         hctR hscR
-    · exact chain_keep fs g.body g.henv hcg
+    · exact chain_keep (hob := hobR) fs g.body g.henv hcg
         (fun w hw l' a ha => hbelow w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
         hcapk hksR E1.own
@@ -1187,16 +1190,16 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         .inl (topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
           (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) hf1b
           (by show pendNext f1 = n; simp [pendNext, hf1p])),
-        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl),
+        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by rw [hkd]; rfl),
         bd, blk, c0, i0, cap,
         op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, hpk⟩, fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn⟩
       rw [hf1b, hb] at hb'; cases hb'
-      exact views_keep hvw hf1v (fun l' a h => .inl ⟨l', hf1c ▸ h⟩)
+      exact views_keep (hot := fun _ => hobR) hvw hf1v (fun l' a h => .inl ⟨l', hf1c ▸ h⟩)
         (fun w hw y a hy => (hbelow w hw y a hy).1) hcapk
     · rw [hf1b, hf1h]
-      exact chain_keep _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
+      exact chain_keep (hob := hobR) _ f.body f.henv hc hbelow hcapk hksR E1.own hsubW hlkW hctR hRn hcdR hscR
         (fun h => h.of_eq hrtR)
     · refine _hcm1.still.trans ⟨?_, ?_⟩
       · rw [hRS.2.2.1, hSn.2.1]
@@ -1412,6 +1415,10 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hInS : ∀ w ∈ (SFrame.code gT :: (Q ++ SFrame.handle id' c o' ::
       SFrame.code g :: fs')), w ∈ s.frames ++ contFrames s := fun w hw => 
     List.mem_append_left _ (hin w hw)
+  have hobR : OthersHoldB s R := by
+    have e := othersHoldB_of_hold (s' := R) hown
+      (fun b hb => schedView_forkHeld hRv b (hb.congr rfl rfl (.of_eq rfl))) fun y hy => (hold y hy).1
+    exact e
   have hOS : OthersStep s R := by
     refine ⟨fun w hw _ l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
       hcdR, hscR, hszR, templEq_push hRc' rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
@@ -1470,10 +1477,10 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
         simp [SFrame.ownCell] at h₁
     · -- The frame `g` waits for the clause body.
       rw [hGb]
-      exact waits_keep g fs' cl.body hWg (fun w hw l' a ha => hkeep w (hmG hw) l' a ha)
+      exact waits_keep (hob := hobR) g fs' cl.body hWg (fun w hw l' a ha => hkeep w (hmG hw) l' a ha)
         hcapk E1.ksz E1.own (fun w hw => hsubW w (hmG hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR hscR
-    · exact chain_keep fs' g.body g.henv hcg
+    · exact chain_keep (hob := hobR) fs' g.body g.henv hcg
         (fun w hw l' a ha => hkeep w (hmG (List.mem_cons_of_mem _ hw)) l' a ha)
         hcapk E1.ksz E1.own (fun w hw => hsubW w (hmG (List.mem_cons_of_mem _ hw)))
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR (Nat.le_of_eq hRn.symm) hcdR hscR
@@ -1483,9 +1490,9 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [hRc', Array.getElem?_push] at hr'
       simp only [hj, ↓reduceIte] at hr'
       exact hnfr j r' hr'
-    · exact dropT_keep gT _ hT hkeep hcapk E1.ksz E1.own hsubW
+    · exact dropT_keep (hob := hobR) gT _ hT hkeep hcapk E1.ksz E1.own hsubW
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR hscR
-    · exact chain_keep _ gT.body gT.henv hC
+    · exact chain_keep (hob := hobR) _ gT.body gT.henv hC
         (fun w hw l' a ha => hkeep w (List.mem_cons_of_mem _ hw) l' a ha)
         hcapk E1.ksz E1.own (fun w hw => hsubW w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR (Nat.le_of_eq hRn.symm) hcdR hscR
@@ -2201,19 +2208,21 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       hmemG w (List.mem_cons_of_mem _ hw)
     have hgfs : SFrame.code g :: (Qv ++ SFrame.handle id' c' o' :: SFrame.code g' :: fs') =
         (SFrame.code g :: (Qv ++ [SFrame.handle id' c' o'])) ++ (SFrame.code g' :: fs') := by simp
-    have hpkR := parked_keep f0 _ vk hpk0 (fun w hw => hbelow w (hmem0 w hw)) hcapk hksR E1.own
+    have hobR : OthersHoldB s R := othersHoldB_of_view hinv.own hOS.1
+      (hRS.2.2.1.trans (hSn.2.1.trans _hcm1.1))
+    have hpkR := parked_keep (hob := hobR) f0 _ vk hpk0 (fun w hw => hbelow w (hmem0 w hw)) hcapk hksR E1.own
       (fun w hw => hsubW w (hmem0 w hw)) (fun w hw => hlkW w (hmem0 w hw)) hctR hscR
       (fun _ _ _ h => h.keepG hgrow)
-    have hcqR := hcq.keep (fun w hw => hbelow w (hmem0 w (List.mem_cons_of_mem _ hw))) hcapk hksR
+    have hcqR := hcq.keep (hob := hobR) (fun w hw => hbelow w (hmem0 w (List.mem_cons_of_mem _ hw))) hcapk hksR
       E1.own (fun w hw => hsubW w (hmem0 w (List.mem_cons_of_mem _ hw)))
       (fun w hw => hlkW w (hmem0 w (List.mem_cons_of_mem _ hw))) hctR hRn hcdR hscR
       (hcq.rootFits_re (.inl hrtR)) hszR fun _ _ _ h => h.keepG hgrow
-    have hWR := NestW.keep n0 hW (fun w hw => hbelow w (hmemN w hw)) hcapk hksR E1.own
+    have hWR := NestW.keep (hob := hobR) n0 hW (fun w hw => hbelow w (hmemN w hw)) hcapk hksR E1.own
       (fun w hw => hsubW w (hmemN w hw)) (fun w hw => hlkW w (hmemN w hw)) hgrow hRn hscR
       (.inl hrtR) hszR
-    have hwgR := waits_keep g _ f.body hwg (fun w hw => hbelow w (hmemG w hw)) hcapk hksR E1.own
+    have hwgR := waits_keep (hob := hobR) g _ f.body hwg (fun w hw => hbelow w (hmemG w hw)) hcapk hksR E1.own
       (fun w hw => hsubW w (hmemG w hw)) (fun w hw => hlkW w (hmemG w hw)) hctR hscR
-    have hcgR := chain_keep _ g.body g.henv hcg (fun w hw => hbelow w (hmemF w hw)) hcapk hksR
+    have hcgR := chain_keep (hob := hobR) _ g.body g.henv hcg (fun w hw => hbelow w (hmemF w hw)) hcapk hksR
       E1.own (fun w hw => hsubW w (hmemF w hw)) (fun w hw => hlkW w (hmemF w hw)) hctR hRn hcdR
       hscR (fun h => h.of_eq hrtR) hszR
     have hf1k : f1.block = f.block := by rw [← hf1]
@@ -2314,9 +2323,9 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp [SFrame.ownCell] at h₁
     · -- The frame `g'` waits for the clause body.
       rw [hGb]
-      exact waits_keep g' fs' cl.body hWg (fun w hw => hbelow w (hmemW w hw)) hcapk hksR E1.own
+      exact waits_keep (hob := hobR) g' fs' cl.body hWg (fun w hw => hbelow w (hmemW w hw)) hcapk hksR E1.own
         (fun w hw => hsubW w (hmemW w hw)) (fun w hw => hlkW w (hmemW w hw)) hctR hscR
-    · exact chain_keep fs' g'.body g'.henv hcg' (fun w hw => hbelow w (hmemW' w hw)) hcapk hksR
+    · exact chain_keep (hob := hobR) fs' g'.body g'.henv hcg' (fun w hw => hbelow w (hmemW' w hw)) hcapk hksR
         E1.own (fun w hw => hsubW w (hmemW' w hw)) (fun w hw => hlkW w (hmemW' w hw))
         hctR hRn hcdR hscR (fun h => h.of_eq hrtR) hszR
     · rw [hRc, Array.getElem?_push, hk1]; simp
@@ -2331,13 +2340,13 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · -- The frame `f1` is parked at the `perform`.
       refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
         .inr ⟨k, .code g :: (Qv ++ SFrame.handle id' c' o' :: SFrame.code g' :: fs'), by rw [← hQf]; rfl, hfk⟩,
-        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl),
+        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by rw [hkd]; rfl),
         bd, blk, c0, i0, cap, op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, by rw [← hwsQ]; exact hpkF⟩, fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn⟩
       rw [hf1b, hb] at hb'; cases hb'
       rw [← hwsQ]
-      exact views_keep hvw hf1v (fun l' a h => .inl ⟨l', hf1c ▸ h⟩)
+      exact views_keep (hot := fun _ => hobR) hvw hf1v (fun l' a h => .inl ⟨l', hf1c ▸ h⟩)
         (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1) hcapk
     · -- The frames below `f1`: the clause frame `f` waits at the mark of `k`.
       have hcb : ClauseBody env f.body := by

@@ -97,7 +97,8 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       obtain ⟨k, hk⟩ := hv.kind; rw [kindOf_of_ref hk] at hk'; cases hk'),
     itrs_set h ha hasz hsz (by obtain ⟨k, hk⟩ := hv.kind; exact itrOf_of_ref hk)
       fun _ _ _ _ => by
-        obtain ⟨k, hk⟩ := hv.kind; exact not_heavyL (vecOf_of_ref hk) (ownOf_of_ref hk)⟩
+        obtain ⟨k, hk⟩ := hv.kind; exact not_heavyL (vecOf_of_ref hk) (ownOf_of_ref hk),
+    srefs_set h ha hasz hsz (by obtain ⟨k, hk⟩ := hv.kind; exact srefOf_of_ref hk)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -107,12 +108,12 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       obtain ⟨b, ps, rfl⟩ := hv.isRef
       exact ⟨.ref ⟨b, ps⟩, by simp, cellVal_ref _⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     have hne : r ≠ l' := by
       intro e; subst e; rw [hn] at hrk; cases hrk
     rw [has_setOps i r l' hsz] at hl'
     simp only [hne, ↓reduceIte] at hl'
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' v hasz]
     simp only [hval l' a' k' hk' ha', ↓reduceIte]; exact hv'
@@ -289,7 +290,7 @@ a whole reference local with a value, of the same target shape, whose targets ar
 targets of `r`. A non-empty path asks for a unique root shape (M6 part 5). -/
 def refRvOk (tys : Tys) (bd : Body) (i : Cells) (r : LocalId) : Rvalue → Bool
   | .Ref ⟨x, px⟩ =>
-    (i.has x && !erefL bd x && (match derefPath px.toList, refKindOf tys bd x, refKindOf tys bd r with
+    (i.has x && !erefL bd x && !irefL tys bd x && (match derefPath px.toList, refKindOf tys bd x, refKindOf tys bd r with
       | some js, some kx, some k => pathKind kx js == some k && (js.isEmpty || kx.uniq) &&
           ((targets tys bd).getD x []).all (fun y => ((targets tys bd).getD r []).contains y)
       | _, _, _ => false)) ||
@@ -298,7 +299,8 @@ def refRvOk (tys : Tys) (bd : Body) (i : Cells) (r : LocalId) : Rvalue → Bool
           ((targets tys bd).getD r []).contains x
       | _, _, _ => false))
   | .Use (.Copy ⟨r', p'⟩) =>
-    p'.isEmpty && i.has r' && (!erefL bd r' || erefL bd r) && (refKindOf tys bd r).isSome &&
+    p'.isEmpty && i.has r' && (!(erefL bd r' || irefL tys bd r') || erefL bd r || irefL tys bd r) &&
+      (!irefL tys bd r || irefL tys bd r' || !erefL bd r') && (refKindOf tys bd r).isSome &&
       refKindOf tys bd r' == refKindOf tys bd r &&
       ((targets tys bd).getD r' []).all (fun x => ((targets tys bd).getD r []).contains x)
   | _ => false
@@ -316,15 +318,15 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       simp only [Rvalue.initOps]
       exact run_usesOnly i _ (usesOnly_readOps _)
     simp only [refRvOk, Bool.or_eq_true, Bool.and_eq_true] at h
-    rcases h with ⟨⟨hx, hxe⟩, h⟩ | ⟨hx, h⟩
+    rcases h with ⟨⟨⟨hx, hxe⟩, hxi⟩, h⟩ | ⟨hx, h⟩
     · -- `&(*x).ps`: a reference to a part of the target of `x`.
-      simp only [Bool.not_eq_true'] at hxe
+      simp only [Bool.not_eq_true'] at hxe hxi
       split at h
       · rename_i js kx k hdp hkx hkr
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, List.all_eq_true] at h
         obtain ⟨⟨hpk, hu⟩, hsub⟩ := h
         obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs x hx (by rw [hkx]; rfl)
-        obtain ⟨k', b, qs, w, kr, hk', rfl, hw, hwk, hpq, hu0, hxx⟩ := hra.cell hxe
+        obtain ⟨k', b, qs, w, kr, hk', rfl, hw, hwk, hpq, hu0, hxx⟩ := hra.cell hxe hxi
         rw [hkx] at hk'; cases hk'
         unfold Safe
         rw [run_reborrow_path env s f x a ⟨b, qs⟩ hinv.top (plain_of_inv hinv ha) hv px js hdp, hi]
@@ -347,7 +349,7 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
         simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h
         obtain ⟨⟨hpk, hu⟩, hxt⟩ := h
         obtain ⟨a, w, k', ha, hw, hk', hwk⟩ :=
-          hinv.init x hx (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0) (itrOf_of_kind hk0)
+          hinv.init x hx (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0) (itrOf_of_kind hk0) (srefOf_of_kind hk0)
         rw [hk0] at hk'; cases hk'
         unfold Safe
         rw [run_ref_path env s f x a hinv.top (plain_of_inv hinv ha) px js hfp, hi]
@@ -364,8 +366,8 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
     | Const _ => simp [refRvOk] at h
     obtain ⟨r', p'⟩ := p
     simp only [refRvOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨hp, hr'⟩, hre⟩, hrs⟩, hkr⟩, hsub⟩ := h
-    simp only [Bool.or_eq_true, Bool.not_eq_true'] at hre
+    obtain ⟨⟨⟨⟨⟨⟨hp, hr'⟩, hre⟩, hri⟩, hrs⟩, hkr⟩, hsub⟩ := h
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.not_or] at hre hri
     have hp' : p' = #[] := by simpa using hp
     subst hp'
     obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs r' hr' (by rw [hkr]; exact hrs)
@@ -384,9 +386,18 @@ theorem ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} 
       · exact Or.inl ⟨x, List.mem_of_elem_eq_true (hsub x hxt), hxb, hxk⟩
       · exact Or.inr hx
     · -- An element reference: the copy is an element reference too (stage EL).
-      have her : erefL bd r = true := hre.resolve_left fun h => by rw [h] at her'; cases her'
+      have her : erefL bd r = true ∨ irefL tys bd r = true := by
+        revert hre her'
+        cases erefL bd r' <;> cases irefL tys bd r' <;> cases erefL bd r <;> cases irefL tys bd r <;>
+          simp
+      obtain ⟨hel, hli⟩ := hel
       refine ⟨.inr ⟨k, b, buf, j, xs, y, her, by rw [← hkr]; exact hk, hvb, hbuf, hxs, hy, hyk,
-        ?_⟩, hinv, foot_refl f s⟩
+        ?_, fun hi => ?_⟩, hinv, foot_refl f s⟩
+      rotate_right
+      · have hi' : irefL tys bd r' = true := by
+          revert hri her' hi
+          cases erefL bd r' <;> cases irefL tys bd r' <;> cases irefL tys bd r <;> simp
+        exact hli hi'
       rcases hel with ⟨x, hxt, hxb, hxk⟩ | hx
       · exact Or.inl ⟨x, List.mem_of_elem_eq_true (hsub x hxt), hxb, hxk⟩
       · exact Or.inr hx

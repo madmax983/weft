@@ -444,13 +444,16 @@ theorem sleep_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact inv_move hinv1 ⟨ws, by rw [hW]; exact hWf⟩ rfl rfl rfl (heap_withTop _ _) (kept_withTop _ _)
       (capture_withTop _ _) (by rw [hW, hWf, hs1f]; rfl) (lins_withTop _ _)
   obtain ⟨hcW, hdW, hvwW⟩ := frame_keep (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
+    (hob := othersHoldB_of_view hinv.own (othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW
+      (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl)) hcmW.1)
     hfr hWf hinv.own hinvW.own hinvW.ksz hc hd hvw (fun l' a h => .inl ⟨l', h, id⟩)
     ⟨rfl, rfl⟩ hftW
   exact ⟨⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, hWf, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, rfl, hch, hkl, hinvW, hcW, hdW, hvwW, hpm',
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo,
     notRegion_of_term htk hb hblk (by rw [hkd]; simp [RegionTerm]), htk.1.body rfl,
-    hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl)⟩,
+    hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by
+      rw [hkd]; exact itemTerm_fn fun t px hargs => .inr (opsKindM_noSref1 (hargs ▸ hks)))⟩,
     hnf.keep hcmW.conts⟩
 
 /-- The wake of a task that sleeps (M10 part 1): the unit goes to the destination of the
@@ -486,7 +489,9 @@ theorem sleep_wake (env : Env) (tys : Tys) (B : BodyId → Prop)
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft,
     markFrom_top hfr hxs _hcm.conts.frames _hcm.expired⟩,
     preMoveS_top hxs (hgb ▸ hb) hpmS (noGuard_zero hg0)⟩
-  obtain ⟨hc', hd', hvw'⟩ := frame_keepP hfr hxs hinv.own
+  obtain ⟨hc', hd', hvw'⟩ := frame_keepP (hob := othersHoldB_of_view hinv.own
+      (othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own
+        (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl)) _hcm.1) hfr hxs hinv.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.own
     hat'.pos.choose_spec.choose_spec.choose_spec.2.2.2.2.2.ksz hc hd hvw
     (fun l' a h' => .inl ⟨l', by rw [← hgc]; exact h', fun h => hgv.2.2.2.2 ▸ h⟩)
@@ -503,7 +508,8 @@ theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
     (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames := by exact .inl (by root_eq))
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     SleepInv env tys B ann s' := by
   obtain ⟨⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩, hnf⟩ := h
@@ -511,10 +517,10 @@ theorem sleepInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)
       (hfh := fun he => absurd he (erefFree_none (erefFree_mono hfo.2.2.2 fun x hx => has_of_initOps args.toList _ x hx))), ?_, hf ▸ hd,
-    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+    views_keep (hot := fun _ => othersHoldB_of_eq hfh hh) hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩, hpm,
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo⟩, hnf.keep hct⟩
-  exact chain_keep ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+  exact chain_keep (hob := othersHoldB_of_eq hfh hh) ws f.body f.henv hc (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
     (by rw [hh, hk]; exact hinv.ksz) (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
     (fun w hw => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ hw)) (hsco := hsc)

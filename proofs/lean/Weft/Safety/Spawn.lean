@@ -796,7 +796,7 @@ theorem keptOk_capEnv {tys : Tys} {bd : Body} {s : State} {f : Frame} {i : Cells
   intro j hj
   obtain ⟨hl, hk, -, -⟩ := hko
   obtain ⟨e, he⟩ := capEnv_at hce (hl ▸ hj)
-  rcases hk j hj with ⟨-, -, -, -, -, -, -, hnc⟩ | ⟨-, hwc, e', he', -, hfv, -⟩ |
+  rcases hk j hj with ⟨-, -, -, -, -, -, -, hnc⟩ | ⟨-, hwc, e', he', -, -, hfv, -⟩ |
     ⟨-, e', -, -, he', -⟩ | ⟨e', he'⟩
   · rw [he] at hnc; cases hnc
   · rcases hwc with ⟨-, hnc⟩ | hcf

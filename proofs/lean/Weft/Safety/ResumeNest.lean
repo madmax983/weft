@@ -667,16 +667,20 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hQL : ∀ w ∈ Q ++ .handle i c o :: .code g :: fs,
       w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) := fun w hw =>
     List.mem_cons_of_mem _ hw
-  have hwg3 := waits_keep g fs _ hwg (fun w hw => hbelow w (hgL w hw)) hcap3 hks3 hown3
+  have hob3 : OthersHoldB s s3 := othersHoldB_of_view hinv.own
+    (othersKept_of_foot hfr hO hnotO hft (fun _ _ _ => ⟨by rw [h3heap], by rw [h3kept]⟩) h3lins
+      hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => by rw [h3heap]))
+    (h3sv.trans _hcm1.1)
+  have hwg3 := waits_keep (hob := hob3) g fs _ hwg (fun w hw => hbelow w (hgL w hw)) hcap3 hks3 hown3
     (fun w hw => .inl (hL3 w (hgL w hw))) (fun w hw => hlk3 w (hgL w hw)) hct3 hsc3
-  have hcg3 := chain_keep fs g.body g.henv hcg (fun w hw => hbelow w (hfL w hw)) hcap3 hks3 hown3
+  have hcg3 := chain_keep (hob := hob3) fs g.body g.henv hcg (fun w hw => hbelow w (hfL w hw)) hcap3 hks3 hown3
     (fun w hw => .inl (hL3 w (hfL w hw))) (fun w hw => hlk3 w (hfL w hw)) hct3 hnid3 hcd3 hsc3
     (fun h => h.of_eq hrt3)
   -- The records of `ids` and the records that are not fresh stay the same.
   have hgo : ContsGrowOn s s3 ids := by rw [← hS3]; exact contsGrowOn_resume hcs2 hk hrst hki
   have hjk : j ≠ k := fun e => by
     have := hki j (by rw [hidsj]; exact List.mem_cons_self); omega
-  have hpk3 := parked_keep f0 _ vk hpk hbelow hcap3 hks3 hown3 (fun w hw => .inl (hL3 w hw))
+  have hpk3 := parked_keep (hob := hob3) f0 _ vk hpk hbelow hcap3 hks3 hown3 (fun w hw => .inl (hL3 w hw))
     hlk3 hct3 hsc3 (hfk := fun x rest e hf => by
       rw [hQe] at e
       simp only [List.cons_append, List.cons.injEq, SFrame.clause.injEq] at e
@@ -743,7 +747,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hterm]; exact .inr (.inr (.inr (.inl
         ⟨_, _, _, _, _, hid1, hd1, rfl, hh1, hb'.imp (fun e => hhb.trans e.symm) id,
           ⟨cl.op, by rw [hf1b]; exact hmem⟩⟩)))),
-      by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hterm]; rfl),
+      by rw [← hf1]; exact hP.erefWL hB hb hblk hc0 hi0 hcl (by rw [hterm]; rfl) (by rw [hterm]; rfl),
       bd, blk, c0, i0, #[arg], l, n, cb',
       hf1b ▸ hb,
       by rw [← hf1]; exact hblk, by rw [← hf1]; exact hc0, by rw [← hf1]; exact hi0, hcl, by rw [← hf1]; exact hst,
@@ -765,7 +769,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [h3heap, hka hK]; exact hv
     rw [hf1b, hb] at hb'; cases hb'
     rw [← hws]
-    refine views_keep hvw hf1v (fun x a hx => .inl ⟨x, by rw [← hf1c]; exact hx⟩)
+    refine views_keep (hot := fun _ => hob3) hvw hf1v (fun x a hx => .inl ⟨x, by rw [← hf1c]; exact hx⟩)
       (fun w hw y a hy => ?_) hcap3
     rw [hws] at hw
     rcases List.mem_cons.mp hw with rfl | hw
@@ -780,9 +784,9 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hQe, hQt]
     simp only [List.mem_cons, List.mem_append] at hw ⊢
     grind
-  have hwj3 := waits_keep gj _ _ hwj (fun w hw => hbelow w (hgjL w hw)) hcap3 hks3 hown3
+  have hwj3 := waits_keep (hob := hob3) gj _ _ hwj (fun w hw => hbelow w (hgjL w hw)) hcap3 hks3 hown3
     (fun w hw => .inl (hL3 w (hgjL w hw))) (fun w hw => hlk3 w (hgjL w hw)) hct3 hsc3
-  have hcgj3 := chain_keep _ gj.body gj.henv hcgj
+  have hcgj3 := chain_keep (hob := hob3) _ gj.body gj.henv hcgj
     (fun w hw => hbelow w (hgjL w (List.mem_cons_of_mem _ hw))) hcap3 hks3 hown3
     (fun w hw => .inl (hL3 w (hgjL w (List.mem_cons_of_mem _ hw))))
     (fun w hw => hlk3 w (hgjL w (List.mem_cons_of_mem _ hw))) hct3 hnid3 hcd3 hsc3
@@ -892,7 +896,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     · obtain ⟨r1, hr1, hst1⟩ := hf
       rw [hr0] at hr1; cases hr1
       exact absurd hst1 hst0
-  have hpkj3 := parked_keep f0j _ vkj hpkj (fun w hw => hbelowA w (hjL w hw)) hcap3 hks3 hown3
+  have hpkj3 := parked_keep (hob := hob3) f0j _ vkj hpkj (fun w hw => hbelowA w (hjL w hw)) hcap3 hks3 hown3
     hjS0 (fun w hw => hlkA w (hjL w hw)) hct3 hsc3 (hfk := hfkj)
   have hmjL : ∀ w ∈ Q0 ++ .handle ij cj oj :: .code gj :: (Qv ++ .handle i c o :: .code g :: fs),
       w ∈ Q0 ++ .handle ij cj oj :: .code gj ::
@@ -901,7 +905,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [List.mem_cons, List.mem_append] at hw ⊢
     grind
   have hpkjN := parked_mono hpkj3 hmjL (by cases Q0 <;> rfl) hown3 hjS
-  have hcqj3 := hcqj.keep (fun w hw => hbelowA w (hjL w (List.mem_cons_of_mem _ hw))) hcap3 hks3
+  have hcqj3 := hcqj.keep (hob := hob3) (fun w hw => hbelowA w (hjL w (List.mem_cons_of_mem _ hw))) hcap3 hks3
     hown3 (fun w hw => hjS0 w (List.mem_cons_of_mem _ hw))
     (fun w hw => hlkA w (hjL w (List.mem_cons_of_mem _ hw))) hct3 hnid3 hcd3 hsc3
     (fun h => h.of_eq hrt3) hsz3 hfkj
@@ -941,7 +945,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     (.inl hrt3) hsz3
   have hWjN : NestW env tys B ann n0' s3 rj.frames N' ids' (.code gj ::
       (Qv ++ .handle i c o :: .code f1 :: .clause k :: .code g :: fs)) := by
-    refine NestW.ins hown3 hW hcK n0' (P := .code gj :: Qv) hWj3 (fun w hw => ?_)
+    refine NestW.ins hown3 hW hcK n0' (P := .code gj :: Qv) (hWj3 hob3) (fun w hw => ?_)
       (fun w hw => ?_) (fun x hx => hdj0 x ?_) (fun x hx => hdx0 x ?_)
     · simp only [List.mem_append, List.mem_cons] at hw
       rcases hw with h | rfl | h
@@ -1153,22 +1157,27 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [List.mem_cons, List.mem_append] at hw ⊢
     grind
   have hct4 : s3.conts.size ≤ s4.conts.size := Nat.le_of_eq hcm.conts.size.symm
-  have hwj4 := waits_keep gj _ _ hwjN (fun w hw => hkx w (hgJ w hw)) hkc4 h4.ksz h4.own
+  have hob4 : OthersHoldB s3 s4 := othersHoldB_store' hown3
+    (.inl ⟨_, by rw [h3fr]; exact List.mem_cons_self .., l0, (cellOf_code f0 l0 b).mpr hbc⟩)
+    (fun _ hb' => (schedView_forkHeld (h3sv.trans _hcm1.1).symm _ hb').ne_run hO
+      (List.mem_append_right _ (by rw [hcf, hrf]; simp)) ((cellOf_code f0 l0 b).mpr hbc))
+    (fun x hx => by rw [hheap, storeCell_heap]; simp [Ne.symm hx]) (by fork_held)
+  have hwj4 := waits_keep (hob := hob4) gj _ _ hwjN (fun w hw => hkx w (hgJ w hw)) hkc4 h4.ksz h4.own
     (fun w hw => hS4 w (hgJ w hw)) (fun w hw => hlk4 w (hgJ w hw)) hct4 hcm.scopesLe
-  have hcgj4 := chain_keep _ gj.body gj.henv hcgjN
+  have hcgj4 := chain_keep (hob := hob4) _ gj.body gj.henv hcgjN
     (fun w hw => hkx w (hgJ w (List.mem_cons_of_mem _ hw))) hkc4 h4.ksz h4.own
     (fun w hw => hS4 w (hgJ w (List.mem_cons_of_mem _ hw)))
     (fun w hw => hlk4 w (hgJ w (List.mem_cons_of_mem _ hw))) hct4 hcm.nextId
     (fun _ _ h => h.keep hcm.conts) hcm.scopesLe (fun h => h.of_eq hcm.rootOf)
-  have hpkj4 := parked_keep f0j _ vkj hpkjN (fun w hw => hkx w (hpJ w hw)) hkc4 h4.ksz h4.own
+  have hpkj4 := parked_keep (hob := hob4) f0j _ vkj hpkjN (fun w hw => hkx w (hpJ w hw)) hkc4 h4.ksz h4.own
     (fun w hw => hS4 w (hpJ w hw)) (fun w hw => hlk4 w (hpJ w hw)) hct4 hcm.scopesLe
     (hfk := fun _ _ _ h => h.keep hcm.conts)
-  have hcqj4 := hcqjN.keep (fun w hw => hkx w (hpJ w (List.mem_cons_of_mem _ hw))) hkc4 h4.ksz
+  have hcqj4 := hcqjN.keep (hob := hob4) (fun w hw => hkx w (hpJ w (List.mem_cons_of_mem _ hw))) hkc4 h4.ksz
     h4.own (fun w hw => hS4 w (hpJ w (List.mem_cons_of_mem _ hw)))
     (fun w hw => hlk4 w (hpJ w (List.mem_cons_of_mem _ hw))) hct4 hcm.nextId
     (fun _ _ h => h.keep hcm.conts) hcm.scopesLe (fun h => h.of_eq hcm.rootOf) hcm.simsLe
     (fun _ _ _ h => h.keep hcm.conts)
-  have hWj4 := NestW.keep n0' hWjN (fun w hw => hkx w (hNJ w hw)) hkc4 h4.ksz h4.own
+  have hWj4 := NestW.keep (hob := hob4) n0' hWjN (fun w hw => hkx w (hNJ w hw)) hkc4 h4.ksz h4.own
     (fun w hw => hS4 w (hNJ w hw)) (fun w hw => hlk4 w (hNJ w hw)) hcm.conts.grow hcm.nextId
     hcm.scopesLe (.inl hcm.rootOf) hcm.simsLe
   -- The record of `j` in `s4`.
@@ -1207,7 +1216,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hQe, hQt] at h; simpa using h
     exact views_keep (viewsOk_mono (hvw0 bd0 hb0) hmV) rfl (fun x a hx => .inl ⟨x, hx⟩)
       (fun w hw y a hy => (hkx w (by
-        simp only [List.mem_cons, List.mem_append] at hw ⊢; grind) y a hy).1) hkc4
+        simp only [List.mem_cons, List.mem_append] at hw ⊢; grind) y a hy).1) hkc4 fun _ => hob4
   · rw [hc4, hNj, List.append_assoc]
     exact pairwise_sameCells (CellsEq.cons (x := .code f0) (fun _ => ⟨rfl, rfl⟩)
       (forall₂_sameCells_refl _)) hdJ

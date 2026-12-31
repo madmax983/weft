@@ -37,6 +37,7 @@ theorem notFits_of_tsk {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l
   | ref k => simp only [LocalFits] at he; rw [refKindOf_of_tsk h] at he; cases he
   | vref k => simp only [LocalFits] at he; rw [vrefOf_of_tsk h] at he; cases he
   | vec _ => exact he
+  | sref _ => exact he
 
 /-- The facts of a `join` of the fragment (`callFrag`). -/
 theorem callFrag_join {tys : Tys} {bd : Body} {i : Cells} {task : Operand} {dest : Place}
@@ -442,7 +443,7 @@ theorem join_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine safe_mono _ _ _ _ (fail_live_moved hP (haa.tmOk hns) (s := s1) hfr hB hb hnr hfo hc2 hd2
       hvw2 (hnf.keep (contsSame_of_eq rfl hR0.taskFrames))
       (by unfold Others at hO ⊢; rw [hR0.taskFrames]; exact hO) hinv1
-      (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl)) htys
+      (hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by rw [hkd]; rfl)) htys
       (chain_noU_of_term hc hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT])) pt hpt1
       x hhx a ha hfx (.inl (notFits_of_tsk htx)) hux (some ⟨⟨d, #[]⟩, some n⟩) m sc'
       (by rw [scopes_withTop, cur_withTop] at hup; exact hup)) ?_

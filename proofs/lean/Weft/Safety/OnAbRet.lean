@@ -127,7 +127,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [htys] at hkcb
   obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
     (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb)
-    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
+    (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb) (srefOf_of_kind hkcb)
   rw [hkcb] at hkr; cases hkr
   have hfl : Flat v := flat_of_valOk hvk (kindOf_depth hkcb)
   -- The own cells of the frame are no cells of the frames below it or of other tasks.
@@ -329,6 +329,11 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inr (.inr (.inl ⟨m, h, rest', hU0, hks, htm, hfh, hne, hbf⟩))
     -- The frame `g` waits below the unwinding: it keeps its invariant.
     have hgw : ∀ w ∈ (SFrame.code g :: fs), w ∈ ws := hsubR
+    have hobP : OthersHoldB s P := othersHoldB_of_kept hinv.own hOS.1
+      (fun w hw => by rw [htP]; exact List.mem_append_left _ hw)
+      fun _ hb => hb.congr (by show (endState _ _).cur = _; rw [endState_eq]; rfl)
+        (by show (endState _ _).tasks = _; rw [endState_eq]; rfl)
+        (.of_eq (by show (endState _ _).scopes = _; rw [endState_eq]; rfl))
     have hh : ∀ w ∈ (SFrame.code g :: fs), ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
         Keeps s P x ∧ P.kept.getD x false = s.kept.getD x false := fun w hw l' x hx =>
       ⟨keeps_of_eq (hPw w (List.mem_append_left _ (hgw w hw)) l' x hx), by rw [hPk]⟩
@@ -336,16 +341,16 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       fun w hw => .inl (hgw w hw)
     have hct : s.conts.size ≤ P.conts.size := by rw [hPct]; exact Nat.le_refl _
     have hW' : WaitsK env tys B ann P g fs b :=
-      waitsK_keep g fs _ hW hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
+      waitsK_keep (hob := hobP) g fs _ hW hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
     have hC' : Chain env tys B ann P g.body g.henv fs :=
-      chain_keep fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
+      chain_keep (hob := hobP) fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j _ hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
     rcases hdl with ⟨haa, hW1, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
       ⟨⟨m, rfl⟩, hatg, htm⟩
     · have hW1' : Waits env tys B ann P g fs b :=
-        waits_keep g fs _ hW1 hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
+        waits_keep (hob := hobP) g fs _ hW1 hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
       exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW1', hC',
         fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty, haa⟩)
     · exact .inr (.inr (.inr ⟨m, g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))
@@ -468,7 +473,8 @@ theorem stack_onab_push (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hxl : x < s.heap.size := lt_of_capture hown hca
     ⟨keeps_of_eq (hold x hxl).1, (hold x hxl).2.2.trans hca⟩
   have hC' : Chain env tys B ann S ob [] ws :=
-    chain_keep ws ob [] (hC ob hB hlf) hbelow hcapk hG.ksz hG.own
+    chain_keep (hob := othersHoldB_of_hold hown hcalm.forkHeld fun y hy => (hold y hy).1)
+      ws ob [] (hC ob hB hlf) hbelow hcapk hG.ksz hG.own
       (fun w hw => .inl (by rw [hSf]; exact List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hlins) (Nat.le_of_eq hcalm.conts.size.symm) hcalm.nextId
       (fun _ _ h => h.keep hcalm.conts) hcalm.scopesLe (fun h => h.of_eq (rootOf_of_view hcalm.1))

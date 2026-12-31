@@ -111,7 +111,8 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hown : OwnInv s)
     (hft : FootP f (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) s s')
     (hxs : s'.frames = .code g' :: ws) (hnew : NewCells f g' s) (hhe : g'.henv = f.henv)
-    (hgb : g'.body = f.body) (hks : s'.kept.size ≤ s'.heap.size) (hown' : OwnInv s') :
+    (hgb : g'.body = f.body) (hks : s'.kept.size ≤ s'.heap.size) (hown' : OwnInv s')
+    (hob : OthersHoldB s s') :
     FreshTail env tys B ann vk bd s' g' ws := by
   have hWlt := freshTail_lt hT
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe0, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk,
@@ -150,7 +151,7 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)
     · exact .inr (by rw [hcfe]; exact hw)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_belowO hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
+    fresh_belowO (hob := hob) hwg hcg hk hrst hoth hpk hcq (fun w hw => hbelow w (hLW w hw)) hcap hks hown'
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId
       _hcm.scopesLe (.inl _hcm.rootOf)
   refine ⟨k, r', f0, Q, i, c, o, g, fs, hws, ?_, hgb ▸ hwg', hhe.trans hhe0, hcg', hk', hrst',
@@ -405,15 +406,18 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
       (lins_withTop _ _) (hhv := by rw [← hg1]) (hle := by rw [← hg1])
   have hnew : NewCells f g1 s := fun l' a h => .inl ⟨l', by rw [← hg1] at h; exact h,
     fun h => by rw [← hg1]; exact h⟩
+  have hobW : OthersHoldB s W := othersHoldB_of_view hinv.own
+    (othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hftW (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own
+      (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl)) hftW.2.2.2.1.1
   have hTW : FreshTail env tys B ann vk bd W g1 ws :=
     freshTail_keepP hfr hT hinv.own hftW.p hWf hnew (by rw [← hg1]) (by rw [← hg1])
-      hinvW.ksz hinvW.own
+      hinvW.ksz hinvW.own hobW
   have hdis0 : ∀ w ∈ ws, Disj (.code f) w := by
     obtain ⟨_, _, _, _, _, _, _, _, _, hws', hd, -⟩ := hT
     exact fun w hw => (List.pairwise_cons.mp hd).1 w
       ((fresh_rest_mem hws' w).mp (List.mem_append_left _ hw))
   have hvwW : ViewsOk tys bd W g1 ws :=
-    views_keep hvw (by rw [← hg1]) hnew.raw
+    views_keep (hot := fun _ => hobW) hvw (by rw [← hg1]) hnew.raw
       (fun w hw y a hy => (hftW.2.1 a (freshTail_lt hT w (List.mem_append_left _ hw) y a hy)
         (fun l' hnl hl' => hdis0 w hw l' y a (ownCell_code hnl hl') hy)
         (notBuf_of_own hinv.own a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, y, hy⟩))).1)
@@ -451,7 +455,8 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact ⟨_, ws, bd, blk, c0, i0, fn, ty, args, l, caps, nn, u, vk, P, hWf, hB, hb, hr, htys,
       hblk, hc0, hi0, hcl, hkd, rfl, hch, hkl, hinvW, hvwW, hpm',
       fun p hp => Nat.lt_of_lt_of_le (hid p hp) hcmW.2.2.2, hfo, hlt, hPn, hPre, hpadW,
-      hmrW, hnsp, hTW, hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl)⟩
+      hmrW, hnsp, hTW, hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by
+        rw [hkd]; exact itemTerm_fn fun t px hargs => .inr (opsKindM_noSref1 (hargs ▸ hks)))⟩
   refine ⟨W, hSF, hcmW.still, hOS, ?_⟩
   rcases hres with ⟨ms, hms⟩ | ⟨⟨hc, -⟩ | ⟨-, hL⟩, -⟩
   · exact .inl ⟨ms, hms⟩
@@ -493,14 +498,17 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨_, _, _, _, _, _, _, _, _, hws', hd, -⟩ := hT
     exact fun w hw => (List.pairwise_cons.mp hd).1 w
       ((fresh_rest_mem hws' w).mp (List.mem_append_left _ hw))
+  have hobS : OthersHoldB s s' := othersHoldB_of_view hinv.own
+    (othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own
+      (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl)) _hcm.1
   have hvw' : ViewsOk tys bd s' g xs :=
-    views_keep hvw hgv.1 hnew.raw
+    views_keep (hot := fun _ => hobS) hvw hgv.1 hnew.raw
       (fun w hw y a hy => (hft.2.1 a (freshTail_lt hT w (List.mem_append_left _ hw) y a hy)
         (fun l' hnl hl' => hdis0 w hw l' y a (ownCell_code hnl hl') hy)
         (notBuf_of_own hinv.own a (.inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, y, hy⟩))).1)
       (foot_captureP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft)
   have hT' : FreshTail env tys B ann vk bd s' g xs :=
-    freshTail_keepP hfr hT hinv.own hft hxs hnew hgv.2.2.1 hgb hinvg.ksz hinvg.own
+    freshTail_keepP hfr hT hinv.own hft hxs hnew hgv.2.2.1 hgb hinvg.ksz hinvg.own hobS
   refine ⟨⟨⟨?_, _hcm⟩, othersKept_of_footP hfr hO (notBuf_of_own hinv.own) hft
     (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl),
     cellsFrom_top hfr hxs hnew _hcm.conts.frames,
@@ -525,14 +533,15 @@ theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
     (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
     (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     FreshTail env tys B ann vk bd s' f ws := by
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk,
     hcq, hcl0, hQ⟩ := hT
   have hcfe := hct.frames
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
-    fresh_belowO hwg hcg hkk hrst hoth hpk hcq
+    fresh_belowO (hob := othersHoldB_of_eq hfh hh) hwg hcg hkk hrst hoth hpk hcq
       (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
       (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
       hks hown'
@@ -552,7 +561,8 @@ theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
     (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     SleepF env tys B ann s' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, hB, hb, hr, htys, hblk,
     hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hlt, hPn, hpr, hus, hmrS, hne,
@@ -561,13 +571,13 @@ theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
     inv_move hinv ⟨ws, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)
       (hfh := fun he => absurd he (erefFree_none (erefFree_mono hef fun x hx => has_of_initOps args.toList _ x hx))),
-    views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+    views_keep (hot := fun _ => othersHoldB_of_eq hfh hh) hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
       fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩, hpm,
     fun p hp => Nat.lt_of_lt_of_le (hid p hp) hn, hfo, hlt, hPn, hpr,
     hus.imp id fun h => padS_congr h hh hct,
     fun hm => (hmrS hm).imp id fun ⟨hkf, hlk⟩ => ⟨kontFresh_congr hkf hh hct, hlk⟩, hne,
     freshTail_congr hT hfr (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
-      (by rw [hh, hk]; exact hinv.ksz) hh hk hcp hf hli hct hn hsc hrt hsz, hef⟩
+      (by rw [hh, hk]; exact hinv.ksz) hh hk hcp hf hli hct hn hsc hrt hsz hfh, hef⟩
 
 /-- The frames of a stack with `SleepF` are code frames and marks. -/
 theorem sleepF_code {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -865,10 +875,12 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       · exact ⟨r', by rw [hV0c j e]; exact hr', h1, h2⟩
     have hnid : W.nextId ≤ V0.nextId := by
       show W.nextId ≤ S'.nextId; rw [hLn]; exact Nat.le_refl _
+    have hobV : OthersHoldB W V0 :=
+      othersHoldB_of_eq (fun b hb => (hStill.forkHeld b hb).congr rfl rfl (.of_eq rfl)) hV0h
     exact .inr ⟨_, g2, fs2, b', hU2,
-      .inl (waits_keep g2 fs2 b' hwg2 hh hkc hks' hown' hsub
+      .inl (waits_keep (hob := hobV) g2 fs2 b' hwg2 hh hkc hks' hown' hsub
         (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc), .inl hat2,
-      chain_keep fs2 g2.body g2.henv hcf2 (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
+      chain_keep (hob := hobV) fs2 g2.body g2.henv hcf2 (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hnid hcs hsc
         (fun h => h.of_eq hrt), hks', htm, htys⟩
