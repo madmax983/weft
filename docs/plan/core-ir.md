@@ -20214,6 +20214,37 @@ changes, 5 uses, 2 lists; the old checker accepts 240 of the 800 programs with a
 fault). A random generator found the hole (one body as a function, as a closure with
 parameters or captures, and as a closure of a maker).
 
+### Closures of inner bodies as built (hole hunt round 67)
+
+Hole. `{ let q = &n; scope { s => h.f = (|| print(q)) } }; let x = h.f` and then a task
+that changes `n` while `x()` runs was accepted. The same with a `handle` in place of the
+`scope`, and with a closure that changes the list behind `q`.
+
+Cause. `Dead(q)` keeps the value of a variable that a closure keeps (`docs/ir.md` 5.1.7).
+The check looked only for closures that the body of `q` makes. The body of a `scope` or a
+`handle` is a body of its own, and there `q` is an upvar local with another number. So
+`q` lost its value at the end of its block, and a later run of the closure had no read of
+`n`.
+
+Fix (`transfer::dead`). The check compares the variables (`transfer::key`), not the
+locals of one body.
+
+The facts of a closure body start from the join of the states of its maker. That join has
+the state at the end of the maker too. No code runs after the end of `main` or of a test,
+so there the join does not get the values that only a closure of an inner body keeps
+(`transfer::keeper`, `Em::runtime_starts`). Else `scope { s => call(|| f()) }; f = work`
+in `main` ran `work` in the closure (a false W0805). The state as a whole must stay in
+the join: a closure that runs a clause sees the changes of the clause only there (probe
+`r0zrcode/rv_d01_clause_reassign`).
+
+No rule of the spec changes.
+
+Tests: program 499 (`tests/programs/499_closures_of_inner_bodies.wf`) and
+`inner_makers.rs` (1,260 programs: 7 bodies that make the closure, 6 blocks with the
+variable, 3 ways to store the closure, 5 changes and reads, a bad and a clean target).
+The checker refuses each bad program and accepts each clean one. Small random changes of
+the programs of the gate found the hole.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

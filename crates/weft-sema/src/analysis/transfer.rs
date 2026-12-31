@@ -1284,6 +1284,36 @@ pub fn live(p: &Program, body: BodyId, st: &mut State, l: LocalId) -> Result<(),
     Ok(())
 }
 
+/// The body that makes a closure that keeps a variable ([`keeper`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keeper {
+    /// The body of the variable.
+    Own,
+    /// Only bodies inside it: a scope body or a handled body, where the
+    /// variable is an upvar local (hole hunt round 67).
+    Inner,
+}
+
+/// The maker of the closures that keep variable `k` (`Kept`): `None` if no
+/// closure keeps it.
+pub(crate) fn keeper(p: &Program, k: Key) -> Option<Keeper> {
+    let mut out = None;
+    for c in &p.closures {
+        let keeps = c.captures.iter().any(|cap| {
+            cap.mode == weft_ir::CaptureMode::Kept
+                && cap.source.proj.is_empty()
+                && key(p, c.maker, cap.source.local) == Ok(k)
+        });
+        if keeps && c.maker == k.0 {
+            return Some(Keeper::Own);
+        }
+        if keeps {
+            out = Some(Keeper::Inner);
+        }
+    }
+    out
+}
+
 /// `Dead(l)`: the local has no value after its end, but a variable that a
 /// closure keeps (`Kept`) keeps its last value.
 ///
@@ -1294,15 +1324,8 @@ pub fn dead(p: &Program, body: BodyId, st: &mut State, l: LocalId) -> Result<(),
     // A closure that keeps the variable (`Kept`) reads its last value when
     // it runs after the end of the variable (a closure that a loop makes
     // from a local of the loop body).
-    let kept = p.closures.iter().any(|c| {
-        c.maker == body
-            && c.captures.iter().any(|cap| {
-                cap.mode == weft_ir::CaptureMode::Kept
-                    && cap.source.proj.is_empty()
-                    && cap.source.local == l
-            })
-    });
     let k = key(p, body, l)?;
+    let kept = keeper(p, k).is_some();
     // A task handle that ends with its local: the task runs on (plan stage
     // F18).
     let ts: Vec<weft_ir::SpawnId> = st

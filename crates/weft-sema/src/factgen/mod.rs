@@ -1296,6 +1296,7 @@ pub fn emit_parts(
             task_end_list: Vec::new(),
             task_frames: Vec::new(),
             last: (!closures.is_empty()).then(crate::analysis::State::new),
+            runtime_starts: a.decls.get(index).is_some_and(|d| d.started),
             aborts: std::collections::BTreeSet::new(),
             union: (!closures.is_empty()).then(crate::analysis::State::new),
             sites: Some(seed_sites.direct.values().map(|&k| (k, None)).collect()),
@@ -4158,6 +4159,7 @@ fn closure_summary(
             task_end_list: Vec::new(),
             task_frames: Vec::new(),
             last: Some(crate::analysis::State::new()),
+            runtime_starts: false,
             aborts: std::collections::BTreeSet::new(),
             union: Some(crate::analysis::State::new()),
             sites: None,
@@ -4993,6 +4995,7 @@ fn emit_closure(
         task_end_list: Vec::new(),
         task_frames: Vec::new(),
         last: None,
+        runtime_starts: false,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
         sites: None,
@@ -5528,6 +5531,7 @@ fn emit_clause(
         task_end_list: Vec::new(),
         task_frames: Vec::new(),
         last: None,
+        runtime_starts: false,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
         sites: None,
@@ -6811,8 +6815,28 @@ fn emit_block(
         phase,
         dest,
     };
+    // No code runs after the end of a body that the runtime starts: no
+    // closure of an inner body sees the last values of its variables there
+    // (hole hunt round 67).
+    let over = em.runtime_starts
+        && bid == em.body
+        && matches!(
+            blk.term.kind,
+            weft_ir::TermKind::Return | weft_ir::TermKind::UnwindExit
+        );
     if let Some(u) = em.union.as_mut() {
-        u.join(&st);
+        if over {
+            let mut end = st.clone();
+            for l in 0..body.locals.len() {
+                let k = (bid, weft_ir::LocalId(u32::try_from(l).unwrap_or(u32::MAX)));
+                if transfer::keeper(em.p, k) == Some(transfer::Keeper::Inner) {
+                    end.clear(k, &[]);
+                }
+            }
+            u.join(&end);
+        } else {
+            u.join(&st);
+        }
     }
     if let Some(slot) = em.sites.as_mut().and_then(|m| m.get_mut(&(bid, block))) {
         match slot {

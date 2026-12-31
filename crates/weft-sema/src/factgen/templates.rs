@@ -259,6 +259,9 @@ pub struct Em<'a> {
     /// closures: the last value of a variable that a closure keeps (`Kept`)
     /// when the body gives the closure back (stage F12).
     pub last: Option<State>,
+    /// The runtime starts the body (`main`, a test): no closure of the body
+    /// runs after its end.
+    pub runtime_starts: bool,
     /// The handlers of the component (plan stage F14): the analysis keeps
     /// what their runs found, and the templates keep the run nodes of the
     /// clauses (`super::handlers`).
