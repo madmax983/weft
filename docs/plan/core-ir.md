@@ -20013,6 +20013,21 @@ locals of each clause that waits at a `resume`, and a run of a stored closure re
 The change: `frame_clause` finds the clause whose run has the locals of a body. It stops at a closure body, because each run
 of a closure has its own locals. For such a variable the value of the closure holds what it captures, as before round 42.
 
+### A stopped handler in a clause as built (hole hunt round 53)
+
+Program 490, and the fifth test of `stopped_code.rs` (3,456 programs). The code of round 43 is in a clause of `Inner`, and
+the `handle Inner` is in a clause of `Outer`: `let x = [2]; m.0 = &x[0]; sleep(5.ms); m.0 = &v[0]`, and a task of a scope in
+`Outer` fails. Random programs with structs and enums found it (1 of 2,400). Both holes are old. A plain variable had no
+hole: the facts keep each of its versions. A part of a variable is a slot.
+
+1. The local `x` ends in the cleanup code of the inner clause. `clause_stale` gave the end to the site of `Inner`. That
+   site is in the clause of `Outer`, and nothing gave the end to the site of `Outer`. Now each round has the ends of the
+   rounds before (`gone`), with one round for each level of nesting, as for the changes.
+2. `m.0 = &w[0]; w.clear(); stop(); m.0 = &v[0]`, where the handler of `stop` is in the clause of `Outer`. The change was
+   at a node of the cleanup code that lands in the clause, and the first part of the clause did not have that code. Now
+   each part has the cleanup code of its aborts (`with_cleanup`) in each step of `clause_stale_round`, not only for an
+   abort that leaves the clause.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

@@ -8323,13 +8323,17 @@ pub fn clause_stale(
         .collect();
     let gx = GivenIndex::new(t, facts);
     // A change that comes again in the code of a clause is a change of that
-    // clause for its own site (hole hunt round 21): one round for each level
-    // of nesting.
+    // clause for its own site (hole hunt round 21), and so is the end of a
+    // local (hole hunt round 53): one round for each level of nesting.
+    let mut gone: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
     for _ in 0..=clauses.len() {
         let first = facts.mutates_at.len();
-        lost.extend(clause_stale_round(t, (&ix, &gx), facts, (hx, holds, late)));
+        let (more, frees) = clause_stale_round(t, (&ix, &gx), facts, (hx, holds, late), &gone);
+        lost.extend(more);
         let new = facts.mutates_at.get(first..).unwrap_or_default();
-        if !new.iter().any(|x| nodes.contains(&x.0)) {
+        let ends = frees.difference(&gone).any(|x| nodes.contains(&x.0));
+        gone.extend(frees);
+        if !ends && !new.iter().any(|x| nodes.contains(&x.0)) {
             break;
         }
     }
@@ -8337,12 +8341,17 @@ pub fn clause_stale(
 }
 
 /// One round of [`clause_stale`].
+///
+/// `gone` has the locals of the inner clauses that ended in the rounds before,
+/// each with the node of the site of its clause. The second result has those
+/// of this round.
 fn clause_stale_round(
     t: &Tables<'_>,
     (ix, gx): (&Index, &GivenIndex),
     facts: &mut FnFacts,
     (hx, holds, late): (&Handlers, &super::holders::SlotHolds, &LateUses),
-) -> BTreeSet<LostRead> {
+    gone: &BTreeSet<(NodeId, PlaceId)>,
+) -> (BTreeSet<LostRead>, BTreeSet<(NodeId, PlaceId)>) {
     let mut lost: BTreeSet<LostRead> = BTreeSet::new();
     let joined = joined_sigma(hx);
     let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
@@ -8378,6 +8387,11 @@ fn clause_stale_round(
     for (h, c) in clauses {
         let Some(b) = t.p.body(c) else { continue };
         let (pre, post) = clause_nodes(t.p, ix, c);
+        // An abort in a part can land at a handler in the clause, and the part
+        // goes on there: the changes in its cleanup code count too (hole hunt
+        // round 53).
+        let all_pre = with_cleanup(gx, &key_of, &pre);
+        let all_post = with_cleanup(gx, &key_of, &post);
         let returns = super::return_nodes(t.table, c, b);
         let in_part = |part: &HashSet<NodeId>| -> Vec<(NodeId, PlaceId)> {
             let rows = changes.iter().filter(|x| part.contains(&x.0));
@@ -8457,6 +8471,7 @@ fn clause_stale_round(
         let ended = |facts: &FnFacts, part: &HashSet<NodeId>, ends: &[NodeId]| {
             let mut rows = local_ends(t, facts, hx, (ix, gx), part);
             rows.extend(moved_cells(facts, gx, ends, part));
+            rows.extend(gone.iter().filter(|x| part.contains(&x.0)));
             rows.sort_unstable();
             rows.dedup();
             holds.ended(facts, ends, &rows, &skip)
@@ -8500,8 +8515,8 @@ fn clause_stale_round(
             if at.is_empty() {
                 continue;
             }
-            let refs = stale(facts, &pre, &resumes, again);
-            let gone = ended(facts, &pre, &resumes);
+            let refs = stale(facts, &all_pre, &resumes, again);
+            let gone = ended(facts, &all_pre, &resumes);
             if refs.is_empty() && gone.is_empty() {
                 continue;
             }
@@ -8513,7 +8528,7 @@ fn clause_stale_round(
                     .into_iter()
                     .find_map(|x| node(k, x))
                     .unwrap_or(r.node);
-                add(facts, (&[r.node], &pre), end, &refs);
+                add(facts, (&[r.node], &all_pre), end, &refs);
                 frees.extend(gone.iter().map(|&q| (end, q)));
             }
         }
@@ -8521,7 +8536,7 @@ fn clause_stale_round(
         // function value, a clause of another handler. The facts have its
         // changes at the node of the store, so they come again after it.
         let left = holds.held(&resumes, &skip);
-        let own_stale = holds.stale_slots(facts, &resumes, &in_part(&pre), &skip);
+        let own_stale = holds.stale_slots(facts, &resumes, &in_part(&all_pre), &skip);
         let m_places = |facts: &mut FnFacts, q: PlaceId| m.places(facts, &s, q);
         for r in first.iter().filter(|_| !left.is_empty()) {
             let Some(k) = key_of.get(&r.node) else {
@@ -8590,8 +8605,7 @@ fn clause_stale_round(
         // A clause that aborts past its handler: the code of the site goes on
         // at the destination of the abort (hole hunt round 21).
         for (d, ends) in abort_ends(t.table, c, b) {
-            for (part, late) in [(&pre, false), (&post, true)] {
-                let part = &with_cleanup(gx, &key_of, part);
+            for (part, late) in [(&all_pre, false), (&all_post, true)] {
                 let refs = stale(facts, part, &ends, first.len() > 1);
                 let gone = ended(facts, part, &ends);
                 if refs.is_empty() && gone.is_empty() {
@@ -8610,19 +8624,19 @@ fn clause_stale_round(
         }
         // The code after the `resume` runs at `Post`.
         for r in runs().filter(|r| r.post) {
-            let refs = stale(facts, &post, &ends(&post), first.len() > 1);
+            let refs = stale(facts, &all_post, &ends(&post), first.len() > 1);
             let end = key_of
                 .get(&r.node)
                 .and_then(|k| node(k, Phase::PostValue))
                 .unwrap_or(r.node);
-            add(facts, (&[r.node], &post), end, &refs);
+            add(facts, (&[r.node], &all_post), end, &refs);
         }
         // A clause with no `resume` ends the `handle` at its `Landing` node.
         let out = ends(&pre);
         if out.is_empty() {
             continue;
         }
-        let refs = stale(facts, &pre, &out, first.len() > 1);
+        let refs = stale(facts, &all_pre, &out, first.len() > 1);
         if refs.is_empty() {
             continue;
         }
@@ -8633,7 +8647,7 @@ fn clause_stale_round(
                 |x| matches!(x.term.kind, TermKind::Handle { handler, .. } if handler == h),
             );
             if mine {
-                add(facts, (&from, &pre), end, &refs);
+                add(facts, (&from, &all_pre), end, &refs);
             }
         }
     }
@@ -8642,9 +8656,9 @@ fn clause_stale_round(
         .mutates_at
         .extend(new.union(&after).filter(|x| !muts.contains(x)));
     let released: HashSet<(NodeId, PlaceId)> = facts.releases_at.iter().copied().collect();
-    let more = frees.into_iter().filter(|x| !released.contains(x));
+    let more = frees.iter().filter(|x| !released.contains(x));
     facts.releases_at.extend(more);
-    lost
+    (lost, frees)
 }
 
 /// A read of a reference by a run of a call, after another run of the same

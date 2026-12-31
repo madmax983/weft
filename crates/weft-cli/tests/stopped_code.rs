@@ -8,8 +8,11 @@
 //!
 //! A task that fails stops the other code of its scope too, at a `sleep` or at
 //! a `join`. A `handle Fail` around the scope goes on after it. Its clause runs
-//! after the locals of the scope ended (round 46), also if the scope is in a callee (round 47), and if a branch of a
-//! `fork` fails (round 48).
+//! after the locals of the scope ended (round 46), also if the scope is in a
+//! callee (round 47), and if a branch of a `fork` fails (round 48).
+//!
+//! The code can be in a clause, and its handler in a clause of another handler
+//! (round 53).
 //!
 //! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
 //! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
@@ -347,6 +350,72 @@ fn stopped_in_a_call(seed: u64) -> (String, String) {
     )
 }
 
+/// The code of a clause that stops an inner handler `C` (hole hunt round 53).
+const WAYS: [(&str, &str, &str); 4] = [
+    (
+        "failed task",
+        "wait()",
+        "scope { s => { s.spawn(|| { fail(\"x\"); () }); C } }",
+    ),
+    ("time limit", "wait()", "with_timeout(5.ms, || { C })"),
+    ("failure", "fail(\"x\")", "C"),
+    (
+        "operation",
+        "stop(1)",
+        "handle Stop { fn stop(k) { () } } in { C }",
+    ),
+];
+
+/// The inner handler: `B` is the code that stops.
+const INNER: [Part; 4] = [
+    (
+        "clause",
+        "handle G { fn g(k) { B; resume(()) } } in { g(1); () }",
+    ),
+    (
+        "clause with no resume",
+        "handle G { fn g(k) { B; () } } in { g(1); () }",
+    ),
+    (
+        "closure in the clause",
+        "handle G { fn g(k) { let i = || { B; () }; i(); resume(()) } } in { g(1); () }",
+    ),
+    (
+        "handled code",
+        "handle G { fn g(k) { resume(()) } } in { g(1); B; () }",
+    ),
+];
+
+/// The outer handler: `C` is the code of its clause.
+const OUTER: [Part; 3] = [
+    ("one handler", "handle E { fn e(k) { C; resume(()) } } in { e(1); () }"),
+    ("no resume", "handle E { fn e(k) { C; () } } in { e(1); () }"),
+    (
+        "two handlers",
+        "handle E { fn e(k) { handle E { fn e(k) { C; resume(()) } } in { e(k); () }; resume(()) } } in { e(1); () }",
+    ),
+];
+
+/// The program with number `seed` of the fifth test: a handler in a clause of
+/// another handler.
+fn stopped_in_two_clauses(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
+    let (what, code) = CODE[take(&mut n, CODE.len())];
+    let (way, stop, around) = WAYS[take(&mut n, WAYS.len())];
+    let (inner, inside) = INNER[take(&mut n, INNER.len())];
+    let (outer, outside) = OUTER[take(&mut n, OUTER.len())];
+    let code = code_of(code, stop, put);
+    let body = outside
+        .replacen('C', &around.replacen('C', inside, 1), 1)
+        .replacen('B', &code, 1);
+    let body = format!("handle Fail {{ fn fail(k) {{ () }} }} in {{ {body}; () }}");
+    (
+        program(decl, &body, read),
+        format!("{holder}, {way}, {inner}, {outer}, {what}"),
+    )
+}
+
 /// Checks that at least one of `per` programs of `results` has a fault, and
 /// that the checker accepts some program with the part `clean`.
 fn assert_useful(
@@ -408,4 +477,16 @@ fn a_failure_in_a_callee_leaves_no_invalid_reference() {
     );
     assert_sound("STOPPED_CALLS", &results);
     assert_useful(&results, 4);
+}
+
+#[test]
+fn a_stopped_handler_in_a_clause_leaves_no_invalid_reference() {
+    let all = HOLDERS.len() * CODE.len() * WAYS.len() * INNER.len() * OUTER.len();
+    let results = outcomes(
+        "STOPPED_NESTED",
+        u64::try_from(all).unwrap(),
+        stopped_in_two_clauses,
+    );
+    assert_sound("STOPPED_NESTED", &results);
+    assert_useful(&results, 2);
 }

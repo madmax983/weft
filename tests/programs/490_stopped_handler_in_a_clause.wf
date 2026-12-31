@@ -1,0 +1,115 @@
+// Hole hunt round 53: the code of an inner handler stops in the middle, and
+// the inner handler is in the clause of an outer handler. A part of a variable
+// of the site keeps a reference to a local that ended, or to a list that
+// changed.
+effect Outer { fn go() }
+effect Inner { fn step() }
+effect Stop { fn stop() }
+
+mod a_failed_task_stops_the_inner_clause {
+    fn bad() / async, clock {
+        let v: Vec<u64> = [1]
+        let m: (&u64, u64) = (&v[0], 1)
+        handle Fail { fn fail(e) { () } } in {
+            handle Outer {
+                fn go() {
+                    scope { s =>
+                        s.spawn(|| { fail("x"); () })
+                        handle Inner {
+                            fn step() {
+                                let x: Vec<u64> = [2]
+                                m.0 = &x[0]
+                                sleep(5.ms)
+                                m.0 = &v[0]
+                                resume(())
+                            }
+                        } in step()
+                    }
+                    resume(())
+                }
+            } in go()
+        }
+        print(m.0) //~ W0301
+    }
+
+    // The list is outside the clauses.
+    pub fn ok() / async, clock {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let m: (&u64, u64) = (&v[0], 1)
+        handle Fail { fn fail(e) { () } } in {
+            handle Outer {
+                fn go() {
+                    scope { s =>
+                        s.spawn(|| { fail("x"); () })
+                        handle Inner {
+                            fn step() {
+                                m.0 = &x[0]
+                                sleep(5.ms)
+                                m.0 = &v[0]
+                                resume(())
+                            }
+                        } in step()
+                    }
+                    resume(())
+                }
+            } in go()
+        }
+        print(m.0)
+    }
+}
+
+mod an_operation_stops_the_inner_clause {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: (&u64, u64) = (&v[0], 1)
+        handle Outer {
+            fn go() {
+                handle Stop { fn stop() { () } } in {
+                    handle Inner {
+                        fn step() {
+                            m.0 = &w[0]
+                            w.clear()
+                            stop()
+                            m.0 = &v[0]
+                            resume(())
+                        }
+                    } in step()
+                }
+                resume(())
+            }
+        } in go()
+        print(m.0) //~ W0301
+    }
+
+    // The clause clears the list before it stores the reference.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: (&u64, u64) = (&v[0], 1)
+        handle Outer {
+            fn go() {
+                handle Stop { fn stop() { () } } in {
+                    handle Inner {
+                        fn step() {
+                            w.clear()
+                            w.push(3)
+                            m.0 = &w[0]
+                            stop()
+                            m.0 = &v[0]
+                            resume(())
+                        }
+                    } in step()
+                }
+                resume(())
+            }
+        } in go()
+        print(m.0)
+    }
+}
+
+fn main() / async, clock {
+    a_failed_task_stops_the_inner_clause.ok()
+    an_operation_stops_the_inner_clause.ok()
+}
