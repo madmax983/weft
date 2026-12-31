@@ -104,7 +104,7 @@ theorem forkTop_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
   obtain ⟨sid, ts, g, fs, hfr, hW, -, -, -, -⟩ := h
-  obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
+  obtain ⟨-, -, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
     -, -, -, -, hinv⟩ := hW
   refine ⟨own_sub hinv.own rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => ?_) (linsUp_of_eq rfl)
       (contsSame_of_eq rfl rfl), hinv.ksz⟩

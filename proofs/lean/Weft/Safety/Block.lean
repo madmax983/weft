@@ -47,7 +47,9 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
-    (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq) :
+    (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq)
+    (hfh : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧ erefL bd r = true) →
+      ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha))
     (fun l a ha _ => by rw [← hc]; exact ha) (fun l hl => by rw [hle]; exact hl), ?_, ?_, ?_, ?_, ?_, ?_, ?_, h.csz,
@@ -83,7 +85,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
   · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc hra⟩
+    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc (fun he => hfh ⟨l, hl, hr, he⟩) hra⟩
   · rw [hh, hk]; exact h.ksz
   · rw [hc]; exact h.fsz
 
@@ -164,11 +166,14 @@ theorem keyKind_some {k : Option VTy} (h : keyKind k = true) :
 
 /-- The local `d` gets the item of the next step of the iterator local `x`: `x` is a range
 iterator and `d` an integer, or `x` is an iterator over the elements of a scalar shape and
-`d` has this shape. -/
+`d` has this shape. Or `x` is an iterator over the elements of another shape, and `d` is an
+element reference local (`erefL`) to this shape, with each target of `x` (stage EL). -/
 def iterNextOk (tys : Tys) (bd : Body) (x d : LocalId) : Bool :=
   (kindOf tys bd x == some .rng && kindOf tys bd d == some .int) ||
     match itrOf tys bd x with
-    | some e => scalarK e && kindOf tys bd d == some e
+    | some e => (scalarK e && kindOf tys bd d == some e) ||
+      (!scalarK e && refKindOf tys bd d == some e && erefL bd d &&
+        ((targets tys bd).getD x []).all fun y => ((targets tys bd).getD d []).contains y)
     | none => false
 
 /-- A terminator of the fragment in init state `i`: a `Goto`, a `Switch` on an integer or a
@@ -442,7 +447,10 @@ def BlockFrag (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Prop :=
   (blk.term.kind = .Return ∨
     callFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true ∨
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind = true) ∧
-  NormalOk bd blk
+  NormalOk bd blk ∧
+  /- No element reference has a value at a terminator that is not flat (stage EL): a callee,
+  a handler or another task can change each buffer. -/
+  (flatTerm blk.term.kind = true ∨ erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true)
 
 /-- The cell ops `ops` with no use of an environment local (M7 part 2). A frame has no
 cell and no value for its environment local: it has a view, and a statement of the
@@ -801,7 +809,7 @@ theorem goto_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
     Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩,
     fun l a h => Or.inl ⟨l, h, id⟩, rfl, rfl, ⟨rfl, rfl, rfl, Or.inr ⟨blk, hblk, hs, rfl⟩, rfl⟩⟩,
     footP_frames f s s' hh hk hcp htl hcm⟩
-  have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli
+  have h1 := inv_move hinv htop rfl rfl rfl hh hk hcp htl hli (hfh := fun _ => hcm.forkHeld)
   exact inv_sub h1 hsub hsub' (hfrag.closed b t' ht')
     (hfrag.tedges f.block blk c0 hblk hc0 b hs t ht)
 
@@ -872,6 +880,84 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
   · refine .inl ?_
     simp only [hpq, ↓reduceIte]
 
+/-- A value of a shape that is not scalar is not a scalar value. -/
+theorem isScalar_false_of_valOk {k : VTy} {v : Val} (hk : scalarK k = false) (hv : ValOk k v) :
+    v.isScalar = false := by
+  cases v <;> first | rfl | (cases k <;> simp_all [scalarK, ValOk])
+
+/-- The next step of an iterator over the elements of a `Vec` of a shape that is not scalar
+(stage EL): it goes to the block after the loop with no change, or it stores the next
+iterator and a reference to the element in an element reference local, and goes to the loop
+body. -/
+theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
+    {c i : Cells} (hinv : FrameInv tys bd s f c i) (x d : LocalId) (n m : BlockId) (e : VTy)
+    (hx : i.has x = true) (hkx : itrOf tys bd x = some e) (hux : upvarL bd x = false)
+    (hsc : scalarK e = false) (hkd : refKindOf tys bd d = some e) (hre : erefL bd d = true)
+    (htg : ∀ y ∈ (targets tys bd).getD x [], y ∈ (targets tys bd).getD d [])
+    (hud : upvarL bd d = false) (hcd : c.has d = true) :
+    StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
+        StateT.run (ExceptT.run (goto env m)) s ∨
+      ∃ s', StateT.run (ExceptT.run (execTerm env bd (.IterNext ⟨x, #[]⟩ ⟨d, #[]⟩ n m))) s =
+          StateT.run (ExceptT.run (goto env n)) s' ∧
+        FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
+  obtain ⟨a, v, ha, hv, hat⟩ := hinv.itrs x hx (by rw [hkx]; rfl)
+  obtain ⟨e', b, buf, ps, w, j, hi, he', rfl, hw, hkr, hp, hor⟩ := id hat
+  rw [hkx] at he'; cases he'
+  have hcb : IsCell s b := by
+    rcases hor with ⟨y, -, hyb, -⟩ | ⟨-, w', hw', l, hl⟩
+    · exact isCell_top hinv.top hyb
+    · exact .inl ⟨w', List.mem_of_mem_tail hw', l, hl⟩
+  have hab' : a ≠ b := by
+    intro hab; subst hab
+    rcases hor with ⟨y, -, hyb, hh⟩ | ⟨hn, -⟩
+    · have hxy := hinv.distinct x y a ha hyb
+      subst hxy
+      have hk : (itrOf tys bd x).isSome = true := by rw [hkx]; rfl
+      rcases hh with hh | hh
+      · rw [vecOf_of_itr hk] at hh; cases hh
+      · rw [ownOf_of_itr hk] at hh; cases hh
+    · exact hn x ha
+  obtain ⟨hab, xs, hxs⟩ : buf ∈ bufsAt s.heap b ∧
+      ∃ xs, s.heap[buf]? = some (some (Val.list (some e) xs)) := by
+    rcases hinv.own.treeC b hcb w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
+    · obtain ⟨h1, h2⟩ := get_vec_tree _ ps _ w bs buf _ hbs hp
+      exact ⟨by rw [bufsAt_some hw hbs]; exact h1, h2⟩
+    · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hp
+  unfold execTerm
+  simp only [run_bind, evalPlace, deepFuel_succ,
+    run_evalPlace_local s f x a 99999 hinv.top (plain_of_inv hinv ha), run_load s a _ hv,
+    run_load s buf _ hxs]
+  cases hj : (if j < hi then xs[j]? else none) with
+  | none => exact .inl rfl
+  | some y =>
+    refine .inr ?_
+    have hy : xs[j]? = some y := by
+      split at hj
+      · exact hj
+      · cases hj
+    have hyk : ValOk e y := (hinv.own.nolin b buf hcb hab xs hxs y (List.mem_of_getElem? hy)).2 e rfl
+    have hsy : y.isScalar = false := isScalar_false_of_valOk hsc hyk
+    simp only [run_bind, run_store_cell s a _ _ hv, hsy, Bool.false_eq_true, ↓reduceIte]
+    have h1 := itr_store_inv hinv x a ha (.iter (.elems buf (j + 1) hi))
+      ⟨e, b, buf, ps, w, j + 1, hi, hkx, rfl, hw, hkr, hp, hor⟩ (lt_of_has hx)
+    rw [run_setOps_has hx] at h1
+    have hbk := bufKeep_storeCell (x := .iter (.elems buf (j + 1) hi)) hinv.own
+      (isCell_top hinv.top ha) hcb hab'
+    obtain ⟨b2, hb⟩ := h1.cell d hcd
+    obtain ⟨-, old, ho, -⟩ := h1.live d b2 hb
+    have hra : RefAt tys bd (storeCell s a (.iter (.elems buf (j + 1) hi))) f d
+        (.ref ⟨buf, [j]⟩) := by
+      refine .inr ⟨e, b, buf, j, xs, y, hre, hkd, rfl, by rw [hbk.1]; exact hab,
+        by rw [hbk.2 buf hab]; exact hxs, hy, hyk, ?_⟩
+      rcases hor with ⟨y', hy', hyb, hh⟩ | ⟨hn, w', hw', l, hl⟩
+      · exact .inl ⟨y', htg y' hy', hyb, hh⟩
+      · exact .inr ⟨hn, .inl ⟨w', hw', l, hl⟩⟩
+    have h2 := ref_store_inv h1 d b2 hb _ hra (h1.fsz ▸ lt_of_getElem? hb)
+    refine ⟨_, ?_, h2, foot_trans (foot_storeCell f s x a _ ha (hinv.notLent hux))
+      (foot_storeCell f _ d b2 _ hb (hinv.notLent hud))⟩
+    simp only [run_evalPlace_local _ f d b2 99999 h1.top (plain_of_inv h1 hb),
+      run_store_cell _ b2 _ _ ho]
+
 /-- The next step of an iterator of the fragment (`iterNextOk`). -/
 theorem iterNextOk_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (x d : LocalId) (n m : BlockId) (hx : i.has x = true)
@@ -887,8 +973,11 @@ theorem iterNextOk_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
   · exact iterNext_run env hinv x d n m hx hkx hux hkd hud hcd
   · split at hok
     · rename_i e he
-      simp only [Bool.and_eq_true, beq_iff_eq] at hok
-      exact itrNext_run env hinv x d n m e hx he hux hok.1 hok.2 hud hcd
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+        List.all_eq_true, List.contains_iff_mem] at hok
+      rcases hok with hok | ⟨⟨⟨hsc, hkd⟩, hre⟩, htg⟩
+      · exact itrNext_run env hinv x d n m e hx he hux hok.1 hok.2 hud hcd
+      · exact itrNextRef_run env hinv x d n m e hx he hux hsc hkd hre htg hud hcd
     · cases hok
 
 /-- A terminator of the fragment changes no cell state. -/
@@ -1155,7 +1244,7 @@ theorem step_at (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn) (s : State
       intro s1 b h1 hf1 hs
       refine safe_mono _ s1 _ _ (goto_at (O := O) env tys bd ca ia s1 f hfrag hb hr htys blk c0 i0 hblk
         hc0 hi0 b (List.mem_append_left _ hs) (fun blk' h' => by
-          obtain ⟨b', hb', hc'⟩ := hbf.2.2 b hs
+          obtain ⟨b', hb', hc'⟩ := hbf.2.2.1 b hs
           rw [h'] at hb'; cases hb'; exact hc') (hinv' s1 b h1)) ?_
       rintro _ s' ⟨⟨g, hg, hn, hgb, hgc⟩, hf⟩
       exact ⟨⟨g, hg, fun l a h => (hn l a h).imp id (Nat.le_trans hf1.1), hgb, hgc⟩,
@@ -1297,7 +1386,7 @@ theorem jump_at {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia :
     intro s1 h1 hf1 b hs
     refine safe_mono _ s1 _ _ (safe_and _ _ _ _ (goto_at (O := O) env tys bd ca ia s1 f hfrag hb
       hr htys blk c0 i0 hblk hc0 hi0 b (List.mem_append_left _ hs) (fun blk' h' => by
-        obtain ⟨b', hb', hc'⟩ := hbf.2.2 b hs
+        obtain ⟨b', hb', hc'⟩ := hbf.2.2.1 b hs
         rw [h'] at hb'; cases hb'; exact hc') (hinv' s1 b h1))
       (goto_post env s1 f b h1.top hr)) ?_
     rintro _ s' ⟨⟨⟨g, hg, hn, hgb, hgc, hgm⟩, hf⟩, htop, -, -, -, -, -, -, hfl⟩
@@ -1351,13 +1440,14 @@ def blockFragB (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block) : Bool :=
     termFrag tys bd (i0.run (stmtsInit blk blk.stmts.size)) blk.term.kind) &&
   blk.term.kind.normalSuccs.all (fun k => match bd.blocks[k]? with
     | some b' => !b'.cleanup
-    | none => false)
+    | none => false) &&
+  (flatTerm blk.term.kind || erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)))
 
 theorem blockFragB_sound (tys : Tys) (bd : Body) (c0 i0 : Cells) (blk : Block)
     (h : blockFragB tys bd c0 i0 blk = true) : BlockFrag tys bd c0 i0 blk := by
   simp only [blockFragB, Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨hs, ht⟩, hn⟩ := h
-  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_⟩
+  obtain ⟨⟨⟨hs, ht⟩, hn⟩, he⟩ := h
+  refine ⟨fun k hk => hs ⟨k, hk⟩ (List.mem_finRange _), ?_, ?_, he⟩
   · rcases ht with (ht | ht) | ht
     · left
       revert ht

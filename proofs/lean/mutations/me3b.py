@@ -4,7 +4,7 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 p = root / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = "        (match vrefOf tys bd r with\n         | some (.vec _) => true\n         | _ => false) &&\n        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r\n    | _ => false\n\ntheorem clearB_sound"
+old = "        (match vrefOf tys bd r with\n         | some (.vec _) => true\n         | _ => false) &&\n        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r && erefFree tys bd i\n    | _ => false\n\ntheorem clearB_sound"
 assert s.count(old) == 1
-s = s.replace(old, "        (match vrefOf tys bd r with\n         | some (.vec _) => true\n         | _ => true) &&\n        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r\n    | _ => false\n\ntheorem clearB_sound")
+s = s.replace(old, "        (match vrefOf tys bd r with\n         | some (.vec _) => true\n         | _ => true) &&\n        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r && erefFree tys bd i\n    | _ => false\n\ntheorem clearB_sound")
 p.write_text(s)

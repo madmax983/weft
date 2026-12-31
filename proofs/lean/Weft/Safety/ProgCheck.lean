@@ -296,7 +296,8 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
       | _, _ => false) && o.moved.all (fun y => !prot.contains y) &&
         argsTypedB tys bd cb prot (i.run o.initOps) os ls) ||
     (match refArgOf tys bd cb i prot o l with
-     | some r => argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
+     | some r => !erefL bd r &&
+       argsTypedB tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls
      | none => false) ||
     (match o with
      | .Move ⟨x, px⟩ =>
@@ -374,8 +375,9 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
     · split at h
       · rename_i r hr
         obtain ⟨k, ho, hi, hp, hk, hl⟩ := refArgOf_sound hr
-        exact Or.inr (Or.inl ⟨r, k, ho, hi, hp, hk, hl,
-          argsTypedB_sound tys bd cb os ls _ _ h⟩)
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+        exact Or.inr (Or.inl ⟨r, k, ho, hi, hp, h.1, hk, hl,
+          argsTypedB_sound tys bd cb os ls _ _ h.2⟩)
       · cases h
     · split at h
       · rename_i x px
@@ -452,6 +454,7 @@ def pushB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDec
     | [.Move ⟨r, pr⟩, o] =>
       pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
         ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r &&
+        erefFree tys bd i &&
         (match vrefOf tys bd r with
          | some (.vec e) => opKindM tys bd (i.run [.kill r]) o == some e
          | _ => false)
@@ -468,14 +471,14 @@ theorem pushB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} 
   split at ha
   · rename_i r pr o hargs
     simp only [Bool.and_eq_true] at ha
-    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, htg⟩, hkr⟩, hur⟩, hm⟩ := ha
+    obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, htg⟩, hkr⟩, hur⟩, hef⟩, hm⟩ := ha
     split at hm
     · rename_i e he
       simp only [beq_iff_eq] at hm
       have hpr' : pr = #[] := by simpa using hpr
       subst hpr'
       exact ⟨r, o, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hm, hkl,
-        List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
+        List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur, hef⟩
     · cases hm
   · cases ha
 
@@ -528,7 +531,7 @@ def clearB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDe
         (match vrefOf tys bd r with
          | some (.vec _) => true
          | _ => false) &&
-        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r
+        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r && erefFree tys bd i
     | _ => false
 
 theorem clearB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
@@ -542,7 +545,7 @@ theorem clearB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
   split at ha
   · rename_i r pr hargs
     simp only [Bool.and_eq_true] at ha
-    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩ := ha
+    obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩, hef⟩ := ha
     obtain ⟨e, he⟩ : ∃ e, vrefOf tys bd r = some (.vec e) := by
       split at he
       · rename_i e he'; exact ⟨e, he'⟩
@@ -550,7 +553,7 @@ theorem clearB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
     have hpr' : pr = #[] := by simpa using hpr
     subst hpr'
     exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
-      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
+      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur, hef⟩
   · cases ha
 
 /-- The check of a call of `Vec.par_any(move r)` in init state `i` (stage PA). -/
@@ -564,7 +567,7 @@ def anyB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl
         (match vrefOf tys bd r with
          | some (.vec e) => kindOf tys bd dest.local == some e
          | _ => false) &&
-        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r
+        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r && erefFree tys bd i
     | _ => false
 
 theorem anyB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
@@ -578,7 +581,7 @@ theorem anyB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
   split at ha
   · rename_i r pr hargs
     simp only [Bool.and_eq_true] at ha
-    obtain ⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩ := ha
+    obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩, hef⟩ := ha
     obtain ⟨e, he, hkl⟩ : ∃ e, vrefOf tys bd r = some (.vec e) ∧ kindOf tys bd dest.local = some e := by
       split at he
       · rename_i e he'; exact ⟨e, he', by simpa using he⟩
@@ -586,7 +589,7 @@ theorem anyB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {
     have hpr' : pr = #[] := by simpa using hpr
     subst hpr'
     exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
-      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur⟩
+      List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur, hef⟩
   · cases ha
 
 /-- The check of a call of `sim.clock.advance` with one constant `Duration` (stage V). -/
@@ -2880,12 +2883,12 @@ def bodyProgB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
     | some bd =>
       fragB tys bd (cellA bd) (initA bd) && noRegionB env b && cloB env tys bd &&
       vecEntryB env tys bd && kontRuleB tys bd &&
-      (List.range bd.blocks.size).all fun k =>
+      ((List.range bd.blocks.size).all fun k =>
         match bd.blocks[k]?, (cellA bd)[k]?, (initA bd)[k]? with
         | some blk, some (some _), some (some i0) =>
           callB env tys bs bd (i0.run (stmtsInit blk blk.stmts.size)) (k == bd.entry)
             blk.term.kind
-        | _, _, _ => true
+        | _, _, _ => true)
 
 /-- The body `bd` could be the body of an `on abort` function that the unwinder runs: each
 terminator is a leaf terminator, and it has one linear parameter of flat fields. -/
@@ -2953,7 +2956,8 @@ theorem progFragB_sound (env : Env) (tys : Tys) (bs : List BodyId)
     | some bd =>
       intro this
       simp only [Bool.and_eq_true] at this
-      exact ⟨bd, rfl, this.1.1.1.1.1, this.1.1.1.1.2, this.1.1.1.2, this.1.1.2, this.1.2, this.2⟩
+      exact ⟨bd, rfl, this.1.1.1.1.1, this.1.1.1.1.2, this.1.1.1.2, this.1.1.2, this.1.2,
+        this.2⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, htys, ?_, ?_⟩
   · intro b hB
     obtain ⟨bd, hbd, hf, hr, -, -, -, -⟩ := hb b hB

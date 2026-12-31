@@ -173,7 +173,7 @@ theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat)
 theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {l : LocalId} {a : Addr} {k : VTy} {new : Val} (hinv : FrameInv tys bd s f c i)
     (ha : f.cells[l]? = some (some a)) (hk : ownOf tys bd l = some k)
-    (hasz : a < s.heap.size) (hsz : l < i.size) :
+    (hasz : a < s.heap.size) (hsz : l < i.size) (hit : itrFree tys bd i l = true) :
     ∀ r, (i.run (setOps l)).has r = true → (refKindOf tys bd r).isSome = true →
       ∃ (b : Addr) (v : Val), f.cells[r]? = some (some b) ∧
         (storeCell s a new).heap[b]? = some (some v) ∧ RefAt tys bd (storeCell s a new) f r v := by
@@ -184,7 +184,7 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
   simp only [hne, ↓reduceIte] at hr
   obtain ⟨b, v, hb, hv, hra⟩ := hinv.refs r hr hrk
   have hab : a ≠ b := fun hh => hne (hinv.distinct l r a ha (hh ▸ hb))
-  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
   · intro b' _ _ hb' _
     have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
     refine keeps_of_eq ?_; rw [heap_storeCell s a b' new hasz]; simp [this]
@@ -196,6 +196,10 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       subst this
       rw [kindOf_of_own hk] at hxk; cases hxk
     · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+  · intro hre b' hl _
+    exact bufKeep_storeCell hinv.own (isCell_top hinv.top ha) (hl.isCell hinv.top)
+      (hl.ne ha (fun x y h1 h2 => hinv.distinct x l y h1 h2) fun hm _ =>
+        itrFree_eref hit r hr hre hm)
 
 /-- A value of an owning shape is not a continuation. -/
 theorem kontV_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {s : State} {r : Val}
@@ -214,7 +218,7 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
-    refs_storeOwn h ha hk hasz hsz, by simpa [storeCell] using h.ksz,
+    refs_storeOwn h ha hk hasz hsz hit, by simpa [storeCell] using h.ksz,
     by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz hfl hl (kontV_of_own hk hr),
     vecs_storeCell h ha hasz (.inl (vecOf_of_own hk)) (fun l' hl' hne => by

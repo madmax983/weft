@@ -528,6 +528,63 @@ theorem treeBufsO_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (os : List A
   termination_by _ _ n os => (n, 1, os.length)
 end
 
+/-- Address `y` holds a list (the buffer of a `Vec`) or a `Vec` (a cell that a closure
+owns): the values that `treeBufs` finds at a buffer (stage C2). -/
+def BufV (h : Array (Option Val)) (y : Addr) : Prop :=
+  (∃ t xs, h[y]? = some (some (.list t xs))) ∨ ∃ b t, h[y]? = some (some (.vec b t))
+
+mutual
+theorem treeBufs_bufV : ∀ (h : Array (Option Val)) (n : Nat) (v : Val) (bs : List Addr),
+    treeBufs h n v = some bs → ∀ y ∈ bs, BufV h y
+  | _, 0, _, _, hb, _, _ => by simp [treeBufs] at hb
+  | h, n + 1, v, bs, hb, y, hy => by
+    cases v <;> (try (simp [treeBufs] at hb; done))
+    all_goals try (rename IterSt => x; cases x <;> (try (simp [treeBufs] at hb; done)))
+    all_goals first
+      | (simp only [treeBufs] at hb; cases hb; cases hy; done)
+      | skip
+    case closure c cs os e =>
+      rw [treeBufs_closure] at hb; exact treeBufsO_bufV h n os bs hb y hy
+    case tuple vs =>
+      simp only [treeBufs] at hb; exact treeBufsL_bufV h n vs bs hb y hy
+    case strct a vs l =>
+      simp only [treeBufs] at hb; exact treeBufsL_bufV h n vs bs hb y hy
+    case enm a j vs =>
+      simp only [treeBufs] at hb; exact treeBufsL_bufV h n vs bs hb y hy
+    case vec b t =>
+      simp only [treeBufs] at hb
+      split at hb
+      · rename_i xs hx
+        obtain ⟨cs, hcs, rfl⟩ := Option.map_eq_some_iff.mp hb
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact .inl ⟨t, xs, bufOf_eq.mp hx⟩
+        · exact treeBufsL_bufV h n xs cs hcs y hy
+      · cases hb
+  termination_by _ n => (n, 0, 0)
+theorem treeBufsL_bufV : ∀ (h : Array (Option Val)) (n : Nat) (xs : List Val) (bs : List Addr),
+    treeBufsL h n xs = some bs → ∀ y ∈ bs, BufV h y
+  | h, n, [], bs, hb, y, hy => by simp only [treeBufsL] at hb; cases hb; cases hy
+  | h, n, x :: xs, bs, hb, y, hy => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n x xs bs hb
+    rcases List.mem_append.mp hy with hy | hy
+    · exact treeBufs_bufV h n x a ha y hy
+    · exact treeBufsL_bufV h n xs b hb' y hy
+  termination_by _ n xs => (n, 0, xs.length + 1)
+theorem treeBufsO_bufV : ∀ (h : Array (Option Val)) (n : Nat) (os : List Addr) (bs : List Addr),
+    treeBufsO h n os = some bs → ∀ y ∈ bs, BufV h y
+  | h, n, [], bs, hb, y, hy => by simp only [treeBufsO] at hb; cases hb; cases hy
+  | h, n, o :: os, bs, hb, y, hy => by
+    obtain ⟨b, t, xs, a, r, hv, hx, ha, hr, rfl⟩ := treeBufsO_cons h n o os bs hb
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact .inr ⟨b, t, hv⟩
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact .inl ⟨t, xs, hx⟩
+    rcases List.mem_append.mp hy with hy | hy
+    · exact treeBufsL_bufV h n xs a ha y hy
+    · exact treeBufsO_bufV h n os r hr y hy
+  termination_by _ n os => (n, 1, os.length)
+end
+
 mutual
 theorem freeBufs_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (v : Val) (bs : List Addr),
     freeBufs h n v = some bs → SameAt h h' bs → freeBufs h' n v = some bs

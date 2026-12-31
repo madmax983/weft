@@ -984,7 +984,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             · exact .inr ⟨w, park_of_cont h, y, hy⟩
         · exact .inr ⟨w, hw, y, hy⟩
       have h1 := inv_keep (s' := { R with frames := .code f ::
-          (Q ++ SFrame.handle id' c o' :: SFrame.code g :: fs) }) hinv1 ⟨_, rfl⟩
+          (Q ++ SFrame.handle id' c o' :: SFrame.code g :: fs) })
+        (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfle l' a ha)).1, (hold a (hfle l' a ha)).2.1⟩) hksR
         (by rw [hs1f])
         (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le
@@ -995,6 +996,8 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq hRl)
         (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp) hscR1
+        (hot := fun _ => othersHold_of_heap (fun b hb => schedView_forkHeld (hRS.2.2.1.trans hSn.2.1) b hb)
+          (fun y hy => (hold y hy).1))
       have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]
       have hio : (i0.run (stmtsInit blk blk.stmts.size)).run
@@ -1184,6 +1187,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         .inl (topKont_term (n := n) htk hb hblk (by rw [hkd]; simp [RegionTerm])
           (by rw [hkd]; simp [TermKind.succs, TermKind.normalSuccs]) hf1b
           (by show pendNext f1 = n; simp [pendNext, hf1p])),
+        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl),
         bd, blk, c0, i0, cap,
         op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
@@ -1285,7 +1289,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
   rw [show S0.conts.size = s.conts.size from rfl] at hrun
   -- The cells of the frames below the unwinding are addresses of the heap.
   have hnc : contFrames s = [] := hnfr.frames
-  obtain ⟨-, -, bdT, cT, iT, -, hinvT⟩ := id hT
+  obtain ⟨-, -, bdT, cT, iT, -, -, hinvT⟩ := id hT
   have hlt : ∀ w ∈ (SFrame.code gT :: (Q ++ SFrame.handle id' c o' ::
       SFrame.code g :: fs')), ∀ (y : LocalId) (a : Addr), w.cellOf y = some a →
       a < s.heap.size := by
@@ -2079,7 +2083,8 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             · exact .inl ⟨w, h, y, hy⟩
             · exact .inr ⟨w, park_of_cont h, y, hy⟩
         · exact .inr ⟨w, hw, y, hy⟩
-      have h1 := inv_keep (s' := { R with frames := .code f :: ws }) hinv1 ⟨_, rfl⟩
+      have h1 := inv_keep (s' := { R with frames := .code f :: ws })
+        (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfle l' a ha)).1, (hold a (hfle l' a ha)).2.1⟩) hksR
         (by rw [hs1f])
         (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le
@@ -2090,6 +2095,8 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
         (fun _ _ _ => linKeepAt_of_eq hRl)
         (by show s1.conts.size ≤ R.conts.size; rw [hRc]; simp) hscR1
+        (hot := fun _ => othersHold_of_heap (fun b hb => schedView_forkHeld (hRS.2.2.1.trans hSn.2.1) b hb)
+          (fun y hy => (hold y hy).1))
       have hf1e : f1.copyEnvs = f.copyEnvs := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]
       have hio : (i0.run (stmtsInit blk blk.stmts.size)).run
@@ -2324,6 +2331,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     · -- The frame `f1` is parked at the `perform`.
       refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
         .inr ⟨k, .code g :: (Qv ++ SFrame.handle id' c' o' :: SFrame.code g' :: fs'), by rw [← hQf]; rfl, hfk⟩,
+        by rw [← hf1]; exact hP.erefW hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl),
         bd, blk, c0, i0, cap, op, args, l, n, u,
         hf1b ▸ hb, hf1k ▸ hblk, hf1b ▸ hf1k ▸ hc0, hf1b ▸ hf1k ▸ hi0, hcl, hf1s.trans hst, hkd, hf1p,
         hf1ch, hkl, by rw [← hwsQ]; exact hpkF⟩, fun p hp => Nat.lt_of_lt_of_le (hid p (hf1h ▸ hp)) hRn⟩

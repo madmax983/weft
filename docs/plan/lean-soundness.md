@@ -4651,6 +4651,38 @@ No change to the machine. Yield: +1 body in the program fragment and +6 in the s
 fragment on the 193 programs of the C1 survey (951 and 1209). On the corpus of `cargo xtask ir-corpus` (195 programs): 1237 and 961 (343 with a call). A trial that accepts each
 `fork` without a `Fan` gives +5 more bodies (stage FK-v). Mutations mfk1-mfk3.
 
+### Stage C2, part 1: the cells of a parent at its fork mark (2026-12-30)
+
+A child of a `fork` reads its item through a reference into a buffer of its parent. The
+reference stays valid only while the parent cannot go past its fork mark. Part 1 proves
+this fact. It does not add a form to the fragment.
+
+As built:
+
+- `ForkTopP t sid fs` (`Inv.lean`): the stack `fs` of a parent waits at the fork mark of
+  scope `sid`, and `t` is a task of the fork. It has two shapes only: the mark on top, or
+  an unwinding with the mark first, no abort value, before its first pass and with no
+  list of children. A parent with a child that is not done only waits, and an interrupt
+  gives the second shape.
+- `ForkHeld s b`: cell `b` is a cell of such a parent of the running task. It also says
+  that the running task is a child of the scope of the fork (`sc.children`). `ScopesKeep`
+  does not keep the children, so `ScopesGrow` (the owner stays, the children only grow)
+  keeps this fact.
+- `OthersHoldB`: a step keeps each `ForkHeld` cell and its buffers (`Keeps`, `BufKeep`).
+  `inv_keepTG` and `stackInv0_keep` take it.
+- The switch rules: `ParKeep` and `ParKeepAll` (`Switch.lean`) say that a step of a parent
+  at its fork mark keeps that shape, its cells and the heap below its size, while the
+  child is not done. `othersHoldB_sw` gives `OthersHoldB` to the view of each task that
+  does not run. `taskInv_step` and `run_after_step` take `ParKeepAll`. The proofs come
+  from `parKeepAll_of_code` (a stack with a code frame on top),
+  `parKeepAll_of_not` with `noForkTopP_of`, `parKeepAll_aborted`, `parKeepAll_intFire` and
+  `parKeepAll_of_tsDone` (at the end of a fork, each task of the fork is done).
+- The program rule of stage EL (`ProgFrag.eref`: no `spawn` or no element reference
+  local) is gone. `RunBase` has no `eref` field.
+
+No change to the machine. Yield: unchanged (951 and 1209 on the 193 programs of the C1
+survey). Part 2 lets item references go to calls. Mutations mc2a-mc2c.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.

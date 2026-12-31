@@ -86,13 +86,17 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     simp only [Ne.symm ne, ↓reduceIte] at hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs r hr hrk
     refine ⟨a, v, ha, by rw [hcell r a ha ne]; exact hv,
-      refAt_frame hra (.of_eq (by rw [hSf])) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_⟩
+      refAt_frame hra (.of_eq (by rw [hSf])) (fun _ _ => rfl) (fun x b' hb' => Or.inl hb') ?_ ?_ ?_⟩
     · intro b' _ _ hnf ⟨w, hw, x, hx⟩
       refine keeps_of_eq (hSo b' (fun e' => hnf l (e' ▸ hb)) (hnB b' ?_))
       exact .inl ⟨w, List.mem_of_mem_tail hw, x, hx⟩
     · intro x _ a k hx hk
       have nx : x ≠ l := fun e' => by subst e'; rw [vecOf_of_kind hk] at he; cases he
       exact keeps_of_eq (hcell x a hx nx)
+    · intro hre b' hl _
+      exact bufKeep_drop h.own hcb (hl.isCell h.top)
+        (Ne.symm (hl.ne hb (fun x y h1 h2 => h.distinct x l y h1 h2) fun hm _ =>
+          itrFree_eref hit r hr hre hm)) hSo
   · rw [hSk, hSz]; exact h.ksz
   · exact own_store_drop h.own hcb hbsz hx hn hd ho hcp (linOk_none rfl) hfx
   · intro x hx hvx
@@ -448,13 +452,17 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     simp only [hne, ↓reduceIte] at hl'
     obtain ⟨b, w, hb, hw, hra⟩ := h.refs l' hl' hrk'
     have hab : a ≠ b := fun e => hne (h.distinct r l' a ha (e ▸ hb))
-    refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw], refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+    refine ⟨b, w, hb, by rw [heap_storeCell s a b v hasz]; simp [hab, hw], refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' r (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' v hasz]; simp [this]
     · intro x _ a' k' w' hxa hxk hw' hwk
       rw [heap_storeCell s a a' v hasz]
       simp only [hval x a' k' hxk hxa, ↓reduceIte]; exact ⟨w', hw', hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x r y h1 h2) fun _ hh => by
+          rw [vecOf_of_vref hrv, ownOf_of_vref hrv] at hh; simp at hh)
   · have hT : ∀ (r' : LocalId) (w : Val), VRefAt tys bd s f i r' w ∨ VRefBelow tys bd s f r' w →
         VRefAt tys bd (storeCell s a v) f (i.run (setOps r)) r' w ∨
           VRefBelow tys bd (storeCell s a v) f r' w := by

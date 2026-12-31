@@ -19,7 +19,7 @@ theorem fork_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s : State} (h : ForkTop env tys B ann s) (hnf : NoFresh s) (hO : Others s) :
     FramesU env s s.frames := by
   obtain ⟨sid, ts, g, fs, hfr, hW, hsc, hC, hd, -⟩ := h
-  obtain ⟨-, hB, hwo, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk, -, -, -, -, hkd,
+  obtain ⟨-, hB, hwo, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk, -, -, -, -, hkd,
     -, -, -, -, hinv⟩ := hW
   have hac : ∀ w ∈ fs, isUnwind w = false :=
     (chain_code_nl hC (not_leaf_of_term hb hblk (by rw [hkd]; simp [OnAbT, LeafT, RootT, SleepT]))).noU
@@ -330,8 +330,9 @@ theorem fork_wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk env tys B s) (hO : Others s) (hty : env.tys = tys) :
     Safe (step env) s fun _ s' => s' = waitedState s sid ∨
-      (((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∨
-      (((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') := by
+      ((((UnwF env s' ∧ AllAbort env tys B) ∧ Still s s') ∧ OthersStep s s') ∧ ParKeepAll s s') ∨
+      ((((UnwT env tys B s' ∨ UnwTH env tys B ann s') ∧ StillD s s') ∧ OthersStep s s') ∧
+        ParKeepAll s s') := by
   have hac := forkTop_allCode hT
   unfold Safe
   rw [run_step_fork env s sid ts h fs hfr]
@@ -351,9 +352,10 @@ theorem fork_wait_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [run_bind, run_get, run_modify, run_pure]
       exact .inl rfl
     · simp only [↓reduceIte, run_pure]
-      exact .inr (.inr (fork_late hP hT hnf hO hks hty hso hL))
+      exact .inr (.inr ⟨fork_late hP hT hnf hO hks hty hso hL, parKeepAll_intFire hL⟩)
   · simp only [run_checkInterrupt_cancel s t ht hcn hac, ↓reduceIte, run_pure]
-    exact .inr (.inl (fork_abort hP (hca hcn) hT hnf hO hks .cancelled))
+    exact .inr (.inl ⟨fork_abort hP (hca hcn) hT hnf hO hks .cancelled,
+      parKeepAll_aborted hac.noU .cancelled⟩)
 
 /-- The run of the `fork` mark when each task is done and the scope has a failure that the
 task did not see (stage FK): the results of the tasks go in the state `forkFailState`. -/

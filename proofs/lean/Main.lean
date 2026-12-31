@@ -203,6 +203,7 @@ def fragOne (path : String) : IO (Nat × Nat × Nat × Nat) := do
     let hasCall (bd : Weft.IR.Body) : Bool :=
       bd.blocks.any fun blk => (blk.term.kind matches .Call ..)
     let calls := bs.filter fun b => (d.program.bodies[b]?.map hasCall).getD false
+    if (← IO.getEnv "WEFTIR_SET").isSome then IO.eprintln s!"{path}: progset {bs}"
     return (d.program.bodies.size, n, bs.length, calls.length)
 
 /-- The name of the first projection of a place, or `local`. -/
@@ -463,6 +464,8 @@ def whyBody (tys : Tys) (bd : Body) : List String := Id.run do
                     | _ => ""
                   s!"term perform: arg {operandName o}{base}"
                 | none => "term perform"
+          | .IterNext ⟨x, px⟩ ⟨d, pd⟩ n m =>
+            s!"term iter-next: itr {repr (Weft.Safety.itrOf tys bd x)} rk {repr (Weft.Safety.refKindOf tys bd d)} k {repr (Weft.Safety.kindOf tys bd d)} eref {Weft.Safety.erefL bd d} kept {Weft.Safety.keptL bd d} up {Weft.Safety.upvarL bd x}/{Weft.Safety.upvarL bd d} env {Weft.Safety.isEnvL bd d} tg {((Weft.Safety.targets tys bd).getD x []).all fun y => ((Weft.Safety.targets tys bd).getD d []).contains y} px {px.isEmpty} pd {pd.isEmpty} has {i1.has x} nm {n != m}"
           | _ => s!"term {termName t}"
       if !(t.normalSuccs.all fun k => match bd.blocks[k]? with
           | some b' => !b'.cleanup
@@ -998,6 +1001,14 @@ def main (args : List String) : IO UInt32 := do
       | _ => none
     IO.println s!"why: {only.length} bodies with one reason only:"
     for (n, k) in histogram only do
+      IO.println s!"  {n}  {k}"
+    return 0
+  | "whyall" :: files@(_ :: _) =>
+    let mut all : List (List String) := []
+    for f in files do
+      all := all ++ (← whyOne f)
+    let sets := all.map fun rs => " | ".intercalate ((rs.map fun r => (r.take 60).toString).eraseDups)
+    for (n, k) in histogram sets do
       IO.println s!"  {n}  {k}"
     return 0
   | "cwhy" :: files@(_ :: _) =>
