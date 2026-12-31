@@ -9,6 +9,7 @@ statement has no UB and keeps the frame invariant, with the cell state moved by 
 cell ops of the statement and the init state moved by its init ops.
 -/
 import Weft.Safety.ItrStmt
+import Weft.Safety.SRefStmt
 import Weft.Safety.EnvRead
 import Weft.Safety.Linear
 import Weft.Safety.OwnAgg
@@ -31,7 +32,8 @@ def assignOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) (rv : Rvalue) : B
    | _, _ => false) || refRvOk tys bd i l rv || vecRvOk tys bd i l rv ||
     vrefRvOk tys bd i l rv || fnRvOk tys bd i l rv || envRvOk tys bd i l rv ||
     envRefOk tys bd l rv || envVRefOk tys bd l rv || linAssignOk tys bd i l rv ||
-    ownAssignOk tys bd i l rv || itrAssignOk tys bd i l rv || vecLitOk tys bd i l rv
+    ownAssignOk tys bd i l rv || itrAssignOk tys bd i l rv || vecLitOk tys bd i l rv ||
+    envSRefOk tys bd l rv
 
 /-- A statement of the scalar fragment in cell state `c` and init state `i`. -/
 def stmtFrag (tys : Tys) (bd : Body) (c i : Cells) : StmtKind → Bool
@@ -183,7 +185,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       FrameInv tys bd s' f c (i.run (StmtKind.initOps (.Assign ⟨l, #[]⟩ rv))) ∧
         Foot f O s s' := by
   simp only [assignOk, Bool.or_eq_true] at h
-  rcases h with ((((((((((hm | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm
+  rcases h with (((((((((((hm | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm) | hm
   · split at hm
     · rename_i k k' hk hk'
       have hkk : k = k' := by simpa using hm
@@ -202,6 +204,7 @@ theorem assign_any (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     exact own_assign_step env htys hinv l rv hcl hsz hu k hk hr hit hO
   · exact itr_assign_step env hinv l rv hcl hsz hu hm
   · exact vec_lit_step env hinv l rv hcl hsz hu hm hO hlt
+  · exact env_sref_assign_step env hinv hvw hvr l rv hcl hsz hu hm
 
 /-- The init ops of `Consume` of a whole local: the use, then the kill. -/
 theorem initOps_consume (i : Cells) (l : LocalId) :

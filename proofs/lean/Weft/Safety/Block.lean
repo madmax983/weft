@@ -1094,6 +1094,7 @@ theorem stmt_gen (env : Env) (tys : Tys) (bd : Body) (s : State) (f : Frame)
   have hvr1 : ViewRefs tys bd (withTop s { f with stmt := f.stmt + 1 })
       { f with stmt := f.stmt + 1 } :=
     viewRefs_congr hvr rfl rfl (heap_withTop _ _) (tail_withTop' _ _)
+      fun _ hb => hb.congr (cur_withTop _ _).symm (tasks_withTop _ _).symm (.of_eq (scopes_withTop _ _).symm)
   have hlt1 : ∀ a, IsCell (withTop s { f with stmt := f.stmt + 1 }) a →
       a < (withTop s { f with stmt := f.stmt + 1 }).heap.size := fun a ha => by
     rw [heap_withTop]

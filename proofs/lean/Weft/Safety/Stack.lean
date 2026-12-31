@@ -4806,8 +4806,10 @@ theorem stack_inner (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact chain_lt _ f.body hc w hw' x a hx
     · exact lt_park hnc hO hw hx
   -- The step may change the buffers of the cells of `f`: no cell of a frame below.
-  have hvr : ViewRefs tys bd s f := fun l caps hl j hj k b ps hek hrf hb' => by
-    rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb'
+  have hvr : ViewRefs tys bd s f := ⟨fun l caps hl j hj k b ps hek hrf hb' => by
+    rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb',
+    fun b hb x hx => ForkHeld.ne_run hO (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..))
+      ((cellOf_code f x b).mpr hx) hb rfl⟩
   exact stack_frame env tys B ann s f ws bd hfr hB hb hat hch hc hd hvw hpm hid hfo hO
     (frag_unique hP f.body bd hB hb).1.entry hkt hreg
     (fun hk0 => safe_mono _ s _ _ (stmt_at (O := fun _ => True) env tys bd _ _ s f
@@ -5794,8 +5796,10 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact (hO w hw x a hx).1
   have hstep := stmt_at (O := fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) env tys bd
     _ _ s f (frag_unique hP f.body bd hB hb).1 hat hvw.vals
-    (fun l caps hl j hj k b ps hek hrf hb' => by
-      rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb')
+    ⟨fun l caps hl j hj k b ps hek hrf hb' => by
+      rw [hfr]; exact hvw.refs l caps hl j hj k b ps hek hrf hb',
+      fun b hb x hx => ForkHeld.ne_run hO (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..))
+        ((cellOf_code f x b).mpr hx) hb rfl⟩
     (fun l a h _ hb => ⟨a, (.inl ⟨_, by rw [hfr]; exact List.mem_cons_self .., l,
       (cellOf_code f l a).mpr h⟩), hb⟩)
     (hP.clo f.body bd hB hb f.block) hlt0 (fun blk' h' => by

@@ -431,22 +431,25 @@ theorem env_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
   · cases h
 
 /-- The targets of the reference fields of the views of the top frame `f` (M7 part 3):
-cells of a frame below `f`, not cells of `f`. -/
+cells of a frame below `f`, not cells of `f`. Also no cell of a parent task at a fork
+(`ForkHeld`) is a cell of `f` (stage C2). -/
 def ViewRefs (tys : Tys) (bd : Body) (s : State) (f : Frame) : Prop :=
-  ∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size) (k : EnvF) (b : Addr)
+  (∀ l caps, f.views.lookup l = some caps → ∀ (j : Nat) (hj : j < caps.size) (k : EnvF) (b : Addr)
     (ps : List Nat), envFieldB tys bd j = some k → k.isRef = true →
     s.heap[caps[j]]? = some (some (.ref ⟨b, ps⟩)) →
     (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
-      ∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b
+      ∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b) ∧
+  ∀ b, ForkHeld s b → ∀ x : LocalId, f.cells[x]? ≠ some (some b)
 
 /-- `ViewRefs` depends only on the views and the cells of the frame, the heap and the
 frames below. -/
 theorem viewRefs_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame}
     (h : ViewRefs tys bd s f) (hv : g.views = f.views) (hc : g.cells = f.cells)
-    (hh : s'.heap = s.heap) (ht : s'.frames.tail = s.frames.tail) : ViewRefs tys bd s' g := by
-  intro l caps hl j hj k b ps hek hrf hb
+    (hh : s'.heap = s.heap) (ht : s'.frames.tail = s.frames.tail)
+    (hfh : ∀ b, ForkHeld s' b → ForkHeld s b) : ViewRefs tys bd s' g := by
+  refine ⟨fun l caps hl j hj k b ps hek hrf hb => ?_, fun b hb x => by rw [hc]; exact h.2 b (hfh b hb) x⟩
   rw [hv] at hl; rw [hh] at hb; rw [hc, ht]
-  exact h l caps hl j hj k b ps hek hrf hb
+  exact h.1 l caps hl j hj k b ps hek hrf hb
 
 /-- The target kind of a reference field is flat. -/
 theorem envRefB_flat {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
@@ -556,7 +559,7 @@ theorem env_ref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
         obtain ⟨e1, hk1, hfv⟩ := hval j hj
         rw [hef] at hk1; cases hk1
         obtain ⟨b, qs, w, hc, hw, k0, hwk0, hpq, hu0⟩ := hfv
-        obtain ⟨hnf, hbelow⟩ := hvr e caps hcaps j hj (.ref kr) b qs hef rfl hc
+        obtain ⟨hnf, hbelow⟩ := hvr.1 e caps hcaps j hj (.ref kr) b qs hef rfl hc
         have hb : elemsBase ⟨e, (Proj.Field j :: rest).toArray⟩ = none :=
           elemsBase_envDeref e j rest js hjs
         unfold Safe
@@ -639,7 +642,7 @@ theorem env_vref_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fr
         obtain ⟨e1, hk1, hfv⟩ := hval j hj
         rw [hef] at hk1; cases hk1
         obtain ⟨b, qs, hc, hbv⟩ := hfv
-        obtain ⟨hnf, hbelow⟩ := hvr e caps hcaps j hj (.vref k0) b qs hef rfl hc
+        obtain ⟨hnf, hbelow⟩ := hvr.1 e caps hcaps j hj (.vref k0) b qs hef rfl hc
         have hb : elemsBase ⟨e, (Proj.Field j :: rest).toArray⟩ = none :=
           elemsBase_envDeref e j rest js hjs
         unfold Safe
