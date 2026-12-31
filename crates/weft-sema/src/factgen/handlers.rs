@@ -8161,10 +8161,13 @@ fn with_cleanup(
     out
 }
 
+/// See [`abort_ends`].
+type AbortEnds = BTreeMap<u32, Vec<NodeId>>;
+
 /// The nodes where an abort leaves the clause body `c` (`b`), for each
 /// destination.
-fn abort_ends(table: &NodeTable, c: BodyId, b: &weft_ir::Body) -> BTreeMap<u32, Vec<NodeId>> {
-    let mut out: BTreeMap<u32, Vec<NodeId>> = BTreeMap::new();
+fn abort_ends(table: &NodeTable, c: BodyId, b: &weft_ir::Body) -> AbortEnds {
+    let mut out = AbortEnds::new();
     for (k, &n) in table.nodes_at(c, b.unwind_exit, TERM) {
         if k.dest != NORMAL {
             out.entry(k.dest).or_default().push(n);
@@ -8902,6 +8905,85 @@ impl CopyCx {
     }
 }
 
+/// What an abort of a clause leaves where the site goes on after it (hole
+/// hunt round 54).
+///
+/// An abort past the handler of the clause does not come to the `Post` or the
+/// `Landing` node of that handler. The code after its `handle` can give a
+/// variable a new value, so these are not sufficient there:
+///
+/// - the end of the frame of the clause;
+/// - the changes of the code after a `resume`, which the site has at `Post`.
+fn abort_changes(
+    t: &Tables<'_>,
+    facts: &mut FnFacts,
+    hx: &Handlers,
+    ix: &Index,
+    of_clause: &dyn Fn(BodyId) -> Vec<PlaceId>,
+) {
+    let mut key_of: HashMap<NodeId, NodeKey> = HashMap::new();
+    let mut parts: BTreeMap<BodyId, (AbortEnds, Vec<PlaceId>)> = BTreeMap::new();
+    for r in &hx.runs {
+        parts.entry(r.clause).or_insert_with(|| {
+            let ends = t.p.body(r.clause);
+            let ends = ends.map(|b| abort_ends(t.table, r.clause, b));
+            (ends.unwrap_or_default(), of_clause(r.clause))
+        });
+    }
+    if parts.values().all(|x| x.0.is_empty()) {
+        return;
+    }
+    for (k, &n) in t.table.iter() {
+        key_of.entry(n).or_insert(*k);
+    }
+    let aborts = abort_starts(t.table, facts, &key_of);
+    let mut preds: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        preds.entry(b).or_default().push(a);
+    }
+    let mut changed: HashMap<NodeId, BTreeSet<PlaceId>> = HashMap::new();
+    for &(n, q) in facts.mutates_at.iter().chain(&facts.lends_mut) {
+        changed.entry(n).or_default().insert(q);
+    }
+    let changes_in = |nodes: &mut dyn Iterator<Item = &NodeId>| -> BTreeSet<PlaceId> {
+        let rows = nodes.filter_map(|n| changed.get(n));
+        rows.flatten().copied().collect()
+    };
+    let mut freed: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
+    let mut late: BTreeSet<(NodeId, PlaceId)> = BTreeSet::new();
+    for r in &hx.runs {
+        let (Some((ends, rs)), Some(k)) = (parts.get(&r.clause), key_of.get(&r.node)) else {
+            continue;
+        };
+        for (&d, ends) in ends {
+            let to = abort_nodes_of(t, &aborts, (k, r.post), d);
+            freed.extend(to.iter().flat_map(|&n| rs.iter().map(move |&q| (n, q))));
+            let at_post = changed.get(&r.node).filter(|_| r.post && !to.is_empty());
+            let Some(at_post) = at_post else {
+                continue;
+            };
+            // A change that is only after each abort does not come before it.
+            let (_, post) = clause_nodes(t.p, ix, r.clause);
+            let mut before: HashSet<NodeId> = HashSet::new();
+            let mut work = ends.clone();
+            while let Some(n) = work.pop() {
+                if before.insert(n) {
+                    work.extend(preds.get(&n).into_iter().flatten());
+                }
+            }
+            let none = changes_in(&mut post.difference(&before));
+            let some = changes_in(&mut post.intersection(&before));
+            let here = at_post
+                .iter()
+                .filter(|q| some.contains(q) || !none.contains(q));
+            let here: Vec<PlaceId> = here.copied().collect();
+            late.extend(to.iter().flat_map(|&n| here.iter().map(move |&q| (n, q))));
+        }
+    }
+    facts.releases_at.extend(freed);
+    facts.mutates_at.extend(late);
+}
+
 /// The nodes of the rest of the handled body at each `Resume` node.
 pub type Rests = Vec<(NodeId, HashSet<NodeId>)>;
 
@@ -8948,19 +9030,22 @@ pub fn continuations(
         let b = crate::analysis::transfer::inst_body(inst);
         frames_of.entry(b).or_default().push(r);
     }
+    let of_clause = |c: BodyId| -> Vec<PlaceId> {
+        let bodies = ix.subtree(c);
+        let all = bodies.iter().flat_map(|b| {
+            let own = roots_of.get(b).into_iter().flatten();
+            own.chain(frames_of.get(b).into_iter().flatten())
+        });
+        all.copied().collect()
+    };
+    abort_changes(t, facts, hx, &ix, &of_clause);
     for &(h, post) in &ends {
         let clauses: Vec<BodyId> = p
             .handlers
             .get(h.index())
             .map(|d| d.clauses.iter().map(|(_, c)| *c).collect())
             .unwrap_or_default();
-        let mut rs: Vec<PlaceId> = Vec::new();
-        for &c in &clauses {
-            for b in ix.subtree(c) {
-                rs.extend(roots_of.get(&b).into_iter().flatten().copied());
-                rs.extend(frames_of.get(&b).into_iter().flatten().copied());
-            }
-        }
+        let mut rs: Vec<PlaceId> = clauses.iter().flat_map(|&c| of_clause(c)).collect();
         rs.sort();
         rs.dedup();
         facts.releases_at.extend(rs.into_iter().map(|r| (post, r)));

@@ -12,7 +12,8 @@
 //! callee (round 47), and if a branch of a `fork` fails (round 48).
 //!
 //! The code can be in a clause, and its handler in a clause of another handler
-//! (round 53).
+//! (round 53). The code after its handler can give the variable a new value
+//! (round 54).
 //!
 //! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
 //! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
@@ -193,6 +194,34 @@ fn stopped(seed: u64) -> (String, String) {
     (
         program(decl, &body, read),
         format!("{holder}, {how}, {at}, {what}"),
+    )
+}
+
+/// The code `C` stops before `A`, which gives the holder a new value.
+const BEFORE: [Part; 2] = [
+    ("new value after it", "C; A; ()"),
+    (
+        "new value after a closure",
+        "let a = || { C; () }; a(); A; ()",
+    ),
+];
+
+/// The program with number `seed` of the sixth test: the code after the place
+/// gives the holder a new value, but it does not run.
+fn stopped_before_a_new_value(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
+    let (what, code) = CODE[take(&mut n, CODE.len())];
+    let (how, stop, handler) = STOPS[take(&mut n, STOPS.len())];
+    let (at, form) = PLACES[take(&mut n, PLACES.len())];
+    let (before, all) = BEFORE[take(&mut n, BEFORE.len())];
+    let code = form.replacen('C', &code_of(code, stop, put), 1);
+    let new = code_of("P(&fresh[0])", stop, put);
+    let body = all.replacen('A', &new, 1).replacen('C', &code, 1);
+    let decl = format!("{decl} let fresh: Vec<u64> = [9];");
+    (
+        program(&decl, &handler.replacen('B', &body, 1), read),
+        format!("{holder}, {how}, {at}, {before}, {what}"),
     )
 }
 
@@ -488,5 +517,17 @@ fn a_stopped_handler_in_a_clause_leaves_no_invalid_reference() {
         stopped_in_two_clauses,
     );
     assert_sound("STOPPED_NESTED", &results);
+    assert_useful(&results, 2);
+}
+
+#[test]
+fn a_new_value_after_the_stop_hides_no_invalid_reference() {
+    let all = HOLDERS.len() * CODE.len() * STOPS.len() * PLACES.len() * BEFORE.len();
+    let results = outcomes(
+        "STOPPED_BEFORE",
+        u64::try_from(all).unwrap(),
+        stopped_before_a_new_value,
+    );
+    assert_sound("STOPPED_BEFORE", &results);
     assert_useful(&results, 2);
 }

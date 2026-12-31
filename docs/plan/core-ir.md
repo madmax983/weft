@@ -20028,6 +20028,25 @@ hole: the facts keep each of its versions. A part of a variable is a slot.
    each part has the cleanup code of its aborts (`with_cleanup`) in each step of `clause_stale_round`, not only for an
    abort that leaves the clause.
 
+### A new value after a stopped clause as built (hole hunt round 54)
+
+Program 492, and the sixth test of `stopped_code.rs` (4,032 programs). `let x = [2]; m = &x[0]; fail("x")` is in a clause of
+`Step`, and `handle Fail` is outside `handle Step`. The code between the two handlers is `m = &w[0]`. The failure does not run
+that code, so `m` has a reference to `x` after `handle Fail`. Random programs found it (1 of 11,500), and the hole is old.
+
+The facts had an edge from the node of the operation to the `Landing` of `Fail`. An abort past the handler of the clause does
+not go to the `Post` or the `Landing` of that handler, and two things were only there:
+
+1. The end of the locals of the clause.
+2. The changes of the code after a `resume` (`resume(()); v.clear(); stop()`). The matrix found this one.
+
+The checker found the error only if the other path kept the reference: the new value hid it. Now `abort_changes`
+(`factgen/handlers.rs`) has both at each node where an abort of the clause goes on in the site. A change that comes only
+after each abort of the clause is not there.
+
+Limit: a clause that gives the variable a good value again before it stops (`m = &x[0]; m = &w[0]; fail("x")`) is refused
+(W0301), as the same clause that does not stop. The facts have one version of `m` for both stores.
+
 ### Extern functions as built (hole hunt round 56)
 
 Program 491, and `extern_functions.rs` (468 pairs of programs). The interpreter has no body for an extern function, so the
