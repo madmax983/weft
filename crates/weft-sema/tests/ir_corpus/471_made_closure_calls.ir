@@ -29,13 +29,19 @@ fn f27 stated_ok() -> (): b33
 fn f28 outer(&Vec<u64>) -> fn() -> fn() -> (): b34
 fn f29 outer_ok() -> (): b36
 fn f30 outer_bad() -> (): b37
-fn f31 pub_outer(&Vec<u64>) -> fn() -> fn() -> (): b38
-fn f32 pub_in_field(&Vec<u64>) -> M: b40
-fn f33 pub_in_clause(&Vec<u64>) -> (): b42
-fn f34 main() -> (): b45
-fn f35 Vec.clear<T0>(&Vec<T0>) -> () / (): extern
-fn f36 Vec.new<T0>() -> Vec<T0> / (): extern
-fn f37 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f31 run_result(fn() -> fn() -> ()) -> (): b38
+fn f32 mk3(&Vec<u64>) -> fn() -> fn() -> fn() -> (): b39
+fn f33 code_result_ok() -> (): b42
+fn f34 code_result_bad(fn(fn() -> fn() -> ()) -> ()) -> (): b43
+fn f35 code_result_field_bad(fn(&R) -> ()) -> (): b44
+fn f36 code_result_two_bad(fn(fn() -> fn() -> fn() -> ()) -> ()) -> (): b45
+fn f37 pub_outer(&Vec<u64>) -> fn() -> fn() -> (): b46
+fn f38 pub_in_field(&Vec<u64>) -> M: b48
+fn f39 pub_in_clause(&Vec<u64>) -> (): b50
+fn f40 main() -> (): b53
+fn f41 Vec.clear<T0>(&Vec<T0>) -> () / (): extern
+fn f42 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f43 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
 closure c0: body b1, maker b0, cap_env e0, captures [Kept _1]
 closure c1: body b3, maker b2, cap_env e0, captures [Kept _1]
 closure c2: body b4, maker b3, cap_env e0, captures [Kept _1.0]
@@ -43,9 +49,11 @@ closure c3: body b7, maker b6, cap_env e0, captures [Kept _1]
 closure c4: body b9, maker b8, cap_env e0, captures [Kept _2]
 closure c5: body b29, maker b28, cap_env e0, captures [Kept _1]
 closure c6: body b35, maker b34, cap_env e0, captures [Kept _1]
-closure c7: body b39, maker b38, cap_env e0, captures [Kept _1]
-closure c8: body b41, maker b40, cap_env e0, captures [Kept _1]
-handler h0 main.Op: handled b43, site b42, clauses [op: b44]
+closure c7: body b40, maker b39, cap_env e0, captures [Kept _1]
+closure c8: body b41, maker b40, cap_env e0, captures [Kept _1.0]
+closure c9: body b47, maker b46, cap_env e0, captures [Kept _1]
+closure c10: body b49, maker b48, cap_env e0, captures [Kept _1]
+handler h0 main.Op: handled b51, site b50, clauses [op: b52]
 cap_env e0
 cap_env e1: parent e0, main.Op _1
 
@@ -1536,8 +1544,32 @@ body b37: fn outer_bad; cap_env e0; unwind_exit bb11
   bb11 (cleanup):
     UnwindExit
 
-body b38: fn pub_outer; cap_env e0; unwind_exit bb1
-  _0: fn() -> fn() -> () (Return)
+body b38: fn run_result; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: fn() -> fn() -> () (Param(0) `m`)
+  _2: fn() -> () (User `z`)
+  bb0:
+    Live(_2)
+    _2 = call (copy _1)() / e0 -> [bb1, unwind: bb3]
+  bb1:
+    _0 = call (copy _2)() / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b39: fn mk3; cap_env e0; unwind_exit bb1
+  _0: fn() -> fn() -> fn() -> () (Return)
   _1: &Vec<u64> (Param(0) `s`)
   bb0:
     _0 = closure c7(copy _1)
@@ -1546,29 +1578,11 @@ body b38: fn pub_outer; cap_env e0; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b39: closure c7; parent b38; cap_env e0; unwind_exit bb3
-  _0: fn() -> () (Return)
-  _1: fn() -> fn() -> () (Env)
+body b40: closure c7; parent b39; cap_env e0; unwind_exit bb1
+  _0: fn() -> fn() -> () (Return)
+  _1: fn() -> fn() -> fn() -> () (Env)
   bb0:
-    _0 = call cl1(copy _1.0) / e0 -> [bb1, unwind: bb2]
-  bb1:
-    Return
-  bb2 (cleanup):
-    Dead(_0)
-    Goto(bb3)
-  bb3 (cleanup):
-    UnwindExit
-
-body b40: fn pub_in_field; cap_env e0; unwind_exit bb1
-  _0: M (Return)
-  _1: &Vec<u64> (Param(0) `s`)
-  _2: fn() -> fn() -> () (Temp(Operand))
-  bb0:
-    Live(_2)
-    _2 = closure c8(copy _1)
-    _0 = M { move _2 }
-    Dead(_2)
-    Dead(_1)
+    _0 = closure c8(copy _1.0)
     Return
   bb1 (cleanup):
     UnwindExit
@@ -1586,7 +1600,307 @@ body b41: closure c8; parent b40; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b42: fn pub_in_clause; cap_env e0; unwind_exit bb3
+body b42: fn code_result_ok; cap_env e0; unwind_exit bb8
+  _0: () (Return)
+  _1: Vec<u64> (User `w`)
+  _2: &u64 (User `a`)
+  _3: usize (Temp(Operand))
+  _4: fn() -> fn() -> () (User `m`)
+  _5: &Vec<u64> (Temp(Operand))
+  _6: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64, const 2u64, const 3u64]
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds(_1, copy _3)
+    _2 = &_1[_3]
+    Dead(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    _4 = call outer(move _5) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_5)
+    Live(_6)
+    Print(copy _2)
+    _6 = const ()
+    Dead(_6)
+    _0 = call run_result(copy _4) / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_4)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_5)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_4)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_0)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindExit
+
+body b43: fn code_result_bad; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn(fn() -> fn() -> ()) -> () (Param(0) `g`)
+  _2: Vec<u64> (User `w`)
+  _3: &u64 (User `a`)
+  _4: usize (Temp(Operand))
+  _5: fn() -> fn() -> () (User `m`)
+  _6: &Vec<u64> (Temp(Operand))
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = vec[const 1u64, const 2u64, const 3u64]
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_2, copy _4)
+    _3 = &_2[_4]
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &_2
+    _5 = call outer(move _6) / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_6)
+    Live(_7)
+    _7 = call (copy _1)(copy _5) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_7)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b44: fn code_result_field_bad; cap_env e0; unwind_exit bb12
+  _0: () (Return)
+  _1: fn(&R) -> () (Param(0) `g`)
+  _2: Vec<u64> (User `w`)
+  _3: &u64 (User `a`)
+  _4: usize (Temp(Operand))
+  _5: R (User `r`)
+  _6: fn() -> fn() -> () (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: () (Temp(Discarded))
+  _9: fn(&R) -> () (Temp(Callee))
+  _10: &R (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = vec[const 1u64, const 2u64, const 3u64]
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_2, copy _4)
+    _3 = &_2[_4]
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    Live(_7)
+    _7 = &_2
+    _6 = call outer(move _7) / e0 -> [bb1, unwind: bb6]
+  bb1:
+    _5 = R { move _6 }
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    Live(_9)
+    _9 = copy _1
+    Live(_10)
+    _10 = &_5
+    _8 = call (copy _9)(move _10) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_10)
+    Dead(_9)
+    Dead(_8)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_10)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_9)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_8)
+    Goto(bb8)
+  bb6 (cleanup):
+    Dead(_7)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_6)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_5)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_3)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb12)
+  bb12 (cleanup):
+    UnwindExit
+
+body b45: fn code_result_two_bad; cap_env e0; unwind_exit bb9
+  _0: () (Return)
+  _1: fn(fn() -> fn() -> fn() -> ()) -> () (Param(0) `g`)
+  _2: Vec<u64> (User `w`)
+  _3: &u64 (User `a`)
+  _4: usize (Temp(Operand))
+  _5: fn() -> fn() -> fn() -> () (User `m`)
+  _6: &Vec<u64> (Temp(Operand))
+  _7: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = vec[const 1u64, const 2u64, const 3u64]
+    Live(_3)
+    Live(_4)
+    _4 = const 0usize
+    Bounds(_2, copy _4)
+    _3 = &_2[_4]
+    Dead(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &_2
+    _5 = call mk3(move _6) / e0 -> [bb1, unwind: bb4]
+  bb1:
+    Dead(_6)
+    Live(_7)
+    _7 = call (copy _1)(copy _5) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_7)
+    Print(copy _3)
+    _0 = const ()
+    Dead(_5)
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_7)
+    Goto(bb5)
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_5)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_0)
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindExit
+
+body b46: fn pub_outer; cap_env e0; unwind_exit bb1
+  _0: fn() -> fn() -> () (Return)
+  _1: &Vec<u64> (Param(0) `s`)
+  bb0:
+    _0 = closure c9(copy _1)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b47: closure c9; parent b46; cap_env e0; unwind_exit bb3
+  _0: fn() -> () (Return)
+  _1: fn() -> fn() -> () (Env)
+  bb0:
+    _0 = call cl1(copy _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b48: fn pub_in_field; cap_env e0; unwind_exit bb1
+  _0: M (Return)
+  _1: &Vec<u64> (Param(0) `s`)
+  _2: fn() -> fn() -> () (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = closure c10(copy _1)
+    _0 = M { move _2 }
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb1 (cleanup):
+    UnwindExit
+
+body b49: closure c10; parent b48; cap_env e0; unwind_exit bb3
+  _0: fn() -> () (Return)
+  _1: fn() -> fn() -> () (Env)
+  bb0:
+    _0 = call cl1(copy _1.0) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b50: fn pub_in_clause; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: &Vec<u64> (Param(0) `s`)
   bb0:
@@ -1601,7 +1915,7 @@ body b42: fn pub_in_clause; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b43: handled h0; parent b42; cap_env e1; unwind_exit bb3
+body b51: handled h0; parent b50; cap_env e1; unwind_exit bb3
   _0: () (Return)
   _1: Cap<main.Op> (Cap(main.Op) `Op`)
   bb0:
@@ -1616,7 +1930,7 @@ body b43: handled h0; parent b42; cap_env e1; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b44: clause h0 op; parent b42; cap_env e0; unwind_exit bb6
+body b52: clause h0 op; parent b50; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: resume(()) -> () (Kont(once) `resume`)
   _2: fn() -> () (User `z`)
@@ -1643,7 +1957,7 @@ body b44: clause h0 op; parent b42; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b45: fn main; cap_env e0; unwind_exit bb21
+body b53: fn main; cap_env e0; unwind_exit bb23
   _0: () (Return)
   _1: () (Temp(Discarded))
   _2: () (Temp(Discarded))
@@ -1654,75 +1968,83 @@ body b45: fn main; cap_env e0; unwind_exit bb21
   _7: () (Temp(Discarded))
   _8: () (Temp(Discarded))
   _9: () (Temp(Discarded))
+  _10: () (Temp(Discarded))
   bb0:
     Live(_1)
-    _1 = call made_only() / e0 -> [bb1, unwind: bb19]
+    _1 = call made_only() / e0 -> [bb1, unwind: bb21]
   bb1:
     Dead(_1)
     Live(_2)
-    _2 = call run_after() / e0 -> [bb2, unwind: bb18]
+    _2 = call run_after() / e0 -> [bb2, unwind: bb20]
   bb2:
     Dead(_2)
     Live(_3)
-    _3 = call callee_runs_after() / e0 -> [bb3, unwind: bb17]
+    _3 = call callee_runs_after() / e0 -> [bb3, unwind: bb19]
   bb3:
     Dead(_3)
     Live(_4)
-    _4 = call nested_ok() / e0 -> [bb4, unwind: bb16]
+    _4 = call nested_ok() / e0 -> [bb4, unwind: bb18]
   bb4:
     Dead(_4)
     Live(_5)
-    _5 = call via_ok() / e0 -> [bb5, unwind: bb15]
+    _5 = call via_ok() / e0 -> [bb5, unwind: bb17]
   bb5:
     Dead(_5)
     Live(_6)
-    _6 = call vec_ok() / e0 -> [bb6, unwind: bb14]
+    _6 = call vec_ok() / e0 -> [bb6, unwind: bb16]
   bb6:
     Dead(_6)
     Live(_7)
-    _7 = call put_ok() / e0 -> [bb7, unwind: bb13]
+    _7 = call put_ok() / e0 -> [bb7, unwind: bb15]
   bb7:
     Dead(_7)
     Live(_8)
-    _8 = call field_ok() / e0 -> [bb8, unwind: bb12]
+    _8 = call field_ok() / e0 -> [bb8, unwind: bb14]
   bb8:
     Dead(_8)
     Live(_9)
-    _9 = call stated_ok() / e0 -> [bb9, unwind: bb11]
+    _9 = call stated_ok() / e0 -> [bb9, unwind: bb13]
   bb9:
     Dead(_9)
-    _0 = call outer_ok() / e0 -> [bb10, unwind: bb20]
+    Live(_10)
+    _10 = call outer_ok() / e0 -> [bb10, unwind: bb12]
   bb10:
+    Dead(_10)
+    _0 = call code_result_ok() / e0 -> [bb11, unwind: bb22]
+  bb11:
     Return
-  bb11 (cleanup):
-    Dead(_9)
-    Goto(bb20)
   bb12 (cleanup):
-    Dead(_8)
-    Goto(bb20)
+    Dead(_10)
+    Goto(bb22)
   bb13 (cleanup):
-    Dead(_7)
-    Goto(bb20)
+    Dead(_9)
+    Goto(bb22)
   bb14 (cleanup):
-    Dead(_6)
-    Goto(bb20)
+    Dead(_8)
+    Goto(bb22)
   bb15 (cleanup):
-    Dead(_5)
-    Goto(bb20)
+    Dead(_7)
+    Goto(bb22)
   bb16 (cleanup):
-    Dead(_4)
-    Goto(bb20)
+    Dead(_6)
+    Goto(bb22)
   bb17 (cleanup):
-    Dead(_3)
-    Goto(bb20)
+    Dead(_5)
+    Goto(bb22)
   bb18 (cleanup):
-    Dead(_2)
-    Goto(bb20)
+    Dead(_4)
+    Goto(bb22)
   bb19 (cleanup):
-    Dead(_1)
-    Goto(bb20)
+    Dead(_3)
+    Goto(bb22)
   bb20 (cleanup):
-    Dead(_0)
-    Goto(bb21)
+    Dead(_2)
+    Goto(bb22)
   bb21 (cleanup):
+    Dead(_1)
+    Goto(bb22)
+  bb22 (cleanup):
+    Dead(_0)
+    Goto(bb23)
+  bb23 (cleanup):
     UnwindExit
