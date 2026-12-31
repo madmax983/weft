@@ -6461,7 +6461,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       | val k =>
         have hyk : kindOf tys bd y = some k := hyf
         obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := hinv1.init y hyi1 (refKindOf_of_kind hyk)
-          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk) (itrOf_of_kind hyk)
+          (vecOf_of_kind hyk) (vrefOf_of_kind hyk) (ownOf_of_kind hyk) (fnOf_of_kind hyk) (kontOf_of_kind hyk) (scpOf_of_kind hyk) (tskOf_of_kind hyk) (itrOf_of_kind hyk) (srefOf_of_kind hyk)
         rw [hya] at ha'; cases ha'
         rw [hyk] at hk'; cases hk'
         exact ⟨hal, .val k, hef, ⟨v', by rw [(hold _ hal).1]; exact hv', hvk⟩,
@@ -6679,7 +6679,7 @@ theorem stack_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hro with ⟨k, hkcb, hkl⟩ | ⟨e, hecb, hel⟩ | ⟨k, hkcb, hkl⟩ | ⟨hkcb, hkl, hksh⟩ |
       ⟨k, hkcb, hkl, hnl⟩
     · obtain ⟨a, v, k', ha, hv, hkr, hvk⟩ := hinv.init _ hret (refKindOf_of_kind hkcb)
-        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb)
+        (vecOf_of_kind hkcb) (vrefOf_of_kind hkcb) (ownOf_of_kind hkcb) (fnOf_of_kind hkcb) (kontOf_of_kind hkcb) (scpOf_of_kind hkcb) (tskOf_of_kind hkcb) (itrOf_of_kind hkcb) (srefOf_of_kind hkcb)
       rw [hkcb] at hkr; cases hkr
       exact ⟨a, v, ha, hv, Or.inl ⟨k, hkl, hvk⟩⟩
     · obtain ⟨a, b0, ha, hv⟩ := hinv.vecs _ hret (by rw [hecb]; rfl)

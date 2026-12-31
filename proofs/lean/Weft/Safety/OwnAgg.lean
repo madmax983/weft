@@ -349,7 +349,7 @@ theorem ownOp_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         subst hp'
         have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
         obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk)
-          (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
+          (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk) (srefOf_of_kind hk)
         unfold Safe
         rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
         exact Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv,
@@ -539,7 +539,21 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
-    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_⟩
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_,
+    srefs_frame h (fun r hr hv => by
+        have ne : r ≠ l := fun e' => by subst e'; rw [srefOf_of_own hk] at hv; cases hv
+        rw [has_setOps i l r hsz] at hr
+        simp only [Ne.symm ne, ↓reduceIte] at hr
+        exact ⟨hr, rfl, fun a ha => keeps_of_eq (hcell r a ha ne)⟩)
+      (fun _ _ hx => .inl hx)
+      (fun x hx => by
+        have hxb : x ≠ b := fun e' => by rw [e', h.own.capC b hcb] at hx; cases hx
+        have hxB : x ∉ bufsAt s.heap b := fun hm => by rw [h.own.capB b x hcb hm] at hx; cases hx
+        refine ⟨keeps_of_eq (hSo x hxb hxB), ?_⟩
+        show (dropBufs s.heap s b).capture.getD x false = true
+        rw [hfr.1]; exact hx)
+      (fun _ b' hb' hnf _ => bufKeep_drop h.own hcb hb'.isCell (fun e' => hnf l (e' ▸ hb)) hSo)
+      (fun _ b' hb' => by simpa only [forkHeld_storeCell, forkHeld_dropBufs] using hb')⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -549,11 +563,11 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       rw [hb] at hx; cases hx
       exact ⟨hk', w, hSb, .inr (.inr (.inl ⟨k, hk, hw⟩))⟩
     · exact ⟨hk', v, by rw [hcell x a hx ex]; exact hv, hcv⟩
-  · intro x hx hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro x hx hn hvn hvr ho hf hkt hsct htkt hitr hsr
     have ne : x ≠ l := fun e' => by subst e'; rw [hk] at ho; cases ho
     rw [has_setOps i l x hsz] at hx
     simp only [Ne.symm ne, ↓reduceIte] at hx
-    obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := h.init x hx hn hvn hvr ho hf hkt hsct htkt hitr
+    obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := h.init x hx hn hvn hvr ho hf hkt hsct htkt hitr hsr
     exact ⟨a, v, k', ha, by rw [hcell x a ha ne]; exact hv, hk', hvk⟩
   · intro r hr hrk
     have ne : r ≠ l := fun e' => by

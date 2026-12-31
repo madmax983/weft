@@ -48,8 +48,7 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     (htl : s'.frames.tail = s.frames.tail) (hli : s'.lins = s.lins := by lins_eq)
     (hct : ContsSame s s' := by conts_same) (hhv : g.henv = f.henv := by henv_eq)
     (hsc : ScopesKeep s s' := by scopes_le) (hle : g.lent = f.lent := by lent_eq)
-    (hfh : (∃ r, i.has r = true ∧ (refKindOf tys bd r).isSome = true ∧
-      (erefL bd r = true ∨ irefL tys bd r = true)) →
+    (hfh : ERefIn tys bd i →
       ∀ b, ForkHeld s b → ForkHeld s' b := by intro _; fork_held) :
     FrameInv tys bd s' g c i := by
   refine ⟨ht, h.noEnv.cells he hv (fun l a ha _ => .inl (by rw [← hc]; exact ha))
@@ -79,14 +78,17 @@ theorem inv_move {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {c i : Cel
     lent_mono h.lent (.of_eq htl) hle (fun l _ => by rw [hc]),
     fun l a v k ha hv hk hf => h.flatv l a v k (by rw [← hc]; exact ha) (by rw [← hh]; exact hv) hk hf,
     itrs_keep h hc (fun _ hr => hr) (fun _ _ _ => keeps_of_eq (by rw [hh])) (.of_eq htl)
-      fun _ _ _ _ _ => keeps_of_eq (by rw [hh])⟩
+      fun _ _ _ _ _ => keeps_of_eq (by rw [hh]),
+    srefs_keep h hc (fun _ hr => hr) (fun _ _ _ => keeps_of_eq (by rw [hh]))
+      (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩)
+      (fun _ _ _ _ _ => ⟨by rw [hh], fun _ _ => by rw [hh]⟩) hfh⟩
   · intro l a ha; rw [hc] at ha; rw [hh, hk]; exact h.live l a ha
   · intro l₁ l₂ a h₁ h₂; rw [hc] at h₁ h₂; exact h.distinct l₁ l₂ a h₁ h₂
   · intro l hl; rw [hc]; exact h.cell l hl
-  · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l hl hn hvn hvr ho hf hkt hsct htkt hitr hsr; rw [hc, hh]; exact h.init l hl hn hvn hvr ho hf hkt hsct htkt hitr hsr
   · intro l hl hr
     obtain ⟨a, v, ha, hv, hra⟩ := h.refs l hl hr
-    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc (fun he => hfh ⟨l, hl, hr, he⟩) hra⟩
+    exact ⟨a, v, by rw [hc]; exact ha, by rw [hh]; exact hv, refAt_congr hh htl hc (fun he => hfh ⟨l, hl, .inl ⟨hr, he⟩⟩) hra⟩
   · rw [hh, hk]; exact h.ksz
   · rw [hc]; exact h.fsz
 
@@ -118,7 +120,7 @@ theorem inv_sub {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i c' i' : Cel
     fun l hl hk => h.konts l (has_of_sub hi l hl) hk, fun l hl hk => h.scps l (has_of_sub hi l hl) hk,
     ⟨fun l hl hk => h.tsks.1 l (has_of_sub hi l hl) hk,
       fun l a t hk ha hv => htc l hk (h.tsks.2 l a t hk ha hv), h.tsks.3, h.tsks.4⟩, h.lent, h.flatv,
-    fun r hr => h.itrs r (has_of_sub hi r hr)⟩
+    fun r hr => h.itrs r (has_of_sub hi r hr), fun r e hr => h.srefs r e (has_of_sub hi r hr)⟩
   · intro l hl; exact h.cell l (has_of_sub hc l hl)
   · intro l hl; exact h.init l (has_of_sub hi l hl)
   · intro l hl; exact h.refs l (has_of_sub hi l hl)
@@ -859,7 +861,7 @@ theorem iterNext_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         FrameInv tys bd s' f c (i.run (setOps d)) ∧ Foot f O s s' := by
   obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := hinv.init x hx (refKindOf_of_kind hkx)
     (vecOf_of_kind hkx) (vrefOf_of_kind hkx) (ownOf_of_kind hkx) (fnOf_of_kind hkx)
-    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx)
+    (kontOf_of_kind hkx) (scpOf_of_kind hkx) (tskOf_of_kind hkx) (itrOf_of_kind hkx) (srefOf_of_kind hkx)
   rw [hkx] at hk; cases hk
   obtain ⟨p, q, rfl⟩ := valOk_rng.mp hvk
   unfold execTerm

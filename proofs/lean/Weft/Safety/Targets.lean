@@ -106,6 +106,22 @@ def refKindOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
     | _ => none
   | none => none
 
+/-- The shape `e` of the elements of the slice of a slice reference local `l` (stage C2):
+`l` is of type `&Slice(T)` and `T` has the flat value shape `e`. -/
+def srefOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
+  match bd.locals[l]? with
+  | some d =>
+    match STy.unfold tys 64 (.mk d.ty []) with
+    | some (.Ref t, env) =>
+      match STy.unfold tys 64 (.mk t env) with
+      | some (.Slice u, env') =>
+        match vtyOf tys 16 (.mk u env') with
+        | some k => if k.flat then some k else none
+        | none => none
+      | _ => none
+    | _ => none
+  | none => none
+
 /-- The target shape `k` of a receiver local `l`: `l` is of type `&T` and `T` has the
 heavy shape `k` (`VTy.heavy`). A receiver of `Vec.push` and `Vec.len` has a shape
 `.vec e` (M6 part 4); a reference to a struct or a tuple with a `Vec` part has an owning
