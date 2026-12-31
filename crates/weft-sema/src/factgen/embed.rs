@@ -564,6 +564,14 @@ fn group_below(m: &EmbedGroup, p: &EmbedGroup) -> bool {
         }
 }
 
+/// The two lists name the same groups, in the same order.
+fn same_groups(a: &[EmbedGroup], b: &[EmbedGroup]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.root == y.root && x.path == y.path && x.wild == y.wild)
+}
+
 /// The group `g` covers the group with the root `root`, the path `path` and
 /// the flag `wild` (`spec_has` of `ir_embed`).
 fn covers(g: &EmbedGroup, root: usize, path: &[u32], wild: bool) -> bool {
@@ -6649,6 +6657,43 @@ fn one_body_with(
                 // each variable below the others too.
                 if changed > 0 && changed < places.len() {
                     let ga = group_of(i).unwrap_or(&[]);
+                    // A reference `w` with the groups of the argument and
+                    // with `writes_via` at the node, that the node does not
+                    // use (the source of a receiver temporary, such as the
+                    // result of a callback): each change at the node is at
+                    // or below the place of `w` in the run. So the call
+                    // changes through `w`, and `w` is an argument of the
+                    // call too (the mirror uses more than the facts). B1m
+                    // then keeps `w` (rule 4 for the own argument), as the
+                    // checker does.
+                    let own = (!ga.is_empty())
+                        .then(|| {
+                            f.writes_via.iter().find_map(|&(wn, wv)| {
+                                let w = *index.get(&wv)?;
+                                (wn.index() == global
+                                    && w != i
+                                    && !used.contains(&w)
+                                    && group_of(w).is_some_and(|gw| same_groups(gw, ga)))
+                                .then_some(w)
+                            })
+                        })
+                        .flatten();
+                    if let Some(w) = own {
+                        let missed = (0..vars.len()).any(|v| {
+                            v != w
+                                && !gen_here.contains(&v)
+                                && group_of(v).is_some_and(|gv| {
+                                    ga.iter().any(|m| gv.iter().any(|p| group_below(m, p)))
+                                })
+                        });
+                        if missed {
+                            coarse.get_or_insert(COARSE_MORE_PLACES);
+                        }
+                        args.push((i, false));
+                        args.push((w, true));
+                        extra_uses.push(w);
+                        continue;
+                    }
                     let missed = (0..vars.len()).any(|w| {
                         w != i
                             && !gen_here.contains(&w)
