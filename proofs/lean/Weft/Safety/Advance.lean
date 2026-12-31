@@ -910,7 +910,7 @@ theorem advance_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       (⟨d', _, _, -, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, -, -, hd', -, -, -, hn', -⟩ |
         ⟨d', _, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, _, -, -, hd', -, -, hn', -⟩ |
         ⟨d', _, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, -, -, hd', -, -, -, hn', -⟩ |
-        ⟨d', _, -, -, hd', -, -, -, hn', -⟩) |
+        ⟨d', _, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, -, -, hd', -, -, -, hn', -⟩) |
       ⟨d', _, _, _, _, _, -, -, -, hd', -, hi', -⟩ | ⟨d', _, _, _, _, _, -, -, -, hd', -, hi', -⟩ |
       ⟨-, hk⟩
     · rw [hdf] at hd'; cases hd'; rw [hdb] at hdb'; cases hdb'
