@@ -1416,6 +1416,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           obtain ⟨a, -, ha, -, -⟩ := hinv.vrefs x hi (by simp [hk'])
           exact ⟨a, ha⟩
         | vec k => exact hk.elim
+        | sref k => exact hk.elim
       -- Each capture passes `CapPre`.
       have hpre : ∀ p ∈ d.captures.toList.zip ops.toList, CapPre tys bd f i p := by
         intro p hp
@@ -1520,7 +1521,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
             rw [he'] at hf; cases hf
             have hfit' : kindOf tys bd x = some (.cap e') := hfit
             rw [hfit'] at hxk; cases hxk
-            refine .inr (.inl ⟨fun y hy => ?_, .inr hcp, .val (.cap e'), he', rfl, ⟨v, hv, hvk⟩,
+            refine .inr (.inl ⟨fun y hy => ?_, .inr hcp, .val (.cap e'), he', rfl, rfl, ⟨v, hv, hvk⟩,
               fun _ _ hr => by cases hr⟩)
             have := hinv'.own.capC _ (isCell_top hinv'.top hy)
             rw [hcp] at this; cases this

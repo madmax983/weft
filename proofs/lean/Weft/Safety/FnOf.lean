@@ -243,14 +243,33 @@ def envVecKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
     | _ => none
   | _ => none
 
+/-- The element kind of field `j` of the environment of closure `c`, if the field is a
+reference `&Slice(T)` to a slice with flat elements, as `srefOf` (stage C2: the item slice of
+a parallel chain). -/
+def envSRefKind (tys : Tys) (c : ClosureId) (j : Nat) : Option VTy :=
+  match (tys.envs[c]?).bind (·[j]?) with
+  | some (some t) =>
+    match STy.unfold tys 64 (.mk t []) with
+    | some (.Ref t', env) =>
+      match STy.unfold tys 64 (.mk t' env) with
+      | some (.Slice u, env') =>
+        match vtyOf tys 16 (.mk u env') with
+        | some k => if k.flat then some k else none
+        | none => none
+      | _ => none
+    | _ => none
+  | _ => none
+
 /-- The shape of a field of an environment (M7): a value of a flat kind, a reference
 to a value of a flat kind, a reference to a value of a heavy shape `k` (`VTy.heavy`), or a
-`Vec` with flat elements that the closure owns (part 5). -/
+`Vec` with flat elements that the closure owns (part 5), or a reference to a slice with
+flat elements (stage C2). -/
 inductive EnvF where
   | val (k : VTy)
   | ref (k : VTy)
   | vref (k : VTy)
   | vec (e : VTy)
+  | sref (e : VTy)
   deriving DecidableEq, Repr
 
 /-- A field that holds a `Vec` that the closure owns (M7 part 5). -/
@@ -258,9 +277,14 @@ def EnvF.isVec : EnvF → Bool
   | .vec _ => true
   | _ => false
 
+/-- A field that holds a reference to a slice (stage C2). -/
+def EnvF.isSref : EnvF → Bool
+  | .sref _ => true
+  | _ => false
+
 /-- A field that holds a reference. -/
 def EnvF.isRef : EnvF → Bool
-  | .val _ | .vec _ => false
+  | .val _ | .vec _ | .sref _ => false
   | _ => true
 
 /-- The shape of field `j` of the environment of closure `c`. -/
@@ -273,7 +297,10 @@ def envField (tys : Tys) (c : ClosureId) (j : Nat) : Option EnvF :=
     | none =>
       match envVRefKind tys c j with
       | some e => some (.vref e)
-      | none => (envVecKind tys c j).map .vec
+      | none =>
+        match envVecKind tys c j with
+        | some e => some (.vec e)
+        | none => (envSRefKind tys c j).map .sref
 
 /-- Local `x` of body `bd` has the shape `e` of a field that a kept capture of `x` can
 fill: the kind of a value local, or the target kind of a reference local. No kept
@@ -283,6 +310,7 @@ def LocalFits (tys : Tys) (bd : Body) (x : LocalId) : EnvF → Prop
   | .ref k => refKindOf tys bd x = some k
   | .vref e => vrefOf tys bd x = some e
   | .vec _ => False
+  | .sref _ => False
 
 /-- A field that holds a capability (a `Cap` capture, step K3). -/
 def fieldCap : Option EnvF → Bool
@@ -386,6 +414,7 @@ theorem fnOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
   | ref k => exact fnOf_of_ref h
   | vref e => exact fnOf_of_vref h
   | vec e => exact h.elim
+  | sref e => exact h.elim
 
 /-- A local with a field shape is not a `Vec` local. -/
 theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
@@ -395,6 +424,7 @@ theorem vecOf_of_fits {tys : Tys} {bd : Body} {x : LocalId} {e : EnvF}
   | ref k => exact vecOf_of_ref h
   | vref e => exact vecOf_of_vref h
   | vec e => exact h.elim
+  | sref e => exact h.elim
 
 theorem FnVal.mono {S S' : List FnSrc} {v : Val} (h : FnVal S v) (hs : ∀ x ∈ S, x ∈ S') :
     FnVal S' v := by

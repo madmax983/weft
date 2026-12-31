@@ -980,6 +980,11 @@ theorem views_keep {tys : Tys} {bd : Body} {s s' : State} {f g : Frame} {fs : Li
       exact ⟨b, ps, by rw [keeps_ref hkj hv']; exact hv',
         keeps_vecIn (hk wb hwb yb _ hyb) hb'⟩
     | vec k => trivial
+    | sref k =>
+      have hkj := hcj l caps hl j hjl _ he rfl
+      obtain ⟨c, buf, lo, hi, hv', hc, hs⟩ := hfv
+      exact ⟨c, buf, lo, hi, by rw [keeps_ref hkj hv']; exact hv', (hkc c hc).2,
+        keeps_slice (hkc c hc).1 hs⟩
   · rw [hv] at hl
     obtain ⟨-, hjv⟩ := h.vals.vals l caps hl
     obtain ⟨e, he, hfv⟩ := hjv j hj
@@ -6408,7 +6413,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [vecEnv_of_field hev] at hnvc; cases hnvc
       rotate_left
       · -- A cell that a frame below keeps (M7 part 4).
-        obtain ⟨-, hwc, e, hfe, hnv, hfv, hrf⟩ := hK
+        obtain ⟨-, hwc, e, hfe, hnv, hns, hfv, hrf⟩ := hK
         rw [hfr] at hwc hrf
         simp only [List.tail_cons] at hwc hrf
         have hka : Keeps s s' vcaps[j] := by
@@ -6417,7 +6422,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
           · exact (hcapk _ hcf).1
         obtain ⟨v0, hv0⟩ := hfv.has hnv
         have hal : vcaps[j] < s1.heap.size := Nat.lt_of_lt_of_le (lt_of_getElem? hv0) hs1
-        refine ⟨hal, e, by rw [hef]; exact hfe, hfv.keepBy hka fun b ps hr hb => ?_,
+        refine ⟨hal, e, by rw [hef]; exact hfe, hfv.keepBy hns hka fun b ps hr hb => ?_,
           fun b ps hr hb => ?_⟩
         · obtain ⟨-, w, hw, y, hy⟩ := hrf b ps hr hb
           exact (hbelow w hw y b hy).1
@@ -6511,6 +6516,7 @@ theorem stack_call_value (env : Env) (tys : Tys) (B : BodyId → Prop)
         cases hb2
         exact ⟨hbl, _, List.mem_cons_self .., x', (cellOf_code _ x' _).mpr hxa⟩
       | vec k => exact hyf.elim
+      | sref k => exact hyf.elim
     rw [← hGdef]
     refine views_entry hvsz (fun j hj => ?_) (fun a' ha' => ?_) (fun j hj k b ps hek hrf hb => ?_)
     · obtain ⟨-, e, he, hfv, -⟩ := hcap j hj

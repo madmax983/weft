@@ -476,7 +476,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- kinds.
   have hcsz : cs.toArray.size = envSizeB tys cb := by simp [envSizeB, hkind, hlen]
   have hcap : ∀ (j : Nat) (hj : j < cs.length), cs[j] < s1.heap.size ∧
-      ∃ e : EnvF, envFieldB tys cb j = some e ∧ e.isVec = false ∧ FieldVal T cs[j] e ∧
+      ∃ e : EnvF, envFieldB tys cb j = some e ∧ e.isVec = false ∧ e.isSref = false ∧ FieldVal T cs[j] e ∧
         ((∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws, ∃ y : LocalId,
           w.cellOf y = some cs[j]) ∨ T.capture.getD cs[j] false = true) ∧
         ∀ (b : Addr) (ps : List Nat), e.isRef = true →
@@ -484,7 +484,7 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
           ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
             ∃ y : LocalId, w.cellOf y = some b := by
     intro j hjl
-    obtain ⟨h1, -, e, he, hnv', hfv, hr⟩ := hj j hjl
+    obtain ⟨h1, -, e, he, hnv', hns, hfv, hr⟩ := hj j hjl
     have hmap : ∀ b, (∃ g ∈ s1.frames, ∃ y : LocalId, g.cellOf y = some b) →
         b < s1.heap.size ∧ ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
           ∃ y : LocalId, w.cellOf y = some b := by
@@ -500,8 +500,8 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact lt_of_capture hinv1.own h1
     have hTj : ∀ b, b < s1.heap.size → T.heap[b]? = s1.heap[b]? := fun b hb => by
       rw [hTh]; exact (hold b hb).1
-    refine ⟨hal, e, by simp [envFieldB, hkind, he], hnv',
-      hfv.keepBy (keeps_of_eq (hTj _ hal)) (fun b ps hi hb => keeps_of_eq (hTj _ (hmap b (hr b ps hi hb).1).1)),
+    refine ⟨hal, e, by simp [envFieldB, hkind, he], hnv', hns,
+      hfv.keepBy hns (keeps_of_eq (hTj _ hal)) (fun b ps hi hb => keeps_of_eq (hTj _ (hmap b (hr b ps hi hb).1).1)),
       ?_, fun b ps hi hb => ?_⟩
     · rcases h1 with ⟨h1, -⟩ | h1
       · exact .inl (hmap _ h1).2
@@ -516,16 +516,16 @@ theorem stack_sim_call (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hGdef]
     refine views_entry hcsz (fun j hj => ?_) (fun a' ha' => ?_) (fun j hj k b ps hek hrf hb => ?_)
     · have hj' : j < cs.length := by simpa using hj
-      obtain ⟨-, e, he, -, hfv, -⟩ := hcap j hj'
+      obtain ⟨-, e, he, -, -, hfv, -⟩ := hcap j hj'
       exact ⟨e, he, by simpa using hfv⟩
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem (by simpa using ha')
-      obtain ⟨-, e, -, -, -, hw, -⟩ := hcap j hj
+      obtain ⟨-, e, -, -, -, -, hw, -⟩ := hcap j hj
       refine ⟨by rw [hGdef]; exact hnG j hj, ?_⟩
       rcases hw with ⟨w, hw, y, hy⟩ | hc
       · exact .inl ⟨w, List.mem_cons_of_mem _ hw, y, hy⟩
       · exact .inr hc
     · have hj' : j < cs.length := by simpa using hj
-      obtain ⟨-, e, he, -, -, -, hr⟩ := hcap j hj'
+      obtain ⟨-, e, he, -, -, -, -, hr⟩ := hcap j hj'
       rw [hek] at he; cases he
       obtain ⟨hbl, w, hw, y, hy⟩ := hr b ps hrf (by simpa using hb)
       refine ⟨fun y' hy' => ?_, w, List.mem_cons_of_mem _ hw, y, hy⟩

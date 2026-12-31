@@ -377,6 +377,16 @@ def VRefBelow (tys : Tys) (bd : Body) (s : State) (f : Frame) (r : LocalId) (v :
 def PartOk (k : VTy) (ps : List Nat) (w : Val) : Prop :=
   ∃ k0, ValOk k0 w ∧ pathKind k0 ps = some k ∧ (ps = [] ∨ (k0.uniq = true ∧ k0.flat))
 
+/-- Cell `c` is a capture cell that holds a slice of a buffer of cell `b` of a parent
+task at its `fork` mark (stage C2): the slice `.slice buf lo hi` of the list buffer `buf`
+of `b` with the tag `e`, `hi` at most its length, each element of shape `e`. Cell `b` is a
+cell of `ForkHeld`. -/
+def SliceC (s : State) (c : Addr) (e : VTy) (b : Addr) : Prop :=
+  s.capture.getD c false = true ∧
+    ∃ (buf lo hi : Addr) (xs : List Val), s.heap[c]? = some (some (.slice buf lo hi)) ∧
+      buf ∈ bufsAt s.heap b ∧ ForkHeld s b ∧ s.heap[buf]? = some (some (.list (some e) xs)) ∧
+      hi ≤ xs.length ∧ ∀ y ∈ xs, ValOk e y
+
 /-- The value of view cell `a` for a field of shape `e` (M7 part 3): a value of the
 kind, or a reference to a cell with a part of the target kind. -/
 def FieldVal (s : State) (a : Addr) : EnvF → Prop
@@ -386,6 +396,8 @@ def FieldVal (s : State) (a : Addr) : EnvF → Prop
   | .vref k => ∃ (b : Addr) (ps : List Nat), s.heap[a]? = some (some (.ref ⟨b, ps⟩)) ∧
       VecIn s b ps k
   | .vec _ => True
+  | .sref _ => ∃ (c buf : Addr) (lo hi : Nat), s.heap[a]? = some (some (.ref ⟨c, []⟩)) ∧
+      s.capture.getD c false = true ∧ s.heap[c]? = some (some (.slice buf lo hi))
 
 /-- The view cell of a field that is not a `Vec` field has a value. -/
 theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -395,6 +407,7 @@ theorem FieldVal.has {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
   | ref k => obtain ⟨b, ps, w, hv, -⟩ := h; exact ⟨_, hv⟩
   | vref k => obtain ⟨b, ps, hv, -⟩ := h; exact ⟨_, hv⟩
   | vec k => cases hn
+  | sref k => obtain ⟨c, buf, lo, hi, hv, -⟩ := h; exact ⟨_, hv⟩
 
 /-- The view cell of a reference field holds a reference to a cell with a value. -/
 theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
@@ -405,11 +418,25 @@ theorem FieldVal.refVal {s : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
   | ref k => obtain ⟨b, ps, w, hv, hw, -⟩ := h; exact ⟨b, ps, w, hv, hw⟩
   | vref k => obtain ⟨b, ps, hv, w, hw, -⟩ := h; exact ⟨b, ps, w, hv, hw⟩
   | vec k => cases hr
+  | sref k => cases hr
 
-/-- `FieldVal` depends only on the heap. -/
+/-- `SliceC` depends only on the heap, the capture flags and `ForkHeld`. -/
+theorem SliceC.congr {s s' : State} {c b : Addr} {e : VTy} (h : SliceC s c e b)
+    (hh : s'.heap = s.heap) (hcp : s'.capture = s.capture)
+    (hfh : ForkHeld s b → ForkHeld s' b) : SliceC s' c e b := by
+  obtain ⟨h1, buf, lo, hi, xs, h2, h3, h4, h5, h6, h7⟩ := h
+  exact ⟨by rw [hcp]; exact h1, buf, lo, hi, xs, by rw [hh]; exact h2, by rw [hh]; exact h3,
+    hfh h4, by rw [hh]; exact h5, h6, h7⟩
+
+/-- `FieldVal` depends only on the heap and the capture flags. -/
 theorem FieldVal.congr {s s' : State} {a : Addr} {e : EnvF} (h : FieldVal s a e)
-    (hh : s'.heap = s.heap) : FieldVal s' a e := by
-  cases e <;> first | trivial | simpa only [FieldVal, VecIn, hh] using h
+    (hh : s'.heap = s.heap) (hcp : s'.capture = s.capture := by
+      first | rfl | (unfold withTop; split <;> rfl)) : FieldVal s' a e := by
+  cases e with
+  | sref k =>
+    obtain ⟨c, buf, lo, hi, hv, hc, hs⟩ := h
+    exact ⟨c, buf, lo, hi, by rw [hh]; exact hv, by rw [hcp]; exact hc, by rw [hh]; exact hs⟩
+  | _ => first | trivial | simpa only [FieldVal, VecIn, hh] using h
 
 /-- Cell `a` is a capture cell of field `j` of closure `c` that a frame below `f` keeps
 (M7 part 4): a closure value that a caller gives as an argument. The cell is not a cell
@@ -420,7 +447,7 @@ def KeptBelow (tys : Tys) (s : State) (f : Frame) (c : ClosureId) (j : Nat) (a :
   (∀ x : LocalId, f.cells[x]? ≠ some (some a)) ∧
   (((∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some a) ∧
     fieldCap (envField tys c j) = false) ∨ s.capture.getD a false = true) ∧
-  ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
+  ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ e.isSref = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧
         ∃ w ∈ s.frames.tail, ∃ y : LocalId, w.cellOf y = some b
@@ -1043,15 +1070,10 @@ def ItrsAt (tys : Tys) (bd : Body) (s : State) (f : Frame) (i : Cells) : Prop :=
     ∃ (a : Addr) (v : Val), f.cells[r]? = some (some a) ∧ s.heap[a]? = some (some v) ∧
       ItrAt tys bd s f r v
 
-/-- Cell `c` is a capture cell that holds a slice of a buffer of a parent task at its
-`fork` mark (stage C2): the slice `.slice buf lo hi` of the list buffer `buf` with the tag
-`e`, `hi` at most its length. Cell `b` of the buffer is a cell of the parent
-(`ForkHeld`), not a cell of frame `f`. -/
+/-- Cell `c` of frame `f` holds a slice of a buffer of the cell `b` of a parent task
+(`SliceC`), and `b` is not a cell of frame `f` (stage C2). -/
 def SliceAt (s : State) (f : Frame) (c : Addr) (e : VTy) : Prop :=
-  s.capture.getD c false = true ∧
-    ∃ (buf lo hi b : Addr) (xs : List Val), s.heap[c]? = some (some (.slice buf lo hi)) ∧
-      buf ∈ bufsAt s.heap b ∧ (∀ x : LocalId, f.cells[x]? ≠ some (some b)) ∧ ForkHeld s b ∧
-      s.heap[buf]? = some (some (.list (some e) xs)) ∧ hi ≤ xs.length
+  ∃ b : Addr, SliceC s c e b ∧ ∀ x : LocalId, f.cells[x]? ≠ some (some b)
 
 /-- Each slice reference local with a value holds a reference to a capture cell with a
 slice of a buffer of a parent task (`SliceAt`, stage C2). -/
@@ -1216,8 +1238,10 @@ theorem envField_vec_lt {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
     · cases h
     · split at h
       · cases h
-      · simp only [Option.map_eq_some_iff] at h
-        obtain ⟨k, hk, -⟩ := h
+      · split at h
+        rotate_left
+        · simp at h
+        rename_i k hk
         unfold envVecKind at hk
         split at hk
         · rename_i t ht
@@ -1801,14 +1825,14 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
       (∃ w, s.heap[b]? = some (some w)) → Keeps s s' b)
     (hcap : s.capture.getD a false = true → Keeps s s' a ∧ s'.capture.getD a false = true) :
     KeptBelow tys s' g c j a := by
-  obtain ⟨hnf, hwc, e, he, hnv, hfv, hrf⟩ := h
+  obtain ⟨hnf, hwc, e, he, hnv, hns, hfv, hrf⟩ := h
   have hav := hfv.has hnv
   have ha : a < s.heap.size := by obtain ⟨v, hv⟩ := hav; exact lt_of_getElem? hv
   have hka : Keeps s s' a := by
     rcases hwc with ⟨hw, -⟩ | hcf
     · exact hout a hnf hw hav
     · exact (hcap hcf).1
-  refine ⟨fun x hx => ?_, ?_, e, he, hnv, ?_, fun b ps hr hb => ?_⟩
+  refine ⟨fun x hx => ?_, ?_, e, he, hnv, hns, ?_, fun b ps hr hb => ?_⟩
   · rcases hc x a hx with h1 | h1
     · exact hnf x h1
     · exact absurd ha (Nat.not_lt.mpr h1)
@@ -1827,6 +1851,7 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
       obtain ⟨hnb, hwb⟩ := hrf b ps rfl hv
       exact ⟨b, ps, by rw [keeps_ref hka hv]; exact hv, keeps_vecIn (hout b hnb hwb hb.val) hb⟩
     | vec k => trivial
+    | sref k => cases hns
   · obtain ⟨b', ps', w', hv', hw'⟩ := hfv.refVal hr
     have hb0 : s.heap[a]? = some (some (.ref ⟨b, ps⟩)) := by
       rw [← keeps_ref hka hv']; exact hb
@@ -1839,7 +1864,7 @@ theorem KeptBelow.keep {tys : Tys} {s s' : State} {f g : Frame} {c : ClosureId} 
 
 /-- `FieldVal` after a change that keeps the cell and the target cell of a reference. -/
 theorem FieldVal.keepBy {s s' : State} {a : Addr} {e : EnvF} (hfv : FieldVal s a e)
-    (hka : Keeps s s' a)
+    (hns : e.isSref = false) (hka : Keeps s s' a)
     (htg : ∀ (b : Addr) (ps : List Nat), e.isRef = true →
       s.heap[a]? = some (some (.ref ⟨b, ps⟩)) → Keeps s s' b) : FieldVal s' a e := by
   cases e with
@@ -1852,6 +1877,7 @@ theorem FieldVal.keepBy {s s' : State} {a : Addr} {e : EnvF} (hfv : FieldVal s a
     obtain ⟨b, ps, hv, hb⟩ := hfv
     exact ⟨b, ps, by rw [keeps_ref hka hv]; exact hv, keeps_vecIn (htg b ps rfl hv) hb⟩
   | vec k => trivial
+  | sref k => cases hns
 
 /-- `CapOk` for a function local whose targets include the targets of `l`. -/
 theorem CapOk.retarget {tys : Tys} {bd : Body} {s : State} {f : Frame} {i : Cells}
@@ -2057,6 +2083,13 @@ theorem OthersHold.withBufs {s s' : State} (h : OthersHold s s') (hown : OwnInv 
     exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
   exact ⟨(h b hb).1, fun hlt => ⟨(h b hb).2 hlt,
     keeps_bufKeep hown hbc ((h b hb).2 hlt) fun y hy => hbs b y hbc hy⟩⟩
+
+/-- A step that keeps `ForkHeld` and the heap below its size keeps `OthersHoldB`. -/
+theorem othersHoldB_of_hold {s s' : State} (hown : OwnInv s)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b)
+    (hold : ∀ y, y < s.heap.size → s'.heap[y]? = s.heap[y]?) : OthersHoldB s s' :=
+  OthersHold.withBufs (fun b hb => ⟨hfh b hb, fun hlt => keeps_of_eq (hold b hlt)⟩) hown
+    fun a y ha hy => hold y (hown.out a y ha hy).2.1
 
 /-- A drop of cell `a` keeps the buffers of each other cell `b`. -/
 theorem bufKeep_drop {s s' : State} {a b : Addr} (h : OwnInv s) (ha : IsCell s a)
@@ -2286,6 +2319,26 @@ theorem keeps_slice {s s' : State} {a buf : Addr} {lo hi : Nat} (h : Keeps s s' 
 /-- `SliceAt` after a change that keeps the capture cell, the buffers of each cell of
 `ForkHeld` that is not a cell of the frame, and `ForkHeld`. The new cells of the frame are
 old cells of the frame or new addresses. -/
+theorem sliceC_heap {s s' : State} {c b : Addr} {e : VTy} (h : SliceC s c e b)
+    (hc : Keeps s s' c ∧ s'.capture.getD c false = true) (hbk : BufKeep s s' b)
+    (hfh : ForkHeld s b → ForkHeld s' b) : SliceC s' c e b := by
+  obtain ⟨-, buf, lo, hi, xs, hcv, hbuf, hf, hxs, hle, hok⟩ := h
+  obtain ⟨e1, e2⟩ := hbk
+  exact ⟨hc.2, buf, lo, hi, xs, keeps_slice hc.1 hcv, by rw [e1]; exact hbuf, hfh hf,
+    by rw [e2 buf hbuf]; exact hxs, hle, hok⟩
+
+/-- A cell of `SliceC` is an address of the heap. -/
+theorem SliceC.lt {s : State} {c b : Addr} {e : VTy} (h : SliceC s c e b) : b < s.heap.size := by
+  obtain ⟨-, buf, -, -, -, -, hbuf, -⟩ := h
+  exact lt_of_mem_bufsAt hbuf
+
+theorem SliceC.forkHeld {s : State} {c b : Addr} {e : VTy} (h : SliceC s c e b) : ForkHeld s b := by
+  obtain ⟨-, -, -, -, -, -, -, hf, -⟩ := h
+  exact hf
+
+/-- `SliceAt` after a change that keeps the capture cell, the buffers of each cell of
+`ForkHeld` that is not a cell of the frame, and `ForkHeld`. The new cells of the frame are
+old cells of the frame or new addresses. -/
 theorem sliceAt_heap {s s' : State} {f f' : Frame} {c : Addr} {e : VTy} (h : SliceAt s f c e)
     (hc : Keeps s s' c ∧ s'.capture.getD c false = true)
     (hnew : ∀ (x : LocalId) (b : Addr), f'.cells[x]? = some (some b) →
@@ -2293,14 +2346,11 @@ theorem sliceAt_heap {s s' : State} {f f' : Frame} {c : Addr} {e : VTy} (h : Sli
     (hbk : ∀ b, ForkHeld s b → (∀ x : LocalId, f.cells[x]? ≠ some (some b)) →
       b < s.heap.size → BufKeep s s' b)
     (hfh : ∀ b, ForkHeld s b → ForkHeld s' b) : SliceAt s' f' c e := by
-  obtain ⟨-, buf, lo, hi, b, xs, hcv, hbuf, hnf, hf, hxs, hle⟩ := h
-  have hlt := lt_of_mem_bufsAt hbuf
-  obtain ⟨e1, e2⟩ := hbk b hf hnf hlt
-  refine ⟨hc.2, buf, lo, hi, b, xs, keeps_slice hc.1 hcv, by rw [e1]; exact hbuf,
-    fun x hx => ?_, hfh b hf, by rw [e2 buf hbuf]; exact hxs, hle⟩
+  obtain ⟨b, hs, hnf⟩ := h
+  refine ⟨b, sliceC_heap hs hc (hbk b hs.forkHeld hnf hs.lt) (hfh b), fun x hx => ?_⟩
   rcases hnew x b hx with h1 | h1
   · exact hnf x h1
-  · exact absurd hlt (Nat.not_lt.mpr h1)
+  · exact absurd hs.lt (Nat.not_lt.mpr h1)
 
 /-- The slice reference locals after a change of the frame and of the heap (stage C2). -/
 theorem srefs_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {c i i' : Cells}
@@ -2319,7 +2369,7 @@ theorem srefs_frame {tys : Tys} {bd : Body} {s s' : State} {f f' : Frame} {c i i
   have hin : ERefIn tys bd i := ⟨r, h1, .inr (by simp [he])⟩
   obtain ⟨a, c', ha, hv, hs⟩ := hinv.srefs r e h1 he
   exact ⟨a, c', by rw [h2]; exact ha, by rw [keeps_ref (h3 a ha) hv]; exact hv,
-    sliceAt_heap hs (hkc c' hs.1) hnew (hbk hin) (hfh hin)⟩
+    sliceAt_heap hs (hkc c' (by obtain ⟨_, h1, _⟩ := hs; exact h1.1)) hnew (hbk hin) (hfh hin)⟩
 
 /-- The slice reference locals after a change that keeps each old address and its capture
 flag (stage C2). -/
@@ -4511,6 +4561,7 @@ theorem notFits_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
   | ref k' => simp only [LocalFits] at he; rw [refKindOf_of_own h] at he; cases he
   | vref k' => simp only [LocalFits] at he; rw [vrefOf_of_own h] at he; cases he
   | vec _ => exact he
+  | sref _ => exact he
 
 /-- A move out of a whole linear local with a value (M8): the value has the shape of
 the local, the cell holds no value, the local leaves the init state, and the invariant

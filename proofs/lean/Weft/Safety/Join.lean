@@ -37,6 +37,7 @@ theorem notFits_of_tsk {tys : Tys} {bd : Body} {l : LocalId} (h : tskOf tys bd l
   | ref k => simp only [LocalFits] at he; rw [refKindOf_of_tsk h] at he; cases he
   | vref k => simp only [LocalFits] at he; rw [vrefOf_of_tsk h] at he; cases he
   | vec _ => exact he
+  | sref _ => exact he
 
 /-- The facts of a `join` of the fragment (`callFrag`). -/
 theorem callFrag_join {tys : Tys} {bd : Body} {i : Cells} {task : Operand} {dest : Place}

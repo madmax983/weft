@@ -896,7 +896,7 @@ points to a cell of a frame of `s`. -/
 def ArgCap (tys : Tys) (s : State) (c : ClosureId) (j : Nat) (a : Addr) : Prop :=
   (((∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some a) ∧ fieldCap (envField tys c j) = false) ∨
     s.capture.getD a false = true) ∧
-  ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
+  ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ e.isSref = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       ∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some b
 
@@ -909,14 +909,14 @@ def ArgCapH (tys : Tys) (f : Frame) (P : List LocalId) (s : State) (c : ClosureI
     (a : Addr) : Prop :=
   (((∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some a) ∧ fieldCap (envField tys c j) = false) ∨
     s.capture.getD a false = true) ∧
-  Held f P a ∧ ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ FieldVal s a e ∧
+  Held f P a ∧ ∃ e : EnvF, envField tys c j = some e ∧ e.isVec = false ∧ e.isSref = false ∧ FieldVal s a e ∧
     ∀ (b : Addr) (ps : List Nat), e.isRef = true → s.heap[a]? = some (some (.ref ⟨b, ps⟩)) →
       (∃ g ∈ s.frames, ∃ y : LocalId, g.cellOf y = some b) ∧ Held f P b
 
 theorem ArgCapH.cap {tys : Tys} {f : Frame} {P : List LocalId} {s : State} {c : ClosureId}
     {j : Nat} {a : Addr} (h : ArgCapH tys f P s c j a) : ArgCap tys s c j a := by
-  obtain ⟨h1, -, e, he, hnv, hfv, hr⟩ := h
-  exact ⟨h1, e, he, hnv, hfv, fun b ps hi hb => (hr b ps hi hb).1⟩
+  obtain ⟨h1, -, e, he, hnv, hns, hfv, hr⟩ := h
+  exact ⟨h1, e, he, hnv, hns, hfv, fun b ps hi hb => (hr b ps hi hb).1⟩
 
 /-- `ArgCapH` after a change that keeps the frames, the capture flags and the cells of
 the locals in `P`. -/
@@ -925,10 +925,10 @@ theorem ArgCapH.pres {tys : Tys} {f : Frame} {P : List LocalId} {s s' : State}
     (hp : ∀ b : Addr, (∀ y : LocalId, f.cells[y]? = some (some b) → y ∈ P) →
       s'.heap[b]? = s.heap[b]?)
     (hfr : s'.frames = s.frames) (hcp : s'.capture = s.capture) : ArgCapH tys f P s' c j a := by
-  obtain ⟨h1, hH, e, he, hnv, hfv, hr⟩ := h
+  obtain ⟨h1, hH, e, he, hnv, hns, hfv, hr⟩ := h
   have ha := hp a hH
-  refine ⟨by rw [hfr, hcp]; exact h1, hH, e, he, hnv,
-    hfv.keepBy (keeps_of_eq ha) (fun b ps hi hb => keeps_of_eq (hp b (hr b ps hi hb).2)),
+  refine ⟨by rw [hfr, hcp]; exact h1, hH, e, he, hnv, hns,
+    hfv.keepBy hns (keeps_of_eq ha) (fun b ps hi hb => keeps_of_eq (hp b (hr b ps hi hb).2)),
     fun b ps hi hb => ?_⟩
   rw [ha] at hb
   rw [hfr]
@@ -1364,10 +1364,10 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       | closure c cs os e =>
         obtain ⟨hos, hlen', hcap, hhe⟩ := hcs c cs os e rfl
         refine ⟨hlen', fun j hj => .inr (.inl ?_), fun _ => hos, hhe⟩
-        obtain ⟨hwc, ef, hef, hnv, hfvl, hrf⟩ := hcap j hj
+        obtain ⟨hwc, ef, hef, hnv, hns, hfvl, hrf⟩ := hcap j hj
         obtain ⟨w0, hw0⟩ := hfvl.has hnv
         have hal : cs[j] < s.heap.size := lt_of_getElem? hw0
-        refine ⟨hnG _ hal, ?_, ef, hef, hnv, hfvl.keepBy (keeps_of_eq (hSold _ hal).1)
+        refine ⟨hnG _ hal, ?_, ef, hef, hnv, hns, hfvl.keepBy hns (keeps_of_eq (hSold _ hal).1)
           (fun b ps hi hb => ?_), fun b ps hi hb => ?_⟩
         · rcases hwc with ⟨hw, hnc⟩ | hcf
           · exact .inl ⟨hbelowG _ hw, hnc⟩
@@ -1995,7 +1995,7 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     have hyl := lt_of_has hyi
     refine ⟨.inl ⟨⟨_, hfm, y, (cellOf_code f y _).mpr hya⟩, hnc⟩,
       hheld y _ hya (List.mem_append_right _ (mem_fnProt_kept hky hyl)), ef, hef,
-      by cases ef <;> first | rfl | exact hyf.elim, ?_⟩
+      by cases ef <;> first | rfl | exact hyf.elim, by cases ef <;> first | rfl | exact hyf.elim, ?_⟩
     cases ef with
     | val k =>
       have hyk : kindOf tys bd y = some k := hyf
@@ -2033,15 +2033,16 @@ theorem fnCaps {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         rw [hv'] at hb2; cases hb2
         exact ⟨⟨g, htl g hg, y', hgy⟩, hnoh _ hnf⟩
     | vec k => exact hyf.elim
-  · obtain ⟨hnf, hwc, e, he, hnv, hfvl, hrf⟩ := hK
+    | sref k => exact hyf.elim
+  · obtain ⟨hnf, hwc, e, he, hnv, hns, hfvl, hrf⟩ := hK
     refine ⟨hwc.imp (fun ⟨⟨g, hg, y, hy⟩, hnc⟩ => ⟨⟨g, htl g hg, y, hy⟩, hnc⟩) id, hnoh _ hnf, e, he,
-      hnv, hfvl,
+      hnv, hns, hfvl,
       fun b ps hi hb => ?_⟩
     obtain ⟨hnb, g, hg, y, hy⟩ := hrf b ps hi hb
     exact ⟨⟨g, htl g hg, y, hy⟩, hnoh _ hnb⟩
   · have hnf : ∀ y : LocalId, f.cells[y]? ≠ some (some cs[j]) := fun y hy => by
       rw [hinv.own.capC _ (isCell_top hinv.top hy)] at hcf; cases hcf
-    refine ⟨.inr hcf, hnoh _ hnf, .vref k, hfk, rfl, ?_⟩
+    refine ⟨.inr hcf, hnoh _ hnf, .vref k, hfk, rfl, rfl, ?_⟩
     rcases hra with ⟨k', x', b, ps, hk', hxt, hxe, rfl, hxc⟩ |
       ⟨k', b, ps, hk', rfl, hbu, hnb, g, hg, y', hgy⟩ <;> rw [hrk] at hk' <;> cases hk'
     · have hxt' := hsub x' hxt

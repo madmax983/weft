@@ -112,24 +112,31 @@ theorem envFieldB_lt {tys : Tys} {bd : Body} {j : Nat} {e : EnvF}
           split at hk
           · rename_i t ht; exact envIdx_lt ht
           · cases hk
-        · simp only [Option.map_eq_some_iff] at h
-          obtain ⟨k, hk, -⟩ := h
-          unfold envVecKind at hk
-          split at hk
-          · rename_i t ht; exact envIdx_lt ht
-          · cases hk
+        · split at h
+          · rename_i k hk
+            unfold envVecKind at hk
+            split at hk
+            · rename_i t ht; exact envIdx_lt ht
+            · cases hk
+          · simp only [Option.map_eq_some_iff] at h
+            obtain ⟨k, hk, -⟩ := h
+            unfold envSRefKind at hk
+            split at hk
+            · rename_i t ht; exact envIdx_lt ht
+            · cases hk
   · cases h
 
 /-- `ViewVals` depends only on the views of the frame and on the heap. -/
 theorem viewVals_congr {tys : Tys} {bd : Body} {s s' : State} {f g : Frame}
-    (h : ViewVals tys bd s f) (hv : g.views = f.views) (hh : s'.heap = s.heap) :
+    (h : ViewVals tys bd s f) (hv : g.views = f.views) (hh : s'.heap = s.heap)
+    (hcp : s'.capture = s.capture := by first | rfl | (unfold withTop; split <;> rfl)) :
     ViewVals tys bd s' g :=
   ⟨fun l hl => hv ▸ h.has l hl, fun l caps hl => h.keys l caps (hv ▸ hl), fun l caps hl => by
     rw [hv] at hl
     obtain ⟨hsz, hj⟩ := h.vals l caps hl
     exact ⟨hsz, fun j hjl => by
       obtain ⟨e, he, hfv⟩ := hj j hjl
-      exact ⟨e, he, hfv.congr hh⟩⟩⟩
+      exact ⟨e, he, hfv.congr hh hcp⟩⟩⟩
 
 /-- The kind of an operand of the fragment in a frame with views: `copy env.j` of an
 environment local has the kind of field `j` (`envKindB`, a flat kind); another operand
@@ -467,9 +474,11 @@ theorem envRefB_flat {tys : Tys} {bd : Body} {j : Nat} {k : VTy}
           · cases hk1
         · split at he
           · cases he
-          · simp only [Option.map_eq_some_iff] at he
-            obtain ⟨k1, -, he1⟩ := he
-            cases he1
+          · split at he
+            · cases he
+            · simp only [Option.map_eq_some_iff] at he
+              obtain ⟨k1, -, he1⟩ := he
+              cases he1
     · cases he
   · cases h
 
