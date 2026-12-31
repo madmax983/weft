@@ -999,6 +999,10 @@ pub struct Summary {
     /// path). A call gives the new values at `Ret`, and these changes there
     /// too, so the new value of a capture sees them.
     pub late_muts: Vec<(IPlace, u32)>,
+    /// The captures of `rebinds` that can get a store into a part (`h.r = b`)
+    /// after the last whole new value (on some path). A call adds the part
+    /// `puts` of these to the new value (hole hunt round 57).
+    pub late_parts: BTreeSet<u32>,
     /// The references that the body puts into an interface place: for a
     /// closure, a capture, a part of it, or a place behind a reference (the
     /// heap slots of the body at its `Return`); for a function, a place of

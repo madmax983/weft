@@ -8214,6 +8214,23 @@ fn one_body_with(
     if loose_load.get() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(LOAD_OTHERS);
     }
+    // A closure that a clause stored runs in this body and reads a reference
+    // local of the clause: no node of this body binds that local.
+    let of_clause = |v: usize| {
+        local_of(v).is_some_and(|k| {
+            let mut clauses = p.handlers.iter().flat_map(|h| h.clauses.iter());
+            clauses.any(|c| c.1 == k.0)
+        })
+    };
+    let shared = m.nodes.iter().any(|d| match &d.instr {
+        EmbedInstr::Invoke { args, .. } | EmbedInstr::CallClo { args, .. } => args
+            .iter()
+            .any(|&(v, _)| of_clause(v) && !m.nodes.iter().any(|x| binds(&x.instr, v))),
+        _ => false,
+    });
+    if shared && !embed_errors(&m).is_empty() {
+        return Err(CLAUSE_LOCAL);
+    }
     // The new variables of `reentered_rets` are not results.
     if first_arg > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
@@ -8232,6 +8249,12 @@ fn one_body_with(
     }
     Ok((m, index, rc_borrows))
 }
+
+/// A run of a closure value that reads a reference local of a clause, in a
+/// body that is not the clause: `clear = || a.clear()` in a clause with the
+/// local `a: &Vec<u64>`, and `clear()` after the `handle`. The mirror of the
+/// body has no binding of `a`.
+const CLAUSE_LOCAL: Out = "a run of a closure value that reads a reference local of a clause";
 
 /// A `Ret` node with edges from more than its call and the `Copy` nodes of
 /// a re-entry, or a `Ret` node of a re-entry that the mirror does not hold

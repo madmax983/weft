@@ -20061,6 +20061,29 @@ callback that gives back a reference (`f: fn() -> &Vec<u64>`):
 `sig::foreign_fn_parts` has these parts now. A change needs `mut(f)` in the row, as each other change of an extern
 function: the row of an extern function is a promise.
 
+### Clauses that wait and parts of a new value as built (hole hunt round 57)
+
+Program 494, the seventh test of `stopped_code.rs` (2,880 programs) and `closure_parts.rs` (1,764 programs). Random nested
+handlers found the first two holes. The matrix for the first one found the third.
+
+1. A clause waits at its `resume`, and the handled code stops: `c(1); stop()`, where the clause of `c` has `let x = [2];
+   m = &x[0]; resume(())`. The abort goes past the handler of the clause, and its frame ends. The facts had that end only at
+   `Post` and at `Landing`. Now `abort_changes` has it at the unwind exit of the handled body, for each destination past the
+   handler. A local that starts only after a `resume` (`locals_after_resume`) does not count.
+2. `|| { h = H { r: &v[0], n: 2 }; h.r = &w[0] }`. The summary of the closure has a new value for `h` (`rebinds`) and a store
+   into `h.r` (`puts`). The run node applied the store first, and the new value removed it: a race on `w` was accepted. The
+   new part `late_parts` has the captures that can get a store into a part after the last whole value. The run node applies
+   those stores again after the new value. With the store before the new value, nothing changes.
+3. The clause has `m.0 = &w[0]; w.clear(); resume(())`, and a closure of the handled code performs and then stops. The site is
+   the call of the closure, and `clause_stale` gave the change only to the normal end of that call. Now each abort of the
+   call has it too. This hole is old.
+
+Limit: `h = H { .. }; h.r = &w[0]; h.r = &v[0]` in a closure keeps the reference into `w`, as `h.r = &w[0]; h.r = &v[0]`
+does: the places that a closure stores into only grow.
+
+The mirror of the proofs has no binding for a reference local of a clause that a stored closure reads after the `handle`
+(program 484). Such a body is out of the fragment (`embed::CLAUSE_LOCAL`).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

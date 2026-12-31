@@ -13,7 +13,8 @@
 //!
 //! The code can be in a clause, and its handler in a clause of another handler
 //! (round 53). The code after its handler can give the variable a new value
-//! (round 54).
+//! (round 54). A clause can wait at its `resume` while the handled code stops
+//! (round 57).
 //!
 //! The tests make each combination of their parts. `STOPPED_CODE_FROM` and
 //! `STOPPED_CODE_COUNT` (and `STOPPED_TASKS_...`) select some of them.
@@ -222,6 +223,41 @@ fn stopped_before_a_new_value(seed: u64) -> (String, String) {
     (
         program(&decl, &handler.replacen('B', &body, 1), read),
         format!("{holder}, {how}, {at}, {before}, {what}"),
+    )
+}
+
+/// The handled code that stops at `S` while a clause of `E` waits at its
+/// `resume`. The code `A` after it gives the holder a new value.
+const WAITING: [Part; 5] = [
+    ("handled code", "{ e(1); S; A; () }"),
+    ("two operations", "{ e(1); e(2); S; A; () }"),
+    ("closure", "{ let a = || { e(1); S; () }; a(); A; () }"),
+    (
+        "operation in a clause",
+        "handle G { fn g(k) { e(k); S; resume(()) } } in { g(1); A; () }",
+    ),
+    ("scope", "{ e(1); scope { s => { S; () } }; A; () }"),
+];
+
+/// The program with number `seed` of the seventh test: the code of the holder
+/// is in a clause that waits at `#`.
+fn stopped_while_a_clause_waits(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (holder, decl, put, read) = HOLDERS[take(&mut n, HOLDERS.len())];
+    let (what, code) = CODE[take(&mut n, CODE.len())];
+    let (how, stop, handler) = STOPS[take(&mut n, STOPS.len())];
+    let (at, form) = WAITING[take(&mut n, WAITING.len())];
+    // The new value after the `handle` hides no invalid reference.
+    let (last, after) = [("no more code", ""), ("new value", "; A")][take(&mut n, 2)];
+    let new = code_of("P(&fresh[0])", stop, put);
+    let form = form.replacen('S', stop, 1).replacen('A', &new, 1);
+    let after = after.replacen('A', &new, 1);
+    let code = code_of(code, "resume(())", put);
+    let body = format!("handle E {{ fn e(k) {{ {code} }} }} in {form}{after}; ()");
+    let decl = format!("{decl} let fresh: Vec<u64> = [9];");
+    (
+        program(&decl, &handler.replacen('B', &body, 1), read),
+        format!("{holder}, {how}, {at}, {last}, {what}"),
     )
 }
 
@@ -530,4 +566,16 @@ fn a_new_value_after_the_stop_hides_no_invalid_reference() {
     );
     assert_sound("STOPPED_BEFORE", &results);
     assert_useful(&results, 2);
+}
+
+#[test]
+fn a_clause_that_waits_leaves_no_invalid_reference() {
+    let all = HOLDERS.len() * CODE.len() * STOPS.len() * WAITING.len() * 2;
+    let results = outcomes(
+        "STOPPED_WAITING",
+        u64::try_from(all).unwrap(),
+        stopped_while_a_clause_waits,
+    );
+    assert_sound("STOPPED_WAITING", &results);
+    assert_useful(&results, 3);
 }

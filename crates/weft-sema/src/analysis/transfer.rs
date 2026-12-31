@@ -2359,6 +2359,23 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
                 st.write(*k, &[], v.clone());
             }
         }
+        // The stores into the parts of such a variable that can come after its new
+        // value (`|| { h = H { r: a }; h.r = b }`, hole hunt round 57).
+        let part = |cx: &Cx<'_>, q: PlaceId| {
+            let info = cx.facts.places.get(q.index());
+            let at = cx.roots.path_of(cx.facts, q);
+            at.filter(|(k, _)| {
+                info.is_some_and(|i| i.parent.is_some()) && app.late_parts.contains(k)
+            })
+        };
+        for (q, refs) in &app.stores {
+            if let Some((k, path)) = part(cx, *q) {
+                st.add(k, &path, &Tree::leaf(AbsVal::refs(refs.iter().copied())));
+            }
+        }
+        let fns = app.put_fns.iter().filter(|x| part(cx, x.0).is_some());
+        let put_fns: Vec<(PlaceId, BTreeSet<FnVal>)> = fns.cloned().collect();
+        apply_put_fns(cx, st, &put_fns, &app.summary, &BTreeSet::new());
     }
 }
 
@@ -3382,6 +3399,9 @@ pub struct Applied {
     /// The captured variables that the run gives a whole new value (part
     /// `rebinds`): the key of the variable and its new value.
     pub rebinds: Vec<(Key, Tree)>,
+    /// The variables of `rebinds` that can get a store into a part after the
+    /// new value (part `late_parts`).
+    pub late_parts: BTreeSet<Key>,
     /// The variables that the run uses (part `uses`): the index of each
     /// `Kept` and `ByRef` capture and its source, in the body of its maker.
     pub uses: Vec<(u32, BodyId, Place)>,
@@ -11489,6 +11509,7 @@ fn apply_value_at(
                 muts: Vec::new(),
                 stores: Vec::new(),
                 rebinds: Vec::new(),
+                late_parts: BTreeSet::new(),
                 uses: Vec::new(),
                 once: Vec::new(),
                 once_args: Vec::new(),
@@ -11841,6 +11862,7 @@ fn apply_value_at(
                 muts,
                 stores,
                 rebinds: Vec::new(),
+                late_parts: BTreeSet::new(),
                 uses: Vec::new(),
                 once: Vec::new(),
                 once_args: Vec::new(),
@@ -12061,6 +12083,7 @@ fn apply_value_at(
             // The new value of each capture that the body rebinds on each
             // path: a whole local of the maker gets it (a strong update).
             let mut rebinds = Vec::new();
+            let mut late_parts: BTreeSet<Key> = BTreeSet::new();
             let mut whole: Vec<(u32, Key)> = Vec::new();
             for &k in summary.rebinds.iter().filter(|_| !made) {
                 let Some(cap) = decl.captures.get(k as usize) else {
@@ -12137,6 +12160,9 @@ fn apply_value_at(
                 }
                 whole.push((k, key));
                 rebinds.push((key, Tree::leaf(v)));
+                if summary.late_parts.contains(&k) {
+                    late_parts.insert(key);
+                }
             }
             // The other values that the body puts into a place of the caller
             // (a weak update).
@@ -12260,6 +12286,7 @@ fn apply_value_at(
                 muts,
                 stores,
                 rebinds,
+                late_parts,
                 uses,
                 once: Vec::new(),
                 once_args: Vec::new(),

@@ -8531,8 +8531,17 @@ fn clause_stale_round(
                     .into_iter()
                     .find_map(|x| node(k, x))
                     .unwrap_or(r.node);
-                add(facts, (&[r.node], &all_pre), end, &refs);
-                frees.extend(gone.iter().map(|&q| (end, q)));
+                // The rest of the call can stop after the `resume`: the site goes
+                // on at the destination of that abort (hole hunt round 57). A
+                // perform has no code of its own after the clause.
+                let term = t.p.body(k.body).and_then(|b| b.blocks.get(k.block.index()));
+                let stops = term.is_some_and(|x| !matches!(x.term.kind, TermKind::Perform { .. }));
+                let to = aborts.get(&at_term(k)).filter(|_| stops);
+                let to = to.into_iter().flatten().map(|x| x.1);
+                for end in to.chain([end]) {
+                    add(facts, (&[r.node], &all_pre), end, &refs);
+                    frees.extend(gone.iter().map(|&q| (end, q)));
+                }
             }
         }
         // Other code of the same call can run after the clause: the callee, a
@@ -8905,6 +8914,28 @@ impl CopyCx {
     }
 }
 
+/// The locals of clause `c` that start only after a `resume` of the clause.
+/// They are not there while the clause waits.
+fn locals_after_resume(t: &Tables<'_>, ix: &Index, c: BodyId) -> HashSet<crate::analysis::Key> {
+    let (pre, post) = clause_nodes(t.p, ix, c);
+    let starts = |part: &HashSet<NodeId>| -> HashSet<crate::analysis::Key> {
+        let keys = t.table.iter().filter(|(_, n)| part.contains(n));
+        keys.filter_map(|(k, _)| {
+            let b = t.p.body(k.body)?.blocks.get(k.block.index())?;
+            let at = usize::try_from(k.at).ok()?;
+            match b.stmts.get(at)?.kind {
+                weft_ir::StmtKind::Live(l) => Some((k.body, l)),
+                _ => None,
+            }
+        })
+        .collect()
+    };
+    let before = starts(&pre);
+    let mut out = starts(&post);
+    out.retain(|k| !before.contains(k));
+    out
+}
+
 /// What an abort of a clause leaves where the site goes on after it (hole
 /// hunt round 54).
 ///
@@ -8929,9 +8960,6 @@ fn abort_changes(
             let ends = ends.map(|b| abort_ends(t.table, r.clause, b));
             (ends.unwrap_or_default(), of_clause(r.clause))
         });
-    }
-    if parts.values().all(|x| x.0.is_empty()) {
-        return;
     }
     for (k, &n) in t.table.iter() {
         key_of.entry(n).or_insert(*k);
@@ -8978,6 +9006,32 @@ fn abort_changes(
                 .filter(|q| some.contains(q) || !none.contains(q));
             let here: Vec<PlaceId> = here.copied().collect();
             late.extend(to.iter().flat_map(|&n| here.iter().map(move |&q| (n, q))));
+        }
+    }
+    // A clause that waits at its `resume`: an abort of the handled body past the
+    // handler ends its frame too (hole hunt round 57). Such an abort leaves the
+    // handled body at its unwind exit.
+    let waits: BTreeSet<BodyId> = hx.resumes.iter().map(|x| x.2).collect();
+    for (h, decl) in t.p.handlers.iter().enumerate() {
+        let own = u32::try_from(h).map_or(NORMAL, |h| super::frames::FIRST_HANDLER + h);
+        let clauses = decl.clauses.iter().map(|x| x.1);
+        let clauses = clauses.filter(|c| waits.contains(c));
+        let mut rs: Vec<PlaceId> = Vec::new();
+        for c in clauses {
+            let later = locals_after_resume(t, ix, c);
+            let role = |q: &PlaceId| t.roots.role(facts.place(*q).root);
+            rs.extend(of_clause(c).into_iter().filter(|q| match role(q) {
+                Some(Role::Local(k)) => !later.contains(&k),
+                _ => true,
+            }));
+        }
+        let Some(b) = t.p.body(decl.handled).filter(|_| !rs.is_empty()) else {
+            continue;
+        };
+        for (d, ends) in abort_ends(t.table, decl.handled, b) {
+            if d != own {
+                freed.extend(ends.iter().flat_map(|&n| rs.iter().map(move |&q| (n, q))));
+            }
         }
     }
     facts.releases_at.extend(freed);
