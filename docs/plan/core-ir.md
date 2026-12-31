@@ -20002,6 +20002,17 @@ refused the program; in a clause nothing did. The hole is old (4 of 1,428 progra
 - The abort path of a `fork` has a `FrameEnd` node, as a call has: the frames of the branches end there.
 - `frames::fails_inside` is true for a `fork`: the uses of the clause are at the first node of the cleanup code after it.
 
+### A closure in a clause as built (hole hunt round 52)
+
+Program 489, and the fourth test of `clause_leftovers.rs` (756 programs). `fn e(k) { let g = || { let r = &w[0]; m = ||
+print(r) }; g(); resume(()) }`: the stored closure captures `r`, a local of the closure `g`. Round 42 added a table of the
+locals of each clause that waits at a `resume`, and a run of a stored closure reads its captured variables there.
+`Waiting::source` also took `r` for a local of the clause. The table has no value for `r`, so the run of `m` had no read of
+`w`, and a race was accepted (round 42 was not in `main`).
+
+The change: `frame_clause` finds the clause whose run has the locals of a body. It stops at a closure body, because each run
+of a closure has its own locals. For such a variable the value of the closure holds what it captures, as before round 42.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

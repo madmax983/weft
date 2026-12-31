@@ -10,8 +10,8 @@
 //! A task can run such a closure too, and race with a later run of the clause.
 //!
 //! The tests make each combination of their parts. `CLAUSE_LEFTOVERS_FROM` and
-//! `CLAUSE_LEFTOVERS_COUNT` (and `CLAUSE_LATER_RUNS_...`, `CLAUSE_TASKS_...`)
-//! select some of them.
+//! `CLAUSE_LEFTOVERS_COUNT` (and `CLAUSE_LATER_RUNS_...`, `CLAUSE_TASKS_...`,
+//! `CLAUSE_INNER_...`) select some of them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -466,6 +466,80 @@ fn task(seed: u64) -> (String, String) {
     )
 }
 
+/// The code of a clause that runs the store `P` in a closure (hole hunt round
+/// 52: the closure has locals too, and they are not locals of the clause).
+const INNER: [Part; 9] = [
+    ("closure", "let g = || { P; () }; g()"),
+    ("made closure", "let g = wrap(|| { P; () }); g()"),
+    ("callback", "app(|| { P; () })"),
+    ("callback in a closure", "let g = || { app(|| { P; () }) }; g()"),
+    ("loop", "let g = || { for i in 0..2 { P } }; g()"),
+    ("scope", "let g = || { scope { s => { P } } }; g()"),
+    (
+        "clause in a closure",
+        "let g = || { handle F { fn f(k) { P; resume(()) } } in f(1) }; g()",
+    ),
+    (
+        "closure in that clause",
+        "let g = || { handle F { fn f(k) { let q = || { P; () }; q(); resume(()) } } in f(1) }; g()",
+    ),
+    (
+        "closure of a closure",
+        "let g = { let h = || || { P; () }; h() }; g()",
+    ),
+];
+
+/// A local of the closure, and the function value that captures it.
+const CAPTURED: [Part; 7] = [
+    ("reference", "{ let a = &w[0]; P(|| print(a)) }"),
+    ("list reference", "{ let a = &w; P(|| print(a[0])) }"),
+    ("closure", "{ let a = || print(w[0]); P(|| a()) }"),
+    (
+        "closure with a reference",
+        "{ let b = &w[0]; let a = || print(b); P(|| a()) }",
+    ),
+    ("made closure", "{ let a = &w[0]; P(wrap(|| print(a))) }"),
+    ("change", "{ let a = &w; P(|| { a[0] = 7; () }) }"),
+    (
+        "other reference",
+        "{ let a = &z[0]; a = &w[0]; P(|| print(a)) }",
+    ),
+];
+
+/// The code after the handler: `R` runs the stored function value.
+const AFTER: [Part; 4] = [
+    ("clean", "R"),
+    ("cleared list", "w.clear(); R"),
+    (
+        "task that writes",
+        "scope { s => { s.spawn(|| { w[0] = 4; () }); R } }",
+    ),
+    (
+        "task that runs it",
+        "scope { s => { s.spawn(|| { R; () }); w[0] = 4 } }",
+    ),
+];
+
+/// The program with number `seed` of the fourth test.
+fn inner(seed: u64) -> (String, String) {
+    let mut n = usize::try_from(seed).unwrap();
+    let (at, code) = INNER[take(&mut n, INNER.len())];
+    let (value, text) = CAPTURED[take(&mut n, CAPTURED.len())];
+    let (place, decl, put, run) = FUNCTIONS[take(&mut n, 3)];
+    let (after, form) = AFTER[take(&mut n, AFTER.len())];
+    let from = text.find("P(").unwrap();
+    let to = text.rfind(") }").unwrap();
+    let put = put.replacen('@', &text[from + 2..to], 1);
+    let text = format!("{}{put}{}", &text[..from], &text[to + 1..]);
+    let code = code.replacen('P', &text, 1);
+    let form = form.replacen('R', run, 1);
+    let start = "let w: Vec<u64> = [1]; let z: Vec<u64> = [2];";
+    (
+        format!("{HEAD}fn main() {{ {start} {decl} handle E {{ fn e(k) {{ {code}; resume(()) }} }} in e(1); {form} }}\n"),
+        format!("{at}, {value}, {place}, {after}"),
+    )
+}
+
 /// The programs of `results` with the part [`CLEAN`] that the checker refuses.
 fn refused(results: &[(differential::seeded::Case, differential::seeded::Outcome)]) -> Vec<&str> {
     results
@@ -508,4 +582,18 @@ fn a_task_does_not_race_with_a_later_run() {
     assert!(bad.is_empty(), "false errors: {} {bad:#?}", bad.len());
     let faults = results.iter().filter(|(_, o)| o.fault.is_some()).count();
     assert!(faults * 3 > results.len(), "{faults} of {}", results.len());
+}
+
+#[test]
+fn a_stored_closure_keeps_the_locals_of_its_maker() {
+    let all = INNER.len() * CAPTURED.len() * 3 * AFTER.len();
+    let results = outcomes("CLAUSE_INNER", u64::try_from(all).unwrap(), inner);
+    assert_sound("CLAUSE_INNER", &results);
+    let mut bad = refused(&results);
+    // An old false W0601: the checker does not know that a function value of
+    // `wrap` in a field is not linear there.
+    bad.retain(|k| *k != "closure of a closure, made closure, field, clean");
+    assert!(bad.is_empty(), "false errors: {} {bad:#?}", bad.len());
+    let faults = results.iter().filter(|(_, o)| o.fault.is_some()).count();
+    assert!(faults * 2 > results.len(), "{faults} of {}", results.len());
 }

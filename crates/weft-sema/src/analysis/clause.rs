@@ -294,7 +294,9 @@ impl Waiting {
             return None;
         }
         let (b, src) = super::apply::capture_var(p, c, k)?;
-        let known = enclosing_clause(p, b).is_some_and(|cb| self.at.contains_key(&cb));
+        // A local of a closure that the clause makes is not in the table: the
+        // value of the closure `c` keeps it (hole hunt round 52).
+        let known = frame_clause(p, b).is_some_and(|cb| self.at.contains_key(&cb));
         let plain = !src.has_deref() && crate::factgen::alpha::env_capture(p, b, &src).is_none();
         (known && plain).then_some((b, src))
     }
@@ -2144,6 +2146,23 @@ pub fn enclosing_clause(p: &Program, b: BodyId) -> Option<BodyId> {
             BodyKind::Closure(c) => p.closures.get(c.index()).map(|cd| cd.maker),
             _ => d.parent,
         };
+    }
+    None
+}
+
+/// The clause body whose run has the locals of body `b`: the first clause on
+/// the way up, with no closure body before it (a run of a closure has its
+/// own locals).
+fn frame_clause(p: &Program, b: BodyId) -> Option<BodyId> {
+    let mut at = Some(b);
+    for _ in 0..=p.bodies.len() {
+        let x = at?;
+        let d = p.body(x)?;
+        match d.kind {
+            BodyKind::Clause(..) => return Some(x),
+            BodyKind::Closure(_) => return None,
+            _ => at = d.parent,
+        }
     }
     None
 }
