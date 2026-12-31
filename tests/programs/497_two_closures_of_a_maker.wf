@@ -109,9 +109,42 @@ mod a_reference_in_another_closure {
     }
 }
 
+// A callee reads a list that a callback gives back, and runs a closure of it:
+// the read is one of the body, not only of the closure.
+mod a_list_of_a_callback {
+    fn last(l: &Vec<fn()>) {
+        if l.len() > 0 {
+            let f = l[l.len() - 1]
+            f()
+        }
+    }
+
+    fn all(m: fn(u64) -> &Vec<fn()>) {
+        last(m(1))
+    }
+
+    fn bad() {
+        let l: Vec<fn()> = [|| print(1)]
+        scope { s =>
+            s.spawn(|| l.clear())
+            all(|n| &l) //~ W0405
+        }
+    }
+
+    pub fn ok() / async {
+        let l: Vec<fn()> = [|| print(1)]
+        let k: Vec<u64> = [1]
+        scope { s =>
+            s.spawn(|| k.clear())
+            all(|n| &l)
+        }
+    }
+}
+
 fn main() {
     two_closures.ok()
     a_race.ok()
     a_closure_of_a_parameter.ok(|a| push(a))
     a_reference_in_another_closure.ok()
+    a_list_of_a_callback.ok()
 }

@@ -20160,6 +20160,12 @@ direct run `f()` had the changes behind them (round 30), but the run in the call
 `one` did not. Fix (`apply_value_at`): the run in a callee gets the same places.
 The same holds for the result of a value of a capture.
 
+With these places, a run node can lend a place of a result and read it for the body
+too: `fn all(m: fn() -> &Vec<fn()>) { last(m()) }`, where `last` reads the list and runs
+a closure of it. `gret::changed_keys` took each read of a lent place as a read of the
+value, so the caller of `all` had no read of the list (a lost W0405). Now only the reads
+that the runs make are left out (`run_reads`).
+
 A false error is gone. `co(mk(&v), mj(&w))` with two makers was refused (W0312):
 the places behind each function argument were `Sigma::others` of the run of the
 other argument, and the rows of the two runs are at one node. A function value
