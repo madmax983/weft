@@ -346,6 +346,29 @@ pub fn summarize(
             changed.row_muts.push(mp);
         }
     }
+    // A place that the body lends at a node of its own (`lends_mut`) and
+    // that only `row_muts` names: the call changes it, as before the part
+    // `row_muts`. So the summary covers each change of the body (the
+    // summary check, gap 3).
+    let lent: Vec<IPlace> = facts
+        .lends_mut
+        .iter()
+        .filter(|(n, _)| n.index() < nodes)
+        .filter_map(|&(_, m)| {
+            let base = facts.wild_base(m).unwrap_or(m);
+            interface_place(facts, roots, entry, sig, &owned, base).map(|x| x.0)
+        })
+        .collect();
+    // One place is at or below the other.
+    let below = |a: &IPlace, b: &IPlace| a.root == b.root && a.steps.starts_with(&b.steps);
+    let near = |a: &IPlace, b: &IPlace| below(a, b) || below(b, a);
+    let kept: Vec<(IPlace, u32)> = changed
+        .row_muts
+        .iter()
+        .filter(|(rp, _)| lent.iter().any(|l| near(l, rp)))
+        .cloned()
+        .collect();
+    changed.muts.extend(kept);
     changed.muts.sort();
     changed.row_muts.sort();
     changed.row_muts.dedup();

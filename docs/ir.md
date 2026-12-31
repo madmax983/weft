@@ -7089,7 +7089,9 @@ so a reference into such a place stays valid across the call of the maker. The r
 the closure changes them. Three checks stay at the call: the call gives `call_mut` for the places
 (the closure can see two arguments as two places, W0312), and a `mutates_at` for a place
 of a `@ shared` parameter (W0402) and for a place that the stated row of the body does
-not name (W0703). `apply::main` notes the places at the node in
+not name (W0703). A place of `row_muts` that the body also lends at a node of its own
+(`lends_mut`) stays in `muts` too, so the summary covers each change of the body (the
+summary check, gap 3). `apply::main` notes the places at the node in
 `Handlers::row_muts_at`, and the summary of the caller adds the places of the interface
 to its own `row_muts`. So the changes stay row-only through a function that gives the
 closure on. Code of a caller that gets a closure that a callee made (`FnVal::Made`)
