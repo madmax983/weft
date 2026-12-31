@@ -4229,7 +4229,10 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   (`templates::call_tasks`). The worst way: a foreign function (an `extern fn`) runs each
   value on another thread (`thread`: W0401, W0403), two tasks at one time (`twice`:
   W0405, W0502), at the same time as its other values, while it changes and reads each
-  place that it gets (`sig::foreign_fn_parts`, `TaskHow::no_body`); a function of the
+  place that it gets (`sig::foreign_fn_parts`, `TaskHow::no_body`), reads what each value
+  gives back and gives it to each value (`Run::ret_read`, `Run::from`, hole hunt round 56),
+  and changes it if the row has `mut(f)` for the parameter `f` of the value
+  (`Run::ret_changed`); a function of the
   prelude (`http.serve`) runs it so, but not on another thread (the runtime pins its
   tasks, as the old lowering). Code of a caller (a run as a task with no task of the body,
   `summarize::apply_hows`) runs it on another thread, at the same time as the other values

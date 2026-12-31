@@ -20028,6 +20028,20 @@ hole: the facts keep each of its versions. A part of a variable is a slot.
    each part has the cleanup code of its aborts (`with_cleanup`) in each step of `clause_stale_round`, not only for an
    abort that leaves the clause.
 
+### Extern functions as built (hole hunt round 56)
+
+Program 491, and `extern_functions.rs` (468 pairs of programs). The interpreter has no body for an extern function, so the
+oracle finds no fault in it. The test gives each program a twin: the same signature with a body that it allows. If the twin
+has a fault, the checker must refuse the program with the extern function. 2,800 pairs found three old holes, all with a
+callback that gives back a reference (`f: fn() -> &Vec<u64>`):
+
+1. The foreign code reads what `f` gives back, next to a task that changes it.
+2. The foreign code gives it to another callback, which changes or keeps it (`g(f())`).
+3. The row states `mut(f)`: the foreign code changes what `f` gives back. The checker ignored it.
+
+`sig::foreign_fn_parts` has these parts now. A change needs `mut(f)` in the row, as each other change of an extern
+function: the row of an extern function is a promise.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

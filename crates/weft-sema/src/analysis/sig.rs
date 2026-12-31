@@ -196,13 +196,28 @@ fn foreign_group_puts(decl: &FnDecl, tys: &TyTable, a: weft_ir::AdtId, inf: &mut
     }
 }
 
+/// True if the row of `sig` states a change through parameter `i`. For a function value, it
+/// is a change of what the value gives back (`extern fn f(g: fn() -> &Vec<u64>) / mut(g)`).
+fn changes_param(sig: &FnSig, i: usize) -> bool {
+    let muts = &sig.effects.muts;
+    muts.iter()
+        .any(|m| matches!(m.root, SigRoot::Param(j) if j == i))
+}
+
 /// The parts of a function with no body that has a function value in its signature: code
 /// of a caller (`docs/ir.md` 6.7).
 ///
 /// It runs each function value of each parameter more than once, with the places of each
 /// argument; its result can be each function value of a parameter, or a value that the
-/// body does not know.
-pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
+/// body does not know. It reads what each function value gives back, and gives it to each
+/// other function value. It changes that only behind a parameter for which `changes` is
+/// true (hole hunt round 56).
+fn foreign_fn_parts(
+    decl: &FnDecl,
+    tys: &TyTable,
+    changes: &dyn Fn(usize) -> bool,
+    inf: &mut Inferred,
+) {
     let u = u32_of;
     let mut args = vec![IPlace::wild(IRoot::Caller)];
     for (i, &t) in decl.params.iter().enumerate() {
@@ -231,6 +246,18 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
         .cloned()
         .collect();
     access.sort();
+    // The function values whose results can hold a reference.
+    let lends = |t: TyId| match tys.try_get(t) {
+        Some(Ty::Fn(f)) => holds_refs(tys, f.ret) || tys.mentions_param(f.ret),
+        _ => crate::props::ir_has_fns(tys, t),
+    };
+    let from: BTreeSet<(u32, bool)> = decl
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, &t)| lends(t))
+        .map(|(i, _)| (u(i), false))
+        .collect();
     for (i, &t) in decl.params.iter().enumerate() {
         if crate::props::ir_has_fns(tys, t) {
             let how = super::summary::TaskHow {
@@ -297,12 +324,12 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         self_via: false,
                         handled: std::collections::BTreeSet::new(),
                         kept: Vec::new(),
-                        ret_changed: false,
-                        ret_deep: false,
-                        ret_read: false,
+                        ret_changed: lends(t) && changes(i),
+                        ret_deep: lends(t) && changes(i),
+                        ret_read: lends(t),
                         ret_dropped: false,
                         ret_local: false,
-                        from: std::collections::BTreeSet::new(),
+                        from: from.clone(),
                         held_by_arg: None,
                         lost: Vec::new(),
                         by_arg: None,
@@ -429,7 +456,8 @@ fn body_worst_case(
     inf.drops = (0..decl.generics).collect();
     inf.holds = (0..decl.generics).collect();
     inf.forks = (0..decl.generics).collect();
-    foreign_fn_parts(decl, tys, inf);
+    let stated = |i: usize| !sig.declared || changes_param(sig, i);
+    foreign_fn_parts(decl, tys, &stated, inf);
     for r in &mut inf.runs {
         r.how.foreign = false;
         r.how.thread = true;
@@ -1455,7 +1483,7 @@ pub fn from_signature(
     inf.all_performed = true;
     inf.ret_given = true;
     if !body {
-        foreign_fn_parts(decl, tys, &mut inf);
+        foreign_fn_parts(decl, tys, &|i| changes_param(sig, i), &mut inf);
         // A foreign function can run a function value on another thread
         // (the old lowering, `Lower::callee_task_runs`, stage R0f); a
         // function of the prelude (`http.serve`) pins its tasks.
