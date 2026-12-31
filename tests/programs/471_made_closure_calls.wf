@@ -209,6 +209,44 @@ fn outer_bad() {
     print(a)   //~ W0301
 }
 
+// Code of a caller gets a closure that gives back the closure of a maker,
+// and runs the result too: the result has the environment of the argument.
+fn run_result(m: fn() -> fn()) { let z = m(); z() }
+struct R { f: fn() -> fn() }
+fn mk3(s: &Vec<u64>) -> fn() -> fn() -> fn() { || || cl1(s) }
+
+fn code_result_ok() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = outer(&w)
+    print(a)
+    run_result(m)
+}
+
+fn code_result_bad(g: fn(fn() -> fn())) {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = outer(&w)
+    g(m)
+    print(a)   //~ W0301
+}
+
+fn code_result_field_bad(g: fn(&R)) {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let r = R { f: outer(&w) }
+    g(&r)
+    print(a)   //~ W0301
+}
+
+fn code_result_two_bad(g: fn(fn() -> fn() -> fn())) {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = mk3(&w)
+    g(m)
+    print(a)   //~ W0301
+}
+
 // The row of a function names the changes of a closure that a closure
 // that it gives back makes, also through a field, and of a closure that a
 // clause makes.
@@ -229,4 +267,5 @@ fn main() {
     field_ok()
     stated_ok()
     outer_ok()
+    code_result_ok()
 }

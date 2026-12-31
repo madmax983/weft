@@ -11614,14 +11614,30 @@ fn apply_value_at(
             // argument that holds it, not with the operand of the code. Two
             // arguments that hold one such value can have two environments,
             // which one operand does not give.
+            // The code can run what each value gives back too (issue #144):
+            // a run of a parameter of the summary runs the value only.
+            let mut env: BTreeSet<PlaceId> = BTreeSet::new();
+            if let Given::Args(args) = given {
+                for a in args {
+                    env.extend(reach_refs(cx, body, st, a)?);
+                }
+            }
+            let env: Vec<PlaceId> = env.into_iter().collect();
+            // The values that each argument holds, and what their runs give
+            // back (`with_results`): a closure that a callee made, also one
+            // that a run of such a value gives back, has the environment of
+            // the argument.
             let mut src_of: BTreeMap<FnVal, Operand> = BTreeMap::new();
             if let Given::Args(args) = given {
                 let mut made_args: BTreeMap<FnVal, usize> = BTreeMap::new();
                 for a in args {
-                    for f in reach_fns(cx, body, st, a)? {
+                    let own = reach_fns(cx, body, st, a)?;
+                    let a_env: Vec<PlaceId> = reach_refs(cx, body, st, a)?.into_iter().collect();
+                    let all = with_results(cx, Run0 { env: &a_env, ..r }, own.clone())?;
+                    for f in all {
                         if matches!(f, FnVal::Made(..)) {
                             *made_args.entry(f.clone()).or_default() += 1;
-                        } else if op.is_none() {
+                        } else if op.is_none() || !own.contains(&f) {
                             continue;
                         }
                         src_of.entry(f).or_insert_with(|| a.clone());
@@ -11633,15 +11649,6 @@ fn apply_value_at(
                     ));
                 }
             }
-            // The code can run what each value gives back too (issue #144):
-            // a run of a parameter of the summary runs the value only.
-            let mut env: BTreeSet<PlaceId> = BTreeSet::new();
-            if let Given::Args(args) = given {
-                for a in args {
-                    env.extend(reach_refs(cx, body, st, a)?);
-                }
-            }
-            let env: Vec<PlaceId> = env.into_iter().collect();
             let reach_runs = with_results(cx, Run0 { env: &env, ..r }, reach.clone())?;
             for g in &reach_runs {
                 if matches!(g, FnVal::Unknown) {
