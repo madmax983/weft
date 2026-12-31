@@ -20147,11 +20147,17 @@ site)`. The site was only there if a closure changes a variable that `c`
 captures. So `f` and `h` were one value, and a run node applies a value one time
 only: with the references of `f`.
 
-Fix (`apply::made_site`). Each made closure with a capture has its site: the run
-node that gave it back. One node can also give back two closures of one literal
-(a maker of a pair, a clause that resumes with a closure). Then an operand with
-other references adds its references to what the closure holds
-(`Apps::also_holds`), so the node applies it again with all of them.
+Fix (`Apps::also_holds`). If an operand of a run node has a closure that another operand
+of the node has too, with other references, its references join what the closure holds.
+So the node applies the closure again with all of them. This covers two closures from two
+nodes, and two closures from one node (a maker of a pair, a clause that resumes with a
+closure).
+
+A site for each made closure with a capture closes the first case too, and it was in the
+first version. But then a program with many callbacks has a value for each closure and
+each run node. The check of a generated program of `kept_closures.rs` went from 0.8
+seconds to more than one minute, so `apply::made_site` gives a site only for a changed
+variable, as before.
 
 Hole 2. `fn up(m: fn(&Vec<u64>) -> fn()) { let f = m(&v); let r = &v[0]; one(f);
 print(r) }` was accepted. The result of a value of a parameter

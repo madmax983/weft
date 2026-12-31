@@ -29,6 +29,7 @@ expressions.
 | `fmt` | `cargo fmt --all --check` |
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `test` | `cargo test --workspace` |
+| `test-part N` | one of the 4 parts of `cargo test --workspace` (the jobs `test, part N`) |
 | `doc` | `cargo doc --workspace --no-deps`, rustdoc warnings are errors |
 | `agreement` | the random agreement test in release, 2048 cases |
 | `scale` | the scale tests in release, with their time bounds |

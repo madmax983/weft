@@ -1919,10 +1919,14 @@ pub(crate) fn capture_var(
     None
 }
 
-/// The run node that gives back closure `c` (`FnVal::Made`): `None` if `c` has
-/// no capture. The node keeps the variables that `c` captures, and two
-/// closures of one literal from two nodes are two values (`co(mk(&v), mk(&w))`,
-/// hole hunt round 61).
+/// The run node that keeps the variables of closure `c`, for a closure that
+/// run node `inst` gives back (`FnVal::Made`): `None` if no closure changes
+/// a variable that `c` captures.
+///
+/// Two closures of one literal from two nodes can be one value: then the run
+/// node joins what their operands hold (`Apps::also_holds`, hole hunt round
+/// 61). A site for each made closure is more exact, but a program with many
+/// callbacks then has too many values.
 ///
 /// `from` is the site of the closure whose run gives `c` back, if a callee
 /// made that closure too. Then `c` can share a variable of the first maker
@@ -1933,8 +1937,11 @@ pub(crate) fn made_site(
     from: Option<u32>,
     inst: u32,
 ) -> Option<u32> {
-    let decl = cx.p.closures.get(c.index())?;
-    (!decl.captures.is_empty()).then(|| from.unwrap_or(inst))
+    let n = cx.p.closures.get(c.index())?.captures.len();
+    (0..n)
+        .filter_map(|k| capture_var(cx.p, c, k))
+        .any(|(b, src)| cx.sums.changed_vars(cx.p).contains(&var_key(b, &src)))
+        .then(|| from.unwrap_or(inst))
 }
 
 /// The capability roots of the local handler whose capability capture `k`
