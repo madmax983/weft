@@ -836,3 +836,10 @@ Weft.Safety.ForkHeld.ne_run
 Weft.Safety.itemB_sound
 Weft.Safety.ProgFrag.erefAtL
 Weft.Safety.erefFree_sref
+Weft.Safety.append_step
+Weft.Safety.run_native_append
+Weft.Safety.run_callFn_append
+Weft.Safety.vref_target_ne
+Weft.Safety.inv_storeFree
+Weft.Safety.appendB_sound
+Weft.Safety.bufsAt_moved

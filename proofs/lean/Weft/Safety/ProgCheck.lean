@@ -655,7 +655,8 @@ def appendB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnD
     match args.toList with
     | [.Move ⟨r, pr⟩, .Move ⟨x, px⟩] =>
       pr.isEmpty && px.isEmpty && i.has r && freeOf (targets tys bd) i r &&
-        ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r &&
+        ((targets tys bd).getD r []).all i.has &&
+        !keptL bd r && !upvarL bd r &&
         i.has x && freeOf (targets tys bd) i x && freeOf (targets tys bd) (i.run [.kill r]) x &&
         !upvarL bd x && erefFree tys bd i &&
         (match vrefOf tys bd r with
