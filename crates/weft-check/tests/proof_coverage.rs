@@ -282,7 +282,8 @@ use weft_sema::Options;
 /// The programs 483 and 484 (hole hunt, round 42) add 61.
 /// The program 485 (hole hunt, round 43) adds 13, and 486 (round 46) adds 10.
 /// The program 487 (round 47) adds 11, and 488 (round 48) adds 10.
-const BORROWING_BODIES: usize = 9613;
+/// The programs 489 to 492 (rounds 52 to 56) add 72.
+const BORROWING_BODIES: usize = 9685;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -435,7 +436,8 @@ const BORROWING_BODIES: usize = 9613;
 /// The programs 483 and 484 (hole hunt, round 42) add 71.
 /// The program 485 (hole hunt, round 43) adds 15, and 486 (round 46) adds 12.
 /// The program 487 (round 47) adds 13, and 488 (round 48) adds 11.
-const EFFECTS_BODIES: usize = 9908;
+/// The programs 489 to 492 (rounds 52 to 56) add 78.
+const EFFECTS_BODIES: usize = 9986;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -665,7 +667,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The programs 483 and 484 (hole hunt, round 42) add 61.
 /// The program 485 (hole hunt, round 43) adds 13, and 486 (round 46) adds 10.
 /// The program 487 (round 47) adds 11, and 488 (round 48) adds 10.
-const PROVED_BODIES: usize = 9055;
+/// The programs 489 to 492 (rounds 52 to 56) add 72.
+const PROVED_BODIES: usize = 9127;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -831,7 +834,8 @@ const PROVED_BODIES: usize = 9055;
 /// The programs 483 and 484 (hole hunt, round 42) add 11.
 /// The program 485 (hole hunt, round 43) adds 4, and 486 (round 46) adds 3.
 /// The program 487 (round 47) adds 3, and 488 (round 48) adds 2.
-const PROVED_FUNCTIONS: usize = 4219;
+/// The programs 489 to 492 (rounds 52 to 56) add 18.
+const PROVED_FUNCTIONS: usize = 4237;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
