@@ -256,10 +256,7 @@ pub fn held_at(
         // A reference in a local of the frame of a callee (a value that a
         // closure put there): the frame root ends at the end of the call, so
         // the wildcard place of the root is enough (stage F13).
-        // A reference in a result of a run whose type names a type
-        // parameter (plan stage R0z GENERIC) points into what the result
-        // points into: the wildcard place of its root.
-        Some(Role::Frame(_) | Role::State(_) | Role::Gret(..)) => {
+        Some(Role::Frame(_) | Role::State(_)) => {
             let mut top = at;
             while let Some(up) = facts.places.get(top.index()).and_then(|i| i.parent) {
                 top = up;
@@ -267,6 +264,13 @@ pub fn held_at(
             let mut out = vec![facts.wildcard(top)];
             // What the callee put into its frame (issue #171).
             out.extend(roots.frame_held(top));
+            out.extend(stored_at(facts, st, at));
+            Ok(out)
+        }
+        // A reference in what the result of a run points into: the place
+        // behind the result ([`Roots::gret_behind`]).
+        Some(Role::Gret(..)) => {
+            let mut out: Vec<PlaceId> = roots.gret_behind(facts, root).into_iter().collect();
             out.extend(stored_at(facts, st, at));
             Ok(out)
         }
@@ -3238,6 +3242,8 @@ pub struct RunOf {
     /// The body changes a place that a result of the run points into
     /// (`Run::ret_changed`, issue #156; the fact generator sets it).
     pub ret_changed: bool,
+    /// The change can be behind a reference in that place (`Run::ret_deep`).
+    pub ret_deep: bool,
     /// The body reads a place that a result of the run points into
     /// (`Run::ret_read`, issue #156).
     pub ret_read: bool,
@@ -3299,6 +3305,7 @@ impl RunOf {
             task_id: Some(t),
             maker: false,
             ret_changed: false,
+            ret_deep: false,
             ret_read: false,
             ret_dropped: true,
             ret_rooted: false,
@@ -7037,7 +7044,9 @@ fn via_gives(
                 for x in a.summary.runs.iter().filter(|x| asks(x)) {
                     let at = || new.iter().map(|g| g.place);
                     if x.ret_changed {
-                        a.sigma.ret_changed.extend(at());
+                        // A place behind the result only for a change there.
+                        let changed = new.iter().filter(|g| !g.held || x.ret_deep);
+                        a.sigma.ret_changed.extend(changed.map(|g| g.place));
                     }
                     if x.ret_read {
                         a.sigma.ret_read.extend(at());
@@ -7049,7 +7058,9 @@ fn via_gives(
                 let up = app_gives(cx, r, apps, k, from)?;
                 let at: Vec<PlaceId> = up.iter().map(|g| g.place).collect();
                 if code.ret_changed {
-                    back.add(&at, &[], true);
+                    let changed = up.iter().filter(|g| !g.held || code.ret_deep);
+                    let changed: Vec<PlaceId> = changed.map(|g| g.place).collect();
+                    back.add(&changed, &[], true);
                 }
                 if code.ret_read {
                     back.add(&at, &[], false);
@@ -7334,7 +7345,8 @@ fn via_total(
 /// with the places that a result of the value points into: true if it changes
 /// them, and true if it reads them (hole hunt round 38: `fn zap(k: fn(fn() ->
 /// &Vec<u64>), f: fn() -> &Vec<u64>) { k(f) }` with a `k` that does
-/// `f().clear()`).
+/// `f().clear()`). The last value is true if the change can be behind a
+/// reference there (`Run::ret_deep`).
 ///
 /// A value of the interface of the body as the code gives nothing: the run
 /// goes up to the callers of the body ([`via_up`]).
@@ -7347,8 +7359,8 @@ fn via_ret(
     run: &super::summary::Run,
     runs: &[super::summary::Run],
     of: &mut RunValues<'_>,
-) -> Result<(bool, bool), AlphaError> {
-    let (mut changed, mut read) = (false, false);
+) -> Result<(bool, bool, bool), AlphaError> {
+    let (mut changed, mut read, mut deep) = (false, false, false);
     for v in &run.via {
         let key = v.key();
         let code = runs.iter().find(|x| (x.param, x.capture, x.result) == key);
@@ -7362,10 +7374,11 @@ fn via_ret(
             for x in sum.iter().flat_map(|s| s.runs.iter()).filter(gets) {
                 changed |= x.ret_changed;
                 read |= x.ret_read;
+                deep |= x.ret_deep;
             }
         }
     }
-    Ok((changed, read))
+    Ok((changed, read, deep))
 }
 
 /// True if code of a caller that gets the value of `run` as plain code
@@ -9124,6 +9137,7 @@ fn apply_runs(
         let via_ret = via_ret(cx, run, runs, of)?;
         let ret_changed = run.ret_changed || via_ret.0;
         let ret_read = run.ret_read || via_ret.1;
+        let ret_deep = run.ret_deep || via_ret.2;
         // The effects that a local handler serves around the run of a value
         // that the callee gives to code of a caller that runs it as plain
         // code (plan stage R0z O97B, part 1).
@@ -9679,13 +9693,14 @@ fn apply_runs(
                     if let Some(x) = up {
                         x.ret_changed |= ret_changed;
                         x.ret_read |= ret_read;
+                        x.ret_deep |= ret_deep;
                     } else if let Some(a) = apps.out.get(k) {
                         let (sum, sg) = (a.summary.clone(), a.sigma.clone());
                         let mut at = super::apply::ret_places(cx, &sum, &sg)?;
-                        // The body can change and read each place behind the
-                        // result: its places are all one place in the body
+                        // The body can read each place behind the result, and
+                        // change it if a change is behind a reference there
                         // (hole hunt round 30: `let q = m(); q[0].clear()`).
-                        at.extend(super::apply::held_closure(cx, r.st, &at));
+                        let behind = super::apply::held_closure(cx, r.st, &at);
                         // A value that the node does not know (a value that
                         // code of a callee gives): it can give back what the
                         // run node gives at the position of the parameter
@@ -9704,8 +9719,12 @@ fn apply_runs(
                         if ret_changed {
                             back.add(&at, &pos, true);
                         }
+                        if ret_deep {
+                            back.add(&behind, &[], true);
+                        }
                         if ret_read {
                             back.add(&at, &pos, false);
+                            back.add(&behind, &[], false);
                         }
                     }
                 }
@@ -11362,6 +11381,7 @@ fn apply_value_at(
                     task_id: None,
                     maker: false,
                     ret_changed: false,
+                    ret_deep: false,
                     ret_read: false,
                     ret_dropped,
                     ret_rooted,
@@ -11406,6 +11426,7 @@ fn apply_value_at(
                     task_id: None,
                     maker: false,
                     ret_changed: false,
+                    ret_deep: false,
                     ret_read: false,
                     ret_dropped,
                     ret_rooted,

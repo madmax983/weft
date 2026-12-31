@@ -878,7 +878,7 @@ pub fn changed_keys(
         .filter_map(|(k, p, _, _)| facts.places.get(p.index()).map(|i| (i.root, k)))
         .collect();
     if by_root.is_empty() {
-        return (BTreeSet::new(), BTreeSet::new());
+        return RetKeys::default();
     }
     let key = |q: PlaceId| {
         facts
@@ -886,11 +886,13 @@ pub fn changed_keys(
             .get(q.index())
             .and_then(|i| by_root.get(&i.root).copied())
     };
-    let changed = facts
-        .lends_mut
-        .iter()
-        .filter(|r| !run_lends.contains(r))
-        .chain(&facts.mutates_at)
+    let changes = || {
+        let lends = facts.lends_mut.iter().filter(|r| !run_lends.contains(r));
+        lends.chain(&facts.mutates_at)
+    };
+    let changed = changes().filter_map(|&(_, q)| key(q)).collect();
+    let deep = changes()
+        .filter(|r| super::alpha::is_behind(facts, r.1))
         .filter_map(|&(_, q)| key(q))
         .collect();
     let read = facts
@@ -899,12 +901,24 @@ pub fn changed_keys(
         .filter(|r| !run_reads.contains(r) && !run_lends.contains(r))
         .filter_map(|&(_, q)| key(q))
         .collect();
-    (changed, read)
+    RetKeys {
+        changed,
+        deep,
+        read,
+    }
 }
 
-/// The keys of [`changed_keys`]: the keys whose results the body changes,
-/// and the keys whose results it reads.
-pub type RetKeys = (BTreeSet<(u32, bool)>, BTreeSet<(u32, bool)>);
+/// The keys of [`changed_keys`].
+#[derive(Default)]
+pub struct RetKeys {
+    /// The keys whose results the body changes.
+    pub changed: BTreeSet<(u32, bool)>,
+    /// The keys with a change behind a reference in the result
+    /// (`Run::ret_deep`).
+    pub deep: BTreeSet<(u32, bool)>,
+    /// The keys whose results the body reads.
+    pub read: BTreeSet<(u32, bool)>,
+}
 
 /// True if fact place `q` is no place of a local of the component and no
 /// place of a caller: a place behind a parameter, of a capture or of an `rc`

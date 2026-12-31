@@ -53,6 +53,19 @@ use weft_ir::{
 use crate::analysis::domain::{Key, PathStep};
 use crate::irbuild::subst;
 
+/// The step from the root of a result ([`Role::Gret`]) to all that the
+/// references in it reach ([`Roots::gret_behind`]).
+const BEHIND: Step = Step {
+    kind: StepKind::Deref,
+    unstable: true,
+};
+
+/// True if place `q`, which is below the root of a result ([`Role::Gret`]), is
+/// behind a reference in the result ([`Roots::gret_behind`]).
+pub fn is_behind(facts: &FnFacts, q: PlaceId) -> bool {
+    facts.place(q).steps.first() == Some(&BEHIND)
+}
+
 /// The key of a group root: the definition of an `rc` type, or another type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum GroupKey {
@@ -767,6 +780,19 @@ impl Roots {
         self.roles
             .insert(facts.place(r).root, Role::Gret(key.0, key.1));
         r
+    }
+
+    /// The place of all that the references in a result of root `root`
+    /// ([`Roots::gret`]) reach: a place below the root.
+    ///
+    /// The body changes this place only through a reference that it reads out of
+    /// the result (`m()[0].clear()`). A change of the result itself
+    /// (`m().clear()`) is at the wildcard place of the root.
+    pub fn gret_behind(&self, facts: &mut FnFacts, root: RootId) -> Option<PlaceId> {
+        let top = self.gret.values().map(|x| x.0);
+        let top = top.into_iter().find(|&r| facts.place(r).root == root)?;
+        let behind = facts.child(top, BEHIND, "*");
+        Some(facts.wildcard(behind))
     }
 
     /// The root of the places of a caller, if α made it.

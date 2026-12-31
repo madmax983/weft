@@ -19704,8 +19704,12 @@ Limits: the value of a made closure does not say which capture has which functio
 captures of one function type, each one can be each value. So `mk(&b, || b.push(1), || c.push(2))` is a
 false W0312 if the closure keeps a reference into `b` across the second run, and `both(|| h(), || print(1))` in
 a function with the parameter `h` can be a false W0502. The second one was there before for a closure
-that the function runs itself. The places of a result are all one place in the body, so `q.clear()` with
-`q: &Vec<&Vec<u64>>` from a callback also counts as a change of the inner lists (a false W0301).
+that the function runs itself. 
+The places of a result were all one place in the body, so `q.clear()` with `q: &Vec<&Vec<u64>>` from a callback
+also counted as a change of the inner lists (a false W0301, which program 470 of track P showed). Now a
+reference that the body reads out of the result points into a place of its own below the root
+(`Roots::gret_behind`). `Run::ret_deep` tells the caller that a change is behind a reference in the result
+(`q[0].clear()`). Program 493. Two levels behind the result are still one place.
 
 ### Results of callbacks as built (hole hunt round 31)
 

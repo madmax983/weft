@@ -360,6 +360,11 @@ pub struct Run {
     /// that place: it is a place of the value. A caller changes the places
     /// that each value that it gives for the run gives back.
     pub ret_changed: bool,
+    /// The change of `ret_changed` can be behind a reference in the place that
+    /// the result points into (`m()[0].clear()` with `m: fn() -> &Vec<&Vec<u64>>`).
+    /// If not, the changes are at or below that place only (`m().clear()`), and
+    /// the places behind it stay as they are.
+    pub ret_deep: bool,
     /// The body reads a place that a result of the run points into (issue
     /// #156). A caller reads the places that its values give back.
     pub ret_read: bool,

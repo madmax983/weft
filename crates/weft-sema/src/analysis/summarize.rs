@@ -1086,6 +1086,7 @@ fn runs_of(
             kept,
             by_arg,
             ret_changed: r.ret_changed,
+            ret_deep: r.ret_deep,
             ret_read: r.ret_read,
             ret_dropped: r.ret_dropped,
             ret_local: false,

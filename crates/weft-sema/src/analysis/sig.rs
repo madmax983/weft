@@ -298,6 +298,7 @@ pub fn foreign_fn_parts(decl: &FnDecl, tys: &TyTable, inf: &mut Inferred) {
                         handled: std::collections::BTreeSet::new(),
                         kept: Vec::new(),
                         ret_changed: false,
+                        ret_deep: false,
                         ret_read: false,
                         ret_dropped: false,
                         ret_local: false,
@@ -532,6 +533,7 @@ pub fn intrinsic(decl: &FnDecl, tys: &TyTable, i: weft_ir::Intrinsic) -> Summary
                 handled: std::collections::BTreeSet::new(),
                 kept: Vec::new(),
                 ret_changed: false,
+                ret_deep: false,
                 ret_read: false,
                 ret_dropped: false,
                 ret_local: false,
@@ -1221,7 +1223,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (x.kept.len(), x.lost.len()),
             x.by_arg.clone(),
             (
-                x.ret_changed,
+                (x.ret_changed, x.ret_deep),
                 x.ret_read,
                 x.ret_dropped,
                 x.ret_local,
@@ -1309,6 +1311,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     }
     x.lost.sort();
     x.ret_changed |= r.ret_changed;
+    x.ret_deep |= r.ret_deep;
     x.ret_read |= r.ret_read;
     x.ret_dropped &= r.ret_dropped;
     x.ret_local &= r.ret_local;
@@ -1350,7 +1353,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
                 (x.kept.len(), x.lost.len()),
                 x.by_arg.clone(),
                 (
-                    x.ret_changed,
+                    (x.ret_changed, x.ret_deep),
                     x.ret_read,
                     x.ret_dropped,
                     x.ret_local,

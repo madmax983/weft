@@ -1817,7 +1817,7 @@ pub fn emit_parts(
     };
     // The runs whose results the body changes (issue #156).
     mark_ret_changed(
-        gret::changed_keys(facts, &roots, (&fn_run_reads, &fn_run_lends)),
+        &gret::changed_keys(facts, &roots, (&fn_run_reads, &fn_run_lends)),
         &mut runs,
     );
     // The part `held_results` (plan stage R0z GENERIC).
@@ -2348,16 +2348,14 @@ fn read_after(
     out
 }
 
-/// Sets `RunOf::ret_changed` and `RunOf::ret_read` of each run of a key of
-/// `changed` and `read` (issue #156).
-fn mark_ret_changed(
-    (changed, read): gret::RetKeys,
-    runs: &mut [(crate::analysis::transfer::RunOf, bool)],
-) {
+/// Sets `RunOf::ret_changed`, `RunOf::ret_deep` and `RunOf::ret_read` of each
+/// run of a key of `keys` (issue #156).
+fn mark_ret_changed(keys: &gret::RetKeys, runs: &mut [(crate::analysis::transfer::RunOf, bool)]) {
     for (r, _) in runs.iter_mut() {
         let key = (r.param, r.capture);
-        r.ret_changed |= changed.contains(&key);
-        r.ret_read |= read.contains(&key);
+        r.ret_changed |= keys.changed.contains(&key);
+        r.ret_deep |= keys.deep.contains(&key);
+        r.ret_read |= keys.read.contains(&key);
     }
 }
 
@@ -4337,7 +4335,7 @@ fn closure_summary(
     let self_read = slot_holds.self_read(&facts, en, &facts.mutates_at, &hx.self_reads);
     let inner_uses = gret::inner_uses(&runs);
     mark_ret_changed(
-        gret::changed_keys(&facts, &roots, (&closure_run_reads, &closure_run_lends)),
+        &gret::changed_keys(&facts, &roots, (&closure_run_reads, &closure_run_lends)),
         &mut runs,
     );
     let mut self_kept = self_kept(&facts, &closure_run_lends);
