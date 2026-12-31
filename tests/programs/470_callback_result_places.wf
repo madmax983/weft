@@ -1,0 +1,84 @@
+// The places of a callback result. A function keeps the result of a callback
+// in a local and changes the value through it more than once. The change is at
+// or below the place of the result, so the result stays valid. A reference
+// into the value, a reference that the value holds into itself, or another
+// reference to the value is still checked. `main` runs the clean cases.
+
+// The function pushes into the list of the callback two times.
+fn push_twice(m: fn() -> &Vec<&u64>, a: &u64) { let q = m(); q.push(a); q.push(a) }
+
+fn push_twice_ok() {
+    let v: Vec<&u64> = []
+    let x = 5
+    push_twice(|| &v, &x)
+    print(v.len())
+}
+
+// The function clears a list of references to lists, and then uses it again.
+fn clear_twice(m: fn() -> &Vec<&Vec<u64>>) { let q = m(); q.clear(); q.clear() }
+
+fn clear_twice_ok() {
+    let w = [1]
+    let v = [&w]
+    let a = w.get(0)
+    clear_twice(|| &v)
+    print(a)
+    print(v.len())
+}
+
+fn clear_then_push(m: fn() -> &Vec<&Vec<u64>>, x: &Vec<u64>) -> usize {
+    let q = m()
+    q.clear()
+    q.push(x)
+    q.len()
+}
+
+fn clear_then_push_ok() {
+    let w = [1]
+    let x = [2]
+    let v = [&w]
+    let a = w.get(0)
+    print(clear_then_push(|| &v, &x))
+    print(a)
+    print(v.len())
+}
+
+// Bad: a reference into the list of the callback, after a push.
+fn into_the_result(m: fn() -> &Vec<&u64>, a: &u64) {
+    let q = m()
+    let r = &q[0]
+    q.push(a)
+    print(r) //~ W0301
+}
+
+// Bad: the value holds a reference into a part of itself. A change of that
+// part through the result invalidates the reference that the result holds.
+struct Holder { v: Vec<u64>, b: Option<&u64> }
+
+fn self_held(m: fn() -> &Holder) {
+    let q = m()
+    q.v.clear()
+    match q.b { Some(x) => print(x), None => () } //~ W0301
+}
+
+// Bad: the callback gives a reference into a list that the function then
+// clears through another reference. The caller sees the change.
+fn clears_the_outer(m: fn() -> &Vec<&u64>, o: &Vec<Vec<&u64>>, a: &u64) {
+    let q = m()
+    o.clear()
+    q.push(a)
+}
+
+fn clears_the_outer_bad() {
+    let x = 5
+    let inner: Vec<&u64> = []
+    let outer = [inner]
+    clears_the_outer(|| &outer[0], &outer, &x) //~ W0301 W0312
+    print(outer.len())
+}
+
+fn main() {
+    push_twice_ok()
+    clear_twice_ok()
+    clear_then_push_ok()
+}

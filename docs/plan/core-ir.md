@@ -15221,7 +15221,10 @@ Test: `a_change_below_one_wildcard_group_is_in_when_the_mirror_holds`
 `gen` fact of `b` at the change. Mutation: without that fact, the check
 of the embedding fails (`EmbedError::Gen`). The guard: `read_after` reads
 `b` after the change; the checker accepts it, and the body stays out
-("a place that is not a group path"). `clear_picked` is in
+("a place that is not a group path"). (Later, track P, "The places of a
+callback result as built": the change has `writes_via` of `b`, so `b` is a
+mutable argument of the call too, and `read_after` is in. The guard of the
+test is now the change through the temporary only.) `clear_picked` is in
 (`split_sides_and_inline_fields_have_groups_of_their_own`), and `count`
 (`one_place_wildcards_are_wildcard_groups_when_the_mirror_holds`).
 
@@ -20417,3 +20420,70 @@ and outside the `handle` still gets W0503 next to its W0602. A clause that
 fails at a later run at `Ret` (the handled body performs `mtwo` after
 `mone`, `after` of `MULTI_CALLEES` with `lout`) still gets W0602: the run at
 `Ret` has no spares, and the mirror sees no abort edge there.
+
+### The places of a callback result as built (track P)
+
+A function keeps the result of a callback in a local and changes the value
+through it more than once: `let q = m(); q.push(a); q.push(a)` with
+`m: fn() -> &Vec<&u64>`. The result points into `Caller..` and into the
+wildcard place of the result root. The first push changes `Caller..`, and the
+wildcard rules of W0301 then invalidate `q`. At run time `q` points to one
+place, and the push changes that place, so `q` stays valid (rule 4). The
+checker gave a false W0301. `m().push(a); m().push(a)` was clean.
+
+Cause. `writes_via` at a method call (`via_receiver`) needed a receiver of type
+`&X` with no reference in `X`. The holder of the result holds the references
+of `*q` too, so a reference in `X` that points into `*q` is invalid after the
+change, and only the holder tells it. A `Vec<&u64>` cannot hold such a
+reference: a `&u64` points to a `u64`, and a `Vec<&u64>` holds no `u64`.
+
+Fix in the facts (`factgen/templates.rs`, `via_receiver`): the node gets
+`writes_via(n, S(r))` for a receiver whose pointee holds references, if all
+of these hold:
+
+- the callee changes and lends only places of the root `Param(0)` (not
+  `Held(0)`): the changes are below the receiver, not behind it;
+- the receiver is `r` itself, or a borrow of `(*r).q` with no other
+  dereference in `q` (`receiver_ref`). A copy of `(*r).q` is a reference
+  that `*r` holds, and it can point to another place;
+- `props::ir_refs_apart(X)`: no type that `X` holds by value is a pointee
+  type of a reference in `X` (also behind other references), or a type that
+  such a pointee holds by value. So no reference in the value points into
+  the value, and no target of a reference holds the value. A type parameter,
+  a function value, an `rc` handle, a `!Move` type, a place field and an
+  extern type other than `Vec`, `Box` and `String` with type arguments make
+  it false.
+
+No rule of the spec changes.
+
+Fix in the glue (`factgen/embed.rs`). The call uses the receiver temporary,
+not `q`. B1m changes each group of the temporary, and with a wildcard group
+it kills `q` (`q` is not an explicit argument, so rule 4 does not keep it).
+The body was out with "a change of one place of a reference with more
+places". This was already so for `m: fn() -> &Vec<u64>`, with no reference
+in `X`. Now, if the node has `writes_via` for a reference `w` that the node
+does not use and that has the same groups as the argument, `w` is a mutable
+argument of the call too, and the temporary is an argument that does not
+change. Each change at the node is at or below the place of `w` in the run,
+as for `widen_mut`. The mirror uses more than the facts, and `refines`
+permits that. B1m keeps `w` (rule 4), and `embed_errors` and `accepts`
+decide the body as before. A variable below the groups that the checker does
+not invalidate makes the change `coarse`.
+
+Tests: program 470 (`tests/programs/470_callback_result_places.wf`): three
+clean functions (two pushes, two clears, a clear and a push), each proved,
+and three bad twins: a reference into the list of the result after a push
+(W0301 on the reference), a value that holds a reference into a part of
+itself (W0301 on the result: `ir_refs_apart` is false), and a callback
+result into a list that the function clears through another parameter (W0301
+and W0312 at the caller). The oracle (`run --unchecked --oracle`) finds a
+dangling read in each bad twin, and none in `main`, which runs the clean
+cases. `props::tests::references_apart_from_their_value` and
+`a_change_through_the_source_of_a_receiver_keeps_the_source`
+(`crates/weft-check/tests/embed.rs`, with a mutation: a change through the
+temporary only kills the result).
+
+Not changed. `m().push(a); m().push(a)` is clean and still out of the
+borrowing fragment ("a kill that is not a binding or the end of a version").
+An assignment through `q` (`q.n = 1`, `*q = x`) still needs a pointee with no
+reference.

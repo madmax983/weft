@@ -265,8 +265,10 @@ pub struct Em<'a> {
     pub hx: &'a mut crate::analysis::clause::Handlers,
     /// The place of the first `Assign` of each whole local of each body from
     /// a borrow or a copy (`receiver_ref`), made at the first use (stage
-    /// C1.4: a search of the body for each call was quadratic).
-    pub temp_src: std::collections::HashMap<BodyId, std::collections::HashMap<LocalId, Place>>,
+    /// C1.4: a search of the body for each call was quadratic). The flag is
+    /// true for a borrow.
+    pub temp_src:
+        std::collections::HashMap<BodyId, std::collections::HashMap<LocalId, (Place, bool)>>,
     /// The state before the one call of each S-direct closure of the
     /// component (stage RCODE-P1, `super::seeds`), by the body and the block
     /// of the call: its instantiated facts start from it. `None` in the
@@ -3453,7 +3455,12 @@ pub(super) fn operand_span(em: &Em<'_>, op: &Operand, at: Span) -> Span {
 /// The local that a receiver argument reaches through: `r` for a receiver
 /// `&(*r).q` (a temporary that the body borrows through `r`) or `copy r`,
 /// where `r` is a reference.
-fn receiver_ref(em: &mut Em<'_>, op: &Operand) -> Option<LocalId> {
+///
+/// The flag is true if the receiver points at or below the place that `r`
+/// points to: the receiver is `r`, or a borrow of `(*r).q` with no other
+/// dereference in `q`. A copy of `(*r).q` is a reference that `*r` holds: it
+/// can point to another place.
+fn receiver_ref(em: &mut Em<'_>, op: &Operand) -> Option<(LocalId, bool)> {
     let (Operand::Copy(q) | Operand::Move(q)) = op else {
         return None;
     };
@@ -3462,25 +3469,27 @@ fn receiver_ref(em: &mut Em<'_>, op: &Operand) -> Option<LocalId> {
     }
     let b = em.p.bodies.get(em.body.index())?;
     let d = b.locals.get(q.local.index())?;
-    let place = if matches!(d.kind, LocalKind::Temp(_)) {
+    let (place, borrow) = if matches!(d.kind, LocalKind::Temp(_)) {
         let srcs = em.temp_src.entry(em.body).or_insert_with(|| {
-            let mut m: std::collections::HashMap<LocalId, Place> = std::collections::HashMap::new();
+            let mut m: std::collections::HashMap<LocalId, (Place, bool)> =
+                std::collections::HashMap::new();
             for s in b.blocks.iter().flat_map(|blk| &blk.stmts) {
-                if let StmtKind::Assign(
-                    dest,
-                    Rvalue::Ref(p) | Rvalue::Use(Operand::Copy(p) | Operand::Move(p)),
-                ) = &s.kind
-                {
-                    if dest.proj.is_empty() {
-                        m.entry(dest.local).or_insert_with(|| p.clone());
+                let (dest, p, borrow) = match &s.kind {
+                    StmtKind::Assign(dest, Rvalue::Ref(p)) => (dest, p, true),
+                    StmtKind::Assign(dest, Rvalue::Use(Operand::Copy(p) | Operand::Move(p))) => {
+                        (dest, p, false)
                     }
+                    _ => continue,
+                };
+                if dest.proj.is_empty() {
+                    m.entry(dest.local).or_insert_with(|| (p.clone(), borrow));
                 }
             }
             m
         });
         srcs.get(&q.local)?.clone()
     } else {
-        q.clone()
+        (q.clone(), false)
     };
     let is_ref = |l: LocalId| {
         b.locals
@@ -3488,8 +3497,15 @@ fn receiver_ref(em: &mut Em<'_>, op: &Operand) -> Option<LocalId> {
             .is_some_and(|d| matches!(em.tys.try_get(d.ty), Some(Ty::Ref(_))))
     };
     match place.proj.first() {
-        None if is_ref(place.local) => Some(place.local),
-        Some(Proj::Deref(weft_ir::DerefKind::Ref)) => Some(place.local),
+        None if is_ref(place.local) => Some((place.local, true)),
+        Some(Proj::Deref(weft_ir::DerefKind::Ref)) => {
+            let one_deref = !place
+                .proj
+                .iter()
+                .skip(1)
+                .any(|s| matches!(s, Proj::Deref(_)));
+            Some((place.local, borrow && one_deref))
+        }
         _ => None,
     }
 }
@@ -3499,18 +3515,25 @@ fn receiver_ref(em: &mut Em<'_>, op: &Operand) -> Option<LocalId> {
 /// a local `r` of type `&X` (with no reference in `X`). If each place that the
 /// node changes is at or below a place that `r` points into, the node
 /// gets `writes_via(n, S(r))`.
+///
+/// `X` can hold references if the callee changes and lends only places
+/// below its receiver, not behind it (`own`), the receiver points at or
+/// below `*r` ([`receiver_ref`]), and no reference in `X` can point into a
+/// value of `X` ([`crate::props::ir_refs_apart`]). The holder `S(r)` then
+/// can hold the references of `*r` too, such as the holder of the result of
+/// a callback, and the change invalidates none of them.
 fn via_receiver(
     em: &mut Em<'_>,
     n: NodeId,
     st: &State,
     args: &[Operand],
-    only_self: bool,
+    (only_self, own): (bool, bool),
     changed: &[(PlaceId, u32)],
 ) -> R {
     if !only_self || changed.is_empty() {
         return Ok(());
     }
-    let Some(r) = args.first().and_then(|op| receiver_ref(em, op)) else {
+    let Some((r, direct)) = args.first().and_then(|op| receiver_ref(em, op)) else {
         return Ok(());
     };
     let ty = em.place_ty(&Place::local(r));
@@ -3519,7 +3542,10 @@ fn via_receiver(
             Some(Ty::Ref(x)) => Some(*x),
             _ => None,
         })
-        .is_some_and(|x| !ir_props(em.tys, x).holds_refs);
+        .is_some_and(|x| {
+            !ir_props(em.tys, x).holds_refs
+                || (own && direct && crate::props::ir_refs_apart(em.tys, x))
+        });
     if !one {
         return Ok(());
     }
@@ -3813,7 +3839,17 @@ pub fn call(
     if nodes.may_abort && sum.can_abort() {
         em.facts.may_abort.push(main);
     }
-    via_receiver(em, main, st, args, sum.only_self, &changed)?;
+    // The callee changes and lends only places below its receiver, not the
+    // places behind the references there.
+    let own = sum
+        .muts
+        .iter()
+        .all(|(m, _)| m.root == crate::analysis::summary::IRoot::Param(0))
+        && sum
+            .lends
+            .iter()
+            .all(|l| l.root == crate::analysis::summary::IRoot::Param(0));
+    via_receiver(em, main, st, args, (sum.only_self, own), &changed)?;
     let places: Vec<PlaceId> = changed.iter().map(|(q, _)| *q).collect();
     fn_linear_args(em, st, args, &places, sum, &decl.params)?;
     put_linear(em, &out.put_fns);
