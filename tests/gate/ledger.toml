@@ -11754,3 +11754,10 @@ files = ["tests/gate/probes/r3/oracle/probes/p9_opref_closure_store.wf"]
 codes = ["W0312"]
 reason = "The program performs an operation with no handler and stores the reference that it gets: it keeps its W0301 and W0805. The clause of a caller can give back a place that the closure stores into, so the run of the closure is now W0312 too (`clause::given_again`, hole hunt round 40)"
 stage = "Soundness hunt, round 40"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/issue187/a02_maker_slot_bad.wf"]
+codes = ["W0312"]
+reason = "The program keeps its W0312. The list holds two closures of one maker, which are two values now (`apply::made_site`, hole hunt round 61), so the run of an element gives the error for each of them"
+stage = "Soundness hunt, round 61"

@@ -40,9 +40,9 @@ pub enum FnVal {
     /// Its maker frame is gone: the value itself holds its environment, so
     /// the references of the value are the references of the captures.
     ///
-    /// The number is the run node that gave it back, if a closure changes a
-    /// variable that the closure captures: copies of the closure share the
-    /// variable (`super::apply::made_site`).
+    /// The number is the run node that gave it back, if the closure captures
+    /// something: copies of the closure share its variables, and a closure from
+    /// another node is another value (`super::apply::made_site`).
     Made(ClosureId, Option<u32>),
     /// A function value that parameter `i` of the body holds, or that is
     /// inside the value of the parameter (a field, an element, behind a

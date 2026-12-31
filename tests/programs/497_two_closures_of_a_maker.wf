@@ -1,0 +1,117 @@
+// Hole hunt round 61.
+//
+// 1. Two closures that one maker gives back are two values: a call that runs
+//    both has the changes of both.
+// 2. A function runs a closure that a value of a parameter gives back: the call
+//    has the changes behind the arguments of that value.
+// 3. A closure that changes a list is no error next to another function value
+//    that only holds a reference to the whole list.
+fn push(a: &Vec<u64>) -> fn() {
+    || a.push(1)
+}
+
+fn show(a: &Vec<u64>) -> fn() {
+    let first = &a[0]
+    || print(first)
+}
+
+fn one(f: fn()) {
+    f()
+}
+
+fn both(f: fn(), h: fn()) {
+    f()
+    h()
+}
+
+mod two_closures {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let f = push(&v)
+        let h = push(&w)
+        let r = &w[0]
+        both(f, h)
+        print(r) //~ W0301
+    }
+
+    // The reference points into another list.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let x: Vec<u64> = [3]
+        let f = push(&v)
+        let h = push(&w)
+        let r = &x[0]
+        both(f, h)
+        print(r)
+    }
+}
+
+mod a_race {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let f = push(&v)
+        let h = push(&w)
+        scope { s =>
+            s.spawn(|| print(w.len()))
+            both(f, h) //~ W0405
+        }
+    }
+
+    pub fn ok() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let x: Vec<u64> = [3]
+        let f = push(&v)
+        let h = push(&w)
+        scope { s =>
+            s.spawn(|| print(x.len()))
+            both(f, h)
+        }
+    }
+}
+
+mod a_closure_of_a_parameter {
+    fn bad(m: fn(&Vec<u64>) -> fn()) {
+        let v: Vec<u64> = [1]
+        let f = m(&v)
+        let r = &v[0]
+        one(f)
+        print(r) //~ W0301
+    }
+
+    pub fn ok(m: fn(&Vec<u64>) -> fn()) {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let f = m(&v)
+        let r = &w[0]
+        one(f)
+        print(r)
+    }
+}
+
+mod a_reference_in_another_closure {
+    // `show` keeps a reference to an element: the push can move it.
+    fn bad() {
+        let v: Vec<u64> = [1]
+        both(push(&v), show(&v)) //~ W0312
+    }
+
+    // The two closures hold the whole list.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let f = push(&v)
+        both(f, f)
+        both(push(&v), push(&v))
+        print(v.len())
+    }
+}
+
+fn main() {
+    two_closures.ok()
+    a_race.ok()
+    a_closure_of_a_parameter.ok(|a| push(a))
+    a_reference_in_another_closure.ok()
+}

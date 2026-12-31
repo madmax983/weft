@@ -4195,6 +4195,9 @@ struct Apps {
     /// What each made closure holds from the runs that gave it, for all runs
     /// of the node ([`Self::holds_of`]).
     holds: BTreeMap<FnVal, [BTreeSet<PlaceId>; 2]>,
+    /// The references of the operands that have each made closure
+    /// ([`Self::also_holds`]).
+    operands: BTreeMap<FnVal, BTreeSet<PlaceId>>,
     /// The other ways to the apps of `out`: a value that the node applied
     /// before with the same places runs again from another frame
     /// (hole hunt round 26). [`Self::settle`] joins them into the apps.
@@ -4293,6 +4296,28 @@ impl Apps {
         at.map(|(_, &k)| k)
             .chain(self.seen.get(v).copied())
             .collect()
+    }
+
+    /// The places that the closure `g` of an operand with the references
+    /// `refs` can hold too: another operand of the node has the same closure
+    /// with other references (one run node can give back two closures of one
+    /// literal, hole hunt round 61). None if this is the first operand, or if
+    /// it has no new reference.
+    fn also_holds(&mut self, g: &FnVal, refs: &BTreeSet<PlaceId>) -> Vec<PlaceId> {
+        match self.operands.entry(g.clone()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(refs.clone());
+                Vec::new()
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                let have = e.get_mut();
+                if refs.is_subset(have) {
+                    return Vec::new();
+                }
+                have.extend(refs);
+                have.iter().copied().collect()
+            }
+        }
     }
 
     /// Adds `more` to what the closure `g` holds, and gives all of it. One
@@ -9356,8 +9381,23 @@ fn apply_runs(
         // The other arguments of the call: the callee can keep references
         // into them across the run (`Sigma::others`).
         let mut others = Vec::new();
+        // The places behind another function value that gives the callee no
+        // reference (`fn co(f: fn(), h: fn())`): only that value uses them. A
+        // change of such a place is an error only if it makes a reference of
+        // that value invalid (`Sigma::kept`, hole hunt round 61).
+        let mut behind_fns = Vec::new();
         for (i, a) in sigma.args.iter().enumerate() {
             if !run.capture && i == run.param as usize {
+                continue;
+            }
+            let quiet = sigma
+                .declared
+                .get(i)
+                .is_some_and(|&t| gives_no_refs(cx.tys, t));
+            if quiet {
+                behind_fns.extend(sigma.values.get(i).into_iter().flatten().copied());
+                behind_fns.extend(sigma.helds.get(i).into_iter().flatten().copied());
+                behind_fns.extend(sigma.deps.get(i).into_iter().flatten().copied());
                 continue;
             }
             let given = if a.is_empty() {
@@ -9396,7 +9436,10 @@ fn apply_runs(
         // The places that a reference of the callee keeps across the run
         // (`Run::kept`, stage ALIASRUN): the value must not change them so
         // that the reference becomes invalid (W0312).
-        let kept = super::apply::kept_places(cx, sigma, &run.kept)?;
+        let mut kept = super::apply::kept_places(cx, sigma, &run.kept)?;
+        kept.extend(behind_fns);
+        kept.sort();
+        kept.dedup();
         // The places that are gone at the run (`Run::lost`).
         let lost = all_iplaces(cx, sigma, &run.lost)?;
         // The places of each position of the run, at the caller.
@@ -9501,8 +9544,14 @@ fn apply_runs(
         for g in &fns {
             // A run of a result: a closure that it runs holds what the earlier
             // runs of the value gave back (hole hunt round 30).
-            let holds = if matches!(g, FnVal::Made(..)) {
-                apps.holds_of(cx.facts, g, &order.holds(index))
+            let holds = if matches!(
+                g,
+                FnVal::Made(..) | FnVal::ParamResult(_) | FnVal::CaptureResult(_)
+            ) {
+                let mut more = order.holds(index);
+                let refs = operand(cx, src_body, r.st, &src)?.flat().refs;
+                more.0.extend(apps.also_holds(g, &refs));
+                apps.holds_of(cx.facts, g, &more)
             } else {
                 HoldsKey::default()
             };
@@ -11299,6 +11348,20 @@ fn apply_value_at(
                         .map(|&q| cx.facts.wildcard(q))
                         .collect()
                 }
+                // The same for a run that a callee does (hole hunt round 61:
+                // `let f = m(&v); one(f)`).
+                Given::Opaque(..)
+                    if matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)) =>
+                {
+                    let mut refs = operand(cx, cb, st, callee)?.flat().refs;
+                    refs.extend(holds.refs);
+                    let (cells, held) = cell_values(cx, st, &refs)?;
+                    let refs: Vec<PlaceId> = refs.into_iter().collect();
+                    let behind = super::apply::held_closure(cx, st, &refs);
+                    (refs.iter().chain(&behind).chain(&cells).chain(&held))
+                        .map(|&q| cx.facts.wildcard(q))
+                        .collect()
+                }
                 Given::Opaque(..) => Vec::new(),
             };
             sigma.ret_ty = ret_ty;
@@ -12829,6 +12892,20 @@ fn behind_result(cx: &Cx<'_>, f: &FnVal, ret: &super::summary::Ret) -> Vec<super
     out.sort();
     out.dedup();
     out
+}
+
+/// True if `t` is a function type whose values give no reference and no
+/// function value to the code that runs them: no parameter and no result can
+/// hold one, and it states no effect (the callee can handle it and get a
+/// reference in an operation).
+fn gives_no_refs(tys: &TyTable, t: TyId) -> bool {
+    let Some(Ty::Fn(f)) = tys.try_get(t) else {
+        return false;
+    };
+    let plain = |t: TyId| {
+        !ir_props(tys, t).holds_refs && !crate::props::ir_has_fns(tys, t) && !tys.mentions_param(t)
+    };
+    plain(f.ret) && f.params.iter().all(|&x| plain(x)) && f.row.as_ref().is_none_or(Vec::is_empty)
 }
 
 /// The values that one run of each value of `level` gives back (part

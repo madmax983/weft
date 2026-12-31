@@ -20136,6 +20136,47 @@ callees: they get the same verdict. A larger run (6,240 programs) and 3,000
 random programs that move a reference through the functions of the library find
 no hole.
 
+### Two closures of one maker as built (hole hunt round 61)
+
+Hole 1. `fn mk(a: &Vec<u64>) -> fn() { || a.push(1) }` with `let f = mk(&v); let h
+= mk(&w); let r = &w[0]; co(f, h); print(r)` was accepted, and the read of `r` is a
+dangling read. A race through `h` was accepted too.
+
+Cause. The abstract value of a closure that a callee made is `FnVal::Made(c,
+site)`. The site was only there if a closure changes a variable that `c`
+captures. So `f` and `h` were one value, and a run node applies a value one time
+only: with the references of `f`.
+
+Fix (`apply::made_site`). Each made closure with a capture has its site: the run
+node that gave it back. One node can also give back two closures of one literal
+(a maker of a pair, a clause that resumes with a closure). Then an operand with
+other references adds its references to what the closure holds
+(`Apps::also_holds`), so the node applies it again with all of them.
+
+Hole 2. `fn up(m: fn(&Vec<u64>) -> fn()) { let f = m(&v); let r = &v[0]; one(f);
+print(r) }` was accepted. The result of a value of a parameter
+(`FnVal::ParamResult`) can be a closure that holds the arguments of its run. A
+direct run `f()` had the changes behind them (round 30), but the run in the callee
+`one` did not. Fix (`apply_value_at`): the run in a callee gets the same places.
+The same holds for the result of a value of a capture.
+
+A false error is gone. `co(mk(&v), mj(&w))` with two makers was refused (W0312):
+the places behind each function argument were `Sigma::others` of the run of the
+other argument, and the rows of the two runs are at one node. A function value
+whose type gives the callee no reference (`gives_no_refs`: no reference, function
+value or type parameter in its parameters and its result, no stated effect) is
+the only code that uses its places. So these places are now in `Sigma::kept`: a
+change is an error only if it makes a reference there invalid.
+
+No rule of the spec changes.
+
+Tests: program 497 (`tests/programs/497_two_closures_of_a_maker.wf`) and
+`made_pairs.rs` (945 programs: 5 makers, 7 sources of the closures, 9 ways to run
+them, 3 lists; the old checker accepts 73 of the 630 programs with a fault). A
+random generator (makers, callees, handlers and clauses; 12,000 programs) finds
+no hole. The checker accepts 432 of 9,000 of these programs that it refused
+before, and none of them has a fault.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
