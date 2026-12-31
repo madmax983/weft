@@ -159,6 +159,24 @@ theorem othersStep_forkDeliv {Q s4 : State} {sid : Nat} {ts : List Nat} {h : HEn
       · exact .inr (by rw [hQf]; simp [hw])
     · exact .inr (List.mem_append_right _ hw)
 
+/-- A step of a task at its `fork` mark when each task of the fork is done keeps
+`ParKeepAll` (stage C2): no task of the fork waits. -/
+theorem parKeepAll_of_tsDone {s s' : State} {sid : Nat} {ts : List Nat} {h : HEnv}
+    {rest : List SFrame} (hfr : s.frames = .fork sid ts h :: rest) (hd : TsDone s ts) :
+    ParKeepAll s s' := by
+  intro j t _ ht hst sid0 hp _
+  rw [hfr] at hp
+  cases hp with
+  | top hj => exact absurd (hd j hj t ht) hst
+
+/-- `Clr` keeps `TsDone`: it changes only the results. -/
+theorem Clr.tsDone {ts us : List Nat} {s s' : State} (h : Clr us s s') (hd : TsDone s ts) :
+    TsDone s' ts := by
+  obtain ⟨g, hm, -⟩ := h.rcd
+  intro c hc tc htc
+  obtain ⟨u, hu, rfl⟩ := hm.back htc
+  rw [hm.st]; exact hd c hc u hu
+
 /-- A step of a task at its `fork` mark when each task of the fork is done (stage FK):
 no UB, and the invariant of the running task holds after it. With a failure of the scope
 that the task did not see, the unwinding of `fail` starts after the results of the tasks
@@ -174,7 +192,7 @@ theorem fork_done_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   simp only [List.cons.injEq, SFrame.fork.injEq, SFrame.code.injEq] at hfr'
   obtain ⟨⟨rfl, rfl, -⟩, rfl, rfl⟩ := hfr'
   obtain ⟨sc, hsc, how, hhe, hpr, hfan⟩ := hcur
-  obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
+  obtain ⟨-, -, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
     -, -, -, hFT, -⟩ := id hW
   -- The tasks of the fork are done children of the scope, with results of no linear value.
   have hkid : ∀ c ∈ ts, c ≠ s.cur ∧ ∃ x : Weft.Sem.Task, s.tasks[c]? = some x ∧
@@ -196,6 +214,7 @@ theorem fork_done_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hR2 := run_after_step hR.toRunBase hfl (.ofT hfS.1.1) hsd
       (others_ok hR.oth hfS.2 hsd).1 (others_ok hR.oth hfS.2 hsd).2.1
       (others_ok hR.oth hfS.2 hsd).2.2.1 (others_ok hR.oth hfS.2 hsd).2.2.2 (.inl rfl)
+      (parKeepAll_of_tsDone hfr hd)
     have hU2 : UnwI env tys B ann (forkFailState s sid sc m g fs) :=
       hfS.1.1.elim (fun h => .inr (.inr (.inl h))) (fun h => .inr (.inr (.inr h)))
     obtain ⟨S3, h3, hC3⟩ := run_doneResults env ts (forkFailState s sid sc m g fs) fun c hc => by
@@ -284,7 +303,8 @@ theorem fork_done_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hsd := hcp.steady
     refine ⟨run_after_step hQ.toRunBase hfl (.inl ⟨h04, hnf4⟩) hsd (others_ok hQ.oth hOS hsd).1
       (others_ok hQ.oth hOS hsd).2.1 (others_ok hQ.oth hOS hsd).2.2.1
-      (others_ok hQ.oth hOS hsd).2.2.2 (.inr (.inl ⟨h04, hnf4, hPM4⟩)), ?_⟩
+      (others_ok hQ.oth hOS hsd).2.2.2 (.inr (.inl ⟨h04, hnf4, hPM4⟩))
+      (parKeepAll_of_tsDone hQf (hCQ.tsDone hd)), ?_⟩
     exact congrArg (fun v => v.2.1) hcp.1
 
 theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
@@ -320,6 +340,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hR1 := hR.ticked
     by_cases hsp : (StackInv0 env tys B ann (tick s) ∧ NoFresh (tick s)) ∧ AtSpawn env (tick s)
     · -- A `spawn` (M10 part 3).
+      have hnft : ∀ j sid, ¬ ForkTopP j sid (tick s).frames := stackInv0_noForkTopP hsp.1.1
       refine safe_bind _ _ _ _ _ (spawn_step env tys B ann hP (tick s) hsp.1.1 hsp.1.2 hsp.2 t ht
         hok.2.2.1.1 hR1.oth) ?_
       rintro _ s' ⟨P, G, sid, pt, so, ds, rfl, hso, hpt, ⟨⟨h0P, hcm⟩, hOS⟩, hpmP, ⟨sc, hsc, how⟩, h0n, hpmn, hown,
@@ -347,6 +368,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [(spawnState_eqs P G sid pt so ds).2.2.2.2.2.2.2.1, hv.2.1]; rfl⟩⟩
     by_cases hjn : (StackInv0 env tys B ann (tick s) ∧ NoFresh (tick s)) ∧ AtJoin env (tick s)
     · -- A `join` (M10 part 3, step 3f).
+      have hnft : ∀ j sid, ¬ ForkTopP j sid (tick s).frames := stackInv0_noForkTopP hjn.1.1
       have hrf : ∀ (j : Nat) (x : Weft.Sem.Task), (tick s).cur < j → (tick s).tasks[j]? = some x →
           ResFits env tys B x := by
         intro j x hj hx
@@ -439,7 +461,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       · have hks := (forkTop_own hFT).2
         refine safe_bind _ _ _ _ _ (fork_wait_step env tys B ann hP (tick s) hFT hnfT hks sid ts g.henv _
           hfr hnd t ht (fun h => (hok.2.1 h).1) hR1.scopes hR1.oth hP.tyEq) ?_
-        rintro _ s' (rfl | hab | hab)
+        rintro _ s' (rfl | ⟨hab, hpk⟩ | ⟨hab, hpk⟩)
         · -- The task blocks on the scope of the fork.
           obtain ⟨hS2, hfl2⟩ := sched_after_fwait hR1 hFT hnfT sid ts g.henv _ hfr hnd
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
@@ -448,13 +470,17 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
           have hR' := run_after_step hR1.toRunBase rfl (.inr (.inr (.inl hab.1.1))) hsd
             (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
             (others_ok hR1.oth hab.2 hsd).2.2.1 (others_ok hR1.oth hab.2 hsd).2.2.2 (.inl hab.1.2.2)
+            hpk
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
         · -- An expired timeout or a failure of a scope fires.
           have hsd := hab.1.2.steady
           have hR' := run_after_step hR1.toRunBase rfl (.ofT hab.1.1) hsd
             (others_ok hR1.oth hab.2 hsd).1 (others_ok hR1.oth hab.2 hsd).2.1
             (others_ok hR1.oth hab.2 hsd).2.2.1 (others_ok hR1.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
+            hpk
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hsd.view.2.1⟩⟩
+    have hnft : ∀ j sid, ¬ ForkTopP j sid (tick s).frames :=
+      noForkTopP_of (stackInv_congr hS rfl rfl rfl rfl) hft hkw
     refine safe_bind _ _ _ _ _ (task_step env tys B ann hP (tick s) (stackInv_congr hS rfl rfl rfl rfl) t ht
       hok.1 hok.2.2.1.2 hok.2.2.2.1 hok.2.1 hR1.scopes hkw
       hR1.noBlocked hR1.oth hR1.templ hR1.sep.templO
@@ -473,10 +499,10 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hcur : s'.cur = s.cur := by
         exact hsd.view.2.1
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inl ⟨hR', hcur⟩⟩
-    · obtain ⟨hS2, hfl2⟩ := sched_after_end hR1 hE hK
+    · obtain ⟨hS2, hfl2⟩ := sched_after_end hR1 hE hK hnft
       exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inr hfl2⟩⟩
     · rcases hsl with hsl | hwd
-      · obtain ⟨hS2, hfl2⟩ := sched_after_sleep hR1 hsl
+      · obtain ⟨hS2, hfl2⟩ := sched_after_sleep hR1 hsl hnft
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr ⟨hS2, .inl hfl2⟩⟩
       · rcases hwd with hwd | ⟨-, ⟨h0', hnf', hta⟩, hOS⟩ | ⟨-, ⟨h0', hnf', hsa⟩, hOS⟩
         · obtain ⟨hS2, hfl2⟩ := sched_after_wait hR1 hwd
@@ -601,7 +627,8 @@ theorem seq_tasks (s : State) (a : Array Weft.Sem.Task)
 /-- The scheduler facts at the start of a quantum of task `c`. -/
 theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S P X : State} {c : Nat}
-    (hS : SchedN env tys B ann S) (hp : Popped S P c) (e : SchedEq (TaskView P c) X)
+    (hS : SchedN env tys B ann S)
+    (hp : Popped S P c) (e : SchedEq (TaskView P c) X)
     (hq : X.queues = P.queues) (htm : X.timers = P.timers) (hsm : X.sims = P.sims)
     (_hex : X.expired = P.expired) (hsc : X.scopes = P.scopes)
     (hoth : ∀ j, j ≠ c → X.tasks[j]? = (TaskView P c).tasks[j]?)
@@ -675,9 +702,9 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     by rw [hq, hp.qsize]; exact hS.qsize, hsep.1, hsep.2, hTX,
     fun j hj hjc => ?_, ⟨fun x hx => ?_, hqa ▸ hnd.2, fun j t' hj hr => ?_⟩,
     ?_, fun x sc e => hS.scopes x sc (hp.scopes ▸ hsc ▸ e), ?_,
-    fun hn => hsz.trans (hS.one hn), t, by rw [hcX]; exact ht,
+    fun hn => hsz.trans (hS.one hn), ⟨t, by rw [hcX]; exact ht,
     hok.mono (by rw [hsm]; exact Nat.le_of_eq hp.seq.simsz.symm), hsus,
-    hwk, hst⟩, hnfX⟩
+    hwk, hst⟩⟩, hnfX⟩
   rotate_left 3
   · refine TmInv.mono hS.tm (htm.trans hp.timers) (fun k t' hk => ?_) fun k t0 hk => ?_
     · by_cases hkc : k = c
@@ -750,7 +777,8 @@ theorem ownF_view {S : State} (h : OwnInvF S) (hc : S.cur < S.tasks.size) (j : N
 task that runs. -/
 theorem start_run {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S P : State} {c : Nat} {tc : Weft.Sem.Task}
-    (hS : SchedN env tys B ann S) (hp : Popped S P c) (hc : S.tasks[c]? = some tc)
+    (hS : SchedN env tys B ann S)
+    (hp : Popped S P c) (hc : S.tasks[c]? = some tc)
     (hrd : tc.st = .ready) (hok : TaskOkN env tys B S.sims.size tc) (hs : tc.suspended = false)
     (hw : tc.wake = none) :
     ∃ X, RunBase env tys B ann X ∧ (NoFresh X ∨ FreshSl env tys B ann X) ∧
@@ -780,7 +808,8 @@ theorem start_run {env : Env} {tys : Tys} {B : BodyId → Prop}
 looks for an interrupt, and then gives the wake value to the stack. -/
 theorem start_sus {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S P : State} {c : Nat} {tc : Weft.Sem.Task}
-    (hS : SchedN env tys B ann S) (hp : Popped S P c) (hc : S.tasks[c]? = some tc)
+    (hS : SchedN env tys B ann S)
+    (hp : Popped S P c) (hc : S.tasks[c]? = some tc)
     (hrd : tc.st = .ready) (hok : TaskOkN env tys B S.sims.size tc) (hs : tc.suspended = true) :
     ∃ X tx, RunBase env tys B ann X ∧ (NoFresh X ∨ FreshSl env tys B ann X) ∧
       SchedEq (TaskView S c) X ∧ X.cur = c ∧
@@ -870,12 +899,13 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
   rw [hc] at ht1; cases ht1
   -- The start of an unwinding at the start of the quantum.
   have hunw : ∀ {X X5 : State}, RunBase env tys B ann X → X.flow = .cont → X.cur = c →
-      ((StackInv env tys B ann X5 ∧ StillD X X5) ∧ OthersStep X X5) → QState env tys B ann c X5 := by
-    intro X X5 hB hfl hcur hab
+      ((StackInv env tys B ann X5 ∧ StillD X X5) ∧ OthersStep X X5) → ParKeepAll X X5 →
+      QState env tys B ann c X5 := by
+    intro X X5 hB hfl hcur hab hpk
     have hsd := hab.1.2.steady
     have hR' := run_after_step hB hfl hab.1.1 hsd
       (others_ok hB.oth hab.2 hsd).1 (others_ok hB.oth hab.2 hsd).2.1
-      (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow)
+      (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow) hpk
     exact .inl ⟨hR', hsd.view.2.1.trans hcur⟩
   rcases hst with ⟨-, h3, h4, -⟩ | ⟨-, h2, h3, h4⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, h2, h3, h4⟩ |
     ⟨h1, -⟩ | ⟨-, h2, h3⟩ | ⟨h1, -⟩
@@ -899,10 +929,11 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact .inl ⟨⟨hB, .ofFork hF hnf, .inl hfl⟩, hcur⟩
       · -- An expired timeout fires at the start of the quantum.
         have hab := fork_late hP hF hnf hB.oth hks hP.tyEq hB.scopes hL
-        exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩
+        exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
       · -- The task is cancelled.
         have hab := fork_abort hP (hok.2.1 (htc ▸ hcn)).1 hF hnf hB.oth hks .cancelled
         exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
+          (parKeepAll_aborted hnu .cancelled)
   rotate_left 2
   · rw [hrd] at h1; cases h1
   · rw [hrd] at h1; cases h1
@@ -946,10 +977,11 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact .inl ⟨⟨hB, .inl ⟨h0, hnf⟩, .inl hfl⟩, hcur⟩
       · -- An expired timeout fires at the start of the quantum (U5b.2c).
         have hab := late_inv0 hP h0 hnf hB.oth hB.scopes hL
-        exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩
+        exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
       · -- The task is cancelled (stage X).
         have hab := abort_inv0 hP (hok.2.1 (htc ▸ hcn)).1 h0 hnf hB.oth .cancelled hnu
         exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
+          (parKeepAll_aborted hnu .cancelled)
   · -- A task that its timer woke.
     obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok h2
     have hSA : SleepAny0 env tys B ann X := h4.seq eT
@@ -977,17 +1009,19 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       rintro _ s' ⟨⟨⟨hF, hc⟩, hOS⟩, -, hfl'⟩
       have hR := run_after_step hB hfl (.inr (.inl hF)) hc.steady hOS.1
         (others_ok hB.oth hOS hc.steady).2.1 hOS.2.2.1 hOS.2.2.2 (.inl hfl')
+        (parKeepAll_of_not (by obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr0, -⟩ := hS3; exact noForkTopP_code hfr0))
       exact .inl ⟨hR, hc.steady.view.2.1.trans hcur⟩
     · -- An expired timeout fires at the start of the quantum (U5b.2c): the wake value
       -- does not go to the stack.
       have hab := late_sleep hP hS3 hnf hB.oth hB.scopes hL
-      exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩
+      exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
     · -- The timeout fires in a clause whose continuation is fresh: the clause frame unwinds.
       have hab := late_sleepF hP hS3 hB.oth (hL.late_noSpawn hB.scopes hS3.noSpawn)
-      exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2⟩, hab.2⟩
+      exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
     · -- The task is cancelled (stage X).
       have hab := abort_sleep hP (hok.2.1 (htc ▸ hcn)).1 hS3 hnf hB.oth .cancelled hnu
       exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
+          (parKeepAll_aborted hnu .cancelled)
     · -- A program with no `spawn` has no child, so no task has a cancel.
       exact ((hok.2.1 (htc ▸ hcn)).2 (hok.scope_none hS3.noSpawn)).elim
     rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩ | ⟨-, hlf⟩
@@ -1006,6 +1040,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro _ s' ⟨⟨⟨⟨h0, hnf'⟩, hc⟩, hOS⟩, hpm⟩
     have hR := run_after_step hB hfl (.inl ⟨h0, hnf'⟩) hc.steady hOS.1
       (others_ok hB.oth hOS hc.steady).2.1 hOS.2.2.1 hOS.2.2.2 (.inr (.inl ⟨h0, hnf', hpm⟩))
+      (parKeepAll_of_not (by obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hfr0, -⟩ := hS3; exact noForkTopP_code hfr0))
     exact .inl ⟨hR, hc.steady.view.2.1.trans hcur⟩
 
 theorem runQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)

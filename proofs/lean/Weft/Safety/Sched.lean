@@ -34,7 +34,9 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [hfr]; exact List.mem_cons_of_mem _ hw
   exact ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr'.trans hfr, hB, hb, hr, htys,
     hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
-    inv_keep hinv ⟨ws, hfr'.trans hfr⟩
+    inv_keep (hbs := fun he => absurd he (erefFree_none (erefFree_args hfo.2.2.2 args.toList)))
+      (hot := fun he => absurd he (erefFree_none (erefFree_args hfo.2.2.2 args.toList)))
+      hinv ⟨ws, hfr'.trans hfr⟩
       (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
         (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])
       (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
@@ -236,7 +238,7 @@ theorem wcK_move {env : Env} {tys : Tys} {B : BodyId → Prop}
     WaitsK env tys B ann S' g fs b ∧ Chain env tys B ann S' g.body g.henv fs := by
   rcases hW with hW | ⟨sid, ts, hF⟩
   · exact (wc_move hW hC hh hk hcp hl hcs hn hsc hrt hown hsub hsz).imp_left .inl
-  obtain ⟨-, -, bd, _, _, -, hinv⟩ := hF.dropT
+  obtain ⟨-, -, bd, _, _, -, -, hinv⟩ := hF.dropT
   have hks : S'.kept.size ≤ S'.heap.size := by rw [hk, hh]; exact hinv.ksz
   have hct : S.conts.size ≤ S'.conts.size := Nat.le_of_eq hcs.size.symm
   refine ⟨.inr ⟨sid, ts, forkWaits_keepP g fs sid ts hF
@@ -490,7 +492,7 @@ theorem sleepF_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
     ∀ w ∈ s.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, hinv, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, hinv, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   intro w hw l a ha
   rw [hfr] at hw
   rcases List.mem_cons.mp hw with rfl | hw
@@ -508,7 +510,7 @@ theorem sleepF_simB {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
     SimBD s.sims.size s.frames := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, hcg, -⟩ := hT
   rw [hfr, hws]
   exact simBD_cons (fun _ _ e => by cases e) rfl (simBD_cons (fun _ _ e => by cases e) rfl
@@ -535,7 +537,7 @@ theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     (h : SleepF env tys B ann s) : False := by
   have hac := sleepF_code h
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, -, -, -, -, hk, hrst, -⟩ := hT
   obtain ⟨f, ws', -, hfr', -, -, -, -, hc, -⟩ := h0
   rw [hfr] at hfr'
@@ -559,7 +561,7 @@ theorem SleepF.not_noFresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s)
     (hn : NoFresh s) : False := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT⟩ := h
+    -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, -, -, -, -, -, hk, hrst, -⟩ := hT
   exact (hn k r hk).1 hrst
 
@@ -655,7 +657,7 @@ theorem forkTop_lt {env : Env} {tys : Tys} {B : BodyId → Prop}
   rcases List.mem_cons.mp hw with rfl | hw
   · simp [SFrame.cellOf] at ha
   rcases List.mem_cons.mp hw with rfl | hw
-  · obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l', n, u, ks, -, -, -, -, -, -, -,
+  · obtain ⟨-, -, -, -, -, bd, blk, c0, i0, sites, branches, l', n, u, ks, -, -, -, -, -, -, -,
       -, -, -, -, hinv⟩ := hW
     exact addr_lt hinv ((cellOf_code g l a).mp ha)
   · exact chain_lt fs g.body hC w hw l a ha
@@ -732,6 +734,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hmf : MarkFrom s s') (hms : MarkSep s)
     (hown : OwnInvF s') (hks : s'.kept.size ≤ s'.heap.size)
     (hone : NoSpawnE env → s.tasks[j]? = none)
+    (htkA : TasksFr s s') (hpar : ParKeepAll s s')
     (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
       s'.scopes[x]? = some sc) :
     TaskInv env tys B ann s' j := by
@@ -767,7 +770,8 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   rotate_right
   · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨h1, h2,
       unwS_sw h3 hj hj' hc' htm hOK hbg hown hks, by rw [hfr]; exact h4⟩)))))
-  · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks, h5.frames hfr,
+  · exact .inl ⟨h1, h3, stackInv0_sw h4 h5 hj hj' hc' htm hOK hbg hown hks hcur htkA
+      (hpar j t hj ht (by rw [h1]; simp)) hoth, h5.frames hfr,
       by rw [hfr]; exact h6⟩
   · have hnS : ∀ {X : State}, SleepAny0 env tys B ann X → SleepInv0 env tys B ann X :=
       fun h => h.elim id fun h => by rw [hone h.noSpawn] at ht; cases ht
@@ -783,7 +787,8 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact .inr (.inr (.inl ⟨h1, h2, h3, h4, .inl (sleepInv0_sw h5' hj hj' hc' htm hOK hbg hown hks)⟩))
   · exact .inr (.inr (.inr (.inl ⟨h1, h2, hfr.trans h3⟩)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨h1, h2, h3, h4,
-      stackInv0_sw h5 h6 hj hj' hc' htm hOK hbg hown hks, h6.frames hfr,
+      stackInv0_sw h5 h6 hj hj' hc' htm hOK hbg hown hks hcur htkA
+        (hpar j t hj ht (by rw [h1]; simp)) hoth, h6.frames hfr,
       by rw [hfr]; exact h7⟩))))
 
 /-- The frames of a stack in an unwinding, with the frames of the unwinding. -/

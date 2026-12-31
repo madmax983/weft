@@ -41,7 +41,7 @@ theorem runBase_alloc {env : Env} {tys : Tys} {B : BodyId → Prop}
       show UnwFlat Q.frames
       intro W ab af p k hw
       exact absurd (hnu _ hw) (by simp [isUnwind])))
-    (by simp [allocState]; omega)
+    (by simp [allocState]; omega) (parKeepAll_of_same rfl hget rfl (.of_eq rfl))
   · obtain ⟨h1, -⟩ := h.oth w hw l a ha
     refine ⟨keeps_of_eq (hget a h1), getD_push_false Q.kept a, linKeepAt_of_eq rfl, fun b hb => ?_⟩
     exact keeps_of_eq (hget b (hown.out a b (hcellT w hw l a ha) hb).2.1)

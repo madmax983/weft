@@ -468,6 +468,11 @@ theorem tmDelM_sims (ms : List SFrame) (s : State) : (tmDelM ms s).sims = s.sims
   unfold tmDelM
   split <;> rfl
 
+theorem tmDelM_forkHeld (ms : List SFrame) (s : State) (b : Addr) :
+    ForkHeld (tmDelM ms s) b ↔ ForkHeld s b := by
+  unfold tmDelM
+  split <;> rfl
+
 /-- `tmDelM` takes ids from `expired` and adds none. -/
 theorem tmDelM_expired (ms : List SFrame) (s : State) :
     ∀ z ∈ (tmDelM ms s).expired, z ∈ s.expired := by
@@ -688,6 +693,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   -- The frame at the next block.
   have h3 := inv_move (s' := s')
     (g := { g1 with pending := none, chain := false, block := n, stmt := 0 })
+    (hfh := fun _ x h => hcm.forkHeld x (forkHeld_dropBufs.mp (forkHeld_storeCell.mp h)))
     hst htop rfl rfl rfl hheap (by rw [hkept]; show W.kept = (dropBufs W.heap W b).kept; rw [hfrS.1])
     (by rw [hcapt]; show W.capture = (dropBufs W.heap W b).capture; rw [hfrS.1])
     (by rw [htl]; show fs = (dropBufs W.heap W b).frames.tail; rw [hfrS.1, hfrW]; rfl)
@@ -705,7 +711,7 @@ theorem new_step {O : Addr → Prop} (env : Env) (tys : Tys) (bd : Body) (ca ia 
   obtain ⟨t', ht', -, hsub'⟩ := hisucc n (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs])
   have hnl : n < bd.blocks.size := hfrag.cells.1 ▸ lt_of_getElem? ht
   have hncl : bd.blocks[n].cleanup = false := by
-    obtain ⟨b', hb', hc'⟩ := (hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl).2.2 n
+    obtain ⟨b', hb', hc'⟩ := (hfrag.blocks f.block blk c0 i0 hblk hc0 hi0 hcl).2.2.1 n
       (by rw [hk]; simp [TermKind.normalSuccs])
     rw [Array.getElem?_eq_getElem hnl] at hb'; cases hb'; exact hc'
   rw [Body.blockOps, run_append, run_usesOnly _ _ hug, ← stmtsOps_all] at hsub

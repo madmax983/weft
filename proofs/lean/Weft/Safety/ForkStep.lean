@@ -236,6 +236,7 @@ theorem fork_parent {env : Env} {tys : Tys} {B : BodyId → Prop}
         (linsUp_of_eq rfl) (contsSame_of_eq rfl rfl))
       (fun a ha => ⟨keeps_of_eq rfl, ha⟩) (fun _ _ _ => linKeepAt_of_eq rfl) (Nat.le_refl _)
       (ScopesKeep.push (r := { owner := s.cur, henv := f.henv }) rfl rfl rfl)
+      (hot := fun _ => othersHold_of_heap (fun _ hb => hb.congr rfl rfl (.of_push rfl)) (fun _ _ => rfl))
     exact inv_move h1 ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl rfl (contsSame_of_eq rfl rfl) rfl
       (ScopesKeep.of_eq rfl rfl) rfl
   refine ⟨views_keep hvw rfl (fun y a h => .inl ⟨y, h⟩)
@@ -304,7 +305,8 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hst : f.stmt = blk.stmts.size)
     (hkd : blk.term.kind = .Fork sites branches ⟨l, #[]⟩ n u) (hch : f.chain = false)
     (hfo : f.owned = []) (hkl : kindOf tys bd l = some (.tuple ks))
-    (hFT : ForkTasks F sid ts ks) (hcur : Pf.cur < Pf.tasks.size) (hFK : ForkKids F sid ts) :
+    (hFT : ForkTasks F sid ts ks) (hcur : Pf.cur < Pf.tasks.size) (hFK : ForkKids F sid ts)
+    (her : erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true) :
     ForkTop env tys B ann F := by
   have hfrF : F.frames = .fork sid ts f.henv ::
       .code ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) :: ws := hG.frames.trans hPfr
@@ -332,8 +334,12 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
         rw [hfrF]; exact List.mem_cons_of_mem _ hw, y, hy⟩) (linsUp_of_eq rfl)
       (contsSame_of_eq rfl rfl))
     hkc (fun _ _ _ => linKeepAt_of_eq hG.lins) (Nat.le_of_eq (congrArg Array.size hG.conts.symm)) hsco
+    (fun he => absurd he (erefFree_none (erefFree_args her _)))
+    (hot := fun he => absurd he (erefFree_none (erefFree_args her _)))
   refine ⟨sid, ts, { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }, ws, hfrF,
-    ⟨fun bd' hb' => ?_, hB, hfo, ?_, ⟨bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk,
+    ⟨fun bd' hb' => ?_, hB, hfo, ?_, fun bd' blk' c0' i0' hb' hbl' hc' hi' => by
+        rw [hb] at hb'; cases hb'; rw [hblk] at hbl'; cases hbl'; rw [hc0] at hc'; cases hc'
+        rw [hi0] at hi'; cases hi'; exact her, ⟨bd, blk, c0, i0, sites, branches, l, n, u, ks, hb, hblk,
       hc0, hi0, hcl, hst, hkd, rfl, hch, hkl, hFT, hf1F⟩⟩, ?_, ?_, ?_, ?_⟩
   · rw [hb] at hb'; cases hb'
     exact views_keep hvw rfl (fun y a h => .inl ⟨y, h⟩)
@@ -512,6 +518,7 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact forkSpawns_kids s.scopes.size pt (pSim s.frames pt) vs
         (forkPar { s with heap := H } f ws (forkIds s.tasks.size vs.length) dl n) hvsC hcs
         ⟨_, Array.getElem?_push_size⟩ sc' hsc' j hj)
+    (hbf.2.2.2.resolve_left (by rw [hkd]; simp [flatTerm]))
   simp only [forkIds, List.getElem?_map] at hj
   cases hr : (List.range vs.length)[j]? with
   | none => rw [hr] at hj; cases hj

@@ -263,6 +263,67 @@ def fnOf (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
     | _ => false
   | none => false
 
+/-- Local `l` of body `bd` can be a kept capture: the operand `copy l` of a closure
+aggregate of the body (M7 part 2). A kept capture sets the `kept` flag of the cell of
+`l`, so `Dead l` keeps the cell. -/
+def keptL (bd : Body) (l : LocalId) : Bool :=
+  bd.blocks.any fun blk => blk.stmts.any fun st =>
+    match st.kind with
+    | .Assign _ (.Aggregate (.Closure _) ops) =>
+      ops.any fun o => match o with
+        | .Copy p => p.local == l
+        | _ => false
+    | _ => false
+
+/-- Local `l` of body `bd` is an upvar local: its cell is a cell of the site. -/
+def upvarL (bd : Body) (l : LocalId) : Bool :=
+  match bd.locals[l]?.map (·.kind) with
+  | some (LocalKind.Upvar _) => true
+  | _ => false
+
+/-- A flat terminator (stage EL): it runs no other code, so no other frame runs while the
+frame waits. -/
+def flatTerm : TermKind → Bool
+  | .Goto _ | .Switch _ _ _ | .Return | .UnwindExit | .Unreachable | .Assert _ _ _
+  | .IterNext _ _ _ _ => true
+  | _ => false
+
+/-- The destinations of the next steps of iterators in body `bd` (stage EL). -/
+def erefSrc (bd : Body) : List LocalId :=
+  bd.blocks.toList.filterMap fun blk => match blk.term.kind with
+    | .IterNext _ ⟨d, _⟩ _ _ => some d
+    | _ => none
+
+/-- The copies and moves of a whole local to a whole local in body `bd`: `(r, r')` for
+`r = r'` (stage EL). -/
+def copyEdges (bd : Body) : List (LocalId × LocalId) :=
+  bd.blocks.toList.flatMap fun blk => blk.stmts.toList.filterMap fun st => match st.kind with
+    | .Assign ⟨r, p⟩ (.Use (.Copy ⟨r', p'⟩)) | .Assign ⟨r, p⟩ (.Use (.Move ⟨r', p'⟩)) =>
+      if p.isEmpty && p'.isEmpty then some (r, r') else none
+    | _ => none
+
+/-- The locals that get a value of a local of `S` through the edges `es`, in `k` rounds. -/
+def erefReach (es : List (LocalId × LocalId)) : Nat → List LocalId → List LocalId
+  | 0, S => S
+  | k + 1, S => erefReach es k (S ++ es.filterMap fun (r, r') =>
+      if S.contains r' && !S.contains r then some r else none)
+
+/-- Local `d` can hold an element reference (stage EL): it is the destination of the next
+step of an iterator, or it gets a copy of such a local, and it is not a kept capture or an
+upvar local. For elements that are not scalars, the next step gives a reference into the
+buffer. A callee can change each buffer of the frame, so no element reference has a value at
+a call (`erefFree`). The checks do not trust the closure of `erefReach`: a copy of a local
+that can hold an element reference asks the same of its destination (`refRvOk`). -/
+def erefL (bd : Body) (d : LocalId) : Bool :=
+  (erefReach (copyEdges bd) bd.locals.size (erefSrc bd)).contains d && !keptL bd d &&
+    !upvarL bd d
+
+theorem erefL_kept {bd : Body} {d : LocalId} (h : keptL bd d = true) : erefL bd d = false := by
+  simp [erefL, h]
+
+theorem erefL_upvar {bd : Body} {d : LocalId} (h : upvarL bd d = true) : erefL bd d = false := by
+  simp [erefL, h]
+
 /-- The shape of the elements of an iterator local `l` over the elements of a `Vec`
 (stage E2): `l` has an iterator type, and some assignment gives it the elements of a place
 (`iterElems`). -/
@@ -270,7 +331,16 @@ def itrOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match STy.unfold tys 64 (.mk d.ty []) with
-    | some (.Iter t, env) => if iterElems bd l then vtyOf tys 16 (.mk t env) else none
+    | some (.Iter t, env) =>
+      if iterElems bd l then
+        match vtyOf tys 16 (.mk t env) with
+        | some k => some k
+        | none => match STy.unfold tys 64 (.mk t env) with
+          | some (.Ref t', env') => match vtyOf tys 16 (.mk t' env') with
+            | some k => if k.flat then some k else none
+            | none => none
+          | _ => none
+      else none
     | _ => none
   | none => none
 
@@ -297,9 +367,12 @@ of a whole reference local, or from `&(*r').ps` of a whole reference local (a co
 `r'`). A function local gets the sources of a function local that it copies or moves,
 and of each receiver that its closure aggregate moves (a `ByRef` capture, M7 part 3). An
 iterator over the elements of a place `x.ps` or `(*x).ps` points to `x`, or to the targets
-of `x` (stage E2). -/
+of `x` (stage E2). An element reference that the next step of an iterator gives points to
+the targets of the iterator (stage EL). -/
 def refEdges (tys : Tys) (bd : Body) : List (LocalId × RefSrc) :=
-  bd.blocks.toList.flatMap fun blk => blk.stmts.toList.flatMap fun st =>
+  bd.blocks.toList.flatMap fun blk => (match blk.term.kind with
+    | .IterNext ⟨it, _⟩ ⟨d, _⟩ _ _ => if (refKindOf tys bd d).isSome then [(d, .copy it)] else []
+    | _ => []) ++ blk.stmts.toList.flatMap fun st =>
     match st.kind with
     | .Assign ⟨r, proj⟩ rv =>
       if proj.isEmpty && ((refKindOf tys bd r).isSome || (vrefOf tys bd r).isSome ||

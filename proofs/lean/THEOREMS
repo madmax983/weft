@@ -801,3 +801,17 @@ Weft.Safety.fork_done_step
 Weft.Safety.forkFrag_sound
 Weft.Safety.callFrag_fork
 Weft.Safety.forkB_sound
+Weft.Safety.othersHoldB_sw
+Weft.Safety.parKeepAll_aborted
+Weft.Safety.parKeepAll_intFire
+Weft.Safety.parKeepAll_of_tsDone
+Weft.Safety.noForkTopP_of
+Weft.Safety.inv_keepTG
+Weft.Safety.ForkHeld.of_tasks
+Weft.Safety.keeps_eq_of_bufV
+Weft.Safety.ScopesUp.grow
+Weft.Safety.itrNextRef_run
+Weft.Safety.erefFree_spec
+Weft.Safety.ProgFrag.erefAt
+Weft.Safety.schedView_forkHeld
+Weft.Safety.forkHeld_of_pushT
