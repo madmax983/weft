@@ -8372,7 +8372,7 @@ d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no
 65997be5a1d392c102af0de3099eaf69242b97a9dfa0ce143ee085c3aa91934e	not-runnable	no `main` and no test block	tests/programs/464_moved_bodies.wf
 d19660c6eab227d714e8d55b7b5b448e83a28b49e947495ecb546c0aeeb127b7	not-runnable	no `main` and no test block	tests/programs/465_made_bodies.wf
 e113999d2de731fbcaf9b6c6603a9b1845d742253cc1b053348284b5f937e019	not-runnable	no `main` and no test block	tests/programs/466_callback_results.wf
-f2568bf9bb19cecb331902ea1326b5077f0565701805111969ccf8100795451c	not-runnable	no `main` and no test block	tests/programs/467_captured_references.wf
+16c12e7761cda1c3ae9b5c2e13bf5a1703e6629ba5c6a0710ddf4f0408a04257	not-runnable	no `main` and no test block	tests/programs/467_captured_references.wf
 983407df27c8f20bc7ef91c6165e6cf212688b4430b68ea5c2c8f6dfb7c84582	not-runnable	no `main` and no test block	tests/programs/468_places_of_results.wf
 9ae1e4bf21c619854a2b0b1f63b5d90a51f2f2ee3f682569b75aa748bdfc0055	not-runnable	no `main` and no test block	tests/programs/469_callbacks_of_callbacks.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
