@@ -2759,6 +2759,25 @@ fn a_parameter_seed_gives_the_run_node_the_accesses_of_the_code() {
     }
 }
 
+/// A callee puts a reference behind two references of a parameter. The value
+/// there also has an old reference, which was behind the parameter at the
+/// entry: A3 asks for no version of the heap slot that has it (hole hunt
+/// round 35).
+#[test]
+fn an_old_reference_behind_a_parameter_needs_no_version() {
+    for t in ["&Vec<&Vec<&u64>>", "Vec<&Vec<&u64>>"] {
+        let arg = if t.starts_with('&') { "&[&l]" } else { "[&l]" };
+        let c = check(&format!(
+            "fn put(c: {t}, b: &u64) {{ c[0].push(b); () }}
+fn up(c: {t}, b: &u64) {{ put(c, b) }}
+fn main() {{ let w = [1]; let x = [3]; let l: Vec<&u64> = [&x[0]]; up({arg}, &w[0]) }}",
+        ));
+        assert!(c.ok(), "{t}: not in scope and clean");
+        let r = run_main(&c, &opts());
+        assert!(failure(&r).is_none(), "{t}: {:?}", failure(&r));
+    }
+}
+
 /// The programs of `tests/fault_cover` that C6 (the fault cover) fails on
 /// now, with the reason. Each one is a defect of the fact generator. When a
 /// fix closes one, its run passes C6 and this test fails: remove the program

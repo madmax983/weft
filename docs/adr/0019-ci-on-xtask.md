@@ -37,7 +37,13 @@ Problems:
 6. Data stays in plain files: `proofs/link/INCLUDES` (the files that the link
    includes), `proofs/lean/THEOREMS`, `proofs/lean/tools/typed-known.txt`. A new proof
    file changes a data file, not Rust code.
-7. The mutation scripts (`mutations/*.py`) stay in Python. They are test data: each one
+7. Coverage runs in parts (2026-12-31). All tests under coverage need more than six
+   hours, the limit of a GitHub job. `cargo xtask coverage-part N --out FILE` runs one
+   part of the tests and writes the lines that they ran. `cargo xtask coverage-merge
+   DIR` joins the files and checks the same bound (85 %). Each test program is in one
+   part, and a lost part is an error. `cargo xtask coverage` still runs all in one
+   step.
+8. The mutation scripts (`mutations/*.py`) stay in Python. They are test data: each one
    changes a copy of the sources.
 
 ## Consequences

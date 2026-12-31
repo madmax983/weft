@@ -133,6 +133,9 @@ pub struct Em<'a> {
     /// runs: the caller applies these values again with the values that it
     /// knows. `own_lends` has the other rows of the function values.
     pub run_lends: Vec<(NodeId, PlaceId)>,
+    /// The rows of `reads_at` of the same runs. The other rows of the nodes
+    /// that run such values are reads of the body (`super::gret::changed_keys`).
+    pub run_reads: Vec<(NodeId, PlaceId)>,
     /// The `lends_mut` of the environment of a function value of the
     /// interface at a run node of it (an entry of `runs`): the caller
     /// applies the value that it gives there, so the summary has no row
@@ -2949,41 +2952,46 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
 /// a reference: a reference whose pointee holds references, also in a
 /// tuple, an array, a slice, a type argument, or a field or a payload of a
 /// struct or an enum (class C-RR: `enum E { A(&Vec<&i64>) }`).
+///
+/// The walk does each type one time: types can share parts. A declaration can
+/// have a larger type of itself as a part, so it ends after some levels.
 pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
-    refs_to_refs_in(tys, t, &mut Vec::new())
-}
-
-/// [`refs_to_refs`]; `seen` holds the definitions on the way, so a type that
-/// holds itself ends the walk.
-fn refs_to_refs_in(tys: &mut TyTable, t: TyId, seen: &mut Vec<weft_ir::AdtId>) -> bool {
-    match tys.try_get(t).cloned() {
-        Some(Ty::Ref(p)) => ir_props(tys, p).holds_refs || refs_to_refs_in(tys, p, seen),
-        Some(Ty::Tuple(xs)) => xs.iter().any(|&x| refs_to_refs_in(tys, x, seen)),
-        Some(Ty::Array(x, _) | Ty::Slice(x)) => refs_to_refs_in(tys, x, seen),
-        Some(Ty::Adt(a, xs)) => {
-            if xs.iter().any(|&x| refs_to_refs_in(tys, x, seen)) {
-                return true;
-            }
-            if seen.contains(&a) {
-                return false;
-            }
-            let parts: Vec<TyId> = match tys.adts().get(a.index()).map(|d| &d.kind) {
-                Some(AdtKind::Struct(fs)) => fs.iter().map(|f| f.ty).collect(),
-                Some(AdtKind::Enum(vs)) => {
-                    vs.iter().flat_map(|v| v.fields.iter().copied()).collect()
+    const LEVELS: usize = 64;
+    let mut seen = std::collections::BTreeSet::from([t]);
+    let mut level = vec![t];
+    for _ in 0..LEVELS {
+        let mut next: Vec<TyId> = Vec::new();
+        for t in level {
+            match tys.try_get(t).cloned() {
+                Some(Ty::Ref(p)) => {
+                    if ir_props(tys, p).holds_refs {
+                        return true;
+                    }
+                    next.push(p);
                 }
-                _ => Vec::new(),
-            };
-            seen.push(a);
-            let out = parts.into_iter().any(|f| {
-                let f = subst(tys, f, &xs);
-                refs_to_refs_in(tys, f, seen)
-            });
-            seen.pop();
-            out
+                Some(Ty::Tuple(xs)) => next.extend(xs),
+                Some(Ty::Array(x, _) | Ty::Slice(x)) => next.push(x),
+                Some(Ty::Adt(a, xs)) => {
+                    let parts: Vec<TyId> = match tys.adts().get(a.index()).map(|d| &d.kind) {
+                        Some(AdtKind::Struct(fs)) => fs.iter().map(|f| f.ty).collect(),
+                        Some(AdtKind::Enum(vs)) => {
+                            vs.iter().flat_map(|v| v.fields.iter().copied()).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    next.extend(parts.into_iter().map(|f| subst(tys, f, &xs)));
+                    next.extend(xs);
+                }
+                _ => {}
+            }
         }
-        _ => false,
+        next.retain(|&x| seen.insert(x));
+        if next.is_empty() {
+            return false;
+        }
+        level = next;
     }
+    false
 }
 
 /// `UnwindValue(p, a)`: `unwound_at` of `S(l)` and of the variables below
@@ -4137,7 +4145,10 @@ fn code_drops(
             return Ok(true);
         }
         for v in &run.via {
-            let Some(code) = args.get(v.value as usize).filter(|_| !v.capture) else {
+            let Some(code) = args
+                .get(v.value as usize)
+                .filter(|_| !v.capture && !v.result)
+            else {
                 return Ok(true);
             };
             let fns = transfer::reach_fns(&mut em.cx(), body, st, code)?;
@@ -4212,34 +4223,48 @@ fn held_results_at(
         if !(generic || ir_props(em.tys, rt).holds_refs) {
             continue;
         }
-        let in_across = |j: u32| h.across.contains(&(j, false));
         // The values of `across` (all values with `other`); a value that
         // performs makes the check fail closed.
-        let mut other = h.other;
-        for app in &out.apps {
-            if app.callee_param.is_some_and(|j| j != from && in_across(j))
-                && !app.summary.performs.is_empty()
-            {
-                other = true;
-            }
+        let by_others = transfer::reached_by(&out.ran, &|k| k != h.from && h.across.contains(&k));
+        let other = h.other
+            || by_others
+                .iter()
+                .filter_map(|&k| out.apps.get(k))
+                .any(|a| !a.summary.performs.is_empty());
+        let mut crossing = transfer::reached_by(&out.ran, &|k| {
+            h.across.contains(&k) || (other && k != h.from)
+        });
+        if other {
+            let no_key =
+                |(k, a): (usize, &transfer::Applied)| a.callee_param.is_none().then_some(k);
+            crossing.extend(out.apps.iter().enumerate().filter_map(no_key));
         }
-        let crosses = |app: &transfer::Applied| match app.callee_param {
-            Some(j) if j == from => in_across(j),
-            Some(j) => other || in_across(j),
-            None => other,
-        };
+        let crossing: Vec<&transfer::Applied> =
+            crossing.iter().filter_map(|&k| out.apps.get(k)).collect();
+        let direct: Vec<&transfer::Applied> = out
+            .ran
+            .get(&h.from)
+            .into_iter()
+            .flat_map(|r| &r.direct)
+            .filter_map(|&k| out.apps.get(k))
+            .collect();
+        let (used, known, threads) = transfer::thread_uses(
+            &mut em.cx(),
+            (&out.summary, &out.sigma),
+            (&out.apps, &out.ran),
+            h.from,
+            &h.threads,
+        )?;
         // The body holds the result too, if the value of `from` is a value of
         // its interface, or if the type names a type parameter of the body.
-        let ups: Vec<(u32, bool)> = out
-            .apps
+        let ups: Vec<(u32, bool)> = direct
             .iter()
-            .filter(|a| a.callee_param == Some(from))
             .filter_map(|a| a.run.as_ref().map(|r| (r.param, r.capture)))
             .collect();
         if !ups.is_empty() {
             let mut across = BTreeSet::new();
             let mut up_other = other;
-            for app in out.apps.iter().filter(|a| crosses(a)) {
+            for app in &crossing {
                 match &app.run {
                     Some(r) => {
                         across.insert((r.param, r.capture));
@@ -4247,12 +4272,17 @@ fn held_results_at(
                     None => up_other |= !app.muts.is_empty() || app.code,
                 }
             }
+            // A value that the body knows uses a place while the callee
+            // changes the result: the caller of the body does not know the
+            // value (fail closed).
+            up_other |= known;
             for &k in &ups {
                 em.hx.gret_up.push(HeldResult {
                     from: k,
                     ty: rt,
                     across: across.clone(),
                     other: up_other,
+                    threads: threads.clone(),
                 });
             }
         }
@@ -4261,12 +4291,9 @@ fn held_results_at(
         }
         // What a value of `from` that the body knows gives back.
         let mut given = Vec::new();
-        for app in &out.apps {
-            // A run as a task counts too: a `join` can give its result to the
-            // callee (hole hunt round 26).
-            if app.callee_param != Some(from) || app.run.is_some() {
-                continue;
-            }
+        // A run as a task counts too: a `join` can give its result to the
+        // callee (hole hunt round 26).
+        for app in direct.iter().filter(|a| a.run.is_none()) {
             let v = crate::analysis::apply::ret_value(&mut em.cx(), &app.summary, &app.sigma, rt)?;
             given.extend(v.flat().refs);
         }
@@ -4275,9 +4302,10 @@ fn held_results_at(
         if given.is_empty() {
             continue;
         }
+        thread_change(em, (at, callee), &given, &used);
         // What the values that run while the callee holds the result change.
         let mut changed: Vec<(PlaceId, u32)> = Vec::new();
-        for app in out.apps.iter().filter(|a| crosses(a)) {
+        for app in &crossing {
             let root = match app.callee_param {
                 Some(j) if j == from => crate::roots::STORED,
                 Some(j) => crate::roots::fn_arg(j as usize),
@@ -4309,6 +4337,23 @@ fn held_results_at(
             .extend(changed.iter().map(|&(q, r)| (x, q, r)));
     }
     Ok(())
+}
+
+/// A callee changes the places `given` of a result on one thread while another
+/// thread uses the places `used` (hole hunt round 31): a node of its own, whose
+/// W0312 says that the callee changes a place that it also uses.
+fn thread_change(em: &mut Em<'_>, (at, callee): (Span, &str), given: &[PlaceId], used: &[PlaceId]) {
+    if given.is_empty() || used.is_empty() {
+        return;
+    }
+    let x = em.facts.add_ir_node(at, callee, "held result", "");
+    let row = |root: u32| move |&p: &PlaceId| (x, p, root);
+    em.facts
+        .call_mut
+        .extend(given.iter().map(row(crate::roots::KEPT_CHANGE)));
+    em.facts
+        .call_arg
+        .extend(used.iter().map(row(crate::roots::KEPT_COPY)));
 }
 
 /// The call node `main` stores a result of a `Gret` root behind a place
@@ -5106,7 +5151,29 @@ fn during_check(
     };
     let (writes, reads) = places_since(facts, marks, keep);
     let root = crate::roots::fn_arg(app.callee_param.map_or(0, |j| j as usize));
-    if !app.during_writes.is_empty() {
+    if app.callee_capture.is_some() {
+        // A run of a capture: the places of the tasks are in no argument of
+        // the call. The value and the tasks conflict in these pairs (hole
+        // hunt round 30).
+        let base = |q: PlaceId| {
+            let i = facts.places.get(q.index());
+            i.and_then(|i| i.wild_base).unwrap_or(q)
+        };
+        let overlap = |a: PlaceId, b: PlaceId| overlap(facts, base(a), base(b));
+        let mut pairs: BTreeSet<(PlaceId, PlaceId)> = BTreeSet::new();
+        for &q in writes.iter().chain(&reads) {
+            let hit = app.during_writes.iter().filter(|&&w| overlap(w, q));
+            pairs.extend(hit.map(|&w| (w, q)));
+        }
+        for &w in &writes {
+            let hit = app.during_reads.iter().filter(|&&q| overlap(w, q));
+            pairs.extend(hit.map(|&q| (w, q)));
+        }
+        for (w, q) in pairs {
+            em.facts.call_arg.push((main, q, crate::roots::KEPT_TASK));
+            em.facts.call_mut.push((main, w, crate::roots::KEPT_CHANGE));
+        }
+    } else if !app.during_writes.is_empty() {
         let mut all: Vec<PlaceId> = writes.iter().chain(&reads).copied().collect();
         all.sort();
         all.dedup();
@@ -5114,7 +5181,7 @@ fn during_check(
             .call_arg
             .extend(all.into_iter().map(|q| (main, q, root)));
     }
-    if !app.during_reads.is_empty() {
+    if !app.during_reads.is_empty() && app.callee_capture.is_none() {
         // The arguments of the call have the places that a task reads, but
         // not a place of an `rc` group: the callee reaches it through a
         // handle. The place is an argument with the root of the group.
@@ -5450,10 +5517,13 @@ fn held_over(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) -
             }));
         return Ok(());
     }
-    let Some(j) = app.callee_param else {
-        return Ok(());
-    };
-    let given = crate::analysis::apply::ret_places(&mut em.cx(), &app.summary, &app.sigma)?;
+    // The run of a capture of a closure (`callee_param` is `None`): the closure
+    // comes from another function, or it changes a place of an argument
+    // (hole hunt round 31: `|| { let r = m(); u.clear(); print(r) }`).
+    let root = app.callee_param.map_or(crate::roots::KEPT_COPY, |j| {
+        crate::roots::fn_arg(j as usize)
+    });
+    let given = transfer::own_result(&mut em.cx(), app, app.over_apart)?;
     if given.is_empty() {
         return Ok(());
     }
@@ -5463,7 +5533,6 @@ fn held_over(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) -
         .get(main.index())
         .map_or_else(String::new, |n| n.label.clone());
     let x = em.facts.add_ir_node(at, callee, "held result", "");
-    let root = crate::roots::fn_arg(j as usize);
     em.facts
         .call_arg
         .extend(given.into_iter().map(|p| (x, p, root)));
@@ -5471,6 +5540,47 @@ fn held_over(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) -
         .call_mut
         .extend(app.over.iter().map(|&q| (x, q, crate::roots::STORED)));
     Ok(())
+}
+
+/// The results that the closure of `app` holds across the values that it runs
+/// (`Applied::held`, hole hunt round 30): the check of [`held_results_at`] for
+/// a closure whose maker does not know the values.
+///
+/// A value of the interface of the body: the body holds the result too, with
+/// each type that the value gives (`Roots::grets`).
+fn held_runs(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied, at: Span) {
+    for h in &app.held {
+        for (from, _, _, tys) in em.roots.grets().filter(|g| h.ups.contains(&g.0)) {
+            for &ty in tys {
+                em.hx.gret_up.push(crate::analysis::summary::HeldResult {
+                    from,
+                    ty,
+                    across: h.across.clone(),
+                    other: h.other || !h.changed.is_empty() || h.known,
+                    threads: h.threads.clone(),
+                });
+            }
+        }
+        let callee = em
+            .facts
+            .nodes
+            .get(main.index())
+            .map_or_else(String::new, |n| n.label.clone());
+        thread_change(em, (at, &callee), &h.given, &h.read);
+        if h.given.is_empty() || (h.changed.is_empty() && !h.other) {
+            continue;
+        }
+        let x = em.facts.add_ir_node(at, callee, "held result", "");
+        if h.other {
+            em.hx.gret_like.push((x, main));
+        }
+        em.facts
+            .call_arg
+            .extend(h.given.iter().map(|&p| (x, p, crate::roots::KEPT_COPY)));
+        em.facts
+            .call_mut
+            .extend(h.changed.iter().map(|&q| (x, q, crate::roots::STORED)));
+    }
 }
 
 /// Gives each call of `rests` the accesses of its callee that a task of a
@@ -6498,6 +6608,9 @@ fn call_value(
             .unwrap_or_default(),
         Operand::Const(_) => Vec::new(),
     };
+    // One `once` closure in two arguments, as for a function item (hole hunt
+    // round 30: `let t = both; t(c, c)`).
+    dup_moves(em, st, &args.iter().collect::<Vec<_>>(), span(origin))?;
     let ret = out.ret.clone();
     value_run(
         em,
@@ -7363,6 +7476,7 @@ fn emit_apps(
                 rest_tasks(em, main, app);
                 rest_copies(em, main, app, apps)?;
                 held_over(em, main, app, at)?;
+                held_runs(em, main, app, at);
             }
             // The caller of the body does not apply this value again (no
             // entry of `runs`): its lends go into the summary of the body
@@ -7372,6 +7486,8 @@ fn emit_apps(
                 em.own_lends.extend(lends);
             } else {
                 em.run_lends.extend(lends);
+                let reads = em.facts.reads_at.get(read..).unwrap_or_default();
+                em.run_reads.extend(reads.iter().copied());
             }
             // A `once` closure that a callee runs more than once (part
             // `runs`): the run moves the value that holds it, and the run
@@ -7781,8 +7897,7 @@ fn once_vars(
     let mut out = Vec::new();
     // A value that holds references (old holes b14-agg of the third review
     // of the ABC preview: `ro(Some(&fs))`, `rt((&fs, 1))`): the value itself,
-    // and the owners of each referent behind which a `once` closure can be
-    // (two levels).
+    // and the owners of each referent behind which a `once` closure can be.
     if holds && v.fns.iter().any(|f| transfer::once_value(em.p, f)) {
         out.extend(em.base_var(mb, q)?);
     }
@@ -7796,7 +7911,7 @@ fn once_vars(
     // (`let v = [&fs]; rvr(&v)`): the owner of its place moves (hole hunt
     // round 25).
     let mut level: Vec<PlaceId> = v.refs.into_iter().collect();
-    for _ in 0..3 {
+    for _ in 0..transfer::FN_LEVELS {
         let mut next: BTreeSet<PlaceId> = BTreeSet::new();
         for &q in &level {
             if let Ok(h) = transfer::held_at(em.p, st, em.facts, em.roots, q, None) {
@@ -7819,10 +7934,10 @@ fn once_vars(
 }
 
 /// True if a `once` closure can be at place `r` or behind a reference
-/// there (two levels, as `transfer::reach_fns`).
+/// there (as `transfer::reach_fns`).
 fn once_behind(em: &mut Em<'_>, st: &State, r: PlaceId) -> bool {
     let mut level = vec![r];
-    for _ in 0..3 {
+    for _ in 0..transfer::FN_LEVELS {
         let mut next = Vec::new();
         for &q in &level {
             let cx = em.cx();
@@ -7836,6 +7951,8 @@ fn once_behind(em: &mut Em<'_>, st: &State, r: PlaceId) -> bool {
                 next.extend(h);
             }
         }
+        next.sort();
+        next.dedup();
         level = next;
     }
     false
@@ -8165,6 +8282,15 @@ fn fn_stores(
             )
         }) {
             refs.extend(v.refs);
+        } else if v.fns.contains(&crate::analysis::FnVal::Unknown) {
+            // A value that the node does not know: a clause gets one from a
+            // closure that another function made (hole hunt round 40). The
+            // place of the caller is the environment of code of a caller, and
+            // no change here reaches it.
+            refs.extend(v.refs.into_iter().filter(|&q| {
+                let root = em.facts.place(q).root;
+                !matches!(em.roots.role(root), Some(super::alpha::Role::Caller))
+            }));
         }
     }
     if !changed.is_empty() {
@@ -8413,7 +8539,12 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
             transfer::note_weak(k, &id);
         }
     }
-    let out = crate::analysis::unknown::op_of_caller(&mut em.cx(), body, st, e, *op, args)?;
+    let through = match cap {
+        weft_ir::CapOperand::Row(_) => None,
+        weft_ir::CapOperand::Local(c) => Some(c),
+    };
+    let out =
+        crate::analysis::unknown::op_of_caller(&mut em.cx(), body, st, (through, e, *op), args)?;
     let n = nodes.main;
     // The perform reads the capability: a field of the environment for a
     // captured capability (stage R0d), or a capability local.
@@ -8508,7 +8639,8 @@ pub fn perform(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) -> 
             // The code of the clause that is not known is not code of this
             // body: its frame is no frame of a value that the body gives.
             let unknown = crate::analysis::apply::RunKind::Unknown;
-            let gives = |a: &transfer::Applied| a.kind != unknown && a.summary.gives_frame;
+            let gives =
+                |a: &transfer::Applied| a.kind != unknown && !a.code && a.summary.gives_frame;
             if !v.apps.iter().any(gives) {
                 em.hx.cap_given.retain(|&(x, q)| x != n || q.is_some());
             }

@@ -65,6 +65,8 @@ type R = Result<(), AlphaError>;
 struct Index {
     /// The nodes of each body.
     by_body: HashMap<BodyId, Vec<(NodeKey, NodeId)>>,
+    /// The body and the block of each `Ret` node.
+    rets: HashMap<NodeId, (BodyId, BlockId)>,
     /// The bodies whose parent is each body.
     kids: HashMap<BodyId, Vec<BodyId>>,
 }
@@ -73,8 +75,12 @@ impl Index {
     /// The index of the node table `table`.
     fn new(p: &Program, table: &NodeTable) -> Self {
         let mut by_body: HashMap<BodyId, Vec<(NodeKey, NodeId)>> = HashMap::new();
+        let mut rets = HashMap::new();
         for (k, &n) in table.iter() {
             by_body.entry(k.body).or_default().push((*k, n));
+            if k.phase == Phase::Ret {
+                rets.insert(n, (k.body, k.block));
+            }
         }
         let mut kids: HashMap<BodyId, Vec<BodyId>> = HashMap::new();
         for (i, b) in p.bodies.iter().enumerate() {
@@ -84,7 +90,11 @@ impl Index {
                     .push(BodyId(u32::try_from(i).unwrap_or(u32::MAX)));
             }
         }
-        Self { by_body, kids }
+        Self {
+            by_body,
+            rets,
+            kids,
+        }
     }
 
     /// Body `b` and each body below it (`inside(p, x, b)`).
@@ -4321,7 +4331,8 @@ fn exact_places<'a>(
     n: NodeId,
     ps: impl IntoIterator<Item = &'a PlaceId>,
 ) -> BTreeSet<PlaceId> {
-    let at_node = hx.op_places.at.iter().filter(|x| calls.same(x.0, n));
+    let at_node = hx.op_places.at.iter().chain(&hx.inner_ops.at);
+    let at_node = at_node.filter(|x| calls.same(x.0, n));
     let given: Vec<PlaceId> = at_node.flat_map(|x| x.1.iter().copied()).collect();
     let mut out = BTreeSet::new();
     for &q in ps {
@@ -5231,7 +5242,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
     let mut copy_at: HashSet<NodeId> = HashSet::new();
     let mut loud_posts: Vec<(NodeId, HandlerId)> = Vec::new();
     let mut spare_post: Vec<(NodeId, BodyId)> = Vec::new();
-    let calls = if hx.op_places.at.is_empty() {
+    let calls = if hx.op_places.at.is_empty() && hx.inner_ops.at.is_empty() {
         Instructions::default()
     } else {
         t.table.instructions()
@@ -5639,6 +5650,7 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
             .op_places
             .kept
             .iter()
+            .chain(&hx.inner_ops.kept)
             .filter(|(n, e, _)| {
                 !r.post && calls.same(*n, r.node) && effect.is_some_and(|d| d.identity == *e)
             })
@@ -5673,7 +5685,8 @@ pub fn project(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers) -> LateUses {
                 .map(|o| o.place)
                 .filter(|&m| m != x && at_or_below(facts, m, x))
                 .filter(|&m| {
-                    let read = hx.op_places.read.iter().filter(|(n, e, _)| {
+                    let read = hx.op_places.read.iter().chain(&hx.inner_ops.read);
+                    let read = read.filter(|(n, e, _)| {
                         calls.same(*n, r.node) && effect.is_some_and(|d| d.identity == *e)
                     });
                     read.map(|x| x.2)
@@ -7861,8 +7874,16 @@ pub fn map_stored(
             owned: &HashMap::new(),
         };
         let mut refs = Vec::new();
+        // The places of the locals of the clause. They end with the clause, so
+        // a place of a caller must not get a reference into them (hole hunt
+        // round 41).
+        let mut own = Vec::new();
         for &r in &st.refs {
-            refs.extend(m.places(facts, &s, r));
+            match m.map(facts, &s, r) {
+                Mapped::Param(_, ps) => refs.extend(ps),
+                Mapped::Same(q) => refs.push(q),
+                Mapped::Own => own.push(r),
+            }
         }
         refs.sort();
         refs.dedup();
@@ -7903,6 +7924,7 @@ pub fn map_stored(
             }
             let mut x = st.clone();
             x.into = i;
+            x.refs.extend(own.iter().copied());
             out.push(x);
         }
     }
@@ -8703,6 +8725,9 @@ impl CopyCx {
     }
 }
 
+/// The nodes of the rest of the handled body at each `Resume` node.
+pub type Rests = Vec<(NodeId, HashSet<NodeId>)>;
+
 /// The rest of the handled body at each `Resume` of a clause (see the
 /// module text).
 ///
@@ -8712,11 +8737,18 @@ impl CopyCx {
 /// A change or a free of a place that a parameter of the clause points into
 /// (σ of a perform) is a change or a free of the place of the parameter.
 ///
+/// Returns the nodes of the rest at each `Resume`.
+///
 /// # Errors
 ///
 /// Returns [`AlphaError::Later`] for a clause whose run nodes the region
 /// does not find in the handled body.
-pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &LateUses) -> R {
+pub fn continuations(
+    t: &Tables<'_>,
+    facts: &mut FnFacts,
+    hx: &Handlers,
+    late: &LateUses,
+) -> Result<Rests, AlphaError> {
     let p = t.p;
     let joined = &joined_sigma(hx);
     // The frames of the clauses end at `Post`: a reference into a local of a
@@ -8789,8 +8821,9 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
     }
     // The `resume` nodes of the clauses whose run a later run copies.
     facts.multi_at.extend(copied);
+    let mut rests: Rests = Vec::new();
     if hx.resumes.is_empty() {
-        return Ok(());
+        return Ok(rests);
     }
     let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     for &(a, b) in &facts.cfg_edge {
@@ -8995,8 +9028,19 @@ pub fn continuations(t: &Tables<'_>, facts: &mut FnFacts, hx: &Handlers, late: &
         frees_of.entry(r).or_default().extend(frees.iter().copied());
         facts.lends_mut.extend(lends.into_iter().map(|q| (r, q)));
         facts.releases_at.extend(frees.into_iter().map(|q| (r, q)));
+        // The code of this run of the clause after its `resume` runs at `Post`
+        // too, but not while the run waits. With no other run of a clause of
+        // the handler in the rest, `Post` runs no other code of a clause.
+        let mut nodes = seen;
+        let mut others = hx.runs.iter().filter(|x| !x.post && x.handler == h);
+        if !others.any(|x| x.clause != c && nodes.contains(&x.node)) && !rg.reruns(h, c) {
+            for x in hx.runs.iter().filter(|x| x.post && x.handler == h) {
+                nodes.remove(&x.node);
+            }
+        }
+        rests.push((r, nodes));
     }
-    Ok(())
+    Ok(rests)
 }
 
 /// The handler of each node that runs a clause that can resume more than
@@ -9296,20 +9340,16 @@ impl Region<'_> {
         // A call that performs more than once runs the clause of a later
         // operation at its `Ret` node. The code of the callee after that
         // operation has its changes at `Main` of the call.
-        let late: HashSet<(BodyId, weft_ir::BlockId)> = self
-            .ix
-            .by_body
-            .values()
-            .flatten()
-            .filter(|(k, n)| k.phase == Phase::Ret && starts.contains(&(*n, true)))
-            .map(|(k, _)| (k.body, k.block))
+        let late: HashSet<(BodyId, BlockId)> = starts
+            .iter()
+            .filter(|(_, with)| *with)
+            .filter_map(|(n, _)| self.ix.rets.get(n).copied())
             .collect();
         if !late.is_empty() {
+            let bodies: Vec<BodyId> = late.iter().map(|x| x.0).collect();
             seen.extend(
                 self.ix
-                    .by_body
-                    .values()
-                    .flatten()
+                    .nodes(&bodies)
                     .filter(|(k, n)| {
                         k.phase == Phase::Main
                             && k.at == super::nodes::TERM

@@ -53,6 +53,19 @@ use weft_ir::{
 use crate::analysis::domain::{Key, PathStep};
 use crate::irbuild::subst;
 
+/// The step from the root of a result ([`Role::Gret`]) to all that the
+/// references in it reach ([`Roots::gret_behind`]).
+const BEHIND: Step = Step {
+    kind: StepKind::Deref,
+    unstable: true,
+};
+
+/// True if place `q`, which is below the root of a result ([`Role::Gret`]), is
+/// behind a reference in the result ([`Roots::gret_behind`]).
+pub fn is_behind(facts: &FnFacts, q: PlaceId) -> bool {
+    facts.place(q).steps.first() == Some(&BEHIND)
+}
+
 /// The key of a group root: the definition of an `rc` type, or another type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum GroupKey {
@@ -139,6 +152,8 @@ pub struct Roots {
     frames: HashMap<u32, PlaceId>,
     /// The roots of the variables of made closures ([`Role::State`]).
     states: HashMap<(u32, crate::analysis::summary::VarKey), PlaceId>,
+    /// The variable of each root of [`Self::states`].
+    state_vars: HashMap<RootId, crate::analysis::summary::VarKey>,
     /// For each callee frame root: what the references in the frame can
     /// point into (`Summary::frame_held`, issue #171).
     frame_helds: HashMap<PlaceId, BTreeSet<PlaceId>>,
@@ -412,6 +427,105 @@ impl Roots {
         Some(p.bodies.get(body.index())?.locals.get(l.index())?.ty)
     }
 
+    /// The types that a value at root `r` can have. `None` if the root or
+    /// a type on the way does not tell (a type parameter, a function value,
+    /// an `Rc`).
+    fn root_types(&self, p: &Program, tys: &mut TyTable, r: RootId) -> Option<Vec<TyId>> {
+        // The types behind each reference in a value of type `t`, at each
+        // depth.
+        fn behind(tys: &TyTable, t: TyId) -> Option<Vec<TyId>> {
+            let mut out = Vec::new();
+            let mut known = true;
+            known &= walk_types(tys, t, &mut |x| match tys.try_get(x) {
+                Some(Ty::Ref(y)) => out.push(*y),
+                Some(Ty::Fn(_) | Ty::Cont(..) | Ty::Cap(_) | Ty::Scope | Ty::Iter(_)) | None => {
+                    known = false;
+                }
+                Some(Ty::Adt(..)) if matches!(tys.lang(x), Some((Lang::Rc | Lang::Weak, _))) => {
+                    known = false;
+                }
+                _ => {}
+            });
+            known.then_some(out)
+        }
+        // The types that a value of type `t` points to: one type for a
+        // reference, whatever its referent holds.
+        let first = |tys: &TyTable, t: TyId| match tys.try_get(t) {
+            Some(Ty::Ref(x)) => Some(vec![*x]),
+            _ => behind(tys, t),
+        };
+        let local = |(b, l): Key| Some(p.bodies.get(b.index())?.locals.get(l.index())?.ty);
+        let capture = |tys: &mut TyTable, b: BodyId, k: u32| {
+            let (c, _) = p.closure_of(b)?;
+            capture_ty(p, tys, c, k)
+        };
+        match *self.roles.get(&r)? {
+            Role::Local(k) | Role::Cell(k) => Some(vec![local(k)?]),
+            Role::Param(b, i) => {
+                let l = *p.bodies.get(b.index())?.params.get(i as usize)?;
+                first(tys, local((b, l))?)
+            }
+            Role::Held(b, i) => {
+                let l = *p.bodies.get(b.index())?.params.get(i as usize)?;
+                behind(tys, local((b, l))?)
+            }
+            Role::Capture(b, k) => {
+                let t = capture(tys, b, k)?;
+                let mut out = first(tys, t)?;
+                out.push(t);
+                Some(out)
+            }
+            Role::CaptureHeld(b, k) | Role::CaptureDeep(b, k) => {
+                let t = capture(tys, b, k)?;
+                behind(tys, t)
+            }
+            Role::State(_) => match *self.state_vars.get(&r)? {
+                (b, l, None) => Some(vec![local((b, l))?]),
+                (b, _, Some(k)) => {
+                    let t = capture(tys, b, k)?;
+                    let mut out = first(tys, t)?;
+                    out.push(t);
+                    Some(out)
+                }
+            },
+            _ => None,
+        }
+    }
+
+    /// False if no value at place `q` has a part `step`: the types on the
+    /// way are known, and none of them has the part.
+    ///
+    /// The environment of a closure has one set of places for all captures.
+    /// So a path of one capture goes below a place of another one too
+    /// (`x.l` with `x: &u64`), and in a loop such paths do not end (hole
+    /// hunt round 41).
+    pub fn fits(
+        &self,
+        p: &Program,
+        tys: &mut TyTable,
+        facts: &FnFacts,
+        q: PlaceId,
+        step: Step,
+    ) -> bool {
+        // A handle place names the use of the handle: the object is in the
+        // group of its type, not below the handle.
+        if self.handles.contains(&q) {
+            return false;
+        }
+        let info = facts.place(q);
+        let Some(types) = self.root_types(p, tys, info.root) else {
+            return true;
+        };
+        let mut at: Vec<At> = types.into_iter().map(At::Ty).collect();
+        for s in info.steps.iter().copied().chain([step]) {
+            match steps_from(tys, &at, s) {
+                Some(next) => at = next,
+                None => return true,
+            }
+        }
+        !at.is_empty()
+    }
+
     /// The `Held` root of parameter `i` of body `body`, if α made it.
     pub fn held_of(&self, body: BodyId, i: u32) -> Option<PlaceId> {
         self.helds.get(&(body, i)).copied()
@@ -514,7 +628,12 @@ impl Roots {
 
     /// The handle place `h.*` of the `Rc` handle at place `h`: a reference
     /// into the group through the handle depends on it (ADR 0003).
+    ///
+    /// A handle place is its own handle place.
     pub fn handle_place(&mut self, facts: &mut FnFacts, h: PlaceId) -> PlaceId {
+        if self.handles.contains(&h) {
+            return h;
+        }
         let step = Step {
             kind: StepKind::Deref,
             unstable: true,
@@ -580,6 +699,7 @@ impl Roots {
             RootKind::Local,
         );
         self.states.insert((inst, var), r);
+        self.state_vars.insert(facts.place(r).root, var);
         self.roles.insert(facts.place(r).root, Role::State(inst));
         r
     }
@@ -660,6 +780,19 @@ impl Roots {
         self.roles
             .insert(facts.place(r).root, Role::Gret(key.0, key.1));
         r
+    }
+
+    /// The place of all that the references in a result of root `root`
+    /// ([`Roots::gret`]) reach: a place below the root.
+    ///
+    /// The body changes this place only through a reference that it reads out of
+    /// the result (`m()[0].clear()`). A change of the result itself
+    /// (`m().clear()`) is at the wildcard place of the root.
+    pub fn gret_behind(&self, facts: &mut FnFacts, root: RootId) -> Option<PlaceId> {
+        let top = self.gret.values().map(|x| x.0);
+        let top = top.into_iter().find(|&r| facts.place(r).root == root)?;
+        let behind = facts.child(top, BEHIND, "*");
+        Some(facts.wildcard(behind))
     }
 
     /// The root of the places of a caller, if α made it.
@@ -1254,6 +1387,57 @@ fn next(tys: &mut TyTable, at: At, pr: &Proj, last: Option<Step>) -> Result<Next
             Err(AlphaError::BadPlace("a dereference outside α".to_string()))
         }
     }
+}
+
+/// The types after step `step` from a place that has one of the types `at`.
+/// Empty if no type has the step. `None` if the types do not tell.
+fn steps_from(tys: &mut TyTable, at: &[At], step: Step) -> Option<Vec<At>> {
+    if weft_facts::is_wild_step(&step) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for &a in at {
+        if let At::Ty(t) = a {
+            match tys.try_get(t)? {
+                Ty::Param(_)
+                | Ty::Fn(_)
+                | Ty::Scope
+                | Ty::Cap(_)
+                | Ty::Cont(..)
+                | Ty::Iter(_)
+                | Ty::Never => return None,
+                _ => {}
+            }
+        }
+        let pr = match step.kind {
+            StepKind::Field { id } => Proj::Field(weft_ir::FieldIdx(id)),
+            StepKind::Variant { id } => Proj::Variant(weft_ir::VariantIdx(id)),
+            // A handle place `h.*` has the step `Deref` too.
+            StepKind::Deref | StepKind::Seg { .. } => return None,
+            // An element step can name the elements as a slice too.
+            StepKind::Elem => Proj::Elems,
+        };
+        let Ok(Next::Step(_, _, next_at)) = next(tys, a, &pr, None) else {
+            continue;
+        };
+        match (step.kind, next_at) {
+            (StepKind::Elem, At::Ty(slice)) => {
+                out.push(next_at);
+                if let Some(Ty::Slice(x)) = tys.try_get(slice) {
+                    out.push(At::Ty(*x));
+                }
+            }
+            // The step of a variant with one field names the field.
+            (StepKind::Variant { .. }, At::Variant(..)) => {
+                match next(tys, next_at, &Proj::Field(weft_ir::FieldIdx(0)), None) {
+                    Ok(Next::Same(field)) => out.push(field),
+                    _ => out.push(next_at),
+                }
+            }
+            _ => out.push(next_at),
+        }
+    }
+    Some(out)
 }
 
 /// A place field of a struct (`cur: &u8 in self.buf[]`): the definition and

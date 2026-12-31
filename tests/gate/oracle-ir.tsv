@@ -1,5 +1,5 @@
 hash	verdict	detail	path
-interp	19d54bfe5165b81dce79846b6d1814dae2f29b0e777de425a9186b24b331cd39
+interp	3a04846b70e4c55037455dd5b02e8d7d9bc181adba1d66d7457c065803ea4b12
 3174cb6ec231c245ab6085ca5cdbb1ba78ca050f316fc188a7d58a9ec822ace7	clean		crates/weft-interp/tests/programs/abort_block_cells.wf
 1db9caa3b75f4a30cda5e74106c47c96bdc824d78b58000df52f6403909a1a66	clean		crates/weft-interp/tests/programs/abort_cancelled_start.wf
 8a182072882ad4fb88ee70073a2a0b659ee3be8801401a2051c6180aed10c572	clean		crates/weft-interp/tests/programs/abort_closure_cells.wf
@@ -7598,7 +7598,7 @@ ca73b0cd351ece673af3f59d9a440c9f74314b250a385e0b4e95146c946355fc	not-runnable	th
 52f06ca7d12e9771b4d93eaf7b58056426a5eb9266f8184c033ea9fc62296799	clean		tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_n.wf
 c08f189813c12234182104bf7055d0a4385bd5f80e1000e95d894a577e637424	clean		tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_ord.wf
 29fc5c822e7aed41037c0fc0031ddfba8c57be6655d714c7b05cc0a287d439d3	fault	seed 1, workers 1: runtime error: a `Vec` is needed here at tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_ord2.wf:10:62	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_ord2.wf
-d13c5591b60e8996a55b134de5e49fae83b695bb973d28608fd895b8b266fc5c	not-runnable	the program has no IR: `t5` has no IR: a type error	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_t.wf
+d13c5591b60e8996a55b134de5e49fae83b695bb973d28608fd895b8b266fc5c	not-runnable	the program has no IR: `t4` has no IR: a type error	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr10_t.wf
 70c4e28a147315129965f53c374f14e55192307223ca77ca7242edb55393c77e	clean		tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_a.wf
 4dd8913619624440d10d9feb67351032f07a4c39c46a5d1328ed461d68cc081d	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_b.wf:4:25	tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_b.wf
 27395e3236483939bbc6a78d4fac0a589ac5c426913bb39ef744232b7367e1a3	clean		tests/gate/probes/verify/s5/R2e: names, interpreter fidelity, proof claims and refactor/p/rr11_c.wf
@@ -8369,10 +8369,20 @@ d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no
 9c3781e9170f1ca22dd98324ea1fb955549799f7f83d802c28fe3f47c5ef459c	not-runnable	no `main` and no test block	tests/programs/461_turns_of_callees.wf
 3c64d9f9fd25aea50b9ef9beaad24709c388a8862e2b66818562cfd7d99e1260	not-runnable	no `main` and no test block	tests/programs/462_closure_local_given.wf
 4a354c34e2c6dd1d8ed3c55a22a8df508dcfef70cc36387546f56ccda63c9560	not-runnable	no `main` and no test block	tests/programs/463_kept_then_changed.wf
+65997be5a1d392c102af0de3099eaf69242b97a9dfa0ce143ee085c3aa91934e	not-runnable	no `main` and no test block	tests/programs/464_moved_bodies.wf
+d19660c6eab227d714e8d55b7b5b448e83a28b49e947495ecb546c0aeeb127b7	not-runnable	no `main` and no test block	tests/programs/465_made_bodies.wf
+e113999d2de731fbcaf9b6c6603a9b1845d742253cc1b053348284b5f937e019	not-runnable	no `main` and no test block	tests/programs/466_callback_results.wf
+f2568bf9bb19cecb331902ea1326b5077f0565701805111969ccf8100795451c	not-runnable	no `main` and no test block	tests/programs/467_captured_references.wf
+983407df27c8f20bc7ef91c6165e6cf212688b4430b68ea5c2c8f6dfb7c84582	not-runnable	no `main` and no test block	tests/programs/468_places_of_results.wf
+9ae1e4bf21c619854a2b0b1f63b5d90a51f2f2ee3f682569b75aa748bdfc0055	not-runnable	no `main` and no test block	tests/programs/469_callbacks_of_callbacks.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 201eba0d9c0e191dad137897cf1a3f72955e77a304b79b1c963538fbaa42c0a2	clean		tests/programs/470_callback_result_places.wf
 c028477d70ccc515f9c401cdd8805845078951cc5c5241bcd82a41b9b40955b9	not-runnable	no `main` and no test block	tests/programs/47_arg_escape.wf
+653d640b8d15e556f7772f50991ecafaf7d7841d89ca97cacc3302487f3a8685	not-runnable	no `main` and no test block	tests/programs/480_results_of_operations.wf
+1633dffd6bf14b16c617cf596182c9147058bf8a64fef0c6df214815993ca73a	not-runnable	no `main` and no test block	tests/programs/481_operation_chains.wf
+8e20f5331cf24e0c48066fb2f55f3e1c6720dc1251b18829b4453821461e0cf0	not-runnable	no `main` and no test block	tests/programs/482_clause_stores_its_local.wf
 f0028ed35f156ee679adad3b2952543dd1058e2db45e88dc2852b5f6a4accdda	not-runnable	no `main` and no test block	tests/programs/48_lend_alias.wf
+e5579bd6bc0fb551a0ac232362cfda93826e11d3898d85ccfeb3820879133222	clean		tests/programs/493_behind_a_callback_result.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf

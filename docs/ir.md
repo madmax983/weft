@@ -4008,7 +4008,8 @@ scope):
   `Run::via_only` and `Run::via` of the part `runs` (6.7) say that the body only gives
   the value to code of a caller, and to which values of the interface and arguments
   (`transfer::apply_value`, the code that gets the values that the arguments reach;
-  `Via::again` for two blocks or a loop). A call that knows each value of such code
+  `Via::again` for two blocks or a loop, `Via::result` for code that is a result of the
+  value). A call that knows each value of such code
   (`transfer::via_twice`) counts how many times their summaries run the argument
   (`arg_runs`: a run that is `many`, two tasks, the worst way, `after`, or a value that
   the summary gives back or puts into a place counts two), added over the entries of
@@ -6374,7 +6375,7 @@ the body that leaves it), `Caller` (a place of a caller), `Group(adt)`.
 | `rebinds` | the `ByRef` captures and upvars that the body gives a whole new value on each path to its `Return` (a must part). At the run node they get `rebound_at` at `Ret`, before the `points_into` of the new value from `stores`, so an old place does not stay (F3-11). A path that can abort has no `Ret`, so it needs no new value | none (F3-11 is open today) |
 | `uniq_needs` | interface places that the body gives to a `@ uniq` parameter | `uniq_needs` |
 | `only_self` | each change of the body is below its first parameter (`writes_via` at a method call, QA6) | `note_via_call` |
-| `held_results` | the results of runs of values of the interface that the body holds across code of a caller (plan stage R0z GENERIC, `factgen::gret`): the value whose result it holds, the values that run while it holds the result, and if other code of a caller runs then (an operation of a handler of a caller, a task). A result of a type that names a type parameter points into a root of its own (`Role::Gret`), which no node changes. The body holds it where a variable that points into the root is live, or after a call that gets it and changes a place behind a parameter (`s.push(k())`). A call whose type arguments make the result hold a reference gives a node of its own `call_arg` of what the value of the result gives back and `call_mut` of what the other values change (W0312) | the W0312 of a function argument whose result points into a place that another function argument changes |
+| `held_results` | the results of runs of values of the interface that the body holds across code of a caller (plan stage R0z GENERIC, `factgen::gret`): the value whose result it holds, the values that run while it holds the result, and if other code of a caller runs then (an operation of a handler of a caller, a task). A result of a type that names a type parameter points into a root of its own (`Role::Gret`), which no node changes. The body holds it where a variable that points into the root is live, or after a call that gets it and changes a place behind a parameter (`s.push(k())`). A call whose type arguments make the result hold a reference gives a node of its own `call_arg` of what the value of the result gives back and `call_mut` of what the other values change (W0312). The summary of a closure has the part too: the node that runs a closure of another function checks it (`Applied::held`, hole hunt round 30). `threads` has what other tasks use while one task or the body changes such a result (hole hunt round 31): the values that read, the values whose results are read, and `twice` for two tasks with the result of one value | the W0312 of a function argument whose result points into a place that another function argument changes |
 | `reentry` | the re-entrant parameters of a function item (plan stage R0z C10): a parameter whose value gets, at a run node of the root body, a closure that calls the function again with the same value (the self form, 6.4). A call must give it an inert value, else it notes `NESTED_TASK_RUN` | none |
 | `pre`, `post` (clauses) | the parts above, split at the first resume point (below) | `run_handler` (the whole clause at the perform) |
 
@@ -6417,7 +6418,8 @@ function argument (`Many`, as a task in the worst way); it performs its row (a s
 or the pass-through of ADR 0005); it can abort; it is `multi` if `may_be_multi` holds.
 
 **An operation of a caller.** It lends and reads the places of the reference arguments
-and `Caller..`; its result points into their wildcard places and into `Caller` (map N1);
+and `Caller..`; its result points into their wildcard places and into `Caller` (map N1), and in
+the instantiated facts of a closure also into what the clause can name (`clause::captured_back`);
 it can abort; it is `multi` if the operation is.
 
 **Soundness of a summary** is a hypothesis, not a theorem: each part must contain each
@@ -6593,7 +6595,9 @@ As built (plan stage F11, `analysis::transfer::value_out`, `apply::closure_sigma
   as a whole (a forward must analysis on the IR); `puts` the references of each heap slot
   of an interface place at each `Return` (a store into a capture, into a part of it, or
   behind a reference), and the new references of each `ByMove` capture, with a reference
-  into a local of the body as the `Frame` root; `ret` the interface places of `_0`;
+  into a local of the body as the `Frame` root, and the references that the body puts into
+  the place that a result of an interface value points into (the root `Result`; the caller
+  uses the places that its value gives back); `ret` the interface places of `_0`;
   `runs` each capture that the body calls (`Many` for two calls or a call in a cycle).
 - At the run node: `Main` has the operands, a move of a callee whose local is `once`
   (`props.once`; a copy of the local moves it too, B12-fn-once, W0502), the parts that
@@ -7557,6 +7561,12 @@ let g = m(); r = &w.entities[0]; g` is W0204, and with `r = &b.entities[0]` (a p
 result points into `b.entities[]` too: a caller that clears `b` before the run is W0301
 (the run of the result read the late value, and the summary oracle failed on the clean
 twins).
+
+As built (hole hunt round 29): the check also reads the `Return` of each closure body. There a
+closure leaves the body in a captured variable of the maker too. A `Kept` capture can share a
+variable of a handled body, a scope body or a clause of the body. A variable of a clause has the
+value of the `Return` of the clause (`Handlers::clause_returns`; program 464, test
+`moved_bodies.rs`).
 
 As built (plan stage F8a): `_0` has the variable kind `Result` (`weft-facts`), and its
 name tells the frame: `the result` (a function or a test), `the closure result`,

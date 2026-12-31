@@ -1,0 +1,62 @@
+// Hole hunt round 41: a clause stores a reference to its own local behind a
+// parameter of the function (issue #78). The local ends with the clause.
+effect Run { fn go() }
+struct Slot { list: Vec<fn()>, n: u64 }
+
+mod a_reference {
+    fn bad(h: &Vec<&u64>) {
+        handle Run {
+            fn go() {
+                let x: Vec<u64> = [5]
+                h.push(&x[0]) //~ W0204
+                resume(())
+            }
+        } in { go() }
+    }
+
+    fn ok(h: &Vec<u64>) {
+        handle Run {
+            fn go() {
+                let x: Vec<u64> = [5]
+                h.push(x[0])
+                resume(())
+            }
+        } in { go() }
+    }
+}
+
+mod a_closure {
+    fn bad(h: &Slot) {
+        handle Run {
+            fn go() {
+                let x: Vec<u64> = [5]
+                h.list.push(|| print(x[0])) //~ W0204
+                resume(())
+            }
+        } in { go() }
+    }
+
+    fn ok(h: &Slot) {
+        handle Run {
+            fn go() {
+                h.list.push(|| print(6))
+                resume(())
+            }
+        } in { go() }
+    }
+}
+
+// The list is in the clause too.
+mod a_list_of_the_clause {
+    fn ok(h: &Vec<u64>) {
+        handle Run {
+            fn go() {
+                let x: Vec<u64> = [5]
+                let l: Vec<&u64> = []
+                l.push(&x[0])
+                h.push(l[0])
+                resume(())
+            }
+        } in { go() }
+    }
+}

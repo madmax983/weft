@@ -271,11 +271,15 @@ use weft_sema::Options;
 /// The program 454 (calls that move into other code) adds 81.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 142.
+/// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 182.
+/// The program 468 (hole hunt, round 35) adds 74.
+/// The program 469 (hole hunt, round 38) adds 92.
 /// The program 444 (the copies of the frames in more shapes) adds 16.
-/// Program 446 (the properties of the parts of a value) brings the count
-/// to 8919.
+/// The program 446 (the properties of the parts of a value) adds 47.
 /// The program 470 (the places of a callback result) adds 12.
-const BORROWING_BODIES: usize = 8931;
+/// The program 493 (the places behind a callback result) adds 16.
+const BORROWING_BODIES: usize = 9508;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -417,11 +421,15 @@ const BORROWING_BODIES: usize = 8931;
 /// The program 454 (calls that move into other code) adds 81.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 148.
+/// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 186.
+/// The program 468 (hole hunt, round 35) adds 84.
+/// The program 469 (hole hunt, round 38) adds 101.
 /// The program 444 (the copies of the frames in more shapes) adds 18.
-/// Program 446 (the properties of the parts of a value) brings the count
-/// to 9151.
+/// The program 446 (the properties of the parts of a value) adds 34.
 /// The program 470 (the places of a callback result) adds 15.
-const EFFECTS_BODIES: usize = 9166;
+/// The program 493 (the places behind a callback result) adds 21.
+const EFFECTS_BODIES: usize = 9786;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -640,11 +648,15 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 454 (calls that move into other code) adds 77.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 138.
+/// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 182.
+/// The program 468 (hole hunt, round 35) adds 74.
+/// The program 469 (hole hunt, round 38) adds 92.
 /// The program 444 (the copies of the frames in more shapes) adds 16.
-/// Program 446 (the properties of the parts of a value) brings the count
-/// to 8365.
+/// The program 446 (the properties of the parts of a value) adds 34.
 /// The program 470 (the places of a callback result) adds 12.
-const PROVED_BODIES: usize = 8377;
+/// The program 493 (the places behind a callback result) adds 16.
+const PROVED_BODIES: usize = 8950;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -799,11 +811,15 @@ const PROVED_BODIES: usize = 8377;
 /// The program 454 (calls that move into other code) adds 29.
 /// The program 445 (the parts of a type parameter in a linear parameter)
 /// adds some.
+/// The programs 455 to 465 (hole hunt, rounds 26 to 30) add 57.
+/// The programs 466 and 467 (hole hunt, rounds 31 and 32) add 77.
+/// The program 468 (hole hunt, round 35) adds 35.
+/// The program 469 (hole hunt, round 38) adds 47.
 /// The program 444 (the copies of the frames in more shapes) adds 8.
-/// Program 446 (the properties of the parts of a value) brings the count
-/// to 3947.
+/// The program 446 (the properties of the parts of a value) adds 29.
 /// The program 470 (the places of a callback result) adds 8.
-const PROVED_FUNCTIONS: usize = 3955;
+/// The program 493 (the places behind a callback result) adds 8.
+const PROVED_FUNCTIONS: usize = 4196;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
