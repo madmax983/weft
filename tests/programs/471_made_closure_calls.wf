@@ -187,6 +187,37 @@ fn stated_ok() {
     put_stated(&fs, &w)
 }
 
+// A closure that calls a maker: its run makes the closure of the maker,
+// and does not change the places of that closure.
+fn outer(s: &Vec<u64>) -> fn() -> fn() { || cl1(s) }
+
+fn outer_ok() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = outer(&w)
+    let z = m()
+    print(a)
+    z()
+}
+
+fn outer_bad() {
+    let w = [1, 2, 3]
+    let a = &w[0]
+    let m = outer(&w)
+    let z = m()
+    z()
+    print(a)   //~ W0301
+}
+
+// The row of a function names the changes of a closure that a closure
+// that it gives back makes, also through a field, and of a closure that a
+// clause makes.
+effect Op { fn op() }
+pub fn pub_outer(s: &Vec<u64>) -> fn() -> fn() { || cl1(s) }   //~ W0701
+struct M { f: fn() -> fn() }
+pub fn pub_in_field(s: &Vec<u64>) -> M { M { f: || cl1(s) } }   //~ W0701
+pub fn pub_in_clause(s: &Vec<u64>) { handle Op { fn op() { let z = cl1(s); resume(()) } } in { Op.op() } }   //~ W0701
+
 fn main() {
     made_only()
     run_after()
@@ -197,4 +228,5 @@ fn main() {
     put_ok()
     field_ok()
     stated_ok()
+    outer_ok()
 }

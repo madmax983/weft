@@ -7091,7 +7091,10 @@ the closure changes them. Three checks stay at the call: the call gives `call_mu
 of a `@ shared` parameter (W0402) and for a place that the stated row of the body does
 not name (W0703). A place of `row_muts` that the body also lends at a node of its own
 (`lends_mut`) stays in `muts` too, so the summary covers each change of the body (the
-summary check, gap 3). `apply::main` notes the places at the node in
+summary check, gap 3). A closure body has the part too: `summarize::closure` takes the places of
+`Handlers::row_muts_at`, and `made_effects` reads `row_muts` of each closure that the
+body gives back. A node of a clause body changes the places (a `mutates_at`): the copy
+of the clause at the node that runs it takes only `mutates_at`. `apply::main` notes the places at the node in
 `Handlers::row_muts_at`, and the summary of the caller adds the places of the interface
 to its own `row_muts`. So the changes stay row-only through a function that gives the
 closure on. Code of a caller that gets a closure that a callee made (`FnVal::Made`)

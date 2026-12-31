@@ -2211,7 +2211,7 @@ fn made_effects(
     for f in fns {
         if let super::summary::RetFn::Made(c) = f {
             if let Ok(cs) = sums.closure(*c) {
-                for (m, _) in &cs.muts {
+                for (m, _) in cs.muts.iter().chain(&cs.row_muts) {
                     let (k, wild) = match m.root {
                         IRoot::CaptureHeld(k) => (k, false),
                         IRoot::CaptureDeep(k) => (k, true),
@@ -2835,6 +2835,13 @@ pub fn closure(
     }
     out.muts.sort();
     out.muts.dedup();
+    // The changes of a closure that a callee of the body gives back
+    // (`Handlers::row_muts_at`): only in the row, as for a function.
+    for &(_, m) in fv.row_muts_at {
+        out.row_muts.extend(place(m));
+    }
+    out.row_muts.sort();
+    out.row_muts.dedup();
     let mut reads: Vec<IPlace> = facts
         .reads_at
         .iter()

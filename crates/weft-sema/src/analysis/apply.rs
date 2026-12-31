@@ -2799,7 +2799,10 @@ pub fn main(
     // as before the part `row_muts`: the node changes a place of a
     // `@ shared` parameter (the body must not give back a closure that
     // changes it, W0402), and a place that the stated row of the body does
-    // not name (W0703).
+    // not name (W0703). A node of a clause body changes them too: the copy
+    // of the clause at the node that runs it takes only `mutates_at`, so the
+    // row of the function keeps them (W0701), as before the part.
+    let in_clause = crate::factgen::handlers::clause_chain(cx.p, site.body).is_some();
     let mut row_only = Vec::new();
     for (m, idx) in &sum.row_muts {
         for p in places(cx, s, m, Base::Args)? {
@@ -2811,7 +2814,7 @@ pub fn main(
                 .any(|&r| at_or_below(facts, p, r) || at_or_below(facts, r, p));
             let unstated = facts.has_signature
                 && !facts.declared_mut.iter().any(|&d| at_or_below(facts, p, d));
-            if shared || unstated {
+            if shared || unstated || in_clause {
                 changed.push((p, *idx));
             } else {
                 row_only.push((p, *idx));
