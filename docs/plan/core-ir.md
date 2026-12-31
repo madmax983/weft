@@ -15221,7 +15221,10 @@ Test: `a_change_below_one_wildcard_group_is_in_when_the_mirror_holds`
 `gen` fact of `b` at the change. Mutation: without that fact, the check
 of the embedding fails (`EmbedError::Gen`). The guard: `read_after` reads
 `b` after the change; the checker accepts it, and the body stays out
-("a place that is not a group path"). `clear_picked` is in
+("a place that is not a group path"). (Later, track P, "The places of a
+callback result as built": the change has `writes_via` of `b`, so `b` is a
+mutable argument of the call too, and `read_after` is in. The guard of the
+test is now the change through the temporary only.) `clear_picked` is in
 (`split_sides_and_inline_fields_have_groups_of_their_own`), and `count`
 (`one_place_wildcards_are_wildcard_groups_when_the_mirror_holds`).
 

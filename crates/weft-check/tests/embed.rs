@@ -3299,9 +3299,11 @@ fn one_place_wildcards_are_wildcard_groups_when_the_mirror_holds() {
 /// invalidations than the checker. The mirror then gets these
 /// invalidations in its `gen` facts (`coarse_gens`), and `ir_refine`
 /// lets the mirror have more. No node reads `b` after the change, so the
-/// mirror holds. `read_after` reads `b` after the change: the checker
-/// accepts it, but the mirror with the larger change does not, so the body
-/// stays out (the guard).
+/// mirror holds. `read_after` reads `b` after the change. The change has
+/// `writes_via` of `b`, so `b` is a mutable argument of the call too, and
+/// rule 4 of B1m keeps it (track P, "The places of a callback result"):
+/// the body is in. The guard: with the change through the temporary only,
+/// the mirror kills `b`, and the read of `b` fails.
 #[test]
 fn a_change_below_one_wildcard_group_is_in_when_the_mirror_holds() {
     let src = "struct Inbox { items: Vec<u32>, n: u64 }
@@ -3368,11 +3370,32 @@ fn read_after(choose: fn(&Vec<Inbox>) -> &Inbox, boxes: &Vec<Inbox>) / mut(boxes
         "{:?}",
         embed_errors(&bad)
     );
-    // The guard: a read of `b` after the change.
-    assert_eq!(
-        body("read_after").err().copied(),
-        Some("a place that is not a group path")
-    );
+    // A read of `b` after the change: `b` is an argument of the change.
+    let r = body("read_after").unwrap_or_else(|e| panic!("`read_after` is out: {e}"));
+    assert!(embed_errors(r).is_empty(), "{:?}", embed_errors(r));
+    assert!(accepts(r));
+    let at = (0..r.nodes.len())
+        .find(|&n| match &r.nodes[n].instr {
+            EmbedInstr::Call { args } => {
+                args.iter().filter(|a| a.1).count() == 1 && args.iter().any(|a| !a.1)
+            }
+            _ => false,
+        })
+        .expect("a change through the source of the temporary");
+    // The guard: the change through the temporary only.
+    let (comps3, _) = mirrors_of(src);
+    let mut bad = comps3
+        .into_iter()
+        .find(|c| c.0 == "read_after")
+        .and_then(|c| c.1.into_iter().next())
+        .and_then(|b| b.1.ok())
+        .expect("in");
+    if let EmbedInstr::Call { args } = &mut bad.nodes[at].instr {
+        for a in args.iter_mut() {
+            a.1 = !a.1;
+        }
+    }
+    assert!(!embed_errors(&bad).is_empty() || !accepts(&bad));
 }
 
 /// A call that a `multi` resume runs again (`docs/plan/core-ir.md` 6, "The
