@@ -4713,7 +4713,7 @@ theorem noWait_or {env : Env} {tys : Tys} {B : BodyId → Prop}
     obtain ⟨⟨rfl, rfl, -, rfl, -⟩, -⟩ := e
     rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, -⟩
     · exact ⟨(fun e => by cases e), (fun _ _ _ e => by cases e; exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩), (fun _ _ e => by cases e)⟩
-    · exact ⟨unwTF0_noPend hk (vOf_framesU hnd hv) hTd hnk hnw hncR hncW,
+    · exact ⟨unwTF0_noPendF hk (vOf_framesU hnd hv) hTd hnk hnw hncR hncW,
         (fun _ _ _ e => by cases e; exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩), (fun _ _ e => by cases e)⟩
   · obtain ⟨_, _, _, _, _, _, hf, -⟩ := h
     exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e

@@ -561,9 +561,10 @@ theorem unwTF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
-    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held)
+    (hpd : ∀ fs, NoPend s fs → NoPend s' fs := by pend_keep) :
     UnwTF env tys B ann s' :=
-  h.elim (fun h => .inl (unwTF0_congr h hh hk hcp hf hl hct hn hsc hrt hsz hfh))
+  h.elim (fun h => .inl (unwTF0_congr h hh hk hcp hf hl hct hn hsc hrt hsz hfh hpd))
     (fun h => .inr (unwTP_congr h hh hk hcp hf hl hct hn hsc hrt hsz hfh))
 
 theorem unwTF_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}

@@ -181,7 +181,8 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hsp : ScopesKeepP s s' := by intro _ sc h _; exact ⟨sc, h, rfl, rfl, rfl, rfl, rfl⟩)
-    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held)
+    (hpd : ∀ fs, NoPend s fs → NoPend s' fs := by pend_keep) :
     StackInv env tys B ann s' := by
   rcases h with ⟨h0, hnc⟩ | h | h | h | h | h | h | ⟨h, hnf⟩ | h
   rotate_right
@@ -192,7 +193,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))))
   · exact .inr (.inr (.inr (.inr (.inl (unwT_congr h hh hk hcp hf hli hct (.of hsc hsz))))))
   · exact .ofT (.inr (unwTH_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))
-  · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh))
+  · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh) (hpd := hpd))
   · exact .ofFork (forkTop_congr h hh hk hcp hf hli hct hn hsc (.inl hrt) hsz hsp hfh) (hnf.keep hct)
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
