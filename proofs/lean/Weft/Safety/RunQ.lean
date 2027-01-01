@@ -1022,8 +1022,10 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       have hab := abort_sleep hP (hok.2.1 (htc ▸ hcn)).1 hS3 hnf hB.oth .cancelled hnu
       exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
           (parKeepAll_aborted hnu .cancelled)
-    · -- A program with no `spawn` has no child, so no task has a cancel.
-      exact ((hok.2.1 (htc ▸ hcn)).2 (hok.scope_none hS3.noSpawn)).elim
+    · -- The task is cancelled while it sleeps in a fresh clause (U5g.3 part A4).
+      have hab := abort_sleepF hP (hok.2.1 (htc ▸ hcn)).1 hS3 hB.oth .cancelled
+      exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2.d⟩, hab.2⟩
+          (parKeepAll_aborted hnu .cancelled)
     rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩ | ⟨-, hlf⟩
     rotate_right
     · -- The failure of a child woke the task: the unwinding up to the scope starts.
