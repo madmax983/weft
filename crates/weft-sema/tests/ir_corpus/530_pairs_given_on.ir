@@ -1,0 +1,642 @@
+fn f0 push_and_read(&(&Vec<u64>, &u64)) -> (): b0
+fn f1 give(&(&Vec<u64>, &u64)) -> (): b1
+fn f2 give_again(&(&Vec<u64>, &u64)) -> (): b2
+fn f3 give_a_copy(&(&Vec<u64>, &u64)) -> (): b3
+fn f4 push_and_count(&Vec<&Vec<u64>>) -> (): b4
+fn f5 give_list(&Vec<&Vec<u64>>) -> (): b5
+fn f6 two_places() -> (): b6
+fn f7 two_lists() -> (): b7
+fn f8 one_list_two_times() -> (): b8
+fn f9 into_the_list() -> (): b9
+fn f10 into_the_list_two_calls_down() -> (): b10
+fn f11 into_the_list_through_a_copy() -> (): b11
+fn f12 tie_then_give(&(&Vec<u64>, &u64)) -> (): b12
+fn f13 tie(&(&Vec<u64>, &u64)) -> (): b13
+fn f14 call_tie_then_give(&(&Vec<u64>, &u64)) -> (): b14
+fn f15 give_a_new_pair(&(&Vec<u64>, &u64)) -> (): b15
+fn f16 main() -> (): b16
+fn f17 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f18 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
+fn f19 Vec.get<T0>(&Vec<T0>, usize) -> &T0 / (): extern
+cap_env e0
+
+body b0: fn push_and_read; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call Vec.push<u64>(copy (*_1).0, const 1u64) / e0 -> [bb1]
+  bb1:
+    Dead(_2)
+    Print(copy (*_1).1)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b1: fn give; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  bb0:
+    _0 = call push_and_read(copy _1) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b2: fn give_again; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  bb0:
+    _0 = call give(copy _1) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b3: fn give_a_copy; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  _2: &(&Vec<u64>, &u64) (User `c`)
+  bb0:
+    Live(_2)
+    _2 = copy _1
+    _0 = call push_and_read(copy _2) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_2)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b4: fn push_and_count; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: &Vec<&Vec<u64>> (Param(0) `l`)
+  _2: () (Temp(Discarded))
+  _3: usize (Temp(Operand))
+  _4: usize (Temp(Operand))
+  _5: usize (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = const 0usize
+    Bounds((*_1), copy _3)
+    _2 = call Vec.push<u64>(copy (*_1)[_3], const 1u64) / e0 -> [bb1]
+  bb1:
+    Dead(_3)
+    Dead(_2)
+    Live(_4)
+    Live(_5)
+    _5 = const 1usize
+    Bounds((*_1), copy _5)
+    _4 = call Vec.len<u64>(copy (*_1)[_5]) / e0 -> [bb2]
+  bb2:
+    Print(copy _4)
+    _0 = const ()
+    Dead(_5)
+    Dead(_4)
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    UnwindExit
+
+body b5: fn give_list; cap_env e0; unwind_exit bb3
+  _0: () (Return)
+  _1: &Vec<&Vec<u64>> (Param(0) `l`)
+  bb0:
+    _0 = call push_and_count(copy _1) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb3)
+  bb3 (cleanup):
+    UnwindExit
+
+body b6: fn two_places; cap_env e0; unwind_exit bb15
+  _0: () (Return)
+  _1: Vec<u64> (User `v`)
+  _2: u64 (User `w`)
+  _3: (&Vec<u64>, &u64) (User `k`)
+  _4: &Vec<u64> (Temp(Operand))
+  _5: &u64 (Temp(Operand))
+  _6: () (Temp(Discarded))
+  _7: &(&Vec<u64>, &u64) (Temp(Operand))
+  _8: () (Temp(Discarded))
+  _9: &(&Vec<u64>, &u64) (Temp(Operand))
+  _10: () (Temp(Discarded))
+  _11: &(&Vec<u64>, &u64) (Temp(Operand))
+  _12: usize (Temp(Operand))
+  _13: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = const 2u64
+    Live(_3)
+    Live(_4)
+    _4 = &_1
+    Live(_5)
+    _5 = &_2
+    _3 = (move _4, move _5)
+    Dead(_5)
+    Dead(_4)
+    Live(_6)
+    Live(_7)
+    _7 = &_3
+    _6 = call give(move _7) / e0 -> [bb1, unwind: bb9]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Live(_8)
+    Live(_9)
+    _9 = &_3
+    _8 = call give_again(move _9) / e0 -> [bb2, unwind: bb7]
+  bb2:
+    Dead(_9)
+    Dead(_8)
+    Live(_10)
+    Live(_11)
+    _11 = &_3
+    _10 = call give_a_copy(move _11) / e0 -> [bb3, unwind: bb5]
+  bb3:
+    Dead(_11)
+    Dead(_10)
+    Live(_12)
+    Live(_13)
+    _13 = &_1
+    _12 = call Vec.len<u64>(move _13) / e0 -> [bb4]
+  bb4:
+    Print(copy _12)
+    _0 = const ()
+    Dead(_3)
+    Dead(_2)
+    Dead(_1)
+    Dead(_13)
+    Dead(_12)
+    Return
+  bb5 (cleanup):
+    Dead(_11)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_10)
+    Goto(bb11)
+  bb7 (cleanup):
+    Dead(_9)
+    Goto(bb8)
+  bb8 (cleanup):
+    Dead(_8)
+    Goto(bb11)
+  bb9 (cleanup):
+    Dead(_7)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_6)
+    Goto(bb11)
+  bb11 (cleanup):
+    Dead(_3)
+    Goto(bb12)
+  bb12 (cleanup):
+    Dead(_2)
+    Goto(bb13)
+  bb13 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb14)
+  bb14 (cleanup):
+    Dead(_0)
+    Goto(bb15)
+  bb15 (cleanup):
+    UnwindExit
+
+body b7: fn two_lists; cap_env e0; unwind_exit bb11
+  _0: () (Return)
+  _1: Vec<u64> (User `a`)
+  _2: Vec<u64> (User `b`)
+  _3: () (Temp(Discarded))
+  _4: &Vec<&Vec<u64>> (Temp(Operand))
+  _5: Vec<&Vec<u64>> (Temp(Borrowed))
+  _6: &Vec<u64> (Temp(Operand))
+  _7: &Vec<u64> (Temp(Operand))
+  _8: usize (Temp(Operand))
+  _9: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    _2 = vec[const 2u64]
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    Live(_6)
+    _6 = &_1
+    Live(_7)
+    _7 = &_2
+    _5 = vec[move _6, move _7]
+    _4 = &_5
+    _3 = call give_list(move _4) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_7)
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_8)
+    Live(_9)
+    _9 = &_1
+    _8 = call Vec.len<u64>(move _9) / e0 -> [bb2]
+  bb2:
+    Print(copy _8)
+    _0 = const ()
+    Dead(_2)
+    Dead(_1)
+    Dead(_9)
+    Dead(_8)
+    Return
+  bb3 (cleanup):
+    Dead(_7)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_6)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_5, Drop)
+    Dead(_5)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_4)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_3)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_2, Drop)
+    Dead(_2)
+    Goto(bb9)
+  bb9 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb10)
+  bb10 (cleanup):
+    Dead(_0)
+    Goto(bb11)
+  bb11 (cleanup):
+    UnwindExit
+
+body b8: fn one_list_two_times; cap_env e0; unwind_exit bb10
+  _0: () (Return)
+  _1: Vec<u64> (User `a`)
+  _2: () (Temp(Discarded))
+  _3: &Vec<&Vec<u64>> (Temp(Operand))
+  _4: Vec<&Vec<u64>> (Temp(Borrowed))
+  _5: &Vec<u64> (Temp(Operand))
+  _6: &Vec<u64> (Temp(Operand))
+  _7: usize (Temp(Operand))
+  _8: &Vec<u64> (Temp(Receiver))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    Live(_3)
+    Live(_4)
+    Live(_5)
+    _5 = &_1
+    Live(_6)
+    _6 = &_1
+    _4 = vec[move _5, move _6]
+    _3 = &_4
+    _2 = call give_list(move _3) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_6)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Dead(_2)
+    Live(_7)
+    Live(_8)
+    _8 = &_1
+    _7 = call Vec.len<u64>(move _8) / e0 -> [bb2]
+  bb2:
+    Print(copy _7)
+    _0 = const ()
+    Dead(_1)
+    Dead(_8)
+    Dead(_7)
+    Return
+  bb3 (cleanup):
+    Dead(_6)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_5)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindValue(_4, Drop)
+    Dead(_4)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_3)
+    Goto(bb7)
+  bb7 (cleanup):
+    Dead(_2)
+    Goto(bb8)
+  bb8 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb9)
+  bb9 (cleanup):
+    Dead(_0)
+    Goto(bb10)
+  bb10 (cleanup):
+    UnwindExit
+
+body b9: fn into_the_list; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Vec<u64> (User `v`)
+  _2: (&Vec<u64>, &u64) (User `k`)
+  _3: &Vec<u64> (Temp(Operand))
+  _4: &u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  _6: &(&Vec<u64>, &u64) (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    Live(_4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds(_1, copy _5)
+    _4 = &_1[_5]
+    _2 = (move _3, move _4)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    _6 = &_2
+    _0 = call give(move _6) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Dead(_6)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b10: fn into_the_list_two_calls_down; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Vec<u64> (User `v`)
+  _2: (&Vec<u64>, &u64) (User `k`)
+  _3: &Vec<u64> (Temp(Operand))
+  _4: &u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  _6: &(&Vec<u64>, &u64) (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    Live(_4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds(_1, copy _5)
+    _4 = &_1[_5]
+    _2 = (move _3, move _4)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    _6 = &_2
+    _0 = call give_again(move _6) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Dead(_6)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b11: fn into_the_list_through_a_copy; cap_env e0; unwind_exit bb6
+  _0: () (Return)
+  _1: Vec<u64> (User `v`)
+  _2: (&Vec<u64>, &u64) (User `k`)
+  _3: &Vec<u64> (Temp(Operand))
+  _4: &u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  _6: &(&Vec<u64>, &u64) (Temp(Operand))
+  bb0:
+    Live(_1)
+    _1 = vec[const 1u64]
+    Live(_2)
+    Live(_3)
+    _3 = &_1
+    Live(_4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds(_1, copy _5)
+    _4 = &_1[_5]
+    _2 = (move _3, move _4)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    _6 = &_2
+    _0 = call give_a_copy(move _6) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_1)
+    Dead(_6)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindValue(_1, Drop)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    Dead(_0)
+    Goto(bb6)
+  bb6 (cleanup):
+    UnwindExit
+
+body b12: fn tie_then_give; cap_env e0; unwind_exit bb4
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  _2: &u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call Vec.get<u64>(copy (*_1).0, const 0usize) / e0 -> [bb1]
+  bb1:
+    (*_1).1 = move _2
+    Dead(_2)
+    _0 = call push_and_read(copy _1) / e0 -> [bb2, unwind: bb3]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb4)
+  bb4 (cleanup):
+    UnwindExit
+
+body b13: fn tie; cap_env e0; unwind_exit bb2
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  _2: &u64 (Temp(Operand))
+  bb0:
+    Live(_2)
+    _2 = call Vec.get<u64>(copy (*_1).0, const 0usize) / e0 -> [bb1]
+  bb1:
+    (*_1).1 = move _2
+    Dead(_2)
+    _0 = const ()
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    UnwindExit
+
+body b14: fn call_tie_then_give; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_2)
+    _2 = call tie(copy _1) / e0 -> [bb1, unwind: bb3]
+  bb1:
+    Dead(_2)
+    _0 = call push_and_read(copy _1) / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_1)
+    Return
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b15: fn give_a_new_pair; cap_env e0; unwind_exit bb5
+  _0: () (Return)
+  _1: &(&Vec<u64>, &u64) (Param(0) `k`)
+  _2: (&Vec<u64>, &u64) (User `t`)
+  _3: &Vec<u64> (Temp(Operand))
+  _4: &u64 (Temp(Operand))
+  _5: usize (Temp(Operand))
+  _6: &(&Vec<u64>, &u64) (Temp(Operand))
+  bb0:
+    Live(_2)
+    Live(_3)
+    _3 = copy (*_1).0
+    Live(_4)
+    Live(_5)
+    _5 = const 0usize
+    Bounds((*(*_1).0), copy _5)
+    _4 = &(*(*_1).0)[_5]
+    _2 = (move _3, move _4)
+    Dead(_5)
+    Dead(_4)
+    Dead(_3)
+    Live(_6)
+    _6 = &_2
+    _0 = call push_and_read(move _6) / e0 -> [bb1, unwind: bb2]
+  bb1:
+    Dead(_2)
+    Dead(_6)
+    Dead(_1)
+    Return
+  bb2 (cleanup):
+    Dead(_6)
+    Goto(bb3)
+  bb3 (cleanup):
+    Dead(_2)
+    Goto(bb4)
+  bb4 (cleanup):
+    Dead(_0)
+    Dead(_1)
+    Goto(bb5)
+  bb5 (cleanup):
+    UnwindExit
+
+body b16: fn main; cap_env e0; unwind_exit bb7
+  _0: () (Return)
+  _1: () (Temp(Discarded))
+  _2: () (Temp(Discarded))
+  bb0:
+    Live(_1)
+    _1 = call two_places() / e0 -> [bb1, unwind: bb5]
+  bb1:
+    Dead(_1)
+    Live(_2)
+    _2 = call two_lists() / e0 -> [bb2, unwind: bb4]
+  bb2:
+    Dead(_2)
+    _0 = call one_list_two_times() / e0 -> [bb3, unwind: bb6]
+  bb3:
+    Return
+  bb4 (cleanup):
+    Dead(_2)
+    Goto(bb6)
+  bb5 (cleanup):
+    Dead(_1)
+    Goto(bb6)
+  bb6 (cleanup):
+    Dead(_0)
+    Goto(bb7)
+  bb7 (cleanup):
+    UnwindExit
