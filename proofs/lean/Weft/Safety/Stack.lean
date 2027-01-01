@@ -2811,6 +2811,45 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     (N ≠ [] → KontCell bd s f k ∧ NestBody env tys bd ∧ f.block ∈ preRegion bd ∧
       ¬ HasMulti env ∧ NoTmFn env)
 
+/-- A plain body (U5g.2): each terminator of a block that is not a cleanup block is a
+`Goto` or a `Switch` to blocks after it, a `Return` or an `Unreachable`. A frame of a plain
+body makes no frame and no record, and its jumps do not end the quantum. -/
+def PlainB (env : Env) (b : BodyId) : Prop :=
+  ∀ bd, env.prog.bodies[b]? = some bd → ∀ (j : Nat) (blk : Block), bd.blocks[j]? = some blk →
+    blk.cleanup = false →
+    (∃ n, blk.term.kind = .Goto n ∧ j < n) ∨
+      (∃ o arms d, blk.term.kind = .Switch o arms d ∧ j < d ∧ ∀ q ∈ arms.toList, j < q.2) ∨
+      blk.term.kind = .Return ∨ blk.term.kind = .Unreachable
+
+/-- A plain callee above a clause frame with a fresh continuation (U5g.2). The top frame
+`c` runs a plain body of the fragment (`PlainB`). The frame below is the clause frame `f`
+of body `bd`: it waits for `c` at a call of its region before the `resume`, and it goes
+on at a block of that region (`PreRes` of `pendNext f`). The other facts are the facts of
+`FreshInv` about the record `k`, with `c` on top of the disjoint frames. -/
+def FreshCall (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  ∃ (c : Frame) (cbd : Body) (f : Frame) (ws : List SFrame) (bd : Body) (k : Nat) (r : ContRec)
+    (f0 : Frame) (Q : List SFrame) (i : Nat) (cl : List Clause) (o : HEnv) (g : Frame)
+    (fs : List SFrame) (vk : VTy),
+    s.frames = .code c :: .code f :: ws ∧ ws = .clause k :: .code g :: fs ∧
+    B c.body ∧ env.prog.bodies[c.body]? = some cbd ∧
+    At env tys cbd (ann c.body).1 (ann c.body).2 s c ∧ c.chain = false ∧ c.owned = [] ∧
+    ViewsOk tys cbd s c (.code f :: ws) ∧ PreMove tys cbd s c ∧ PlainB env c.body ∧
+    c.henv = f.henv ∧ (∀ p ∈ c.henv, p.2 < s.nextId) ∧
+    B f.body ∧ env.prog.bodies[f.body]? = some bd ∧ Waits env tys B ann s f ws c.body ∧
+    f.chain = false ∧ (∃ P, P (pendNext f) ∧ PreRes env tys bd (ann f.body).2 vk P) ∧
+    List.Pairwise Disj (.code c :: .code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
+    Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
+    Chain env tys B ann s g.body g.henv fs ∧
+    s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
+    r.frames = .code f0 :: (Q ++ [.handle i cl o]) ∧ contFrames s = r.frames ∧
+    (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' → Settled r') ∧
+    Parked env tys B ann s f0 (Q ++ .handle i cl o :: .code g :: fs) vk ∧
+    (∀ p ∈ f0.henv, p.2 < s.nextId) ∧
+    ChainF env tys B ann s f0.body f0.henv (Q ++ .handle i cl o :: .code g :: fs) ∧
+    (∃ x ∈ cl, x.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
+    Q.head? ≠ some (.clause k) ∧ ¬ HasMulti env
+
 /-- `DropT` holds in a new state where the cells of the frame have the same contents. -/
 theorem dropT_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     {s s' : State} (g : Frame) (ws : List SFrame) (h : DropT env tys B s g ws)
