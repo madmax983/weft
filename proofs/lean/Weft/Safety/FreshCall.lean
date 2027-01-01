@@ -1458,4 +1458,62 @@ theorem fresh_call_entry (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact absurd (Nat.lt_of_lt_of_le (hWlt w ((fresh_rest_mem rfl w).mpr hw) l₂ a h₂) hs1)
         (Nat.not_lt.mpr hge)
 
+/-- The callee under `FreshCall` at the end of its block is at a `Return` or at another
+terminator (U5g.2). -/
+theorem freshCall_term {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (hs : FreshCall env tys B ann s)
+    (hk0 : ¬ ∀ c ws, s.frames = .code c :: ws → ∀ bd blk, env.prog.bodies[c.body]? = some bd →
+      bd.blocks[c.block]? = some blk → c.stmt < blk.stmts.size) :
+    (∀ c ws, s.frames = .code c :: ws → ∃ bd blk, env.prog.bodies[c.body]? = some bd ∧
+      bd.blocks[c.block]? = some blk ∧ c.stmt = blk.stmts.size ∧ blk.term.kind = .Return) ∨
+    (∀ c ws, s.frames = .code c :: ws → ∃ bd blk, env.prog.bodies[c.body]? = some bd ∧
+      bd.blocks[c.block]? = some blk ∧ c.stmt = blk.stmts.size ∧ blk.term.kind ≠ .Return) := by
+  obtain ⟨c, cbd, f, ws, -, -, -, -, -, -, -, -, -, -, -, hfr, -, -, hcb, hatc, -⟩ := hs
+  obtain ⟨-, -, ⟨blk, c0, i0, hblk, -, -, -, hle, -⟩, -⟩ := id hatc
+  have huniq : ∀ c' ws', s.frames = .code c' :: ws' → ∀ bd' blk',
+      env.prog.bodies[c'.body]? = some bd' → bd'.blocks[c'.block]? = some blk' →
+      c' = c ∧ bd' = cbd ∧ blk' = blk := by
+    intro c' ws' hfr' bd' blk' hb' hblk'
+    rw [hfr] at hfr'
+    have e1 := List.cons.inj hfr'
+    injection e1.1 with e3
+    subst e3
+    rw [hcb] at hb'; cases hb'
+    rw [hblk] at hblk'; cases hblk'
+    exact ⟨rfl, rfl, rfl⟩
+  have hst : c.stmt = blk.stmts.size := Nat.le_antisymm hle (Nat.not_lt.mp fun hlt =>
+    hk0 fun c' ws' hfr' bd' blk' hb' hblk' => by
+      obtain ⟨rfl, rfl, rfl⟩ := huniq c' ws' hfr' bd' blk' hb' hblk'
+      exact hlt)
+  by_cases hR : blk.term.kind = .Return
+  · refine .inl fun c' ws' hfr' => ?_
+    rw [hfr] at hfr'
+    have e1 := List.cons.inj hfr'
+    injection e1.1 with e3
+    subst e3
+    exact ⟨cbd, blk, hcb, hblk, hst, hR⟩
+  · refine .inr fun c' ws' hfr' => ?_
+    rw [hfr] at hfr'
+    have e1 := List.cons.inj hfr'
+    injection e1.1 with e3
+    subst e3
+    exact ⟨cbd, blk, hcb, hblk, hst, hR⟩
+
+/-- A state under `FreshCall` has the ownership invariant, and the `kept` table has no
+more entries than the heap. -/
+theorem freshCall_own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshCall env tys B ann s) :
+    OwnInv s ∧ s.kept.size ≤ s.heap.size := by
+  obtain ⟨c, cbd, f, ws, -, -, -, -, -, -, -, -, -, -, -, hfr, -, -, hcb, hatc, -⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hatc.pos
+  exact ⟨hinv.own, hinv.ksz⟩
+
+/-- The frames of a state under `FreshCall`. -/
+theorem freshCall_frames {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshCall env tys B ann s) :
+    ∃ (c f : Frame) (k : Nat) (g : Frame) (fs : List SFrame),
+      s.frames = .code c :: .code f :: .clause k :: .code g :: fs := by
+  obtain ⟨c, -, f, ws, -, k, -, -, -, -, -, -, g, fs, -, hfr, hws, -⟩ := h
+  exact ⟨c, f, k, g, fs, by rw [hfr, hws]⟩
+
 end Weft.Safety

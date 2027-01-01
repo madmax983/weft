@@ -11,6 +11,7 @@ import Weft.Safety.ReturnT
 import Weft.Safety.ResumeMulti
 import Weft.Safety.ResumeNest
 import Weft.Safety.Assert
+import Weft.Safety.FreshCall
 
 namespace Weft.Safety
 
@@ -1645,12 +1646,14 @@ runs with a fresh continuation (`FreshInv`), the task unwinds to its end (`UnwF`
 step D part 3), or the parked frames of a dropped continuation unwind on the frame that
 waits at the `handle` (`UnwD`, M9 step D part 4), or the frames up to a `with_timeout`
 mark unwind after a timeout (`UnwT`, U5b), or the same with a handler of the `fail`
-below them (`UnwTH`, U5e). -/
+below them (`UnwTH`, U5e), or a plain callee runs above the clause frame of a fresh
+continuation (`FreshCall`, U5g.2). -/
 def StackInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
     (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨ UnwT env tys B s ∨
-    UnwTH env tys B ann s ∨ UnwTF env tys B ann s ∨ (ForkTop env tys B ann s ∧ NoFresh s)
+    UnwTH env tys B ann s ∨ UnwTF env tys B ann s ∨ (ForkTop env tys B ann s ∧ NoFresh s) ∨
+    FreshCall env tys B ann s
 
 theorem StackInv.ofT {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
@@ -1665,7 +1668,12 @@ theorem StackInv.ofTF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem StackInv.ofFork {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : ForkTop env tys B ann s) (hnf : NoFresh s) : StackInv env tys B ann s :=
-  .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨h, hnf⟩))))))
+  .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨h, hnf⟩)))))))
+
+theorem StackInv.ofCall {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : FreshCall env tys B ann s) : StackInv env tys B ann s :=
+  .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr h)))))))
 
 /-- What a step of the current task gives to the other tasks: their cells keep their
 values, `Others` holds after the step, and the background facts of their stacks
@@ -2440,7 +2448,21 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
         (s'.flow = s.flow ∨ (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ PreMoveS env tys s') ∨
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
-  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks, her⟩, haa⟩ | hD | hT | hTH | hTF | hFK
+  rcases hs with ⟨h0, hnf⟩ | hf | ⟨⟨r, hu, hks, her⟩, haa⟩ | hD | hT | hTH | hTF | hFK | hFC
+  rotate_right
+  · -- A plain callee above the clause frame of a fresh continuation (U5g.2).
+    by_cases hk0 : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+        bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
+    · exact safe_mono _ s _ _ (stack_freshCall_stmt env tys B ann hP s hFC hO hk0)
+        fun _ _ h => ⟨⟨.ofCall h.1.1, h.1.2.steady⟩, others_okS hO h.2 h.1.2.steady,
+          .inl h.1.2.2.1⟩
+    rcases freshCall_term hFC hk0 with hRt | hRt
+    · exact safe_mono _ s _ _ (fresh_call_return env tys B ann hP s hFC hO hRt)
+        fun _ _ h => ⟨⟨.inr (.inl h.1.1), h.1.2.1.steady⟩, others_okS hO h.2 h.1.2.1.steady,
+          .inl h.1.2.2⟩
+    · exact safe_mono _ s _ _ (stack_freshCall_jump env tys B ann hP s hFC hO hRt)
+        fun _ _ h => ⟨⟨.ofCall h.1.1.1, h.1.1.2.steady⟩, others_okS hO h.1.2 h.1.1.2.steady,
+          .inl h.2⟩
   rotate_right
   · exact absurd hFK hnfk
   · by_cases htr : AtTimeoutRet env s
