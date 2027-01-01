@@ -1034,8 +1034,7 @@ theorem sleepF_unw {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨by rw [hrf]; exact List.cons_ne_nil _ _, hnkE⟩
   refine ⟨F, k, r, .code g :: P, rfl, hk, hrst, hU, hks', hkmV, hk', hkowS, hnk, hnw,
     (fun w hw => hnsc w (List.mem_append_left _ hw)), hGd, fun hV => ⟨[.code F], .code g :: P, rest, af,
-    false, k, r, hSf, hnd, hk', hrst, hkowS, hnk, hnw, (fun w hw => hnsc w (List.mem_append_left _ hw)),
-    (fun _ => .inl fun w hw => hnsc w (List.mem_append_right _ hw)), .inr ⟨F, rfl, hGd⟩, hV⟩, ?_, ?_, ?_⟩
+    false, k, r, hSf, hnd, hk', hrst, hkowS, hnk, hnw, (fun _ => .inl fun w hw => hnsc w hw), .inr ⟨F, rfl, hGd⟩, hV⟩, ?_, ?_, ?_⟩
   · exact othersKept_of_eq hSh hSk hSl
   · intro w hw l' a ha
     refine .inl ?_
