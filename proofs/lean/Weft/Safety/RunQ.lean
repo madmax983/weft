@@ -502,9 +502,16 @@ theorem quantumRoundN1 (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rcases hsl with hsl | hwd
       · obtain ⟨hS2, hfl2⟩ := sched_after_sleep hR1 hsl hnft
         exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr (.inl ⟨hS2, .inl hfl2⟩)⟩
-      · rcases hwd with hwd | ⟨-, ⟨h0', hnf', hta⟩, hOS⟩ | ⟨-, ⟨h0', hnf', hsa⟩, hOS⟩
+      · rcases hwd with hwd | ⟨-, ⟨h0', hnf', hta⟩, hOS⟩ | ⟨-, ⟨h0', hnf', hsa⟩, hOS⟩ |
+          ⟨⟨hW', hsd⟩, ⟨hOK, hO', hbg, hmf⟩, hfl'⟩
         · obtain ⟨hS2, hfl2⟩ := sched_after_wait hR1 hwd
           exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ => .inr (.inl ⟨hS2, .inl hfl2⟩)⟩
+        rotate_right
+        · -- A mark fires or a cancel aborts a task that sleeps in a fresh clause (U5g.3, P6).
+          have hR' := runBase_after_vstepG hR1.toRunBase hsd.vstep hOK hO' (hO'.toF' hW'.flat) hbg
+            hbg.2.2.2.2.2.2.1.1 hbg.2.2.2.2.2.2.1.2.2.1 hmf hW'.own.1 hW'.own.2
+          exact safe_pure _ _ _ ⟨(fun e => by cases e), fun _ =>
+            .inr (.inr ⟨hR', hW', hfl'.trans rfl, hsd.view.2.1⟩)⟩
         rotate_right
         · -- A call of `sim.run` adds a simulation (stage S).
           have hv := hsa.vstep
