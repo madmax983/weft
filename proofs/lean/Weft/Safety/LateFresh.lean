@@ -342,15 +342,19 @@ def DropG (env : Env) (s : State) (G : Frame) : Prop :=
   ∃ bd, env.prog.bodies[G.body]? = some bd ∧ NoPad bd G ∧ G.owned = [] ∧
     ∀ a ∈ ownList s bd G, ∃ v, s.heap[a]? = some (some v) ∧ NoLinT flatDepth v
 
+/-- The lent cells of the frame `G` are cells of the frames `Y` (P6 part 2). -/
+def LentBelow (G : Frame) (Y : List SFrame) : Prop :=
+  ∀ l ∈ G.lent, ∃ a, G.cells[l]? = some (some a) ∧ ∃ w ∈ Y, ∃ l', w.cellOf l' = some a
+
 /-- Frame `G` waits at a terminator with a pad, and the pad starts with `UnwindKont` of a
 local whose cell holds the fresh continuation `k` (U5g.7 part 3). The record `r` of `k`
-has frames. -/
-def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) : Prop :=
+has frames. The lent cells of `G` are cells of the frames `Y` below the clause mark. -/
+def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) (Y : List SFrame) : Prop :=
   ∃ (bd : Body) (blk : Block) (p : BlockId) (pblk : Block) (st : Stmt) (kl : LocalId) (a : Addr),
     env.prog.bodies[G.body]? = some bd ∧ G.chain = false ∧ bd.blocks[G.block]? = some blk ∧
     blk.stmts.size ≤ G.stmt ∧ blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧
     pblk.stmts[0]? = some st ∧ st.kind = .UnwindKont kl ∧ G.cells[kl]? = some (some a) ∧
-    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ NoUpE env
+    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ LentBelow G Y
 
 /-- The `UnwInvR` part of `UnwT` or `UnwTH`. -/
 theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -408,7 +412,7 @@ def UnwTF0G (Q : State → List SFrame → List SFrame → Nat → ContRec → B
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧
     SFrame.clause k ∉ r.frames ∧ SFrame.clause k ∉ W1 ∧
     Q s X W1 k r pre ∧
-    ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ (DropG env s G ∨ PadG env s G k r)) ∧
+    ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ (DropG env s G ∨ PadG env s G k r (W1 ++ rest))) ∧
     UnwV env tys B ann (vOf s X W1 rest h true k r)
 
 /-- The fact of `UnwTF0` about the children of the scopes of the unwinding: before its
