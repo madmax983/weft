@@ -1636,6 +1636,66 @@ theorem nestFwdB_sound {env : Env} {tys : Tys} {cb : Body} {P : BlockId → Prop
     · cases h
   | _ => simp [nestFwdB] at h
 
+/-- The check of `PlainB` (U5g.2). -/
+def plainBB (env : Env) (b : BodyId) : Bool :=
+  match env.prog.bodies[b]? with
+  | some bd => (List.range bd.blocks.size).all fun j => match bd.blocks[j]? with
+    | some blk => blk.cleanup || match blk.term.kind with
+      | .Goto n => decide (j < n)
+      | .Switch _ arms d => decide (j < d) && arms.toList.all (fun q => decide (j < q.2))
+      | .Return => true
+      | .Unreachable => true
+      | _ => false
+    | none => true
+  | none => true
+
+theorem plainBB_sound {env : Env} {b : BodyId} (h : plainBB env b = true) : PlainB env b := by
+  intro bd hb j blk hblk hcl
+  unfold plainBB at h
+  rw [hb] at h
+  simp only [List.all_eq_true, List.mem_range] at h
+  have h1 := h j (lt_of_getElem? hblk)
+  simp only [hblk, hcl, Bool.false_or] at h1
+  split at h1
+  · rename_i n hk
+    exact .inl ⟨n, hk, of_decide_eq_true h1⟩
+  · rename_i o arms d hk
+    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h1
+    exact .inr (.inl ⟨o, arms, d, hk, h1.1, h1.2⟩)
+  · rename_i hk
+    exact .inr (.inr (.inl hk))
+  · rename_i hk
+    exact .inr (.inr (.inr hk))
+  · cases h1
+
+/-- The check of `CallFwd` without the next block (U5g.2): a call of an item with a plain
+body, to a destination that is no task handle, in a program with no `multi` operation. -/
+def callFwdB (env : Env) (tys : Tys) (cb : Body) : TermKind → Bool
+  | .Call (.Fn fn _) _ dest _ (some _) _ => match env.prog.fns[fn]? with
+    | some d => match d.body with
+      | some cbi => plainBB env cbi && !tskOf tys cb dest.local && !hasMultiB env
+      | none => false
+    | none => false
+  | _ => false
+
+theorem callFwdB_sound {env : Env} {tys : Tys} {cb : Body} {P : BlockId → Prop} {b : BlockId}
+    {k : TermKind} {fn : FnId} {ty : Array TyId} {args : Array Operand} {dest : Place}
+    {caps : CapArgs} {nn : BlockId} {u : Option BlockId}
+    (hk : k = .Call (.Fn fn ty) args dest caps (some nn) u)
+    (h : callFwdB env tys cb k = true) (hlt : b < nn) (hP : P nn) :
+    CallFwd env tys cb P b k := by
+  subst hk
+  cases hd : env.prog.fns[fn]? with
+  | none => simp [callFwdB, hd] at h
+  | some d =>
+    cases hdb : d.body with
+    | none => simp [callFwdB, hd, hdb] at h
+    | some cbi =>
+      simp only [callFwdB, hd, hdb, Bool.and_eq_true, Bool.not_eq_true'] at h
+      obtain ⟨⟨hpl, htd⟩, hnm⟩ := h
+      exact ⟨fn, ty, args, dest, caps, nn, u, d, cbi, rfl, hd, hdb, plainBB_sound hpl, hlt, hP,
+        htd, fun hm => by rw [hasMultiB_of hm] at hnm; cases hnm⟩
+
 /-- The check of one block `b` of `PreRes` for the set `R`. -/
 def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R : List BlockId)
     (b : BlockId) : Bool :=
@@ -1647,7 +1707,8 @@ def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R :
     | .Perform _ _ _ _ n _ => (rootTB env cb blk.term.kind || nestFwdB env tys cb blk.term.kind) &&
         decide (b < n) && R.contains n
     | .Call (.Fn _ _) _ _ _ (some nn) _ =>
-      sleepPreB env tys cb ia b blk && decide (b < nn) && R.contains nn
+      (sleepPreB env tys cb ia b blk || callFwdB env tys cb blk.term.kind) && decide (b < nn) &&
+        R.contains nn
     | _ => false)
   | none => true
 
@@ -1688,11 +1749,13 @@ theorem resumeRB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {vk : 
         fun cap' op' args' dest' n' u' hk' => ?_⟩))
       · rw [hk] at hk'; cases hk'; exact hlt
       · rw [hk] at hk'; cases hk'; exact hin
-    · refine .inr (.inr (.inr (.inr (nestFwdB_sound hnB fun cap' op' args' dest' n' u' hk' => ?_))))
+    · refine .inr (.inr (.inr (.inr (.inl (nestFwdB_sound hnB fun cap' op' args' dest' n' u' hk' => ?_)))))
       rw [hk] at hk'; cases hk'; exact ⟨hlt, hin⟩
   · rename_i fn ty args dest caps nn u hk
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
-    exact .inr (.inr (.inr (.inl (sleepPreB_sound hk h1.1.1 h1.1.2 h1.2))))
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
+    obtain ⟨⟨hsl | hcf, hlt⟩, hin⟩ := h1
+    · exact .inr (.inr (.inr (.inl (sleepPreB_sound hk hsl hlt hin))))
+    · exact .inr (.inr (.inr (.inr (.inr (callFwdB_sound hk hcf hlt hin)))))
   · cases h1
 
 /-- The Bool check of `SleepT` (U5f.6a). -/
@@ -1844,6 +1907,57 @@ theorem retTB_sound {env : Env} {cb : Body} (h : retTB env cb = true) : RetT env
     refine .inr ⟨rootTB_sound h1.1, fun cap' op' args' dest' n' u' e => ?_⟩
     rw [hk] at e; cases e; exact h1.2
   · cases h1
+
+/-- The check of a block of `RetTS` (U5g.3 part B1): a block of `RetT`, or a call of
+`sleep` of `SleepPre` whose next block comes after the block, in a program with no
+`multi` operation. -/
+def retTermSB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (b : BlockId) (blk : Block) :
+    Bool :=
+  retTermB env cb b blk.term.kind || match blk.term.kind with
+    | .Call (.Fn _ _) _ _ _ (some nn) _ =>
+      !hasMultiB env && decide (b < nn) && sleepPreB env tys cb ia b blk
+    | _ => false
+
+/-- The check of `RetTS` (U5g.3 part B1). -/
+def retTSB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) : Bool :=
+  (List.range cb.blocks.size).all (fun b => match cb.blocks[b]? with
+    | some blk => blk.cleanup || retTermSB env tys cb ia b blk
+    | none => true) &&
+  match cb.blocks[cb.entry]? with
+  | some blk => !blk.stmts.isEmpty || blk.term.kind.unwindSucc.isNone
+  | none => true
+
+theorem retTSB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn}
+    (h : retTSB env tys cb ia = true) : RetTS env tys cb ia := by
+  simp only [retTSB, Bool.and_eq_true] at h
+  obtain ⟨h, he⟩ := h
+  refine ⟨fun b blk hb hcl => ?_, fun blk hb hz => ?_⟩
+  rotate_left
+  · rw [hb] at he
+    simp only [Bool.or_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at he
+    rcases he with he | he
+    · exact absurd (Array.isEmpty_iff_size_eq_zero.mpr hz) (by simp_all)
+    · exact he
+  simp only [List.all_eq_true, List.mem_range] at h
+  have h1 := h b (lt_of_getElem? hb)
+  rw [hb] at h1
+  simp only [hcl, Bool.false_or, retTermSB, Bool.or_eq_true] at h1
+  rcases h1 with h1 | h1
+  · unfold retTermB at h1
+    split at h1
+    · exact .inl ‹_›
+    · rename_i cap op args dest n u hk
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+      refine .inr (.inl ⟨rootTB_sound h1.1, fun cap' op' args' dest' n' u' e => ?_⟩)
+      rw [hk] at e; cases e; exact h1.2
+    · cases h1
+  · split at h1
+    · rename_i fn ty args dest caps nn u hk
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h1
+      obtain ⟨⟨hm, hlt⟩, hs⟩ := h1
+      exact .inr (.inr ⟨fun hm' => (by rw [hasMultiB_of hm'] at hm; cases hm),
+        sleepPreB_sound hk hs hlt trivial⟩)
+    · cases h1
 
 theorem srcBodyB_of {env : Env} {src : FnSrc} {b : BodyId} (h : SrcBody env src b) :
     srcBodyB env src = some b := by
@@ -2095,14 +2209,14 @@ theorem allAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId}
   exact ⟨fun b _ hB hb => abortB_sound (h.1 b hB) hb, innerOkB_sound h.2⟩
 
 /-- The check of `RetAbort` (M9 step D part 4, U5g). -/
-def retAbortB (env : Env) (tys : Tys) (bs : List BodyId) (cb : Body) : Bool :=
-  retTB env cb && allAbortB env tys bs && plainL tys cb cb.ret
+def retAbortB (env : Env) (tys : Tys) (bs : List BodyId) (ia : CellAnn) (cb : Body) : Bool :=
+  retTSB env tys cb ia && allAbortB env tys bs && plainL tys cb cb.ret
 
-theorem retAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId} {cb : Body}
-    (h : retAbortB env tys bs cb = true) : RetAbort env tys (· ∈ bs) cb := by
+theorem retAbortB_sound {env : Env} {tys : Tys} {bs : List BodyId} {ia : CellAnn} {cb : Body}
+    (h : retAbortB env tys bs ia cb = true) : RetAbort env tys (· ∈ bs) ia cb := by
   simp only [retAbortB, Bool.and_eq_true] at h
   obtain ⟨⟨h1, h2⟩, h3⟩ := h
-  exact ⟨retTB_sound h1, allAbortB_sound h2, h3⟩
+  exact ⟨retTSB_sound h1, allAbortB_sound h2, h3⟩
 
 /-- The check of a clause of a handler for a `perform` (M9 step B.2): a body of `bs` of
 `ClauseOk` with parameters of the shapes `ks`, whose entry block ends with a `resume`
@@ -2113,7 +2227,7 @@ def performClauseB (env : Env) (tys : Tys) (bs : List BodyId) (ks : List VTy) (v
     | some cbb => match cbb.kont with
       | some (kl, _) => clauseOkB env tys b cbb kl &&
         decide ((parsOf cbb).map (kindOf tys cbb) = ks.map some) &&
-        (resumeRB env tys cbb (initA cbb) vk || retAbortB env tys bs cbb)
+        (resumeRB env tys cbb (initA cbb) vk || retAbortB env tys bs (initA cbb) cbb)
       | none => false
     | none => false
 
@@ -2121,7 +2235,7 @@ theorem performClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {ks : Li
     {vk : VTy} {b : BodyId} (h : performClauseB env tys bs ks vk b = true) :
     ∃ cbb kl, b ∈ bs ∧ ClauseOk env tys b cbb kl ∧
       (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-      (ResumeR env tys cbb (anno env b).2 vk ∨ RetAbort env tys (· ∈ bs) cbb) := by
+      (ResumeR env tys cbb (anno env b).2 vk ∨ RetAbort env tys (· ∈ bs) (anno env b).2 cbb) := by
   simp only [performClauseB, Bool.and_eq_true, List.contains_iff_mem] at h
   obtain ⟨hm, h⟩ := h
   split at h
@@ -2280,7 +2394,7 @@ theorem performUserB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body
         hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
         ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
           (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-          (ResumeR env tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) cbb) := by
+          (ResumeR env tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) (anno env p.2).2 cbb) := by
   unfold performUserB at h
   obtain ⟨l, pd⟩ := dest
   simp only [Bool.and_eq_true, Array.isEmpty_iff] at h
@@ -2365,7 +2479,7 @@ theorem performB_sound {env : Env} {tys : Tys} {bs : List BodyId} {bd : Body} {i
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, p.2 ∈ bs ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-            (ResumeR env tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) cbb)) ∨
+            (ResumeR env tys cbb (anno env p.2).2 vk ∨ RetAbort env tys (· ∈ bs) (anno env p.2).2 cbb)) ∨
         FailOk env tys (· ∈ bs) e d ks ∨ RootOk env tys bd e d op dest) := by
   unfold performB at h
   split at h
@@ -2605,7 +2719,7 @@ def tmClauseB (env : Env) (tys : Tys) (bs : List BodyId) (b : BodyId) : Bool :=
     | some cbb => match cbb.kont with
       | some (kl, _) => clauseOkB env tys b cbb kl &&
         decide ((parsOf cbb).map (kindOf tys cbb) = [some VTy.str]) &&
-        ((List.range cbb.locals.size).all fun l => !upvarL cbb l) && retAbortB env tys bs cbb
+        ((List.range cbb.locals.size).all fun l => !upvarL cbb l) && retAbortB env tys bs #[] cbb
       | none => false
     | none => false
 
@@ -2613,7 +2727,7 @@ theorem tmClauseB_sound {env : Env} {tys : Tys} {bs : List BodyId} {b : BodyId}
     (h : tmClauseB env tys bs b = true) :
     ∃ cbb kl, b ∈ bs ∧ ClauseOk env tys b cbb kl ∧
       (parsOf cbb).map (kindOf tys cbb) = [some VTy.str] ∧ (∀ l, upOf cbb l = none) ∧
-      RetAbort env tys (· ∈ bs) cbb := by
+      RetAbort env tys (· ∈ bs) #[] cbb := by
   simp only [tmClauseB, Bool.and_eq_true, List.contains_iff_mem] at h
   obtain ⟨hm, h⟩ := h
   split at h

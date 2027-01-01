@@ -500,8 +500,9 @@ def EndKeep (s s' : State) : Prop :=
 
 /-- `taskFrames` reads only the task records and the running task. -/
 theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur)
-    (hm : templFrames s' = templFrames s) : taskFrames s' = taskFrames s := by
-  unfold taskFrames otherTaskFrames; rw [ht, hc, hm]
+    (hm : templFrames s' = templFrames s) (hh : heldFrames s' = heldFrames s) :
+    taskFrames s' = taskFrames s := by
+  unfold taskFrames otherTaskFrames stackFrames; rw [ht, hc, hm, hh]
 
 /-- The facts of a task end that the stack proof reads. -/
 theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -521,14 +522,17 @@ theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
   have h1 : taskFrames { s3 with flow := .done } = taskFrames D := by
     show taskFrames s3 = _
     unfold taskFrames otherTaskFrames
-    rw [e.size, e.cur, templFrames_of_conts e.conts]
-    congr 2
+    rw [templFrames_of_conts e.conts, heldFrames_of e.conts e.cur]
+    unfold stackFrames
+    rw [e.size, e.cur]
+    congr 3
     funext i
     split
     · rfl
     · rw [e.tf i]
   rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1
-    (templFrames_of_conts hDv.2.2.2.2.2.2.2.2), taskFrames_modify_cur]
+    (templFrames_of_conts hDv.2.2.2.2.2.2.2.2) (heldFrames_of hDv.2.2.2.2.2.2.2.2 hDv.1),
+    taskFrames_modify_cur]
 
 /-- The end of the task does not change the number of simulations (stage S). -/
 theorem Ended.simsz {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -568,7 +572,7 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   obtain ⟨hE, hh, hk, hcp, hli, hct, hn⟩ := hE
   obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
   refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j _ hj => ?_, ?_⟩, ?_, ?_,
-    fun k r h => hnf k r (by rw [← hct]; exact h)⟩
+    fun k r h ho => hnf k r (by rw [← hct]; exact h) (by rw [hcur] at ho; exact ho)⟩
   · obtain ⟨h1, h2, h3, h4⟩ := hOK w hw (htf w hw) l a ha
     refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e,
       fun b hb => by have k := h4 b hb; unfold Keeps at k ⊢; rw [hh]; exact k⟩
@@ -582,15 +586,13 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2⟩
   · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
       by rw [hE.simsz]; exact hbg.2.2.2.2.2.1,
-      hbg.2.2.2.2.2.2.trans (templEq_of_conts hct)⟩
+      hbg.2.2.2.2.2.2.1.trans (templEq_of_conts hct), hbg.kmA.trans (KMineAll.of_eq hct) hbg.2.1 hbg.2.2.2.2.1.2.1⟩
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [hli]; done) | (apply linsUp_of_eq; rw [hli]; rfl) | (rw [hli]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
     · refine .inr ⟨w, ?_, l, hl⟩
       have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
-      rw [hT] at hw'
-      unfold contFrames at hw'
-      rw [hct] at hw'
+      rw [hT, contFrames_of_conts hct hcur] at hw'
       exact hw'
   · rw [hk, hh]; exact hks
 
@@ -657,7 +659,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
-    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF | ⟨hFK, -⟩
+    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF | ⟨hFK, -⟩ | hFC
+  rotate_right
+  · exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    obtain ⟨_, _, _, _, _, hfr⟩ := freshCall_frames hFC
+    rw [hfr] at hfr'; simp at hfr'
   rotate_right
   · exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
@@ -826,7 +833,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).sims = _
     rw [endState_eq]; rfl
   have hncP : contFrames s2 = [] := by
-    unfold contFrames at hnc ⊢; rw [hPct]; exact hnc
+    rw [contFrames_of_conts hPct hPcur]; exact hnc
   have htP : taskFrames s2 = taskFrames s := by
     show taskFrames (popState (storeCell s a .moved) bd f []) = _
     rw [taskFrames_popState, taskFrames_storeCell]
@@ -866,7 +873,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
       fun j _ hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm]),
-      templEq_of_conts hPct⟩
+      templEq_of_conts hPct, KMineAll.of_eq hPct⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -883,7 +890,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact ⟨⟨w, D, s3, by rw [hw']; exact hfits, h1, h3.trans he2, by rw [h4, ht2, hc2], h5, h6⟩,
     endKeep_of_eq (Q := (· = TaskRes.ok v)) ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩ hOK hbg hownP (by rw [hPk, hPs]; exact hinv.ksz)
       (htf := fun _ h => htP ▸ h)
-      fun k r h => hnf k r (by rw [← hPct]; exact h)⟩
+      fun k r h ho => hnf k r (by rw [← hPct]; exact h) (by rw [hPcur] at ho; exact ho)⟩
 
 /-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
 with the result of the unwinding. A child of a scope ends here only with a cancel: the end
@@ -897,7 +904,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
   have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩
   have hbg : BgKeep s s :=
     ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _,
-      Nat.le_refl _, .refl _⟩
+      Nat.le_refl _, .refl _, KMineAll.of_eq rfl⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>
@@ -926,7 +933,11 @@ theorem unwEnd_facts {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId
     ∃ r, after = .finish r ∧ EndR r ∧ AllAbort env tys B ∧ NoFresh s := by
   have he : UnwEnd s := ⟨after, pre, hfr⟩
   rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h | ⟨hF, -⟩
+    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h | ⟨hF, -⟩ |
+    hFC
+  rotate_right
+  · obtain ⟨_, _, _, _, _, hfr2⟩ := freshCall_frames hFC
+    rw [hfr] at hfr2; cases hfr2
   rotate_right
   · obtain ⟨_, _, _, _, hfr2, -⟩ := hF
     rw [hfr] at hfr2; cases hfr2

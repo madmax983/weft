@@ -62,6 +62,9 @@ structure FrameF (tys : Tys) (bd : Body) (s : State) (f : Frame) (c i : Cells) :
   lentU : ∀ l ∈ f.lent, upvarL bd l = true ∧ ∃ a : Addr, f.cells[l]? = some (some a)
   fcell : ∀ l : LocalId, bd.foreign l = true → i.has l = true → ∃ a : Addr, f.cells[l]? = some (some a)
   novref : ∀ r : LocalId, i.has r = true → vrefOf tys bd r = none
+  /-- Only a continuation local holds a continuation value (U5g.3). -/
+  kvl : ∀ (l : LocalId) (a : Addr) (k : Nat), bd.foreign l = false → f.cells[l]? = some (some a) →
+    s.heap[a]? = some (some (.kont k)) → kontOf tys bd l = true
 
 theorem FrameInv.toF {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i)
@@ -70,7 +73,8 @@ theorem FrameInv.toF {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     FrameF tys bd s f c i :=
   ⟨h.noEnv, fun l a _ ha => h.live l a ha, h.distinct, h.cell, fun l _ => h.init l, h.fsz, h.csz,
     fun l a v k _ => h.flatv l a v k, fun l hl => ⟨(h.lent l hl).1,
-      by obtain ⟨-, a, ha, -⟩ := h.lent l hl; exact ⟨a, ha⟩⟩, hfc, hnv⟩
+      by obtain ⟨-, a, ha, -⟩ := h.lent l hl; exact ⟨a, ha⟩⟩, hfc, hnv,
+    fun l a k _ ha hv => (h.kmall l a k ha hv).1⟩
 
 /-- `FrameF` holds in a new state where the own cells of the frame keep their values or
 their shapes, and their `kept` marks. -/
@@ -81,7 +85,7 @@ theorem FrameF.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Ce
     FrameF tys bd s' f c i := by
   refine ⟨h.noEnv, fun l a hfo ha => ?_, h.distinct, h.cell,
     fun l hfo hl hn hvn hvr ho hf hkt hsct htkt hitr hsr => ?_, h.fsz, h.csz,
-    fun l a v k hfo ha hv hk hf => ?_, h.lentU, h.fcell, h.novref⟩
+    fun l a v k hfo ha hv hk hf => ?_, h.lentU, h.fcell, h.novref, fun l a k hfo ha hv => ?_⟩
   · obtain ⟨hk, v, hv, hf⟩ := h.live l a hfo ha
     exact ⟨by rw [(hh l a hfo ha).2]; exact hk, keeps_cellVal (hh l a hfo ha).1 hv hf⟩
   · obtain ⟨a, v, k, ha, hv, hk, hvk⟩ := h.init l hfo hl hn hvn hvr ho hf hkt hsct htkt hitr hsr
@@ -90,6 +94,9 @@ theorem FrameF.keep {tys : Tys} {bd : Body} {s s' : State} {f : Frame} {c i : Ce
   · rcases (hh l a hfo ha).1 with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
     · exact h.flatv l a v k hfo ha (e ▸ hv) hk hf
     · rw [h2] at hv; cases hv; exact addrFree_of_flat hf' hv'
+  · rcases (hh l a hfo ha).1 with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
+    · exact h.kvl l a k hfo ha (e ▸ hv)
+    · rw [h2] at hv; cases hv; exact absurd rfl (noKont_of_valOk hv' hf' k)
 
 /-- An upvar local is a foreign local. -/
 theorem foreign_of_upvarL {bd : Body} {l : LocalId} (h : upvarL bd l = true) :
@@ -118,6 +125,8 @@ structure LentCell (tys : Tys) (bd : Body) (s : State) (l : LocalId) (a : Addr) 
   vecs : (vecOf tys bd l).isSome = true → ∃ b : Addr, s.heap[a]? = some (some (.vec b (vecOf tys bd l)))
   flatv : ∀ (v : Val) (k : VTy), s.heap[a]? = some (some v) → kindOf tys bd l = some k →
     k.flat → AddrFree flatDepth v
+  /-- Only a continuation local holds a continuation value (U5g.3). -/
+  kvl : ∀ k : Nat, s.heap[a]? = some (some (.kont k)) → kontOf tys bd l = true
 
 /-- `LentCell` holds in a new state where the cell keeps its value or its shape, and its
 `kept` mark. -/
@@ -125,7 +134,7 @@ theorem LentCell.keep {tys : Tys} {bd : Body} {s s' : State} {l : LocalId} {a : 
     (h : LentCell tys bd s l a) (hk : Keeps s s' a)
     (hkt : s'.kept.getD a false = s.kept.getD a false) : LentCell tys bd s' l a := by
   refine ⟨⟨by rw [hkt]; exact h.live.1, ?_⟩, fun hn hvn hvr ho hf hkt' hsct htkt hitr hsr => ?_,
-    fun hv0 => ?_, fun v k hv hkd hf => ?_⟩
+    fun hv0 => ?_, fun v k hv hkd hf => ?_, fun k hv => ?_⟩
   · obtain ⟨v, hv, hf⟩ := h.live.2
     exact keeps_cellVal hk hv hf
   · obtain ⟨v, k, hv, hkd, hvk⟩ := h.init hn hvn hvr ho hf hkt' hsct htkt hitr hsr
@@ -136,6 +145,9 @@ theorem LentCell.keep {tys : Tys} {bd : Body} {s s' : State} {l : LocalId} {a : 
   · rcases hk with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
     · exact h.flatv v k (e ▸ hv) hkd hf
     · rw [h2] at hv; cases hv; exact addrFree_of_flat hf' hv'
+  · rcases hk with e | ⟨k', w, w', ⟨-, hf'⟩, -, h2, -, hv'⟩
+    · exact h.kvl k (e ▸ hv)
+    · rw [h2] at hv; cases hv; exact absurd rfl (noKont_of_valOk hv' hf' k)
 
 /-- A copy keeps the shape of a value: a value with no linear id gives a copy with none. -/
 theorem cellVal_cpV {tys : Tys} {bd : Body} {l : LocalId} {v : Val} (m : List (Addr × Addr))
@@ -204,7 +216,7 @@ theorem FrameF.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i :
       (fun l _ _ ht => by rw [(hfl l).2.2.2.2.2.2.1] at ht; cases ht)⟩,
     (fun l hl => ?_), (fun l a v k ha hv hk hf => ?_),
     (fun l _ hv => by rw [(hfl l).2.2.2.2.2.2.2.1] at hv; cases hv),
-    (fun l _ _ hv => by rw [(hfl l).2.2.2.2.2.2.2.2] at hv; cases hv)⟩
+    (fun l _ _ hv => by rw [(hfl l).2.2.2.2.2.2.2.2] at hv; cases hv), fun l a k ha hv => ?_⟩
   · obtain ⟨x, hx, rfl⟩ := hc' l a ha
     cases hfo : bd.foreign l with
     | true =>
@@ -262,6 +274,25 @@ theorem FrameF.copy {tys : Tys} {bd : Body} {s s2 : State} {g g' : Frame} {c i :
           have h0 := h.flatv l x v0 k hfo hx e hk hf
           simp only [Option.map_some, Option.some.injEq, cpV_free h0] at hv
           exact hv ▸ h0
+  · exfalso
+    obtain ⟨x, hx, rfl⟩ := hc' l a ha
+    have hko : kontOf tys bd l = false := (hfl l).2.2.2.2.1
+    cases hfo : bd.foreign l with
+    | true =>
+      obtain ⟨e, hL, -⟩ := hlc l x hfo hx
+      rw [e] at hv; rw [hL.kvl k hv] at hko; cases hko
+    | false =>
+      rw [(hcp l x hfo hx).1] at hv
+      cases e : s.heap[x]? with
+      | none => rw [e] at hv; cases hv
+      | some o =>
+        cases o with
+        | none => rw [e] at hv; cases hv
+        | some v0 =>
+          rw [e] at hv
+          cases v0 <;> simp [cpV] at hv
+          subst hv
+          rw [h.kvl l x _ hfo hx e] at hko; cases hko
 
 
 /-- `FrameF.copy` from the whole frame invariant, where each foreign local has a cell and no

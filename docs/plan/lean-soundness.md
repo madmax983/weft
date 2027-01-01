@@ -3445,6 +3445,58 @@ the run is the run of `root_step` (`root_frame`, now shared by both). Checks: `r
 `m9x`, `mue` follow the new check. Yield: 816 scalar, 562 program (203 with a call). The
 full plan steps above (a fresh clause in a chain, suspension) stay open.
 
+**As built (U5g.2, 2027-01-01).** The full `Chain` case of step 2 is not built. A smaller
+case covers the calls that a clause makes before its `resume`: a callee frame `c` of a
+plain body (`PlainB`: only forward `Goto` and `Switch`, `Return` and `Unreachable` in its
+blocks that are not cleanup blocks, so no call and no `perform`) is on top of the clause
+frame `f`, `f` waits at the call in its pre region, and the mark of the fresh record is
+below `f` (`FreshCall`, the 9th case of `StackInv`). A clause frame in its pre region is
+not in its after region, so `f` has the facts of `Waits` with no `kont` field (`WaitsN`).
+The steps: a call of a plain body under `FreshInv` gives `FreshCall` (`fresh_call_entry`);
+the statements and jumps of `c` keep it (`stack_freshCall_stmt`, `stack_freshCall_jump`);
+the `Return` of `c` gives `FreshInv` again, with the frames of the continuation below
+(`stack_returnC`, `fresh_call_return`). `PreRes` gets the case `CallFwd` (the next block
+comes after the block, the destination is no task handle, the program has no `multi`
+operation), and the check is `callFwdB` with `plainBB`. Mutations `mu5a` to `mu5d`. The
+acc4 corpus has no clause that calls a user body before its `resume` (the 18 calls are
+calls of the native `sleep`), so its yield does not change; the new program
+`clause_call_pre.wf` adds 5 bodies. Yield: 1301 scalar, 999 program (378 with a call), on
+201 programs.
+
+**As built (U5g.3 parts A and B1, 2027-01-01).** A survey of the 18 acc4 bodies that
+U5g.2 left out shows that each one is a clause that calls `sleep` and then returns
+without a `resume`, so it drops its continuation. Part A gives the facts for more than one
+task, part B1 gives the sleep in such a clause.
+
+- Part A, the records of a task that is not running. Each record has a ghost owner, the
+  task that made it (`ContRec.owner`; `perform` sets `s.cur`). `NoFresh` is relative to
+  the running task: a record that is not fresh, or whose owner is the running task, is
+  `Settled`. The last conjunct of `BgKeepG` is `KMineAll`: a step makes fresh records only
+  for the running task, it does not change a fresh record of another task (`HeldSame`),
+  and it keeps `Settled` records (`SettledUp`). The fresh records of task `j` are
+  `recsOf s j`, and its frames are `TaskFr s j = flatU (StackOf s j) ++ recsOf s j`: the
+  separation facts (`Sep`, `MarkSep`, `SepT`) read these frames, so they stay at a switch
+  (`Sep.sw`, `Sep.step`). The task invariant has one more conjunct: a task that holds a
+  fresh record sleeps in a clause of `SleepF` (`HasFresh`, `TaskInv`, `sleepF_sw`,
+  `sleepF_keep`). `OthFree` (the last field of `RunBase`, `SchedN` and `SchedN0`) says that
+  the owner of each fresh record is a task and that each other record is `Settled`.
+  `FreshSl` no longer needs one task.
+- Part B1, a clause of `RetAbort` can call `sleep`. `RetTS` is `RetT` with one more case:
+  in a program with no `multi` operation, a block can end with a call of `sleep` of
+  `SleepPre` whose next block comes after the block. `RetAbort` takes the annotation of
+  the init cells and holds `RetTS` (a clause of the `fail` of a timeout uses the empty
+  annotation, so it has no such call: `RetAbort.anyIa`). `SleepF` holds `PreRes` or
+  `RetAbort`, so `sleep_fresh_pre` and `sleep_wakeF` cover the sleep of such a clause. The
+  checks are `retTermSB` and `retTSB`. Mutations `mu5e` to `mu5g`. The new program
+  `clause_sleep_abort.wf` adds 4 bodies. Yield: 1305 scalar, 1003 program (381 with a call), on 202 programs.
+
+The 18 bodies are still out. `SleepPre` still asks for a program with no `spawn` and no
+scope (`NoKidsE`). In `interrupt_clause_value.wf` and `interrupt_wait_clause_value.wf` the
+clause returns a linear value (`plainL` fails): the value must stay live through the
+unwinding of the continuation, and an outer timeout can interrupt that unwinding (part
+B2, a local trial gives +9 bodies). In `child_fail_dropped.wf` the continuation holds a
+scope with a child task (U5g.4), and its clause installs a handler.
+
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
 `clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and

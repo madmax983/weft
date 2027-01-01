@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Switch.lean"
 s = p.read_text()
-old = "  (∀ j x, TmIn x (StackOf s j) → x < s.nextId) ∧\n"
+old = "  (∀ j x, TmIn x (StackOf s j ++ recsOf s j) → x < s.nextId) ∧\n"
 assert s.count(old) == 1
 p.write_text(s.replace(old, "  True ∧\n"))

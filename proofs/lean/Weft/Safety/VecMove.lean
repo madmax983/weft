@@ -61,7 +61,12 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
     h.tsks.keep (fun x hx hkx => ?_) (fun _ _ => rfl) (fun x a hkx ha => ?_) (fun _ _ hc => hc)
       (ScopesKeep.of_eq (by simp [storeCell, scopes_dropBufs]) (by simp [storeCell, cur_dropBufs])),
-    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_, ?_⟩
+    lent_mono h.lent (TailSub.of_eq (by rw [hSf])) rfl (fun _ _ => rfl), ?_, ?_, ?_,
+    kmall_of h.kmall (by simp [storeCell, conts_dropBufs]) (by simp [storeCell, cur_dropBufs])
+      fun x a k hx hv => by
+        by_cases ne : x = l
+        · subst ne; rw [hb] at hx; cases hx; rw [hSb] at hv; cases hv
+        · exact ⟨hx, by rw [← hcell x a hx ne]; exact hv⟩⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]
@@ -439,7 +444,8 @@ theorem vref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_vref hrv] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_vref hrv)
       fun _ _ _ _ => not_heavyL (vecOf_of_vref hrv) (ownOf_of_vref hrv),
-    srefs_set h ha hasz hsz (srefOf_of_vref hrv)⟩
+    srefs_set h ha hasz hsz (srefOf_of_vref hrv),
+    kmall_storeCell h.kmall hasz ha h.distinct (by rw [hvb0]; kont_no)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

@@ -70,7 +70,15 @@ theorem bind_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
   have hkd := kindOf_depth hk
   refine ⟨topIs_withTop s f _ hinv.top, hinv.noEnv.lend hl henv, ?_, ?_,
     ?_, ?_, ?_, by rw [hH, hK]; exact hinv.ksz, by simp [lendCell, size_run, hinv.fsz],
-    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    by simp [size_run, hinv.csz], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    kmall_of hinv.kmall (conts_withTop _ _) (by rw [cur_withTop]) fun j b kk hb hvb => by
+      rw [hC] at hb; rw [hH] at hvb
+      by_cases he : l = j
+      · simp only [he, ↓reduceIte, Option.some.injEq] at hb
+        subst hb; rw [hv] at hvb; cases hvb
+        exact absurd rfl (noKont_of_valOk hvk hkd kk)
+      · simp only [he, ↓reduceIte] at hb
+        exact ⟨hb, hvb⟩⟩
   · intro l' a' ha'
     rw [hC] at ha'
     rw [hH, hK]
