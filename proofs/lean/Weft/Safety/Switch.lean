@@ -698,8 +698,9 @@ theorem recsOf_keep {s s' : State} (hk : KMineAll s s') {j : Nat} (hj : j ≠ s.
     rw [← Array.getElem?_toList] at hr0; exact List.mem_of_getElem? hr0
   · exact absurd (e0.symm.trans ho) (Ne.symm hj)
 
-/-- With `KMine` for each record, a task that does not run has no fresh record. -/
-theorem recsOf_nil_of {s : State} (h : ∀ k, KMineC s.conts s.cur k) {j : Nat} (hj : j ≠ s.cur) :
+/-- A task that is the owner of no fresh record has no fresh record frames. -/
+theorem recsOf_nil {s : State} {j : Nat}
+    (h : ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.owner ≠ j) :
     recsOf s j = [] := by
   apply List.eq_nil_iff_forall_not_mem.mpr
   intro w hw
@@ -707,7 +708,7 @@ theorem recsOf_nil_of {s : State} (h : ∀ k, KMineC s.conts s.cur k) {j : Nat} 
   obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
   have hk1 : s.conts[k]? = some r := by
     rw [← Array.getElem?_toList, ← e]; exact List.getElem?_eq_getElem hk
-  exact hj (ho.symm.trans (h k r hk1 hst))
+  exact h k r hk1 hst ho
 
 /-- All frames of task `j`: its stack with the frames of its unwindings, and its fresh
 records (U5g.3). -/

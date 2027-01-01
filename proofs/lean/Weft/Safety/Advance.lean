@@ -61,7 +61,7 @@ theorem RunBase.lift {env : Env} {tys : Tys} {B : BodyId → Prop}
   exact ⟨hq.cur, hq.sims, hq.qsize, hsep, ho, hT,
     fun j hj hjc => hq.task j hj hjc, hq.q, hq.tm, ScopesOk.congr h.scopes e.scopes, hh,
     h1, ⟨t, by rw [hrun]; exact ht, hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩,
-    h.ofr.congr e.conts e.cur⟩
+    h.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩
 
 /-! ## A timer wakes a task that sleeps -/
 

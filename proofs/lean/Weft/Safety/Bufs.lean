@@ -1984,34 +1984,24 @@ theorem ContsSame.kmineA {s s' : State} (h : ContsSame s s') : KMineAll s s' := 
   · obtain ⟨r', hr', hs⟩ := h.2.1 k r hr
     rw [hr', hs.eq_fresh hst]
 
-/-- Each fresh record is of the running task (U5g.3): no other task holds a fresh record. -/
-def OthFree (s : State) : Prop := (∀ k, KMine s k) ∧ NFSettled s
+/-- The owner of each fresh record is a task, and each record that is not fresh is settled
+(U5g.3). -/
+def OthFree (s : State) : Prop :=
+  (∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.owner < s.tasks.size) ∧
+    NFSettled s
 
-/-- A step of the running task keeps `OthFree`. -/
+/-- A step of the running task keeps `OthFree`: a new fresh record is of the running task. -/
 theorem OthFree.keep {s s' : State} (h : OthFree s) (hk : KMineAll s s')
-    (hcur : s'.cur = s.cur := by cur_eq) : OthFree s' := ⟨fun k => by
-  show KMineC s'.conts s'.cur k
-  rw [hcur]; exact hk.1 s.cur k (fun _ => h.1 k) fun _ => rfl, hk.2.2 h.2⟩
+    (hlt : s.cur < s.tasks.size) (hsz : s.tasks.size ≤ s'.tasks.size) : OthFree s' :=
+  ⟨fun k r hr hst => by
+    rcases KMineAll0.back hk.1 hr hst with ⟨r0, hr0, hs0, e⟩ | ⟨-, e⟩
+    · rw [e]; exact Nat.lt_of_lt_of_le (h.1 k r0 hr0 hs0) hsz
+    · rw [e]; exact Nat.lt_of_lt_of_le hlt hsz, hk.2.2 h.2⟩
 
 theorem OthFree.congr {s s' : State} (h : OthFree s) (hc : s'.conts = s.conts)
-    (hcur : s'.cur = s.cur) : OthFree s' :=
-  ⟨fun k r hr hst => by rw [hcur]; rw [hc] at hr; exact h.1 k r hr hst,
+    (hsz : s.tasks.size ≤ s'.tasks.size) : OthFree s' :=
+  ⟨fun k r hr hst => by rw [hc] at hr; exact Nat.lt_of_lt_of_le (h.1 k r hr hst) hsz,
     fun k r hr => h.2 k r (by rw [← hc]; exact hr)⟩
-
-/-- With `OthFree`, no task that does not run holds fresh frames. -/
-theorem OthFree.held {s : State} (h : OthFree s) : heldFrames s = [] := by
-  unfold heldFrames
-  refine List.flatMap_eq_nil_iff.mpr fun r hr => ?_
-  obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
-  rw [Array.getElem_toList] at e
-  have h1 := h.1 k r (by rw [← e]; exact Array.getElem?_eq_getElem _)
-  unfold freshFrO freshFr
-  split
-  · rfl
-  · rename_i hne
-    cases e' : r.st with
-    | fresh => exact absurd (h1 e') hne
-    | _ => rfl
 
 theorem ContsSameD.kmineA {s s' : State} (h : ContsSameD s s') : KMineAll s s' := by
   refine ⟨?_, fun k r hr hst _ => ?_, fun hN k r' hr' hst' => ?_⟩

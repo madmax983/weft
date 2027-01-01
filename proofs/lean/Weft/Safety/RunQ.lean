@@ -658,50 +658,42 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact ⟨_, Array.getElem?_eq_getElem hl, hr⟩
   have hcl : X.cur < X.tasks.size := by rw [hcX]; exact lt_of_getElem? ht
   have hnX : S.nextId ≤ X.nextId := Nat.le_of_eq (by rw [e.nextId, tv_nextId, hp.seq.nextId])
+  have ecX : X.conts = S.conts := e.conts.trans ((tv_conts P c).trans hp.seq.conts)
   have hnfX : NoFresh X ∨ FreshSl env tys B ann X := by
-    rcases hS.nf with hnf | hfs
-    · refine .inl fun k r hk _ => ?_
-      have hk' : S.conts[k]? = some r := by
-        rw [← hp.seq.conts, ← tv_conts P c, ← e.conts]; exact hk
-      exact hnf k r hk' ((hS.ofr.1 k).rel hk')
-    · have hc0 : c = P.cur := by
-        have h1 : c < 1 := by rw [← hfs.1, ← hsz]; exact lt_of_getElem? ht
-        have h2 : P.cur < 1 := by rw [← hfs.1, ← hp.tasks]; exact hPc
-        omega
-      rw [tv_self hc0.symm] at e
-      exact nf_seq (.inr hfs) (hp.seq.trans e)
+    by_cases hc0 : c = P.cur
+    · rw [tv_self hc0.symm] at e
+      exact nf_seq hS.nf (hp.seq.trans e)
+    have hcS : c ≠ S.cur := by rw [← hp.seq.cur]; exact hc0
+    obtain ⟨_, _, _, _, hHF⟩ := hS.task c (hsz ▸ hcX ▸ hcl)
+    by_cases hh : HasFresh S c
+    · exact .inr (sleepF_seq (hHF hh) ((hp.seq.view hS.cur c).trans e))
+    · refine .inl fun k r hk hor => ?_
+      have hk' : S.conts[k]? = some r := by rw [← ecX]; exact hk
+      by_cases hst : r.st = .fresh
+      · rcases hor with hor | hor
+        · exact absurd hst hor
+        · exact absurd ⟨k, r, hk', hst, hor.trans hcX⟩ hh
+      · exact hS.ofr.2 k r hk' hst
   have hTX : TemplsOk env tys B ann X := by
-    have ec : X.conts = S.conts := e.conts.trans ((tv_conts P c).trans hp.seq.conts)
     have eh : X.heap = S.heap := by rw [e.heap, tv_heap, hp.seq.heap]
     have ek : X.kept = S.kept := by rw [e.kept, tv_kept, hp.seq.kept]
-    refine ⟨by rw [templRs_of_conts ec]; exact hS.templ.1.congr eh,
-      by rw [templFrames_of_conts ec]; exact hS.templ.2.1,
-      by rw [templFrames_of_conts ec]; exact hS.templ.2.2.1,
-      hS.templ.2.2.2.keep (.of_conts ec) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [eh]), by rw [ek]⟩)
+    refine ⟨by rw [templRs_of_conts ecX]; exact hS.templ.1.congr eh,
+      by rw [templFrames_of_conts ecX]; exact hS.templ.2.1,
+      by rw [templFrames_of_conts ecX]; exact hS.templ.2.2.1,
+      hS.templ.2.2.2.keep (.of_conts ecX) (fun _ _ _ _ a _ => ⟨keeps_of_eq (by rw [eh]), by rw [ek]⟩)
         hnX⟩
-  have htmX : templFrames X = templFrames S :=
-    templFrames_of_conts (e.conts.trans ((tv_conts P c).trans hp.seq.conts))
-  have hofX : OthFree X := by
-    have ec : X.conts = S.conts := e.conts.trans ((tv_conts P c).trans hp.seq.conts)
-    rcases hS.nf with hnf | hfs
-    · refine ⟨fun k r hr hst => ?_, fun k r hr => hS.ofr.2 k r (by rw [← ec]; exact hr)⟩
-      rw [ec] at hr
-      exact absurd hst (hnf k r hr ((hS.ofr.1 k).rel hr)).1
-    · have h1 : c < 1 := by rw [← hfs.1, ← hsz]; exact lt_of_getElem? ht
-      have h2 : S.cur < 1 := by rw [← hfs.1]; exact hS.cur
-      exact hS.ofr.congr ec (by rw [hcX]; omega)
-  have hhX : heldFrames X = heldFrames S := by
-    rw [hS.ofr.held]; exact hofX.held
+  have htmX : templFrames X = templFrames S := templFrames_of_conts ecX
+  have hofX : OthFree X := hS.ofr.congr ecX (Nat.le_of_eq hsz.symm)
   have hsep : Sep X ∧ Others X := by
     have h := sep_of hS.sep (fun hne w hw l a ha => ?_) hstk (by rw [e.heap, tv_heap, hp.seq.heap])
       hnX (e.conts.trans ((tv_conts P c).trans hp.seq.conts)) htmX
     · exact ⟨h, h.others⟩
+    rw [taskFr_cur] at hw
+    rcases List.mem_append.mp hw with hw | hw
+    · exact SchedN.lt hS S.cur w (by rw [stackOf_cur]; exact hw) l a ha
     rcases hS.nf with hnf | hfs
-    · rw [taskFr_cur, hnf.frames, List.append_nil] at hw
-      exact SchedN.lt hS S.cur w (by rw [stackOf_cur]; exact hw) l a ha
-    · have h1 : c < 1 := by rw [← hfs.1, ← hsz]; exact lt_of_getElem? ht
-      have h2 : S.cur < 1 := by rw [← hfs.1]; exact hS.cur
-      exact absurd (by rw [hcX]; omega) hne
+    · rw [hnf.frames] at hw; cases hw
+    · exact sleepF_ltC hfs w hw l a ha
   have hqa : qAll X = qAll P := qAll_congr hq (by rw [hsm])
   have hnd := List.nodup_cons.mp (hp.perm.nodup_iff.mp hS.q.nodup)
   have hcrun : ∀ t', X.tasks[c]? = some t' → t'.st = .running := by
@@ -924,11 +916,11 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     cases hs' : tc.suspended
     · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h2
       have hF := forkTop_seq h3 eT
-      have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h
       exact hsafe _ (.inl ⟨⟨hB, .ofFork hF hnf, .inl hfl⟩, hcur⟩)
     · obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok hs'
       have hF := forkTop_seq h3 eT
-      have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h.2
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_forkTop_sleepF hF h
       have hks := (forkTop_own hF).2
       refine hsafe _ (safe_bind _ _ _ _ _ (safe_checkInterruptN X tx htx
         (live_shape (env := env) (.inl (forkTop_allCode hF)))) ?_)
@@ -951,7 +943,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hI : ∀ {X : State}, RunBase env tys B ann X → (NoFresh X ∨ FreshSl env tys B ann X) → SchedEq (TaskView S c) X →
         X.cur = c → X.flow = .cont → QState env tys B ann c X := by
       intro X hB hnf0 eT hcur hfl
-      have hnf : NoFresh X := hnf0.resolve_right fun h => not_unwS_sleepF (unwS_seq h3 eT) h.2
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_unwS_sleepF (unwS_seq h3 eT) h
       have hown : OwnInvF X := eT.ownF (ownF_view hS.own hS.cur c)
       have hks : X.kept.size ≤ X.heap.size := by
         rw [eT.kept, eT.heap, tv_kept, tv_heap]; exact hS.ksz
@@ -972,12 +964,12 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     cases hs' : tc.suspended
     · obtain ⟨X, hB, hnf0, eT, hcur, hfl, hsafe⟩ := start_run hS hp hc hrd hok hs' h3
       have h0 := stackInv0_seq h4 eT
-      have hnf : NoFresh X := hnf0.resolve_right fun h => not_stackInv0_sleepF h0 h.2
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_stackInv0_sleepF h0 h
       exact hsafe _ (.inl ⟨⟨hB, .inl ⟨h0, hnf⟩, .inl hfl⟩, hcur⟩)
     · -- A new task, or a task that waited: it is suspended, and no value waits.
       obtain ⟨X, tx, hB, hnf0, eT, hcur, hfl, htx, htc, hsafe⟩ := start_sus hS hp hc hrd hok hs'
       have h0 := stackInv0_seq h4 eT
-      have hnf : NoFresh X := hnf0.resolve_right fun h => not_stackInv0_sleepF h0 h.2
+      have hnf : NoFresh X := hnf0.resolve_right fun h => not_stackInv0_sleepF h0 h
       refine hsafe _ (safe_bind _ _ _ _ _ (safe_checkInterruptN X tx htx
         (live_shape (stack_code (.inl ⟨h0, hnf⟩)))) ?_)
       rintro b X5 (⟨rfl, rfl, -⟩ | ⟨rfl, hL⟩ | ⟨rfl, hcn, hnu, rfl⟩)
@@ -997,7 +989,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hcase : (SleepInv0 env tys B ann X ∧ NoFresh X) ∨ SleepF env tys B ann X := by
       rcases hnf0 with hn | hfs
       · exact .inl ⟨hSA.resolve_right fun h => h.not_noFresh hn, hn⟩
-      · exact .inr hfs.2
+      · exact .inr hfs
     refine hsafe _ (safe_bind _ _ _ _ _ (safe_checkInterruptN X tx htx
       (live_shape hSA.code)) ?_)
     rintro b X5 (⟨rfl, rfl, hnl, hcu⟩ | ⟨rfl, hL⟩ | ⟨rfl, hcn, hnu, rfl⟩) <;>
@@ -1230,7 +1222,9 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hrn : ∀ j, recsOf S j = [] := fun j => by
       by_cases e : j = S.cur
       · rw [e, recsOf_cur]; exact hnf.frames
-      · exact recsOf_nil_of hof.1 e
+      · exact recsOf_nil fun k r hk hs _ => by
+          have := hof.1 k r hk hs
+          rw [ht] at this; simp at this; omega
     have hTF : ∀ j, TaskFr S j = flatU (StackOf S j) := fun j => by
       unfold TaskFr; rw [hrn j, List.append_nil]
     refine ⟨fun j k hjk w hw w' hw' => ?_, fun j hj w hw => ?_, ?_, .of_nil hte⟩
@@ -1276,7 +1270,7 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨fun x hx => ?_, fun j t1 hj hb _ => ?_, fun k0 j seq v hm => ?_⟩, fun x sc e => hsco x sc e,
     ⟨fun i t1 _ hi hb _ => (hnb i t1 hi hb).elim, fun i t1 _ hi hb _ => (hnb i t1 hi hb).elim,
       fun i t1 _ hi hb _ => (hnb i t1 hi hb).elim, fun i t1 _ hi hb _ => (hnb i t1 hi hb).elim,
-      fun x sc hx => absurd hx (hnsc x sc)⟩, fun _ => hsz, hof.congr e.conts e.cur⟩
+      fun x sc hx => absurd hx (hnsc x sc)⟩, fun _ => hsz, hof.congr e.conts (Nat.le_of_eq e.size.symm)⟩
   rotate_right
   · have : (enqG S 0 t).timers = [] := htm
     rw [this] at hm; cases hm
@@ -1381,8 +1375,9 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hSf]; exact List.pairwise_singleton _ _
   have hofS : OthFree S := by
     have hc := (calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl
-    exact OthFree.keep (s := startState env) ⟨fun k r h => by simp [startState] at h,
-      fun k r h => by simp [startState] at h⟩ hc.kmineA hc.2.2.2
+    have hz : S.conts.size = 0 := by rw [hc.1]; simp [startState]
+    refine ⟨fun k r h _ => ?_, fun k r h _ => ?_⟩ <;>
+      (have := (Array.getElem?_eq_some_iff.mp h).1; omega)
   have hpm : PreMoveS env tys S := preMoveS_top hSf he.body
     (.inr fun j e h => by have := envFieldB_lt h; omega)
   refine safe_bind _ _ _ _ (fun _ s3 => SchedN env tys B ann s3) (sched_start env tys B ann S

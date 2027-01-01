@@ -240,10 +240,11 @@ theorem sleepInv0_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem noFresh_seq {S S' : State} (h : NoFresh S) (e : SchedEq S S') : NoFresh S' :=
   h.keep e.contsSame
 
-/-- The one task sleeps in a clause whose continuation is fresh (U5g.7 part 2). -/
+/-- The task sleeps in a clause whose continuation is fresh (U5g.7 part 2). Other tasks
+can run while it sleeps (U5g.3). -/
 def FreshSl (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  s.tasks.size = 1 ∧ SleepF env tys B ann s
+  SleepF env tys B ann s
 
 theorem sleepF_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepF env tys B ann S)
@@ -287,7 +288,7 @@ theorem nf_seq {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {S S' : State}
     (h : NoFresh S ∨ FreshSl env tys B ann S) (e : SchedEq S S') :
     NoFresh S' ∨ FreshSl env tys B ann S' :=
-  h.imp (fun h => noFresh_seq h e) fun ⟨h1, h2⟩ => ⟨e.size.trans h1, sleepF_seq h2 e⟩
+  h.imp (fun h => noFresh_seq h e) fun h => sleepF_seq h e
 
 theorem OneTask.seq {env : Env} {S S' : State} (h : OneTask env S) (e : SchedEq S S') :
     OneTask env S' := fun hn => e.size.trans (h hn)
@@ -1282,7 +1283,7 @@ theorem sched_wake {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact hS.qsize,
     nf_seq hS.nf e, e.sep hS.sep, hS.templ.seq e, e.ownF hS.own, by rw [e.kept, e.heap]; exact hS.ksz,
     fun k hk => ?_, ⟨fun x hx => ?_, ?_, fun k t' hk ht' => ?_⟩, ⟨hw, fun k t' hk ht' hsk => ?_,
-      hfr⟩, fun x sc e => hS.scopes x sc e, hhd, hS.one.seq e, hS.ofr.congr e.conts e.cur⟩, fun hsr k t' hk hr => ?_⟩
+      hfr⟩, fun x sc e => hS.scopes x sc e, hhd, hS.one.seq e, hS.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩, fun hsr k t' hk hr => ?_⟩
   rotate_right
   · rw [hT] at hk
     by_cases ejk : j = k
@@ -1332,7 +1333,7 @@ theorem SchedN.congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       ⟨t1, by rw [ht]; exact h1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
     ⟨fun x hx => by rw [ht]; exact hS.q.ready x (hqa ▸ hx), hqa ▸ hS.q.nodup,
       fun k t hk h => hqa ▸ hS.q.cover k t (ht ▸ hk) h⟩, htm, fun x sc e => hS.scopes x sc (hsc ▸ e),
-    WaitHeld.congr hS.held ht hsc, hS.one.seq e, hS.ofr.congr e.conts e.cur⟩
+    WaitHeld.congr hS.held ht hsc, hS.one.seq e, hS.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩
 
 /-- A fired timer keeps the scheduler invariant: it wakes its task, or the task does not
 wait for it. -/
@@ -1628,7 +1629,7 @@ theorem sched_preempt {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [show R.queues.size = s.queues.size from enqS_qsize _ _ _]; exact hR.qsize,
     .inl (noFresh_seq hnf e), e.sep hR.sep, hR.templ.seq e, e.ownF (stackInv_ownF hR.stk), by rw [e.kept, e.heap]; exact hown.2,
     fun k hk => ?_, ⟨fun x hx => ?_, ?_, fun k t' hk ht' => ?_⟩, ?_,
-    fun x sc e => hR.scopes x sc e, ?_, hR.one.seq e, hR.ofr.congr e.conts e.cur⟩
+    fun x sc e => hR.scopes x sc e, ?_, hR.one.seq e, hR.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩
   rotate_right 2
   · refine TmInv.mono hR.tm rfl (fun k t' hk => ?_) fun k t1 hk => ?_
     · rw [hT] at hk
@@ -1720,7 +1721,7 @@ theorem RunInv.ticked {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun j hj hjc => taskInv_rec (h.task j hj hjc) (e.view h.cur j) fun t1 h1 =>
       ⟨t1, h1, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩,
     h.q.congr rfl rfl rfl, h.tm.congr rfl rfl, h.scopes, WaitHeld.congr h.held rfl rfl, h.one.seq e,
-    ⟨t, ht, hok, hsus, hwk, hst⟩, h.ofr.congr e.conts e.cur⟩,
+    ⟨t, ht, hok, hsus, hwk, hst⟩, h.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩,
     stackInv_congr h.stk rfl rfl rfl rfl, .inl rfl⟩
 
 /-- The task records after a change of the fields that the scheduler does not read
@@ -1973,7 +1974,7 @@ theorem runBase_after_vstepG {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun c tc htc => ⟨g c tc, by rw [hm.get, htc]; rfl, fun e => (hm.st c tc).symm.trans e⟩)
       (fun hk => hk.keep (.inr ⟨hsd.scopes, h.cur⟩) htk.keep),
     fun hn => htk.size.trans (h.one hn),
-    ⟨t, by rw [hcur, htk.cur]; exact ht, hok.mono (by sims_le), hsus, hwk, hst⟩, h.ofr.keep hbg.kmA hcur⟩
+    ⟨t, by rw [hcur, htk.cur]; exact ht, hok.mono (by sims_le), hsus, hwk, hst⟩, h.ofr.keep hbg.kmA h.cur (Nat.le_of_eq htk.size.symm)⟩
 
 /-- `RunBase` after a step of the running task that keeps the scheduler view. -/
 theorem runBase_after_vstep {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -2081,7 +2082,7 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
     markFrom_of (fun x th h => by rw [hfr, hnf.frames] at h; cases h) (fun x hx => .inl (hex ▸ hx))
   refine ⟨hc', hsm ▸ h.sims, hq ▸ h.qsize, .inl hnf, Sep.step h.sep (hO'.toF hnu') hcur hstk hmf0 hbg.2.2.1 (.of_eq (TemplEq.fr hbg.2.2.2.2.2.2.1)) hbg.kmA, h.templ.keep hbg hOK,
     OwnInvF.of_own hown hnu', hks, fun j hj => ?_, ⟨fun x hx => ?_, hqa ▸ h.q.nodup, fun k t' hk hr => ?_⟩, ?_,
-    fun x sc e => h.scopes x sc (hsco ▸ e), fun hn => hsz.trans (h.one hn), h.ofr.keep hbg.kmA hcur⟩
+    fun x sc e => h.scopes x sc (hsco ▸ e), fun hn => hsz.trans (h.one hn), h.ofr.keep hbg.kmA h.cur (Nat.le_of_eq hsz.symm)⟩
   rotate_right
   · refine TmInv.mono h.tm htm (fun k t' hk => ?_) fun k t1 hk => ?_
     · rw [hT] at hk
@@ -2301,7 +2302,7 @@ theorem SchedN0.ofCore {env : Env} {tys : Tys} {B : BodyId → Prop}
   ⟨h.cur, h.sims, h.qsize, nf_seq hS.nf e, e.sep hS.sep,
     hS.templ.congr e.heap e.kept e.conts e.nextId, e.ownF hS.own,
     by rw [e.kept, e.heap]; exact hS.ksz, fun k hk => h.task k hk trivial, h.q, h.tm,
-    fun x sc hx => hS.scopes x sc (e.scopes ▸ hx), hS.one.seq e, hS.ofr.congr e.conts e.cur⟩
+    fun x sc hx => hS.scopes x sc (e.scopes ▸ hx), hS.one.seq e, hS.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩
 
 /-- The wake of a task that waits for a scope keeps `SchedN0`: the task is ready. -/
 theorem wake_sched0 {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -2668,11 +2669,11 @@ theorem taskSt_exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId �
 theorem SchedN.exp {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} (hS : SchedN env tys B ann s) (E : List Nat) (hE : ∀ x ∈ s.expired, x ∈ E) :
     SchedN env tys B ann { s with expired := E } := by
-  refine ⟨hS.cur, hS.sims, hS.qsize, hS.nf.imp id fun h => ⟨h.1, sleepF_exp h.2 E (.refl _)⟩, hS.sep, hS.templ.congr rfl rfl rfl rfl,
+  refine ⟨hS.cur, hS.sims, hS.qsize, hS.nf.imp id fun h => sleepF_exp h E (.refl _), hS.sep, hS.templ.congr rfl rfl rfl rfl,
     own_eq hS.own rfl rfl rfl rfl (linsUp_of_eq rfl) ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl, rfl⟩,
     hS.ksz, fun k hk => ?_, ⟨fun x hx => hS.q.ready x hx, hS.q.nodup, fun k t hk h => hS.q.cover k t hk h⟩,
     ⟨hS.tm.wake, hS.tm.cover, hS.tm.fresh⟩, fun x sc e => hS.scopes x sc e, WaitHeld.congr hS.held rfl rfl,
-    hS.one, hS.ofr.congr rfl rfl⟩
+    hS.one, hS.ofr.congr rfl (Nat.le_refl _)⟩
   obtain ⟨t, ht, hok, hst, hHF⟩ := hS.task k hk
   refine ⟨t, ht, hok, ?_, fun hf => ?_⟩
   · rw [show TaskView { s with expired := E } k = _ from taskView_exp s E s.scopes k]
@@ -3050,12 +3051,13 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hone : OneTask env (sleptState W t.waitSeq ms) := fun hn => by
     rw [e.size, htk]; exact h.one hn
   refine ⟨⟨e.cur ▸ e.size ▸ hcW, hsm ▸ h.sims, hq ▸ h.qsize,
-    hWA.imp (fun hW => noFresh_seq hW.2 e) (fun hW => ⟨hone hW.noSpawn, sleepF_seq hW e⟩), e.sep hsepW,
+    hWA.imp (fun hW => noFresh_seq hW.2 e) (fun hW => sleepF_seq hW e), e.sep hsepW,
     (h.templ.keep hOS.2.2.1 hOS.1).seq e,
     e.ownF (OwnInvF.of_own' hown.1 hflW), by rw [e.kept, e.heap]; exact hown.2,
     fun j hj => ?_, ⟨fun x hx => ?_, hqa ▸ h.q.nodup, fun k t' hk hr => ?_⟩,
     ⟨fun x hx => ?_, fun k t' hk hb _ => ?_, fun k0 j' seq v hm => ?_⟩,
-    fun x sc e => h.scopes x sc (hsco ▸ e), ?_, hone, (h.ofr.keep hOS.2.2.1.kmA hcur).congr e.conts e.cur⟩, rfl⟩
+    fun x sc e => h.scopes x sc (hsco ▸ e), ?_, hone, (h.ofr.keep hOS.2.2.1.kmA h.cur (Nat.le_of_eq (by rw [htk]))).congr e.conts
+      (Nat.le_of_eq e.size.symm)⟩, rfl⟩
   rotate_right 2
   · rcases mem_insTimer.mp hm with e1 | hm
     · simp only [Prod.mk.injEq, Timer.wake.injEq] at e1
@@ -3177,7 +3179,7 @@ theorem sched_blk {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨⟨e.cur ▸ e.size ▸ h.cur, h.sims, h.qsize,
     .inl (noFresh_seq hnf e), e.sep h.sep, h.templ.seq e, e.ownF hoF, by rw [e.kept, e.heap]; exact hks,
     fun k hk => ?_, ⟨fun x hx => ?_, hqa ▸ h.q.nodup, fun k t' hk hr => ?_⟩, ?_,
-    fun x sc e => h.scopes x sc e, ?_, h.one.seq e, h.ofr.congr e.conts e.cur⟩, rfl⟩
+    fun x sc e => h.scopes x sc e, ?_, h.one.seq e, h.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩, rfl⟩
   · by_cases ejk : s.cur = k
     · subst ejk
       have hv : TaskView R s.cur = R := by simp [TaskView, R, blkState]
@@ -3503,10 +3505,10 @@ theorem sched0_fail {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨sc, hsc, rfl, rfl, .inr rfl⟩
     · simp only [ex, ↓reduceIte] at hx; exact ⟨sx, hx, rfl, rfl, .inl rfl⟩
   have hcs : ContsSame s S := ⟨rfl, fun _ r h => ⟨r, h, contSame_refl r⟩, rfl, rfl⟩
-  refine ⟨⟨hS.cur, hS.sims, hS.qsize, hS.nf.imp id fun h => ⟨h.1, sleepF_exp h.2 s.expired hA⟩, hS.sep,
+  refine ⟨⟨hS.cur, hS.sims, hS.qsize, hS.nf.imp id fun h => sleepF_exp h s.expired hA, hS.sep,
     hS.templ.congr rfl rfl rfl rfl, own_eq hS.own rfl rfl rfl rfl (linsUp_of_eq rfl) hcs,
     hS.ksz, fun k hk => ?_, ⟨fun x hx => hS.q.ready x hx, hS.q.nodup, fun k t hk h => hS.q.cover k t hk h⟩,
-    ⟨hS.tm.wake, hS.tm.cover, hS.tm.fresh⟩, fun x sx hx => ?_, hS.one, hS.ofr.congr rfl rfl⟩,
+    ⟨hS.tm.wake, hS.tm.cover, hS.tm.fresh⟩, fun x sx hx => ?_, hS.one, hS.ofr.congr rfl (Nat.le_refl _)⟩,
     ⟨fun i t x hi hb hx => ?_, hw.join, hw.childLt, fun x sx hx => ?_⟩, by rw [hg]; simp⟩
   · obtain ⟨t, ht, hok, hst, hHF⟩ := hS.task k hk
     refine ⟨t, ht, hok, ?_, fun hf => ?_⟩
@@ -3700,9 +3702,10 @@ theorem runBase_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
       ⟨keeps_of_eq (by rw [eh]), by rw [ek], linKeepAt_of_eq eli, fun _ _ => keeps_of_eq (by rw [eh])⟩),
     ?_, ?_, ?_, ?_, ?_, fun hn => absurd hn hns,
     ⟨pr, by rw [ecur, htS _ hct]; exact hpr, hokr.mono (by sims_le), hsusr, hwkr, hstr⟩,
-    hR.ofr.congr ect ecur⟩
+    hR.ofr.congr ect (by rw [hsz]; omega)⟩
   · -- Sep
-    have hrt : recsOf P t = [] := recsOf_nil_of hR.ofr.1 (Ne.symm hct)
+    have hrt : recsOf P t = [] := recsOf_nil fun k r hk hs e =>
+      Nat.lt_irrefl _ (by have := hR.ofr.1 k r hk hs; rw [e, ← hT] at this; exact this)
     have hTS : ∀ j, j ≠ t → TaskFr S j = TaskFr P j := fun j hj => by
       unfold TaskFr; rw [hstk, ite_eq_right hj, recsOf_of_conts ect]
     have hTt : ∀ w ∈ TaskFr S t, w ∈ flatU (StackOf S t) := fun w hw => by
@@ -3769,7 +3772,8 @@ theorem runBase_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
       have hv : TaskView S t = swState S t := by simp [TaskView, hjc]
       refine ⟨_, htt, hok'.mono (by sims_le), .inl ⟨hrd, hwk', by rw [hv]; exact h0n, by rw [hv]; exact hpmn,
         fun _ w hw => ?_⟩, fun ⟨k, r, hk, hs, ho⟩ =>
-          absurd (ho.symm.trans (hR.ofr.1 k r (by rw [← ect]; exact hk) hs)) (Ne.symm hct)⟩
+          (Nat.lt_irrefl _ (by
+            have := hR.ofr.1 k r (by rw [← ect]; exact hk) hs; rw [ho, ← hT] at this; exact this)).elim⟩
       have hw2 : w ∈ flatU (StackOf S t) := by
         rw [← taskView_frames]; exact mem_flatU_self hw
       rw [hstk, ite_eq_left rfl] at hw2
@@ -4000,7 +4004,7 @@ theorem runInv_join {env : Env} {tys : Tys} {B : BodyId → Prop}
     rw [e.taskFrames]; exact hO
   refine ⟨⟨e.cur ▸ e.size ▸ hR.cur, hR.sims, hR.qsize, e.sep hR.sep, hO, hR.templ.seq e,
     fun j hj hjc => ?_, hR.q.map hm rfl rfl, hR.tm.map hm rfl, hR.scopes, hR.held.map hm rfl (·.seq e),
-    hR.one.seq e, ⟨u, hu', hok, hsus, hwk, hst⟩, hR.ofr.congr e.conts e.cur⟩, .inl ⟨stackInv0_seq h0 e, noFresh_seq hnf e⟩, ?_⟩
+    hR.one.seq e, ⟨u, hu', hok, hsus, hwk, hst⟩, hR.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩, .inl ⟨stackInv0_seq h0 e, noFresh_seq hnf e⟩, ?_⟩
   · by_cases ejt : j = t
     · subst ejt
       obtain ⟨x0, hx0, hok0, hst0, hHF0⟩ := hR.task j (e.size ▸ hj) hjc
@@ -4112,7 +4116,7 @@ theorem runBase_canc {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact hO
   refine ⟨hQ.cur, hQ.sims, hQ.qsize, e.sep hR.sep, hO, hR.templ.congr e.heap e.kept e.conts e.nextId,
     fun j hj hjc => hQ.task j hj (e.cur ▸ hjc), hQ.q, hQ.tm,
-    fun x sc hx => hR.scopes x sc (e.scopes ▸ hx), ?_, hR.one.seq e, ⟨t, ?_, hok.mono (Nat.le_of_eq e.simsz.symm), hr⟩, hR.ofr.congr e.conts e.cur⟩
+    fun x sc hx => hR.scopes x sc (e.scopes ▸ hx), ?_, hR.one.seq e, ⟨t, ?_, hok.mono (Nat.le_of_eq e.simsz.symm), hr⟩, hR.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩
   · refine WaitHeld.mono hR.held (fun x sc hx => ⟨sc, e.scopes ▸ hx, rfl, rfl⟩) (fun i t' _ hi hb hw _ => ?_)
       (fun c tc htc => ?_) fun h => h.seq e
     · obtain ⟨t0, h0, c⟩ := hC.back hi
@@ -4332,7 +4336,7 @@ theorem runInv_clrG {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨⟨e.cur ▸ e.size ▸ hR.cur, hsm ▸ hR.sims, hq ▸ hR.qsize, e.sep hR.sep, hO,
     hR.templ.congr e.heap e.kept e.conts e.nextId, fun j hj hjc => ?_, hR.q.map hm hq hsm, hR.tm.map hm htm,
     fun x sc hx => hR.scopes x sc (e.scopes ▸ hx), hR.held.map hm e.scopes (·.seq e),
-    hR.one.seq e, ⟨u, by rw [e.cur]; exact hu', hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩, hR.ofr.congr e.conts e.cur⟩, hSt e,
+    hR.one.seq e, ⟨u, by rw [e.cur]; exact hu', hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩, hR.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩, hSt e,
     .inl (by rw [hrest]; exact hfl)⟩
   obtain ⟨x, hx, hok0, hst0, hHF0⟩ := hR.task j (e.size ▸ hj) (e.cur ▸ hjc)
   have hev := e.view hR.cur j

@@ -699,6 +699,14 @@ theorem sleepF_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         (fun h => List.mem_append_right _ h)) l a ha)
       hkc hks' hown' hct hkr hback hNS hcd hkm hnid hsco hro hsz hot, hef⟩
 
+/-- The cells of the fresh record of a stack with `SleepF` are addresses of the heap. -/
+theorem sleepF_ltC {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
+    ∀ w ∈ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → a < s.heap.size := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
+    -, -, -, -, -, -, -, -, -, hT, -⟩ := h
+  exact fun w hw => freshTail_lt hT w (List.mem_append_right _ hw)
+
 /-- The frames of a stack with `SleepF` are code frames and marks. -/
 theorem sleepF_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :
