@@ -977,6 +977,17 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       (others_ok hB.oth hab.2 hsd).1 (others_ok hB.oth hab.2 hsd).2.1
       (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2 (.inl hab.1.2.flow) hpk
     exact .inl ⟨hR', hsd.view.2.1.trans hcur⟩
+  -- The start of an unwinding of `FreshW`, whose first step can wait (U5g.3, P6).
+  have hunwF : ∀ {X X5 : State}, RunBase env tys B ann X → X.flow = .cont → X.cur = c →
+      ((FreshW env tys B ann X5 ∧ StillD X X5) ∧ OthersStep X X5) → ParKeepAll X X5 →
+      QState env tys B ann c X5 := by
+    intro X X5 hB hfl hcur hab hpk
+    have hsd := hab.1.2.steady
+    have hO5 := (others_ok hB.oth hab.2 hsd).2.1
+    have hR' := runBase_after_step hB hsd (others_ok hB.oth hab.2 hsd).1 hO5
+      (hO5.toF' hab.1.1.flat) (others_ok hB.oth hab.2 hsd).2.2.1 (others_ok hB.oth hab.2 hsd).2.2.2
+      hab.1.1.own.1 hab.1.1.own.2 hpk
+    exact .inr (.inr ⟨hR', hab.1.1, hab.1.2.flow.trans hfl, hsd.view.2.1.trans hcur⟩)
   rcases hst with ⟨-, h3, h4, -⟩ | ⟨-, h2, h3, h4⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, h2, h3, h4⟩ |
     ⟨h1, -⟩ | ⟨-, h2, h3⟩ | ⟨h1, -⟩
   rotate_right
@@ -1015,10 +1026,10 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hI : ∀ {X : State}, RunBase env tys B ann X → (NoFresh X ∨ FreshSl env tys B ann X) → SchedEq (TaskView S c) X →
         X.cur = c → X.flow = .cont → QState env tys B ann c X := by
       intro X hB hnf0 eT hcur hfl
-      -- The first step of the unwinding of a task that slept in a fresh clause waits for
-      -- children (U5g.3 part A4): the state has `UnwTF`.
+      -- The first step of the unwinding of a task that slept in a fresh clause can wait
+      -- for children (U5g.3 part A4, P6).
       have hW : ∀ hW : FreshW env tys B ann X, QState env tys B ann c X := fun hW =>
-        .inl ⟨⟨hB, .ofTF (.inl (hW.unw hP hB.oth)), .inl hfl⟩, hcur⟩
+        .inr (.inr ⟨hB, hW, hfl, hcur⟩)
       rcases hnf0 with hnf | hfs
       · rcases UnwSW.seq h3 eT with hU3 | hW3
         · have hown : OwnInvF X := eT.ownF (ownF_view hS.own hS.cur c)
@@ -1107,15 +1118,15 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
     · -- A timeout or the failure of a child fires in a clause whose continuation is fresh:
       -- the clause frame unwinds (U5g.3 part A4).
-      have hab := int_sleepF hP hS3 hB.oth hB.scopes hL
-      exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
+      have hab := int_sleepFW hP hS3 hB.oth hB.scopes hL
+      exact hunwF hB hfl hcur ⟨⟨hab.1.1.2, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
     · -- The task is cancelled (stage X).
       have hab := abort_sleep hP (hok.2.1 (htc ▸ hcn)).1 hS3 hnf hB.oth .cancelled hnu
       exact hunw hB hfl hcur ⟨⟨.inr (.inr (.inl hab.1.1)), hab.1.2.d⟩, hab.2⟩
           (parKeepAll_aborted hnu .cancelled)
     · -- The task is cancelled while it sleeps in a fresh clause (U5g.3 part A4).
       have hab := abort_sleepF hP (hok.2.1 (htc ▸ hcn)).1 hS3 hB.oth .cancelled
-      exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2.d⟩, hab.2⟩
+      exact hunwF hB hfl hcur ⟨⟨abort_freshW (hok.2.1 (htc ▸ hcn)).1 hS3 .cancelled, hab.1.2.d⟩, hab.2⟩
           (parKeepAll_aborted hnu .cancelled)
     rcases h3 with (hw' | ⟨-, x, hx, hm⟩) | ⟨-, hcn, hnu⟩ | ⟨-, hlf⟩
     rotate_right
