@@ -1,0 +1,304 @@
+// A store into a list (a `push`, a store into an element, a callee that
+// pushes) is a weak definition of the list: the list keeps its old values.
+// The store gives the list a version of its own, with the stored places
+// only. The version starts at the store, so a change of a stored place
+// before the store does not make a later use of the list invalid. The old
+// versions stay current, so a change of an old referent after the store
+// still makes a use of the list invalid.
+//
+// Before, the list had one version with each place that a store put in it,
+// from its start on. So `l.push(f())` was W0301 when the call of `f` can
+// change a place of a caller, and `v.push(3); l.push(&v[0])` was W0301 too.
+
+fn put(l: &Vec<&i64>, a: &i64) / mut(l) { l.push(a) }
+
+fn put_then_change(l: &Vec<&i64>, v: &Vec<i64>) / mut(l, v) {
+    l.push(&v[0])
+    v.push(1)
+}
+
+// Clean: the result of a function value of the caller.
+fn fill(f: fn() -> &u64) {
+    let l = Vec.new()
+    l.push(f())
+    print(l[0])
+}
+
+// Clean: a function value that a function value gives.
+fn fill_fns(f: fn() -> fn()) {
+    let l = Vec.new()
+    l.push(f())
+    l.push(f())
+    let g = l[1]
+    g()
+}
+
+// Clean: the change comes before the store.
+fn change_then_push() {
+    let v = [1, 2]
+    let l = Vec.new()
+    v.push(3)
+    l.push(&v[0])
+    print(l[0])
+}
+
+// Bad: the change comes after the store.
+fn push_then_change() {
+    let v = [1, 2]
+    let l = Vec.new()
+    l.push(&v[0])
+    v.push(3)
+    print(l[0])   //~ W0301
+}
+
+// Clean: the first referent does not change.
+fn two_referents() {
+    let v = [1, 2]
+    let w = [7]
+    let l = Vec.new()
+    l.push(&w[0])
+    v.push(3)
+    l.push(&v[0])
+    print(l[1])
+}
+
+// Bad: the referent of the first store changes.
+fn old_referent_changes() {
+    let v = [1, 2]
+    let w = [7]
+    let l = Vec.new()
+    l.push(&w[0])
+    w.push(3)
+    l.push(&v[0])   //~ W0301
+    print(l[0])
+}
+
+// Clean: a store on one branch, after the change.
+fn branch_after_change() {
+    let v = [1, 2]
+    let l = Vec.new()
+    v.push(3)
+    if v.len() > 1 { l.push(&v[0]) }
+    if l.len() > 0 { print(l[0]) }
+}
+
+// Bad: a store on one branch, before the change.
+fn branch_before_change() {
+    let v = [1, 2]
+    let l = Vec.new()
+    if v.len() > 1 { l.push(&v[0]) }
+    v.push(3)
+    if l.len() > 0 { print(l[0]) }   //~ W0301
+}
+
+// Clean: the loop changes the referent before the store.
+fn loop_then_push() {
+    let v = [1, 2]
+    let l = Vec.new()
+    let i = 0
+    while i < 3 { v.push(i); i += 1 }
+    l.push(&v[0])
+    print(l[0])
+}
+
+// Clean: the stores in the loop come after the change.
+fn push_in_loop() {
+    let v = [1, 2]
+    let l = Vec.new()
+    let i = 0
+    v.push(9)
+    while i < 3 { l.push(&v[1]); i += 1 }
+    print(l[0])
+}
+
+// Bad: a later iteration changes the referent of an earlier store.
+fn change_in_loop() {
+    let v = [1, 2]
+    let l = Vec.new()
+    let i = 0
+    while i < 3 { v.push(i); l.push(&v[0]); i += 1 }   //~ W0301
+    print(l[0])
+}
+
+// Bad: the store and then the change, in each iteration.
+fn push_then_change_in_loop() {
+    let v = [1, 2]
+    let l = Vec.new()
+    let i = 0
+    while i < 2 {
+        l.push(&v[0])   //~ W0301
+        v.push(i)
+        i += 1
+    }
+    print(l[0])
+}
+
+// Clean: two lists.
+fn two_lists() {
+    let v = [1, 2]
+    let w = [3]
+    let l = Vec.new()
+    let k = Vec.new()
+    l.push(&v[0])
+    w.push(4)
+    k.push(&w[0])
+    print(l[0])
+    print(k[0])
+}
+
+// Clean: a new list, then a store after the change.
+fn new_list() {
+    let v = [1, 2]
+    let l = Vec.new()
+    l.push(&v[0])
+    l = Vec.new()
+    v.push(3)
+    l.push(&v[0])
+    print(l[0])
+}
+
+// Bad: the list keeps the first reference after the second store.
+fn second_push_keeps_first() {
+    let v = [1, 2]
+    let l = Vec.new()
+    l.push(&v[0])
+    v.push(3)
+    l.push(&v[1])   //~ W0301
+    print(l[0])
+}
+
+// Clean: a store into an element after the change.
+fn element_store() {
+    let v = [1, 2]
+    let w = [9]
+    let l = Vec.new()
+    l.push(&w[0])
+    v.push(3)
+    l[0] = &v[0]
+    print(l[0])
+}
+
+// Bad: the store into one element keeps the other element.
+fn element_store_keeps_others() {
+    let v = [1, 2]
+    let w = [9]
+    let l = Vec.new()
+    l.push(&w[0])
+    l.push(&w[0])
+    w.push(3)
+    l[0] = &v[0]   //~ W0301
+    print(l[1])
+}
+
+// Clean: a closure changes the referent before the store.
+fn closure_change_first() {
+    let v = [1, 2]
+    let l = Vec.new()
+    let h = || v.push(3)
+    h()
+    l.push(&v[0])
+    print(l[0])
+}
+
+// Bad: a closure changes the referent after the store.
+fn closure_change_after() {
+    let v = [1, 2]
+    let l = Vec.new()
+    l.push(&v[0])
+    let h = || v.push(3)
+    h()
+    print(l[0])   //~ W0301
+}
+
+// Clean: a callee pushes after the change.
+fn callee_push() {
+    let v = [1, 2]
+    let l = Vec.new()
+    v.push(3)
+    put(&l, &v[0])
+    print(l[0])
+}
+
+// Bad: a callee pushes before the change.
+fn callee_push_then_change() {
+    let v = [1, 2]
+    let l = Vec.new()
+    put(&l, &v[0])
+    v.push(3)
+    print(l[0])   //~ W0301
+}
+
+// Bad: the callee pushes, then it changes the referent.
+fn callee_changes_after_push() {
+    let v = [1, 2]
+    let l = Vec.new()
+    put_then_change(&l, &v)
+    print(l[0])   //~ W0301
+}
+
+// Bad: the reference is invalid before the store.
+fn stale_before_push() {
+    let v = [1, 2]
+    let l = Vec.new()
+    let r = &v[0]
+    v.push(3)
+    l.push(r)   //~ W0301
+    print(l[0])
+}
+
+// Bad: the referent ends before the use.
+fn referent_ends() {
+    let l = Vec.new()
+    {
+        let v = [1, 2]
+        l.push(&v[0])
+    }
+    print(l[0])   //~ W0301
+}
+
+// Clean: a move of the list after the store.
+fn move_after_push() {
+    let v = [1, 2]
+    let l = Vec.new()
+    v.push(3)
+    l.push(&v[0])
+    let m = l
+    print(m[0])
+}
+
+// Bad: a change after the move.
+fn change_after_move() {
+    let v = [1, 2]
+    let l = Vec.new()
+    l.push(&v[0])
+    let m = l
+    v.push(3)
+    print(m[0])   //~ W0301
+}
+
+// Bad: a change on one path between two stores.
+fn change_between_stores() {
+    let v = [1, 2]
+    let l = Vec.new()
+    l.push(&v[0])
+    if v.len() > 0 { v.push(3) }
+    l.push(&v[1])   //~ W0301
+    print(l[0])
+}
+
+fn main() {
+    let x = 5
+    fill(|| &x)
+    fill_fns(|| || print(x))
+    change_then_push()
+    two_referents()
+    branch_after_change()
+    loop_then_push()
+    push_in_loop()
+    two_lists()
+    new_list()
+    element_store()
+    closure_change_first()
+    callee_push()
+    move_after_push()
+}

@@ -141,11 +141,9 @@ fn out_elem_param() {
     let fs = Vec.new()
     let v = Vec.new()
     v.push(1)
-    // C3: the default marker is the ir result; old: is the old pipeline: ledger `changed`, stage F13 (stored values)
-    out_elem(&v[0], &fs)   //~ W0301 old:
+    out_elem(&v[0], &fs)
     v.clear()
-    // C3: the default marker is the ir result; old: is the old pipeline: ledger `changed`, stage F13 (stored values)
-    let f = fs[0]   //~ old: W0301
+    let f = fs[0]   //~ W0301
     f()
 }
 
@@ -199,8 +197,7 @@ fn held_before() {
     // only from the call on.
     let es = Vec.new()
     v.push(2)
-    // C3: the default marker is the ir result; old: is the old pipeline: ledger `changed`, stage F13 (stored values)
-    out_elem(&v[0], &es)   //~ W0301 old:
+    out_elem(&v[0], &es)
     let e = es[0]
     e()
     take(v)

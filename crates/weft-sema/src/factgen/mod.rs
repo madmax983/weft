@@ -1191,6 +1191,7 @@ pub fn emit_parts(
     dispatch_checks(p, &spliced, &hx, &known, &table, facts);
     let mut uniq: BTreeMap<weft_facts::VarId, bool> = BTreeMap::new();
     let mut holders = holders::Holders::new(vars.holder_parts());
+    holders.mark_lists(&vars.list_vars());
     param_slots(p, &mut tys, facts, &mut roots, &mut holders, entry);
     entry_fields(
         p,
@@ -4061,6 +4062,7 @@ fn closure_summary(
     table.late_slot_nodes(p, &mut facts, &frames, &hx.late_slots);
     let mut uniq = std::collections::BTreeMap::new();
     let mut holders = holders::Holders::new(vars.holder_parts());
+    holders.mark_lists(&vars.list_vars());
     // The tasks that start and end in a run of the closure (stage R0e): a
     // spawn on a scope inside the closure body and a branch of a `fork`
     // there. Their facts give the part `runs` (a value of the interface that

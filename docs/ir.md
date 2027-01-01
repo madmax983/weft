@@ -8981,6 +8981,27 @@ this order.
   `live_across_multi` does not change. The J3 variant
   `resume; u.clear(); &u[0]` stays a false positive: the `handle post` node has the
   effects of the clause with no order.
+  As built (weak definitions of lists, corpus program 534): a whole `Vec` `User` local
+  with the same conditions gets versions too, and a store into it (a `push`, a store into
+  an element, the `stores` part of a callee) is a weak definition with a version of its
+  own (`Holders::split_weak`). Before, the one variable of the list pointed into each
+  stored place from its start, so `l.push(f())` was W0301 when the call of `f` can change
+  a place of a caller, and `v.push(3); l.push(&v[0]); print(l[0])` was W0301 too. The new
+  version has the stored places only, and the old versions stay current after the store
+  (the list keeps its old values). The new version binds at each node before the store,
+  not at the store: the store can be the `Ret` node of a call whose first node changes a
+  stored place. The references that the store takes are used at the store. In a loop
+  that comes back to the store, the version does not bind. Each version of such a list
+  binds at the start of each edge into the nodes that its definitions reach (not from a
+  definition), so a change on a path where the store did not run does not make it
+  invalid. A list gets these versions only if a store comes after a node that can
+  invalidate a stored place (`Holders::useful_splits`); else it keeps one variable, with
+  the facts of before. Not closed: the borrowing certificate (B1m) cannot state these
+  versions (a kill before the store that is not a binding, a join of the old and the new
+  versions), so each body that the versions make clean has no proof; `clear` is a
+  change, not a new value, so `l.clear(); v.push(1); l.push(&v[0])` after an earlier
+  store stays W0301; a list that a closure captures keeps one variable; two calls of `f`
+  before a read of the first result stay W0301.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,
   `Child`, `Copy`, `Read`, `Write`, `Call`, `MkClosure`, `Invoke`, `Alloc`, `Free`) move
   into `crates/weft-verified/src/factgen.rs`. The fact generator calls them; the link
