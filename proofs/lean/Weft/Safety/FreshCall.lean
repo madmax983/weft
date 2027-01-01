@@ -76,7 +76,9 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (K : State → Frame → List SFrame → Prop) (hc : Waits env tys B ann s g rest f.body)
     (hK : ∀ s' g', KeepBelow s s' rest → KeepBelow s s' (contFrames s) → ContsSame s s' →
-      g'.body = g.body → g'.henv = g.henv → g'.block = pendNext g → K s' g' rest)
+      g'.body = g.body → g'.henv = g.henv → g'.block = pendNext g → g'.cells = g.cells →
+      g'.lent = g.lent → g'.owned = g.owned →
+      (∀ bd', env.prog.bodies[g.body]? = some bd' → g'.block ≠ bd'.entry) → K s' g' rest)
     (hgid : ∀ p ∈ g.henv, p.2 < s.nextId)
     (hd : List.Pairwise Disj s.frames) (blk : Block)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
@@ -697,14 +699,20 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
   · have hobS := othersHoldB_of_kept hinv.own hOS.1 (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1, otherTF_tmDelM]; exact hw)) fun x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr h)
-    refine hK s' _ (keepBelow_of hkx hkc hks h4.own
-      (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hsco := hcmS)
-      (hrf := fun b h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s)))
-      (hob := hobS))
-      (keepBelow_of hkC hkc hks h4.own (fun w hw => .inr (by rw [hcmC.frames]; exact hw)) (hsco := hcmS)
-      (hrf := fun b h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s)))
-      (hob := hobS)) hcmC rfl rfl ?_
-    simp only [pendNext, hpg]
+    have hrf0 : ∀ b, RootFits s b → RootFits s' b :=
+      fun b h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s))
+    have hkb1 : KeepBelow s s' xs := by
+      exact keepBelow_of hkx hkc hks h4.own
+        (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw))
+        (fun _ _ _ _ _ => linKeepAt_of_eq (by rw [hli, ← hPl])) (Nat.le_of_eq hcmC.1.symm) hcmN
+        (fun _ _ h => h.keep hcmC) hcmS hrf0 hcmZ hobS
+    have hkb2 : KeepBelow s s' (contFrames s) := by
+      exact keepBelow_of hkC hkc hks h4.own (fun w hw => .inr (by rw [hcmC.frames]; exact hw))
+        (fun _ _ _ _ _ => linKeepAt_of_eq (by rw [hli, ← hPl])) (Nat.le_of_eq hcmC.1.symm) hcmN
+        (fun _ _ h => h.keep hcmC) hcmS hrf0 hcmZ hobS
+    refine hK s' _ hkb1 hkb2 hcmC rfl rfl ?_ rfl rfl rfl ?_
+    · simp only [pendNext, hpg]
+    · intro bd' hb'; rw [hbg] at hb'; cases hb'; exact hne
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩
