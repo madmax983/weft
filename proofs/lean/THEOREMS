@@ -843,3 +843,16 @@ Weft.Safety.vref_target_ne
 Weft.Safety.inv_storeFree
 Weft.Safety.appendB_sound
 Weft.Safety.bufsAt_moved
+Weft.Safety.stack_returnC
+Weft.Safety.fresh_call_return
+Weft.Safety.stack_freshCall_stmt
+Weft.Safety.stack_freshCall_jump
+Weft.Safety.fresh_call_entry
+Weft.Safety.preRes_callFwd
+Weft.Safety.plainBB_sound
+Weft.Safety.callFwdB_sound
+Weft.Safety.return_dropF
+Weft.Safety.chain_keepB
+Weft.Safety.waitsN_keep
+Weft.Safety.freshCall_post
+Weft.Safety.freshCall_lt

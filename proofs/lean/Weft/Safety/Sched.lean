@@ -848,7 +848,9 @@ theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
   rcases h with ⟨⟨f, ws, bd, hfr, -, -, hat, -⟩, -⟩ | hf | ⟨⟨r, hu, hks, -⟩, -⟩ | hD | ⟨_, _, _, hU, hks, -⟩ |
-    ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF | ⟨hFK, -⟩
+    ⟨_, _, _, _, hU, -, -, -, hks, -⟩ | hTF | ⟨hFK, -⟩ | hFC
+  rotate_right
+  · exact freshCall_own hFC
   rotate_right
   · exact forkTop_own hFK
   rotate_right

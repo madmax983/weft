@@ -356,6 +356,8 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind)
     (hns : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → ¬ SleepT env blk.term.kind)
+    (hnu : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ UserCallT env blk.term.kind)
     (hnp : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → ∀ cap op args dest n u,
         blk.term.kind ≠ .Perform cap op args dest n u) :
@@ -436,13 +438,14 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
     rcases hPre.1 f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
-        hSP | ⟨cap, op, args, dest, n', u', hk', -⟩⟩
+        hSP | ⟨cap, op, args, dest, n', u', hk', -⟩ | hCF⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
     · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
     · exact absurd hk' (hnp f ws hfr bd blk hb hblk cap op args dest n' u')
+    · exact absurd hCF.user (hnu f ws hfr bd blk hb hblk)
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra

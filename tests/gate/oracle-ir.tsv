@@ -17,6 +17,7 @@ d8be21a630663b75799587fa4ad1cbed5810a29df5bfb7b98a4967528a33f97d	clean		crates/w
 469b9e2b27962d4bf08a61a6311eec3e15c12f326e6a0599e1961e2d800f2ed1	clean		crates/weft-interp/tests/programs/child_fail_dropped.wf
 bf5e2d929f9454fe384c37efe8337c7201ac2c64a4967d3fc596c173c6fb078e	clean		crates/weft-interp/tests/programs/child_fail_lexical.wf
 c70237fd3df325ef89f938d4a717869fa478ccb50cc92e4e1fad9bbf2bdcde98	fail	seed 1, workers 1: failed: in clause at crates/weft-interp/tests/programs/clause_abort.wf:22:37	crates/weft-interp/tests/programs/clause_abort.wf
+17874e3c406c637acefe38aac26de5fc00d666cf3e4d0cdfeb07efa8a918f826	clean		crates/weft-interp/tests/programs/clause_call_pre.wf
 acfef57116912d12f1c398b2b32d6371fd9041688f5a4984739ce184021fd6fc	clean		crates/weft-interp/tests/programs/clause_return_unwind.wf
 77ca2111c9334df3e5f1834110512231e993340c63f3d1711cb3d179e4fde756	clean		crates/weft-interp/tests/programs/closure_return.wf
 6e21fba9ef38348a7100cb5c1e1a0ccaeb92c17d4eee5261953a67cc380d1cf6	clean		crates/weft-interp/tests/programs/control.wf

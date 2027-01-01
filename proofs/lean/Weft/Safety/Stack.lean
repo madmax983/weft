@@ -472,11 +472,41 @@ def NestFwd (env : Env) (tys : Tys) (bd : Body) (P : BlockId → Prop) (b : Bloc
   ∃ cap op args dest n u, k = .Perform cap op args dest n u ∧ b < n ∧ P n ∧
     (∀ e, capE env.tys bd cap = some e → NestOp env tys e op) ∧ ¬ HasMulti env ∧ NoTmFn env
 
+/-- A plain body (U5g.2): each terminator of a block that is not a cleanup block is a
+`Goto` or a `Switch` to blocks after it, a `Return` or an `Unreachable`. A frame of a plain
+body makes no frame and no record, and its jumps do not end the quantum. -/
+def PlainB (env : Env) (b : BodyId) : Prop :=
+  ∀ bd, env.prog.bodies[b]? = some bd → ∀ (j : Nat) (blk : Block), bd.blocks[j]? = some blk →
+    blk.cleanup = false →
+    (∃ n, blk.term.kind = .Goto n ∧ j < n) ∨
+      (∃ o arms d, blk.term.kind = .Switch o arms d ∧ j < d ∧ ∀ q ∈ arms.toList, j < q.2) ∨
+      blk.term.kind = .Return ∨ blk.term.kind = .Unreachable
+
+/-- A call of a plain body (`PlainB`) before the `resume` of a clause body (U5g.2): the next
+block comes after the block and is in `P`, the destination is no task handle, and the
+program has no `multi` operation. -/
+def CallFwd (env : Env) (tys : Tys) (bd : Body) (P : BlockId → Prop) (b : BlockId)
+    (k : TermKind) : Prop :=
+  ∃ fn ty args dest caps n u d cbi, k = .Call (.Fn fn ty) args dest caps (some n) u ∧
+    env.prog.fns[fn]? = some d ∧ d.body = some cbi ∧ PlainB env cbi ∧ b < n ∧ P n ∧
+    tskOf tys bd dest.local = false ∧ ¬ HasMulti env
+
+/-- A call of an item with a body, with a next block (U5g.2). -/
+def UserCallT (env : Env) (k : TermKind) : Prop :=
+  ∃ fn ty args dest caps n u d cbi, k = .Call (.Fn fn ty) args dest caps (some n) u ∧
+    env.prog.fns[fn]? = some d ∧ d.body = some cbi
+
+theorem CallFwd.user {env : Env} {tys : Tys} {bd : Body} {P : BlockId → Prop} {b : BlockId}
+    {k : TermKind} (h : CallFwd env tys bd P b k) : UserCallT env k := by
+  obtain ⟨fn, ty, args, dest, caps, n, u, d, cbi, hk, hd, hdb, -⟩ := h
+  exact ⟨fn, ty, args, dest, caps, n, u, d, cbi, hk, hd, hdb⟩
+
 /-- The blocks `P` of a clause body `bd` before its `resume` (U5g.7): a block of `P` ends
 with a `resume` of an argument of the shape `vk` (`ResumeIn`), or it is not a cleanup
 block and it ends with a `Goto`, a `Switch` or a root `perform` (`RootFwd`) whose next
-blocks come after it and are in `P`, with a call of `sleep` (`SleepPre`), or with a
-`perform` that an outer user handler takes (`NestFwd`, stage N). A step on a
+blocks come after it and are in `P`, with a call of `sleep` (`SleepPre`), with a
+`perform` that an outer user handler takes (`NestFwd`, stage N), or with a call of a
+plain body (`CallFwd`, U5g.2). A step on a
 forward edge does not end the quantum, so the continuation stays fresh in the running
 task. A `sleep` blocks the task with its continuation fresh. In a program with a `multi`
 operation, each block of `P` is `KStrict` (stage MM). -/
@@ -490,7 +520,8 @@ def PreRes (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (vk : VTy) (P : Bl
           ∀ q ∈ arms.toList, b < q.2 ∧ P q.2) ∨
        (RootFwd env bd b blk.term.kind ∧
           ∀ cap op args dest n u, blk.term.kind = .Perform cap op args dest n u → P n) ∨
-       SleepPre env tys bd ia P b blk ∨ NestFwd env tys bd P b blk.term.kind))) ∧
+       SleepPre env tys bd ia P b blk ∨ NestFwd env tys bd P b blk.term.kind ∨
+       CallFwd env tys bd P b blk.term.kind))) ∧
     (HasMulti env → ∀ b blk, P b → bd.blocks[b]? = some blk → KStrict tys bd blk)
 
 /-- A clause body `bd` resumes its continuation after some blocks with forward edges
@@ -2810,6 +2841,72 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     Q.head? ≠ some (.clause k) ∧ (∀ j ∈ ids, j < k) ∧
     (N ≠ [] → KontCell bd s f k ∧ NestBody env tys bd ∧ f.block ∈ preRegion bd ∧
       ¬ HasMulti env ∧ NoTmFn env)
+
+/-- `Waits` with no fact about the continuation cell (U5g.2): a clause frame that waits at
+a call before its `resume`, above the mark of a fresh continuation, is in its resume region
+but not in its after region, so `TopKont` does not hold for it. -/
+structure WaitsN (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) : Prop where
+  views : ∀ bd, env.prog.bodies[g.body]? = some bd → ViewsOk tys bd s g fs
+  inB : B g.body
+  owned : g.owned = []
+  edge : ∀ bd blk, env.prog.bodies[g.body]? = some bd → bd.blocks[g.block]? = some blk →
+    TermEdge env tys bd g.body blk.term.kind b
+  eref : ∀ bd blk c0 i0, env.prog.bodies[g.body]? = some bd → bd.blocks[g.block]? = some blk →
+    (ann g.body).1[g.block]? = some (some c0) → (ann g.body).2[g.block]? = some (some i0) →
+    erefFreeL tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true
+  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (args : Array Operand) (l : LocalId)
+      (n : BlockId) (cb : Body),
+    env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
+    (ann g.body).1[g.block]? = some (some c0) ∧ (ann g.body).2[g.block]? = some (some i0) ∧
+    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧ WTerm env b g.body blk.term.kind args l n ∧
+    g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧ g.chain = false ∧ env.prog.bodies[b]? = some cb ∧
+    RetOk tys cb bd l ∧
+    FrameInv tys bd { s with frames := .code g :: fs } g
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps))
+
+theorem Waits.toN {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s : State} {g : Frame} {fs : List SFrame} {b : BodyId} (h : Waits env tys B ann s g fs b) :
+    WaitsN env tys B ann s g fs b :=
+  ⟨h.views, h.inB, h.owned, h.edge, h.eref, h.pos⟩
+
+theorem WaitsN.dropT {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsN env tys B ann s g fs b) : DropT env tys B s g fs := by
+  obtain ⟨bd, blk, c0, i0, args, _, _, _, hb, hbl, hc0, hi0, -, -, -, -, -, -, -, hinv⟩ := h.pos
+  exact ⟨h.inB, h.owned, bd, _, _, hb, erefFreeL_mono (h.eref bd blk c0 i0 hb hbl hc0 hi0)
+    fun x hx => has_of_initOps _ _ x hx, hinv⟩
+
+/-- A plain callee above a clause frame with a fresh continuation (U5g.2). The top frame
+`c` runs a plain body of the fragment (`PlainB`). The frame below is the clause frame `f`
+of body `bd`: it waits for `c` at a call of its region before the `resume`, and it goes
+on at a block of that region (`PreRes` of `pendNext f`). The other facts are the facts of
+`FreshInv` about the record `k`, with `c` on top of the disjoint frames. -/
+def FreshCall (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  ∃ (c : Frame) (cbd : Body) (f : Frame) (ws : List SFrame) (bd : Body) (k : Nat) (r : ContRec)
+    (f0 : Frame) (Q : List SFrame) (i : Nat) (cl : List Clause) (o : HEnv) (g : Frame)
+    (fs : List SFrame) (vk : VTy),
+    s.frames = .code c :: .code f :: ws ∧ ws = .clause k :: .code g :: fs ∧
+    B c.body ∧ env.prog.bodies[c.body]? = some cbd ∧
+    At env tys cbd (ann c.body).1 (ann c.body).2 s c ∧ c.chain = false ∧ c.owned = [] ∧
+    ViewsOk tys cbd s c (.code f :: ws) ∧ PreMove tys cbd s c ∧ PlainB env c.body ∧
+    c.henv = f.henv ∧ (∀ p ∈ c.henv, p.2 < s.nextId) ∧
+    B f.body ∧ env.prog.bodies[f.body]? = some bd ∧ WaitsN env tys B ann s f ws c.body ∧
+    f.chain = false ∧ (∃ P, P (pendNext f) ∧ PreRes env tys bd (ann f.body).2 vk P) ∧
+    List.Pairwise Disj (.code c :: .code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
+    Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
+    Chain env tys B ann s g.body g.henv fs ∧
+    s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = false ∧
+    r.frames = .code f0 :: (Q ++ [.handle i cl o]) ∧ contFrames s = r.frames ∧
+    (∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' → Settled r') ∧
+    Parked env tys B ann s f0 (Q ++ .handle i cl o :: .code g :: fs) vk ∧
+    (∀ p ∈ f0.henv, p.2 < s.nextId) ∧
+    ChainF env tys B ann s f0.body f0.henv (Q ++ .handle i cl o :: .code g :: fs) ∧
+    (∃ x ∈ cl, x.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
+    Q.head? ≠ some (.clause k) ∧ ¬ HasMulti env ∧ f.block < pendNext f ∧
+    (∀ l n, f.pending = some ⟨⟨l, #[]⟩, some n⟩ → tskOf tys bd l = false)
 
 /-- `DropT` holds in a new state where the cells of the frame have the same contents. -/
 theorem dropT_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -5224,9 +5321,37 @@ theorem preRes_not_return {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {vk
     (hblk : bd.blocks[b]? = some blk) (hkR : blk.term.kind = .Return) : False := by
   rcases h.1 b blk hb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
     ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ |
-      ⟨_, _, _, _, _, _, _, _, hk', -⟩ | ⟨_, _, _, _, _, _, hk', -⟩⟩
+      ⟨_, _, _, _, _, _, _, _, hk', -⟩ | ⟨_, _, _, _, _, _, hk', -⟩ |
+      ⟨_, _, _, _, _, _, _, _, _, hk', -⟩⟩
   · rw [hblk] at hblk2; cases hblk2; rw [hkR] at hterm; cases hterm
   all_goals (rw [hkR] at hk'; cases hk')
+
+/-- A block of `PreRes` that ends with a call of an item with a body is a block of
+`CallFwd` (U5g.2). -/
+theorem preRes_callFwd {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {vk : VTy}
+    {P : BlockId → Prop} {b : BlockId} {blk : Block} (h : PreRes env tys bd ia vk P) (hb : P b)
+    (hblk : bd.blocks[b]? = some blk) {fn : FnId} {ty : Array TyId} {args : Array Operand}
+    {dest : Place} {caps : CapArgs} {n : BlockId} {u : Option BlockId} {d : FnDecl}
+    {cbi : BodyId} (hk : blk.term.kind = .Call (.Fn fn ty) args dest caps (some n) u)
+    (hd : env.prog.fns[fn]? = some d) (hdb : d.body = some cbi) :
+    PlainB env cbi ∧ b < n ∧ P n ∧ tskOf tys bd dest.local = false ∧ ¬ HasMulti env := by
+  rcases h.1 b blk hb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
+    ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ |
+      hSP | ⟨_, _, _, _, _, _, hk', -⟩ |
+      ⟨fn', ty', args', dest', caps', n', u', d', cbi', hk', hd', hdb', hpl, hlt, hPn, htd, hnm⟩⟩
+  · rw [hblk] at hblk2; cases hblk2; rw [hk] at hterm; cases hterm
+  · rw [hk] at hk'; cases hk'
+  · rw [hk] at hk'; cases hk'
+  · rw [hk] at hk'; cases hk'
+  · obtain ⟨fn', ty', args', dest', caps', n', u', d', hk', hd', hdb', -⟩ := hSP.sleepT
+    rw [hk] at hk'; cases hk'
+    rw [hd] at hd'; cases hd'
+    rw [hdb] at hdb'; cases hdb'
+  · rw [hk] at hk'; cases hk'
+  · rw [hk] at hk'; cases hk'
+    rw [hd] at hd'; cases hd'
+    rw [hdb] at hdb'; cases hdb'
+    exact ⟨hpl, hlt, hPn, htd, hnm⟩
 
 /-- A `NestBody` body has a `resume` that is not in a cleanup block, so it is not
 `RetT`. -/
@@ -8961,6 +9086,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → ¬ IsJump blk.term.kind)
     (hns : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → ¬ SleepT env blk.term.kind)
+    (hnu : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → ¬ UserCallT env blk.term.kind)
     (hnp : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → ∀ cap op args dest n u,
         blk.term.kind ≠ .Perform cap op args dest n u) :
@@ -8997,13 +9124,14 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
     rcases hPre.1 f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
-        hSP | ⟨cap, op, args, dest, n', u', hk', -⟩⟩
+        hSP | ⟨cap, op, args, dest, n', u', hk', -⟩ | hCF⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
     · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
     · exact absurd hk' (hnp f ws hfr bd blk hb hblk cap op args dest n' u')
+    · exact absurd hCF.user (hnu f ws hfr bd blk hb hblk)
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
