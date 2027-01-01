@@ -734,13 +734,6 @@ theorem FreshW.own {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨w', hw', l', hl'⟩ := hc w hw l a hl
       exact .inl ⟨w', hw', l', hl'⟩) (linsUp_of_eq rfl) (contsSame_of_eq rfl), hk⟩
 
-/-- A stack with `SleepF` has the program with no `spawn`. -/
-theorem SleepF.noSpawn {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) : NoSpawnE env := by
-  obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, -, -, -, -, -, -, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, -, -, -, -, hne, -⟩ := h
-  exact hne.1
-
 /-- The clause mark of `SleepF` is the mark of a fresh continuation, so no stack of
 `StackInv0` has the frames of `SleepF`. -/
 theorem not_stackInv0_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}

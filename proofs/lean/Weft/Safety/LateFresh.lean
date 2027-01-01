@@ -350,7 +350,7 @@ def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) : Prop :=
     env.prog.bodies[G.body]? = some bd ∧ G.chain = false ∧ bd.blocks[G.block]? = some blk ∧
     blk.stmts.size ≤ G.stmt ∧ blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧
     pblk.stmts[0]? = some st ∧ st.kind = .UnwindKont kl ∧ G.cells[kl]? = some (some a) ∧
-    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ NoKidsE env
+    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ NoUpE env
 
 /-- The `UnwInvR` part of `UnwT` or `UnwTH`. -/
 theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -401,19 +401,21 @@ theorem unwFA_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
 /-- An unwinding after a timeout that holds the clause mark of a fresh continuation `k`
 (U5f.6c): above the mark is nothing, or the frame `G` of the clause at its entry. The
 virtual state (`vOf`) has the invariant `UnwT` or `UnwTH`. -/
-def UnwTF0G (Q : State → List SFrame → List SFrame → Nat → Bool → Prop) (env : Env) (tys : Tys)
+def UnwTF0G (Q : State → List SFrame → List SFrame → Nat → ContRec → Bool → Prop) (env : Env) (tys : Tys)
     (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn) (s : State) : Prop :=
   ∃ (X W1 rest : List SFrame) (h : After) (pre : Bool) (k : Nat) (r : ContRec),
     s.frames = .unwind (X ++ .clause k :: W1) [] h pre [] :: rest ∧ (∀ v, h ≠ .deliver v) ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧
     SFrame.clause k ∉ r.frames ∧ SFrame.clause k ∉ W1 ∧
-    (∀ w ∈ r.frames, NoScopeW w) ∧ Q s X W1 k pre ∧
+    Q s X W1 k r pre ∧
     ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ (DropG env s G ∨ PadG env s G k r)) ∧
     UnwV env tys B ann (vOf s X W1 rest h true k r)
 
-/-- The fact of `UnwTF0` about the children of the scopes of the unwinding. -/
-def KidsQ (s : State) (X W1 : List SFrame) (k : Nat) (pre : Bool) : Prop :=
-  pre = false → (∀ w ∈ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)
+/-- The fact of `UnwTF0` about the children of the scopes of the unwinding: before its
+first step, no frame of the record `r` of `k` or below the clause mark is the mark of a
+scope, or there is no child to wait for. -/
+def KidsQ (s : State) (X W1 : List SFrame) (k : Nat) (r : ContRec) (pre : Bool) : Prop :=
+  pre = false → (∀ w ∈ r.frames ++ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)
 
 @[inherit_doc UnwTF0G]
 def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -421,13 +423,13 @@ def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   UnwTF0G KidsQ env tys B ann s
 
 /-- A weaker fact about the children gives `UnwTF0G` again. -/
-theorem UnwTF0G.mono {Q Q' : State → List SFrame → List SFrame → Nat → Bool → Prop} {env : Env}
+theorem UnwTF0G.mono {Q Q' : State → List SFrame → List SFrame → Nat → ContRec → Bool → Prop} {env : Env}
     {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : UnwTF0G Q env tys B ann s)
-    (hq : ∀ X W1 k pre h rest, s.frames = .unwind (X ++ .clause k :: W1) [] h pre [] :: rest →
-      Q s X W1 k pre → Q' s X W1 k pre) : UnwTF0G Q' env tys B ann s := by
-  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, ho, hnk, hnw, hncR, hq0, hX, hv⟩ := h
-  exact ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, ho, hnk, hnw, hncR, hq _ _ _ _ _ _ hfr hq0, hX, hv⟩
+    (hq : ∀ X W1 k r pre h rest, s.frames = .unwind (X ++ .clause k :: W1) [] h pre [] :: rest →
+      s.conts[k]? = some r → Q s X W1 k r pre → Q' s X W1 k r pre) : UnwTF0G Q' env tys B ann s := by
+  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, ho, hnk, hnw, hq0, hX, hv⟩ := h
+  exact ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, ho, hnk, hnw, hq _ _ _ _ _ _ _ hfr hk hq0, hX, hv⟩
 
 /-- The frames of the unwinding on top of a state of `UnwInvR` whose unwinding is not at
 the end of a clause, with the frames below it, have `FramesU`. -/
@@ -666,12 +668,12 @@ theorem kidsIn_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List
   · exact .inr (.inr ⟨sid, ts, h, sc, rfl, hsc, how⟩)
 
 /-- The unwinding of `UnwTF0G` finds only children of scopes of the running task (P6). -/
-theorem unwTF0G_kids {Q : State → List SFrame → List SFrame → Nat → Bool → Prop} {env : Env}
+theorem unwTF0G_kids {Q : State → List SFrame → List SFrame → Nat → ContRec → Bool → Prop} {env : Env}
     {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn} {s : State}
     (h : UnwTF0G Q env tys B ann s) (hTd : TemplDrop env s) {A Y : List SFrame} {ab : List Val}
     {af : After} {p : Bool} (hfr : s.frames = .unwind A ab af p [] :: Y) :
     ∃ out, StateT.run (ExceptT.run (childrenIn A)) s = (.ok out, s) ∧ ∀ c ∈ out, ScopeKid s c := by
-  obtain ⟨X, W1, rest, h0, pre, k, r, hf, hnd, hk, -, -, hnk, hnw, -, -, hX, hv⟩ := h
+  obtain ⟨X, W1, rest, h0, pre, k, r, hf, hnd, hk, -, -, hnk, hnw, -, hX, hv⟩ := h
   rw [hf] at hfr
   simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr
   obtain ⟨⟨rfl, -, -, -, -⟩, -⟩ := hfr
@@ -694,10 +696,9 @@ theorem unwTF0_noPend {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W1 res
     {G : Frame} {pre : Bool} (hk : s.conts[k]? = some r)
     (hU : FramesU env (inlK s k r fr) (([.code G] ++ r.frames ++ W1) ++ rest))
     (hTd : TemplDrop env s) (hnk : SFrame.clause k ∉ r.frames) (hnw : SFrame.clause k ∉ W1)
-    (hncR : ∀ w ∈ r.frames, NoScopeW w) (hncW : pre = false → ∀ w ∈ W1, NoScopeW w) :
+    (hnc : pre = false → ∀ w ∈ r.frames ++ W1, NoScopeW w) :
     pre = false → NoPend s (.code G :: .clause k :: W1) := fun e =>
-  noPend_of_nil (childrenIn_fresh hk hU hTd hnk hnw fun w hw =>
-    (List.mem_append.mp hw).elim (hncR w) (hncW e w))
+  noPend_of_nil (childrenIn_fresh hk hU hTd hnk hnw (hnc e))
 
 /-- The first step of the unwinding of `UnwTF0` with the frame `G` has no child to wait
 for: from the field of `UnwTF0`. -/
@@ -705,10 +706,9 @@ theorem unwTF0_noPendF {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W1 re
     {G : Frame} {pre : Bool} (hk : s.conts[k]? = some r)
     (hU : FramesU env (inlK s k r fr) (([.code G] ++ r.frames ++ W1) ++ rest))
     (hTd : TemplDrop env s) (hnk : SFrame.clause k ∉ r.frames) (hnw : SFrame.clause k ∉ W1)
-    (hncR : ∀ w ∈ r.frames, NoScopeW w)
-    (hncW : pre = false → (∀ w ∈ W1, NoScopeW w) ∨ NoPend s ([.code G] ++ .clause k :: W1)) :
+    (hncW : KidsQ s [.code G] W1 k r pre) :
     pre = false → NoPend s (.code G :: .clause k :: W1) := fun e =>
-  (hncW e).elim (fun h => unwTF0_noPend (pre := false) hk hU hTd hnk hnw hncR (fun _ => h) rfl) id
+  (hncW e).elim (fun h => unwTF0_noPend (pre := false) hk hU hTd hnk hnw (fun _ => h) rfl) id
 
 /-- The drop of the frame `G` of `UnwTF`: the state after the step has `UnwTF` with no
 frame above the clause mark. The step is a step of the virtual state (`unwT_step`,
@@ -720,7 +720,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnd : ∀ v, h ≠ .deliver v)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hkow : r.owner = s.cur)
     (hnk : SFrame.clause k ∉ r.frames)
-    (hnw : SFrame.clause k ∉ W1) (hncR : ∀ w ∈ r.frames, NoScopeW w)
+    (hnw : SFrame.clause k ∉ W1)
     (hnpR : pre = false → NoPend s (.code G :: .clause k :: W1))
     (hG : DropG env s G)
     (hv : UnwV env tys B ann (vOf s [.code G] W1 rest h true k r))
@@ -821,7 +821,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact (tmIn_inlK hfrs hk hst hnu x).mp ((hpost.2.2.1 x).2 hl he hn)
   unfold Safe
   rw [hreal]
-  exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hnd, hk, hst, hkow, hnk, hnw, hncR, (fun e => by cases e),
+  exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hnd, hk, hst, hkow, hnk, hnw, (fun e => by cases e),
     .inl ⟨rfl, rfl⟩, hpost.1⟩,
     hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
       (by rw [taskFrames_inlK (show S1.conts[k]? = some r from hk) hst]; exact hw'),
@@ -1153,8 +1153,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     · simp at hm
   refine ⟨⟨[.code G], .code g :: (P ++ [.timeout id h]), rest, .fail "timeout" h, false, s.conts.size, rec, hSf,
     (fun _ e => by cases e), hk',
-    hrs, hSo, hnk, hnw, (fun w hw => hnsc w (List.mem_append_left _ hw)),
-    (fun _ => .inl fun w hw => hnsc w (List.mem_append_right _ hw)),
+    hrs, hSo, hnk, hnw, (fun _ => .inl fun w hw => hnsc w hw),
     .inr ⟨G, rfl, .inl (by rw [hS']; exact hGd)⟩, .ofTX hV⟩, hStill, ?_, ?_, ?_, ?_⟩
   · rw [hS']; exact hOS.1
   · rw [hS']
@@ -1381,7 +1380,7 @@ theorem unwTF0_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
       AllCode rest ∧ (∀ w ∈ X ++ r.frames ++ W1 ++ rest, ∀ si o, w = .sim si o → si < s.sims.size) ∧
       (∃ after rest0, UnwInvR env after rest0 (vOf s X W1 rest hh true k r)) ∧
       s.kept.size ≤ s.heap.size := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hnd, hk, hst, hkow, -, -, -, -, -, hv⟩ := h
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hnd, hk, hst, hkow, -, -, -, -, hv⟩ := h
   have hac := (vOf_framesU hnd hv).code
   have hns := (vOf_framesU hnd hv).simLt
   obtain ⟨h1, h2⟩ := allCode_app.mp hac
@@ -1424,7 +1423,7 @@ theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held)
     (hpd : ∀ fs, NoPend s fs → NoPend s' fs := by pend_keep) :
     UnwTF0 env tys B ann s' := by
-  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hkr, hst, hkow, hnk, hnw, hncR, hncW, hX, hv⟩ := h
+  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hkr, hst, hkow, hnk, hnw, hncW, hX, hv⟩ := h
   obtain ⟨r', hr', hrs⟩ := hct.2.1 k r hkr
   have hkow' : r.owner = s'.cur := hkow.trans hct.2.2.2.symm
   have e : r' = r := by
@@ -1447,7 +1446,7 @@ theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨r0, hj, contSame_refl _⟩
     · simp only [ej, ↓reduceIte] at hj ⊢
       exact hct.2.1 j r0 hj
-  refine ⟨X, W1, rest, h0, pre, k, r, hf.trans hfr, hnd, hr', hst, hkow', hnk, hnw, hncR,
+  refine ⟨X, W1, rest, h0, pre, k, r, hf.trans hfr, hnd, hr', hst, hkow', hnk, hnw,
     fun e => (hncW e).imp id (hpd _), ?_, ?_⟩
   · rcases hX with hX | ⟨G, hG, ⟨bd, hb, hnp, hGo, hall⟩ | ⟨bd, blk, p, pblk, st, kl, a, hP⟩⟩
     · exact .inl hX

@@ -28,7 +28,7 @@ theorem cellOf_mark {w : SFrame} (h : ¬ ∃ f, w = .code f) (hu : isUnwind w = 
 
 /-- Two frames of an unwinding have no cell in common in both orders: the code frames
 have no lent local. -/
-theorem disjR_of_disj {env : Env} {s : State} {x y : SFrame} (hk : NoKidsE env)
+theorem disjR_of_disj {env : Env} {s : State} {x y : SFrame} (hk : NoUpE env)
     (hx : (∃ f, x = .code f ∧ FrameU env s f) ∨ MarkU s x) (h : Disj x y) : DisjR x y := by
   intro l₁ l₂ a h₁ h₂
   rcases hx with ⟨f, rfl, hf⟩ | hm
@@ -59,7 +59,7 @@ theorem lentIn_of_nil {W : List SFrame} (h : ∀ g, SFrame.code g ∈ W → g.le
       · rw [hn l] at ha; cases ha
 
 /-- `FramesU` of the frames `W` and clause marks `M` in another order (U5g.7 part 3). -/
-theorem framesU_perm {env : Env} {s : State} {W W' : List SFrame} (hk : NoKidsE env)
+theorem framesU_perm {env : Env} {s : State} {W W' : List SFrame} (hk : NoUpE env)
     (h : FramesU env s W)
     (M : List SFrame) (hM : ∀ w ∈ M, ∃ j r, w = .clause j ∧ s.conts[j]? = some r ∧ KMine s j)
     (hp : W'.Perm (M ++ W)) : FramesU env s W' := by
@@ -169,7 +169,7 @@ def UnwTP (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     s.frames = .code G1 :: .unwind (.clause k :: W1) [] h true [] :: rest ∧ (∀ v, h ≠ .deliver v) ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧ KontAt env s G1 k r ∧
     UnwV env tys B ann (vP s G1 W1 rest h k r) ∧
-    NoKidsE env
+    NoUpE env
 
 /-- `UnwTH` holds in a state whose unwinding has the same invariant, with the same heap
 and records. -/
