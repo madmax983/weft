@@ -75,13 +75,14 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hB : B f.body) (hb : env.prog.bodies[f.body]? = some bd)
     (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (K : State → Frame → List SFrame → Prop) (hc : Waits env tys B ann s g rest f.body)
-    (hK : ∀ s' g', KeepBelow s s' rest → g'.body = g.body → g'.henv = g.henv →
-      g'.block = pendNext g → K s' g' rest)
+    (hK : ∀ s' g', KeepBelow s s' rest → KeepBelow s s' (contFrames s) → ContsSame s s' →
+      g'.body = g.body → g'.henv = g.henv → g'.block = pendNext g → K s' g' rest)
     (hgid : ∀ p ∈ g.henv, p.2 < s.nextId)
     (hd : List.Pairwise Disj s.frames) (blk : Block)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (hk : blk.term.kind = .Return)
-    (hdC : ∀ w ∈ contFrames s, Disj (.code f) w) (hO : Others s) :
+    (hdC : ∀ w ∈ contFrames s, Disj (.code f) w)
+    (hdgC : ∀ w ∈ contFrames s, Disj (.code g) w) (hO : Others s) :
     Safe (step env) s fun _ s' =>
       ((TopInv env tys B ann K s' ∧ CalmP (tmDelM ms s) s') ∧ OthersStep s s') ∧
       FlowPM env tys s s' := by
@@ -574,6 +575,15 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hxb : x ≠ b := fun e => hdg' w hw l l' x (ownCell_code hulg (e ▸ hbc)) hx
     exact ⟨keeps_of_eq (hsh x hxb (.inl ⟨w, List.mem_cons_of_mem _ hw, l', hx⟩) hn.1 hn.2
       (hcb x (hcs w (List.mem_cons_of_mem _ hw) l' x hx))), by rw [hkept]⟩
+  have hkC : ∀ w ∈ contFrames s, ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x →
+      Keeps s s' x ∧ s'.kept.getD x false = s.kept.getD x false := by
+    intro w hw l' x hx
+    have hwR : w ∈ (SFrame.code g :: xs) ++ (contFrames s ++ taskFrames s) :=
+      List.mem_append_right _ (List.mem_append_left _ hw)
+    have hn := hnfR w hwR l' x hx
+    have hxb : x ≠ b := fun e => hdgC w hw l l' x (ownCell_code hulg (e ▸ hbc)) hx
+    exact ⟨keeps_of_eq (hsh x hxb (.inr ⟨w, List.mem_append_left _ (hncP ▸ hw), l', hx⟩) hn.1 hn.2
+      (hcb x (hcsR w hwR l' x hx))), by rw [hkept]⟩
   -- A capture cell keeps its value and its flag: it is not a cell, nor a buffer of a cell.
   have hkc : ∀ x : Addr, s.capture.getD x false = true →
       Keeps s s' x ∧ s'.capture.getD x false = true := by
@@ -686,10 +696,14 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
       Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
-  · refine hK s' _ (keepBelow_of hkx hkc hks h4.own
+  · have hobS := othersHoldB_of_kept hinv.own hOS.1 (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1, otherTF_tmDelM]; exact hw)) fun x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr h)
+    refine hK s' _ (keepBelow_of hkx hkc hks h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hsco := hcmS)
       (hrf := fun b h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s)))
-      (hob := othersHoldB_of_kept hinv.own hOS.1 (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1, otherTF_tmDelM]; exact hw)) fun x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr h))) rfl rfl ?_
+      (hob := hobS))
+      (keepBelow_of hkC hkc hks h4.own (fun w hw => .inr (by rw [hcmC.frames]; exact hw)) (hsco := hcmS)
+      (hrf := fun b h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s)))
+      (hob := hobS)) hcmC rfl rfl ?_
     simp only [pendNext, hpg]
   · rw [hxs]
     exact List.pairwise_cons.mpr ⟨fun w hw => hdg' w hw,
