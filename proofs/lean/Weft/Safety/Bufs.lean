@@ -1865,6 +1865,66 @@ theorem KMineAll0.up {s s' : State} (h : KMineAll0 s s') (hcur : s'.cur = s.cur)
   show KMineUpC s.conts s.cur s'.conts s'.cur
   rw [hcur]; exact h.at s.cur
 
+/-- A fresh record after a step was fresh before it with the same owner, or it is new and
+of the running task (U5g.3). -/
+theorem KMineAll0.back {s s' : State} (h : KMineAll0 s s') {k : Nat} {r' : ContRec}
+    (hr' : s'.conts[k]? = some r') (hf : r'.st = .fresh) :
+    (∃ r : ContRec, s.conts[k]? = some r ∧ r.st = .fresh ∧ r'.owner = r.owner) ∨
+      (s.conts.size ≤ k ∧ r'.owner = s.cur) := by
+  by_cases hk : k < s.conts.size
+  · refine .inl ⟨s.conts[k], Array.getElem?_eq_getElem hk, ?_⟩
+    by_cases hrf : s.conts[k].st = .fresh
+    · refine ⟨hrf, h s.conts[k].owner k (fun _ r0 hr0 _ => ?_)
+        (fun hle => absurd hk (Nat.not_lt.mpr hle)) r' hr' hf⟩
+      rw [Array.getElem?_eq_getElem hk] at hr0; cases hr0; rfl
+    · have hall : ∀ t, r'.owner = t := fun t =>
+        h t k (fun _ r0 hr0 hs0 => by
+          rw [Array.getElem?_eq_getElem hk] at hr0; cases hr0; exact absurd hs0 hrf)
+          (fun hle => absurd hk (Nat.not_lt.mpr hle)) r' hr' hf
+      have h1 := hall (r'.owner + 1)
+      omega
+  · exact .inr ⟨Nat.not_lt.mp hk, h s.cur k (fun hk' => absurd hk' hk) (fun _ => rfl) r' hr' hf⟩
+
+/-- The flat map of a list where only the element at `i` gives a list. -/
+theorem flatMap_single {α β : Type} {L : List α} {F : α → List β} {i : Nat} {x : α}
+    (hi : L[i]? = some x) (hz : ∀ (j : Nat) (y : α), j ≠ i → L[j]? = some y → F y = []) :
+    L.flatMap F = F x := by
+  induction L generalizing i with
+  | nil => cases hi
+  | cons a L ih =>
+    rw [List.flatMap_cons]
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+      subst hi
+      have hn : L.flatMap F = [] := List.flatMap_eq_nil_iff.mpr fun y hy => by
+        obtain ⟨j, hj, e⟩ := List.getElem_of_mem hy
+        exact hz (j + 1) y (by omega) (by rw [List.getElem?_cons_succ, ← e]; exact List.getElem?_eq_getElem hj)
+      rw [hn, List.append_nil]
+    | succ i =>
+      have ha : F a = [] := hz 0 a (by omega) rfl
+      rw [ha, List.nil_append]
+      exact ih hi fun j y hj hy => hz (j + 1) y (by omega) (by rw [List.getElem?_cons_succ]; exact hy)
+
+/-- The frames of the continuations of the running task are the frames of record `k`
+when it is its only fresh record (U5g.3). -/
+theorem contFrames_single {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (ho : r.owner = s.cur)
+    (hz : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' → r'.st = .fresh →
+      r'.owner ≠ s.cur) : contFrames s = r.frames := by
+  unfold contFrames
+  rw [flatMap_single (i := k) (x := r) (by rw [Array.getElem?_toList]; exact hk)
+    fun j y hj hy => ?_]
+  · unfold freshFrT freshFr; simp [ho, hst]
+  · rw [Array.getElem?_toList] at hy
+    unfold freshFrT freshFr
+    by_cases e : y.owner = s.cur
+    · simp only [e, ↓reduceIte]
+      cases e' : y.st with
+      | fresh => exact absurd e (hz j y hj hy e')
+      | _ => rfl
+    · simp [e]
+
 theorem KMineAll.up {s s' : State} (h : KMineAll s s') (hcur : s'.cur = s.cur) : KMineUp s s' :=
   h.1.up hcur
 

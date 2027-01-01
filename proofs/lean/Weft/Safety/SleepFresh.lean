@@ -561,6 +561,61 @@ theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq', hcl0,
     ⟨hQ.1, hQ.2.1, hct.owner hkk hk' hQ.2.2⟩⟩
 
+/-- `FreshTail` of a task that sleeps and does not run, after a step of the running task
+(U5g.3): the fresh records of the task do not change, and no new record is of the task. -/
+theorem freshTail_keepV {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {vk : VTy} {bd : Body} {s s' : State} {f : Frame}
+    {ws : List SFrame} (hT : FreshTail env tys B ann vk bd s f ws) (hfr : s.frames = .code f :: ws)
+    (hf' : s'.frames = s.frames) (hcur : s'.cur = s.cur)
+    (hK : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false ∧ LinKeepAt s s' a)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hct : s.conts.size ≤ s'.conts.size)
+    (hkr : ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.owner = s.cur →
+      s'.conts[k]? = some r)
+    (hback : ∀ (k : Nat) (r' : ContRec), s'.conts[k]? = some r' → r'.st = .fresh →
+      r'.owner = s.cur → s.conts[k]? = some r')
+    (hNS : NFSettled s')
+    (hcd : ∀ j h, ClauseDone s j h → ClauseDone s' j h) (hkm : KMineUp s s')
+    (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
+    (hsz : s.sims.size ≤ s'.sims.size) (hob : OthersHoldB s s') :
+    FreshTail env tys B ann vk bd s' f ws := by
+  obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hkk, hrst, hrm, hrf, hcf, hoth, hpk,
+    hcq, hcl0, hQ⟩ := hT
+  have hk' := hkr k r hkk hrst hQ.2.2
+  have hz : ∀ (j : Nat) (r' : ContRec), j ≠ k → s'.conts[j]? = some r' → r'.st = .fresh →
+      r'.owner ≠ s'.cur := by
+    intro j r' hj hr' hf ho
+    have hr0 := hback j r' hr' hf (hcur ▸ ho)
+    exact absurd hf (hoth j r' hj hr0 (.inr (hcur ▸ ho))).1
+  have hcfe : contFrames s' = contFrames s := by
+    rw [contFrames_single hk' hrst (by rw [hcur]; exact hQ.2.2) hz, hcf]
+  have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
+  have hfk : ∀ j, FreshK s j → FreshK s' j := fun j ⟨r0, h0, h1, h2⟩ =>
+    ⟨r0, hkr j r0 h0 h1 h2, h1, by rw [hcur]; exact h2⟩
+  obtain ⟨hwg', hcg', hpk', hcq'⟩ := fresh_belowG hwg hcg hpk hcq
+    (fun w hw l a ha => ⟨(hK w (hLW w hw) l a ha).1, (hK w (hLW w hw) l a ha).2.1⟩) hkc hks hown
+    (fun w hw => (List.mem_append.mp (hLW w hw)).elim
+      (fun h => .inl (by rw [hf', hfr]; exact List.mem_cons_of_mem _ h))
+      (fun h => .inr (by rw [hcfe]; exact h)))
+    (fun w hw l a ha => (hK w (hLW w hw) l a ha).2.2) hct hcd hfk hkm hnid hsco
+    (hrt.imp id fun e => by
+      rw [e, hfr, hws, show SFrame.code f :: .clause k :: .code g :: fs =
+        [.code f, .clause k] ++ (.code g :: fs) from rfl, lastBody_suffix]) hsz hob
+  have hoth' : ∀ (j : Nat) (r' : ContRec), j ≠ k → s'.conts[j]? = some r' →
+      (r'.st ≠ .fresh ∨ r'.owner = s'.cur) → Settled r' := by
+    intro j r' hj hr' ho
+    by_cases hf : r'.st = .fresh
+    · rcases ho with ho | ho
+      · exact absurd hf ho
+      · exact absurd ho (hz j r' hj hr' hf)
+    · exact hNS j r' hr' hf
+  exact ⟨k, r, f0, Q, i, c, o, g, fs, hws, by rw [hcfe]; exact hd, hwg', hhe, hcg', hk', hrst, hrm,
+    hrf, hcfe.trans hcf, hoth', hpk', hcq', hcl0, ⟨hQ.1, hQ.2.1, by rw [hcur]; exact hQ.2.2⟩⟩
+
 /-- `SleepF` does not depend on the parts of the state that the scheduler changes. -/
 theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : SleepF env tys B ann s)

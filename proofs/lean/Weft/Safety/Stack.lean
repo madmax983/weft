@@ -5272,6 +5272,63 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact hcs.settled_back hjr ho fun r0 => hoth j r0 hj hji
 
 
+/-- The frames part of `fresh_below`, with facts on the records in place of
+`ContsSame` (U5g.3). A step of another task keeps the frames of a task that sleeps with a
+fresh continuation. -/
+theorem fresh_belowG {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {f0 : Frame}
+    {Q : List SFrame} {i : Nat} {c : List Clause} {o : HEnv} {g : Frame} {fs : List SFrame}
+    {vk : VTy} {b : BodyId} {X : Prop}
+    (hwg : Waits env tys B ann s g fs b) (hcg : Chain env tys B ann s g.body g.henv fs)
+    (hpk : (Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+        ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
+      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ X))
+    (hcq : Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs))
+    (hh : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
+      (a : Addr), w.cellOf l = some a → Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hsub : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs),
+      w ∈ s'.frames ∨ w ∈ contFrames s')
+    (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
+      (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
+    (hct : s.conts.size ≤ s'.conts.size)
+    (hcd : ∀ j h, ClauseDone s j h → ClauseDone s' j h)
+    (hfk : ∀ j, FreshK s j → FreshK s' j) (hkm : KMineUp s s')
+    (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs))
+    (hsz : s.sims.size ≤ s'.sims.size)
+    (hob : OthersHoldB s s') :
+    Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
+    ((Parked env tys B ann s' f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
+        ∀ p ∈ f0.henv, p.2 < s'.nextId) ∨
+      (DropT env tys B s' f0 (Q ++ .handle i c o :: .code g :: fs) ∧ X)) ∧
+    Chain env tys B ann s' f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) := by
+  have hgL : ∀ w ∈ SFrame.code g :: fs,
+      w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) := fun w hw =>
+    List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hw))
+  have hfL : ∀ w ∈ fs, w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) :=
+    fun w hw => hgL w (List.mem_cons_of_mem _ hw)
+  have hQL : ∀ w ∈ Q ++ .handle i c o :: .code g :: fs,
+      w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) := fun w hw =>
+    List.mem_cons_of_mem _ hw
+  refine ⟨waits_keep (hob := hob) (hkm := hkm) g fs _ hwg (fun w hw => hh w (hgL w hw)) hkc hks
+      hown (fun w hw => hsub w (hgL w hw)) (fun w hw => hlk w (hgL w hw)) hct hsco,
+    chain_keep (hob := hob) (hkm := hkm) fs g.body g.henv hcg (fun w hw => hh w (hfL w hw)) hkc hks
+      hown (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
+      hcd hsco (rootFits_re hcg hrt),
+    hpk.imp (fun ⟨hpk, hi⟩ => ⟨parked_keep (hob := hob) (hkm := hkm)
+        (hfk := fun j _ _ h => hfk j h) f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
+        fun p hp => Nat.lt_of_lt_of_le (hi p hp) hnid⟩)
+      (fun ⟨hw0, hx⟩ => ⟨dropT_keep (hob := hob) (hkm := hkm) f0 _ hw0 hh hkc hks hown hsub hlk
+        hct hsco, hx⟩),
+    chain_keep (hob := hob) (hkm := hkm) _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc
+      hks hown (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
+      hcd hsco (rootFits_re hcq (hrt.imp id fun e => by
+        rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
+          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))⟩
+
 /-- `fresh_below` with `Chain` and with no nested records (stage N2). -/
 theorem fresh_belowO {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} {k : Nat} {r : ContRec} {f0 : Frame}
