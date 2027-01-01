@@ -204,7 +204,7 @@ pub struct BlockOrder {
     pub order: Vec<BlockId>,
     /// The rank of each block in `order` ([`widen::ranks_in`]).
     pub rank: Vec<usize>,
-    /// The join blocks ([`join_blocks`]), before the seeds of a run.
+    /// The join blocks (`join_blocks`), before the seeds of a run.
     pub join: Vec<bool>,
     /// The loop heads ([`widen::heads`]).
     pub heads: Vec<bool>,
