@@ -417,18 +417,20 @@ fn self_kept(
     for (m, k, how) in &sum.self_kept {
         // A change through the result of an operation (hole hunt round 40):
         // the places that a local clause can give, and those of a caller.
-        let back = m.root == IRoot::Caller;
-        let ms = if back {
+        // A read too: the place `k` of a pair of a task (round 82).
+        let (back, read_back) = (m.root == IRoot::Caller, k.root == IRoot::Caller);
+        let of = |cx: &mut Cx<'_>, ip: &IPlace| -> Result<Vec<PlaceId>, AlphaError> {
+            if ip.root != IRoot::Caller {
+                return given(cx, ip);
+            }
             let mut v = vec![cx.roots.caller(cx.facts)];
             v.extend(cx.hx.back_sure.get(&s.inst).into_iter().flatten());
-            v
-        } else {
-            given(cx, m)?
+            Ok(v)
         };
-        let ks = given(cx, k)?;
+        let (ms, ks) = (of(cx, m)?, of(cx, k)?);
         // The argument is the value of a parameter of the body: the pair can
         // go to the caller of the body (`Passed`).
-        if item && !back {
+        if item && !back && !read_back {
             if let Some(pass) = passed(cx, n, s, (m, k, *how), (&ms, &ks))? {
                 cx.hx.passed_kept.insert(pass);
                 continue;
@@ -439,6 +441,18 @@ fn self_kept(
         let all = ms
             .iter()
             .flat_map(|&q| ks.iter().map(move |&x| (q, x, *how)));
+        if back && (item || sum.caller_muts) {
+            let caller = cx.roots.caller(cx.facts);
+            cx.hx
+                .inner_caller
+                .extend(ks.iter().map(|&x| (caller, x, *how)));
+        }
+        if read_back {
+            let caller = cx.roots.caller(cx.facts);
+            cx.hx
+                .inner_caller
+                .extend(ms.iter().map(|&q| (q, caller, *how)));
+        }
         cx.hx.inner_kept.extend(all);
         for &x in &ks {
             let bad: Vec<PlaceId> = ms
@@ -632,6 +646,14 @@ fn through_op_result(sum: &Summary) -> bool {
     sum.caller_muts
         || sum.muts.iter().any(|(p, _)| p.root == IRoot::Caller)
         || sum.lends.iter().any(|p| p.root == IRoot::Caller)
+}
+
+/// True if an operation of the program can give a reference or a function
+/// value back: only such a result names a place of a caller.
+pub fn ops_give_refs(tys: &weft_ir::TyTable) -> bool {
+    tys.effects().iter().flat_map(|e| &e.ops).any(|o| {
+        crate::props::ir_props(tys, o.ret).holds_refs || crate::props::ir_has_fns(tys, o.ret)
+    })
 }
 
 /// Notes the refusal [`KEPT_CALLER_MUTS`].
@@ -3325,11 +3347,29 @@ pub fn main(
     if sum.caller_muts {
         if let Some(back) = cx.hx.back.get(&s.inst) {
             eff.back.extend(back.iter().copied());
-        } else if kind == RunKind::Item {
-            // The body passes the change on to its own caller (stage R0h
-            // fix: `outer() { clear_picked() }`).
-            cx.hx.caller_muts_at.insert(n);
         }
+    }
+    // The body passes the change on to its own caller (stage R0h fix:
+    // `outer() { clear_picked() }`), also through a function value that it or
+    // a callee runs (hole hunt round 82: `let h = || clear_picked(); h()`).
+    if !matches!(kind, RunKind::OnAbort | RunKind::Unknown)
+        && sum.caller_muts
+        && ops_give_refs(cx.tys)
+        && !cx.hx.back.contains_key(&s.inst)
+    {
+        cx.hx.caller_muts_at.insert(n);
+    }
+    // The same for a read (hole hunt round 82): only a pair with a change of a
+    // task uses it (`caller_pairs`).
+    if !matches!(kind, RunKind::OnAbort | RunKind::Unknown)
+        && sum.caller_reads
+        && !cx.hx.back.contains_key(&s.inst)
+        && ops_give_refs(cx.tys)
+    {
+        cx.hx.caller_reads_at.insert(n);
+        let caller = cx.roots.caller(cx.facts);
+        let any = cx.facts.wildcard(caller);
+        cx.facts.reads_at.push((n, any));
     }
     // The places that the value changes at the node (stage ALIASRUN).
     let mut writes: Vec<(PlaceId, Option<usize>)> = Vec::new();

@@ -158,6 +158,9 @@ pub struct Generic {
     /// The value is nonportable if the type argument of one of these type
     /// parameters is.
     pub nonportable: Vec<u32>,
+    /// The value is `!Move` if the type argument of one of these type
+    /// parameters is.
+    pub immovable: Vec<u32>,
 }
 
 impl Generic {
@@ -167,6 +170,7 @@ impl Generic {
         parts: Vec::new(),
         on_abort: Vec::new(),
         nonportable: Vec::new(),
+        immovable: Vec::new(),
     };
 
     /// True if no flag depends on a type parameter.
@@ -175,6 +179,7 @@ impl Generic {
             && self.parts.is_empty()
             && self.on_abort.is_empty()
             && self.nonportable.is_empty()
+            && self.immovable.is_empty()
     }
 }
 

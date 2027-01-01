@@ -11761,3 +11761,10 @@ files = ["tests/gate/probes/fixes/r0z144/a06_code_gets_item_bad.wf"]
 codes = ["W0314"]
 reason = "The program keeps its W0301. Code of a caller can run on another task the closure that a run of an argument gives back (`g(mk)`), as it can run `rep_log` itself. So that closure is a task of the call now, and its operation through the handler of the caller is W0314 (`transfer::apply_value_at`, `arg_all`, PR 454)"
 stage = "Track P, made closures (PR 454)"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0zc10/r05_maker_scope_bad.wf"]
+codes = ["W0405"]
+reason = "The program keeps its W0401. Its callback starts a task that reads `w` on the scope of `main`, and `main` pushes to `w` before the scope ends. The oracle finds this race, and it is now W0405 too (`transfer::via_tasks`, hole hunt round 83)"
+stage = "Soundness hunt, round 83"

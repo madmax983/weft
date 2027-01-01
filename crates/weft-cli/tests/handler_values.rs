@@ -437,7 +437,8 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// closure `f1` of seed 259. A clause of its maker gives that closure a
 /// reference, so the checker does not support the program (W0708, stage F16).
 /// The program had errors before too (W0301, W0302). All its 15 bodies count: 90.
-const GAP_BODIES: usize = 90;
+/// Round 82 of the hole hunt removes a refusal of calls (`GIVES_BACK`): 45.
+const GAP_BODIES: usize = 45;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

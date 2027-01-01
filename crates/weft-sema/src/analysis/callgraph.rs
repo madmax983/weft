@@ -194,6 +194,9 @@ fn stated(
     out.holds.clone_from(&body.holds);
     out.lost.clone_from(&body.lost);
     out.forks.clone_from(&body.forks);
+    out.relocates.clone_from(&body.relocates);
+    out.copied.clone_from(&body.copied);
+    out.held_over.clone_from(&body.held_over);
     out.runs.clone_from(&body.runs);
     out.ret_fns.clone_from(&body.ret_fns);
     out.ret_unsure.clone_from(&body.ret_unsure);
@@ -214,6 +217,7 @@ fn stated(
     out.self_kept.clone_from(&body.self_kept);
     out.row_refs.clone_from(&body.row_refs);
     out.caller_muts = body.caller_muts;
+    out.caller_reads = body.caller_reads;
     out.unknown_runs = body.unknown_runs;
     out.dups.clone_from(&body.dups);
     out.op_places.clone_from(&body.op_places);
@@ -290,6 +294,7 @@ fn summary_of(
             sum.self_kept = inf.self_kept.iter().cloned().collect();
             sum.row_refs.clone_from(&inf.row_refs);
             sum.caller_muts = inf.caller_muts;
+            sum.caller_reads = inf.caller_reads;
             sum.unknown_runs = inf.unknown_runs;
             sum.dups = inf.dups.iter().copied().collect();
             sum.op_places.clone_from(&inf.op_places);
@@ -299,6 +304,9 @@ fn summary_of(
             sum.task_effects.clone_from(&inf.task_effects);
             sum.waits = sig::waits_part(inf);
             sum.forks.clone_from(&inf.forks);
+            sum.relocates.clone_from(&inf.relocates);
+            sum.copied.clone_from(&inf.copied);
+            sum.held_over.clone_from(&inf.held_over);
             sum.reentry.clone_from(&inf.reentry);
             sum.row_bounds.clone_from(&inf.row_bounds);
             sum.held_results.clone_from(&inf.held_results);
@@ -585,6 +593,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                             &e.aborts,
                             &super::summarize::FnParts {
                                 self_kept: &e.self_kept,
+                                caller_kept: &e.caller_kept,
                                 made_kept: &[],
                                 runs: &e.runs,
                                 returns: &e.returns,
@@ -596,6 +605,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 dup_args: &e.dup_args,
                                 op_places: &e.op_places,
                                 caller_muts: e.caller_muts,
+                                caller_reads: e.caller_reads,
                                 made: e.made.as_ref(),
                                 run_nodes: &[],
                                 run_multi: &[],
@@ -638,6 +648,9 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         body.holds.clone_from(&e.holds);
                         body.lost.clone_from(&e.lost);
                         body.forks.clone_from(&e.forks);
+                        body.relocates.clone_from(&e.relocates);
+                        body.copied.clone_from(&e.copied);
+                        body.held_over.clone_from(&e.held_over);
                         body.row_refs.clone_from(&e.row_refs);
                         // The re-entrant parameters that the self forms of
                         // this function gave (plan stage R0z C10).

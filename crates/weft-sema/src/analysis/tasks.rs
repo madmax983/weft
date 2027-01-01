@@ -1825,6 +1825,13 @@ pub struct RawDuring {
     pub rest_reads: BTreeSet<weft_facts::PlaceId>,
     /// `super::summary::Run::rest_caught`.
     pub caught: bool,
+    /// The places that the function values change that the body gives to a run
+    /// (`super::summary::Run::given`).
+    pub given_writes: BTreeSet<weft_facts::PlaceId>,
+    /// The places that these function values read.
+    pub given_reads: BTreeSet<weft_facts::PlaceId>,
+    /// `super::summary::Run::given_race`.
+    pub given_race: bool,
     /// `super::summary::Run::over`.
     pub over: BTreeSet<weft_facts::PlaceId>,
     /// `super::summary::Run::later`: a part of `rest_writes`.
@@ -1835,6 +1842,9 @@ impl RawDuring {
     /// True if the entry says more than an entry that is not there.
     fn acts(&self) -> bool {
         self.caught
+            || self.given_race
+            || !self.given_writes.is_empty()
+            || !self.given_reads.is_empty()
             || !self.rest_writes.is_empty()
             || !self.rest_reads.is_empty()
             || !self.over.is_empty()
@@ -1891,6 +1901,112 @@ pub fn add_over(
     add_during(during, more.into_values().collect())
 }
 
+/// A function value that the body gives to code of a caller
+/// (`factgen::templates`, hole hunt round 83).
+#[derive(Clone, Debug)]
+pub struct GivenValue {
+    /// The task that stands for the value, in the worst way. `None` for a
+    /// value that the facts run as plain code.
+    pub task: Option<weft_facts::TaskId>,
+    /// The places that the value changes, with no task.
+    pub writes: Vec<weft_facts::PlaceId>,
+    /// The places that the value reads, with no task.
+    pub reads: Vec<weft_facts::PlaceId>,
+    /// The `Main` node of the call that runs the code.
+    pub main: weft_facts::NodeId,
+    /// The `Ret` node of the call: the value ends there in the facts.
+    pub ret: weft_facts::NodeId,
+}
+
+/// The parts `Run::given` and `Run::given_race` of the values of the
+/// interface, from the values `given`: each has the parameter (or capture,
+/// true) whose run gets the value.
+///
+/// The code of a caller can run the value as a task in a scope of its maker.
+/// The facts of the body end the value at the call, so this finds what the
+/// body does after the call. `run_lends` has the lends of the runs of values of
+/// the interface: for a place that is no local of the body, the caller knows
+/// what the value changes (`Run::rest`).
+#[must_use]
+pub fn given_values(
+    facts: &weft_facts::FnFacts,
+    run_lends: &BTreeSet<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    given: &[(u32, bool, &GivenValue)],
+) -> Vec<RawDuring> {
+    use weft_facts::{NodeId, PlaceId, TaskId};
+    let mut out = std::collections::BTreeMap::new();
+    if given.is_empty() {
+        return Vec::new();
+    }
+    let mut succ: std::collections::HashMap<NodeId, Vec<NodeId>> = std::collections::HashMap::new();
+    for &(a, b) in &facts.cfg_edge {
+        succ.entry(a).or_default().push(b);
+    }
+    let of = |rows: &[(TaskId, PlaceId)], t: TaskId| -> BTreeSet<PlaceId> {
+        rows.iter().filter(|r| r.0 == t).map(|r| r.1).collect()
+    };
+    let by_run = |r: &(NodeId, PlaceId)| {
+        let root = facts.places.get(r.1.index()).map(|i| i.root);
+        let root = root.and_then(|x| facts.roots.get(x.index()));
+        root.is_some_and(|x| x.kind != weft_facts::RootKind::Local) && run_lends.contains(r)
+    };
+    for &(param, capture, g) in given {
+        let (mut writes, mut reads): (BTreeSet<_>, BTreeSet<_>) = (
+            g.writes.iter().copied().collect(),
+            g.reads.iter().copied().collect(),
+        );
+        if let Some(t) = g.task {
+            writes.extend(of(&facts.task_writes, t));
+            reads.extend(of(&facts.task_reads, t));
+        }
+        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+        let mut work = vec![g.ret];
+        while let Some(n) = work.pop() {
+            for &m in succ.get(&n).into_iter().flatten() {
+                if seen.insert(m) {
+                    work.push(m);
+                }
+            }
+        }
+        let at = |rows: &[(NodeId, PlaceId)]| -> Vec<PlaceId> {
+            let rows = rows.iter().filter(|r| seen.contains(&r.0) && !by_run(r));
+            rows.map(|r| r.1).collect()
+        };
+        let mut changed = at(&facts.mutates_at);
+        changed.extend(at(&facts.lends_mut));
+        let mut used = at(&facts.reads_at);
+        for &(t, n) in &facts.spawned_at {
+            if seen.contains(&n) {
+                changed.extend(of(&facts.task_writes, t));
+                used.extend(of(&facts.task_reads, t));
+            }
+        }
+        let hit = |xs: &BTreeSet<PlaceId>, ys: &[PlaceId]| {
+            xs.iter().any(|&x| ys.iter().any(|&y| overlap(facts, x, y)))
+        };
+        let race = hit(&reads, &changed) || hit(&writes, &changed) || hit(&writes, &used);
+        let d = during_entry(&mut out, param, capture);
+        d.given_race |= race;
+        d.given_writes.extend(writes);
+        d.given_reads.extend(reads);
+    }
+    out.into_values().collect()
+}
+
+/// True if one of the places `a` and `b` is the other one or is below it.
+fn overlap(facts: &weft_facts::FnFacts, a: weft_facts::PlaceId, b: weft_facts::PlaceId) -> bool {
+    let base = |q: weft_facts::PlaceId| {
+        let i = facts.places.get(q.index());
+        i.and_then(|i| i.wild_base).unwrap_or(q)
+    };
+    let below = |x: weft_facts::PlaceId, y: weft_facts::PlaceId| {
+        let parent = |q: &weft_facts::PlaceId| facts.places.get(q.index()).and_then(|i| i.parent);
+        std::iter::successors(Some(x), parent).any(|q| q == y)
+    };
+    let (a, b) = (base(a), base(b));
+    below(a, b) || below(b, a)
+}
+
 /// The tasks `more` that run while the body runs a value of its interface,
 /// added to `during`.
 pub fn add_during(during: Vec<RawDuring>, more: Vec<RawDuring>) -> Vec<RawDuring> {
@@ -1904,6 +2020,9 @@ pub fn add_during(during: Vec<RawDuring>, more: Vec<RawDuring>) -> Vec<RawDuring
         d.rest_writes.extend(x.rest_writes);
         d.rest_reads.extend(x.rest_reads);
         d.over.extend(x.over);
+        d.given_race |= x.given_race;
+        d.given_writes.extend(x.given_writes);
+        d.given_reads.extend(x.given_reads);
         d.later.extend(x.later);
     }
     out.into_values().collect()

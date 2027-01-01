@@ -1,0 +1,76 @@
+// A generic function checks a value of a type parameter by what it does with
+// the value, and the code that gives the type argument gets the error (hole
+// hunt round 84, issue #54). The body forks with the value, or moves it.
+
+struct Frame: !Move { buf: [u8; 4], cur: &u8 in self.buf[] }
+struct Plain: !Move { buf: [u8; 4], n: u64 }
+struct Keep { f: fn(Rc<u64>) / par }
+
+fn frame() -> Frame { Frame { buf: [1, 2, 3, 4] } }
+fn plain() -> Plain { Plain { buf: [1, 2, 3, 4], n: 7 } }
+fn set(fr: &Frame) / mut(fr) { fr.cur = &fr.buf[1] }
+fn show(fr: &Frame) { print(fr.cur) }
+
+fn eat<T>(x: T) -> u64 { 1 }
+fn both<T>(x: T) / par { let _ = fork(|| eat(x), || 2) }
+fn alone<T>(x: T) / par { let _ = eat(x) }
+fn apply(x: Rc<u64>, f: fn(Rc<u64>) / par) / par { f(x) }
+fn apply_u64(x: u64, f: fn(u64) / par) / par { f(x) }
+fn nested<T>(x: T, f: fn(T) / par) / par { f(x) }
+
+// The body makes the value and moves it: the reference in the value points
+// into the old place.
+fn moves<T>(f: fn() -> T, g: fn(&T) / mut(arg), h: fn(&T)) {
+    let a = f()
+    g(&a)
+    let b = a
+    h(&b)
+}
+
+// The value stays in its place.
+fn stays<T>(f: fn() -> T, h: fn(&T)) {
+    let a = f()
+    h(&a)
+}
+
+// A move of a part, and a move into a list.
+fn pushes<T>(v: &Vec<T>, f: fn() -> T) / mut(v) { v.push(f()) }
+
+fn forks() / par {
+    apply(Rc.new(1), both)   //~ W0401
+    let k = both   //~ W0401
+    k(Rc.new(1))
+    let s = Keep { f: both }   //~ W0401
+    let g = s.f
+    g(Rc.new(1))
+    nested(Rc.new(1), both)   //~ W0401
+}
+
+fn forks_ok() / par {
+    apply(Rc.new(1), alone)
+    apply_u64(1, both)
+    nested(1, both)
+    both(2)
+}
+
+fn moved() {
+    moves(frame, set, show)   //~ W0604
+    let k = moves   //~ W0604
+    k(frame, set, show)
+    let v = Vec.new()
+    pushes(&v, plain)   //~ W0604
+}
+
+fn moved_ok() {
+    stays(plain, |x| print(x.n))
+    moves(|| 1, |x| (), |x| print(x))
+    let v = Vec.new()
+    pushes(&v, || 1)
+}
+
+fn main() / par {
+    forks()
+    forks_ok()
+    moved()
+    moved_ok()
+}
