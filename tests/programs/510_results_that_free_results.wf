@@ -51,11 +51,11 @@ fn in_a_closure<T, U>(f: fn() -> T, h: fn(T), m: fn() -> U, n: fn(U)) {
     h(a)
 }
 
-// A list of closures of a callback, which other code can make bad. The error is
-// at the first use of the list.
+// A list of closures of a callback, which other code can make bad: the call has
+// the error.
 fn keeps_closures(f: fn() -> fn(), g: fn()) {
     let l: Vec<fn()> = []
-    l.push(f())   //~ W0301
+    l.push(f())
     g()
     let k = l[0]
     k()
@@ -77,6 +77,7 @@ fn bad() {
     from_a_list(|| &v[0], |x| print(x), || &v, |w| w.push(4))   //~ W0312
     from_a_callee(|| &v[0], |x| print(x), || || v.push(4), |k| k())   //~ W0312
     in_a_closure(|| &v[0], |x| print(x), || &v, |w| w.push(4))   //~ W0312
+    keeps_closures(|| { let r = &v[0]; || print(r) }, || v.push(4))   //~ W0312
 }
 
 fn good() {
@@ -94,6 +95,7 @@ fn good() {
     from_a_list(|| &v[0], |x| print(x), || &u, |w| w.push(4))
     from_a_callee(|| &v[0], |x| print(x), || || u.push(4), |k| k())
     in_a_closure(|| &v[0], |x| print(x), || &u, |w| w.push(4))
+    keeps_closures(|| { let r = &v[0]; || print(r) }, || u.push(4))
     gives_both(&u, || &v[0], |x, w| { w.push(5); print(x) })
 }
 

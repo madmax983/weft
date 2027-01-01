@@ -11772,9 +11772,17 @@ stage = "Soundness hunt, round 83"
 [[entry]]
 class = "changed"
 files = [
-    "tests/gate/probes/fixes/f12b/n1/w02_param_maker_vec_runall.wf",
-    "tests/gate/probes/fixes/r0z140/a16_vec_result_bad.wf",
+    "tests/gate/probes/r2/oracle/probes/e3_stored_then_twice.wf",
+    "tests/gate/probes/r3/oracle/probes/sf4_loop_field.wf",
+    "tests/gate/probes/verify/s5/p/or3a.wf",
 ]
-codes = ["W0301"]
-reason = "The program keeps its W0301 in the caller. A list that gets a closure from a callback (`fs.push(m())`) holds the places of the closure now, as a list of references does, so the function with the list has a W0301 too (`templates::fn_stores`, hole hunt round 86)"
-stage = "Soundness hunt, round 86"
+codes = ["W0301", "W0312"]
+reason = "The program keeps its W0301 at the same line. A closure behind a reference argument keeps a reference, and the call frees its place. The call has the alias error for it now too, as for a plain reference (`templates::closures_behind`, hole hunt round 87)"
+stage = "Soundness hunt, round 87"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/r3/oracle/probes/sf1_run_twice.wf"]
+codes = ["W0312"]
+reason = "The program keeps its W0301 at the same line. The struct behind the reference argument has a closure that reads `r` and then clears the list, and the callee runs it two times. The call has the alias error for it now too (`templates::closures_behind`, hole hunt round 87)"
+stage = "Soundness hunt, round 87"

@@ -3413,6 +3413,7 @@ pub fn main(
     for &p in &ret_changed {
         writes.push((p, None));
         eff.ret_changed.push(p);
+        cx.hx.op_places.ret_changes.push((n, p));
     }
     eff.ret_read = ret_at(s, &s.ret_read, &s.ret_read_pos);
     for &p in &s.ret_lent {

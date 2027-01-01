@@ -164,6 +164,10 @@ pub struct OpNodes {
     pub read: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The places that a callee changes through the result of a run of a
+    /// value (`Run::ret_changed`), each with its node. The places are in no
+    /// argument of the call, so they have no `call_mut` row.
+    pub ret_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`
     /// change at their run nodes.
     pub clause_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,

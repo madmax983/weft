@@ -20527,7 +20527,7 @@ call gives W0312. Five forms had no error:
   in the root of the result holds it now (`gret::held_results`). This was a hole for
   `f: fn() -> &u64` too, and for a callee that performs an operation of a caller.
 - A list gets a closure from a callback (`l.push(f()); g(); l[0]()`): `fn_stores` gives the list
-  the places of the closure now. This body gets W0301 itself, generic or not.
+  the places of the closure now. The call has the error since round 87.
 - The result comes out of a list (`w.pop()`), directly or in a callee: `sigma_of` and
   `place_value` removed the references of a value of a type parameter. They keep the results of
   callbacks now.
@@ -20541,13 +20541,40 @@ A call node that runs a callback itself (`n(f(), w)`) does not hold the result: 
 
 No rule of the spec changes.
 
-Limit: a store into a list does not start a new version of the list. So a list that gets a closure
-from a callback holds places of a caller from its start, and `l.push(f())` gets W0301: the run of
-`f` can change them. This is the limit that `l: Vec<&u64>` has already.
+Limit: a store into a list does not start a new version of the list. So a list that gets a
+reference from a callback holds places of a caller from its start, and `l.push(f())` gets W0301
+for `l: Vec<&u64>`: the run of `f` can change them.
 
 Tests: program 510, a new marker in program 468, and `two_callback_results.rs` (3,416 programs: 61
 bodies, 28 pairs of types, the generic function and its copy for the types). Before the fix, 373 of
 them had no error and a run-time fault.
+
+### A closure in a holder as built (hole hunt round 87)
+
+A closure can keep a reference in its environment (`let r = &v[0]; || print(r)`). The type of a
+holder of the closure (`struct Job { f: fn() }`) does not name this reference. Two groups of
+programs had no error:
+
+- A body gets the closure from a callback (`let b = Is(f()); g(); ..`). The result of `f` is a
+  closure type, and only types with a reference had a root for the results of a callback
+  (`transfer::gret_key`). A closure type has one now. So `held_results` finds the pair, and the
+  call gives W0312. For two closure results, only a change that makes a reference invalid is an
+  error (`held_results_at`): a closure that reads a captured variable again stays good.
+- A callee gets a reference to the holder (`after(&j, || v.push(4))`), and σ has no places behind
+  it. `templates::closures_behind` takes what the closures behind each argument hold in the state
+  before the call, and compares it with each change of the call: of the callee, of a value that it
+  runs, and of a task. For the clauses of handlers around the call it adds the places to
+  `OpNodes::kept`. For a holder by value, σ has the places, and only the changes through the
+  result of a callback (`g().push(4)`, `OpNodes::ret_changes`) had no check.
+
+The check is `may_invalidate`, as for W0301: a change of a captured variable itself is good. Two
+places of a caller are no pair here: the body cannot tell them apart.
+
+The order of the run and the change in the callee does not count (`k(); g()`), as for a parameter
+that is a reference. No rule of the spec changes.
+
+Tests: program 511, new markers in the programs 143 and 510, and `held_closures.rs` (4,480
+programs). Before the fix, 603 of them had no error and a run-time fault.
 
 ### The copy of the frame that holds a reference as built (track P)
 

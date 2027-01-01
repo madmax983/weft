@@ -171,13 +171,15 @@ pub fn held_results(
             // the body itself has a W0301 there.
             let mut holds: HashSet<usize> = HashSet::new();
             if generic {
-                let vars: BTreeSet<VarId> = facts
-                    .points_into
-                    .iter()
-                    .filter(|&&(_, q)| root_of(facts, q) == Some(root))
-                    .map(|&(v, _)| v)
-                    .collect();
-                for &v in &vars {
+                let vars_of = |r: RootId| -> BTreeSet<VarId> {
+                    let rows = facts.points_into.iter();
+                    let rows = rows.filter(|&&(_, q)| root_of(facts, q) == Some(r));
+                    rows.map(|&(v, _)| v).collect()
+                };
+                // A closure points into `Caller..` too: the body has its own
+                // W0301, as for a result that holds a reference.
+                let own = caller.map(vars_of).unwrap_or_default();
+                for &v in vars_of(root).difference(&own) {
                     holds.extend(live_out(facts, &succ, v));
                 }
             }

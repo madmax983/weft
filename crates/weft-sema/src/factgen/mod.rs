@@ -7255,12 +7255,15 @@ fn emit_block(
             };
             // The callee can run a function value after a clause of a local
             // handler: the values are the ones that it can see then.
+            let before = st.clone();
             let st = if em.p.resume_run_at(bid, block).is_some() {
-                st.clone()
+                before.clone()
             } else {
-                transfer::state_in_call(&mut em.cx(), (bid, block), &st, &blk.term.kind)?
+                transfer::state_in_call(&mut em.cx(), (bid, block), &before, &blk.term.kind)?
             };
+            let rows = templates::CallRows::new(em);
             templates::call(em, &nodes, &st, block, &blk.term.kind, blk.term.origin.span)?;
+            templates::closures_behind(em, (&nodes, &rows), &before, &blk.term.kind)?;
             // A runtime resume node (plan stage R0z Z4b): the resume point
             // of the clause.
             handlers::runtime_resume(em, &nodes, block);

@@ -11148,8 +11148,9 @@ fn last_result(tys: &TyTable, t: TyId) -> TyId {
 /// result has the root too (round 31: `let q = m(); q().clear()`).
 pub(crate) fn gret_key(tys: &TyTable, fv: &FnVal, t: TyId) -> Option<(u32, bool)> {
     let refs = ir_props(tys, t).holds_refs;
-    let generic = tys.mentions_param(t) && !crate::props::ir_has_fns(tys, t);
-    if !(refs || generic) || matches!(tys.try_get(t), Some(Ty::Fn(..))) {
+    // A closure can hold a reference in its environment (hole hunt round 87).
+    let generic = tys.mentions_param(t) || crate::props::ir_has_fns(tys, t);
+    if !(refs || generic) {
         return None;
     }
     match fv {
