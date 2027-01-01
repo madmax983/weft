@@ -1516,4 +1516,54 @@ theorem freshCall_frames {env : Env} {tys : Tys} {B : BodyId → Prop}
   obtain ⟨c, -, f, ws, -, k, -, -, -, -, -, -, g, fs, -, hfr, hws, -⟩ := h
   exact ⟨c, f, k, g, fs, by rw [hfr, hws]⟩
 
+/-- The facts of `fresh_call_entry` at a call of an item with a body under `FreshInv`, at
+the end of the block of the clause frame (U5g.2). -/
+theorem fresh_callFacts {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (hs : FreshInv env tys B ann s)
+    (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
+      bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
+    (hcu : ∃ f ws bd blk, s.frames = .code f :: ws ∧ env.prog.bodies[f.body]? = some bd ∧
+      bd.blocks[f.block]? = some blk ∧ UserCallT env blk.term.kind) :
+    ∀ f ws, s.frames = .code f :: ws → ∃ (bd : Body) (blk : Block) (fn : FnId)
+      (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs) (nn : BlockId)
+      (u : Option BlockId) (d : FnDecl) (cbi : BodyId),
+      env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+      f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
+      env.prog.fns[fn]? = some d ∧ d.body = some cbi ∧ PlainB env cbi ∧ f.block < nn ∧
+      tskOf tys bd dest.local = false ∧ ¬ HasMulti env ∧ ¬ RetAbort env tys B bd ∧
+      ∀ P vk, P f.block → PreRes env tys bd (ann f.body).2 vk P → P nn := by
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, N, ids, n0, hfr, hws, hB, hb, hat, hch,
+    hvw, hpm, hid, hfo, hd, hra, -⟩ := hs
+  obtain ⟨f1, ws1, bd1, blk, hfr1, hb1, hblk, hcu⟩ := hcu
+  rw [hfr] at hfr1
+  have e1 := List.cons.inj hfr1
+  injection e1.1 with e3
+  subst e3
+  have e2 := e1.2; subst e2
+  rw [hb] at hb1; cases hb1
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', -, -, hcl, hle, -⟩, -⟩ := id hat
+  rw [hblk] at hblk'; cases hblk'
+  have hst : f.stmt = blk.stmts.size := Nat.le_antisymm hle (Nat.not_lt.mp fun hlt =>
+    hk0 fun f' ws' hf' bd' blk' hb' hblk' => by
+      rw [hfr] at hf'
+      have e4 := List.cons.inj hf'
+      injection e4.1 with e5
+      subst e5
+      rw [hb] at hb'; cases hb'
+      rw [hblk] at hblk'; cases hblk'
+      exact hlt)
+  obtain ⟨fn, ty, args, dest, caps, nn, u, d, cbi, hk, hd, hdb⟩ := hcu
+  have hnra : ¬ RetAbort env tys B bd := fun hab => by
+    rcases hab.1.1 f.block blk hblk hcl with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
+      rw [hk] at h <;> cases h
+  obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnra
+  obtain ⟨hpl, hlt, -, htd, hnm⟩ := preRes_callFwd hPre hPb hblk hk hd hdb
+  intro f' ws' hfr'
+  rw [hfr] at hfr'
+  have e4 := List.cons.inj hfr'
+  injection e4.1 with e5
+  subst e5
+  exact ⟨bd, blk, fn, ty, args, dest, caps, nn, u, d, cbi, hb, hblk, hst, hk, hd, hdb, hpl, hlt,
+    htd, hnm, hnra, fun P' vk' hP' hPre' => (preRes_callFwd hPre' hP' hblk hk hd hdb).2.2.1⟩
+
 end Weft.Safety

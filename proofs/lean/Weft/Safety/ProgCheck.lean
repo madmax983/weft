@@ -1688,7 +1688,7 @@ theorem resumeRB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {vk : 
         fun cap' op' args' dest' n' u' hk' => ?_⟩))
       · rw [hk] at hk'; cases hk'; exact hlt
       · rw [hk] at hk'; cases hk'; exact hin
-    · refine .inr (.inr (.inr (.inr (nestFwdB_sound hnB fun cap' op' args' dest' n' u' hk' => ?_))))
+    · refine .inr (.inr (.inr (.inr (.inl (nestFwdB_sound hnB fun cap' op' args' dest' n' u' hk' => ?_)))))
       rw [hk] at hk'; cases hk'; exact ⟨hlt, hin⟩
   · rename_i fn ty args dest caps nn u hk
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
