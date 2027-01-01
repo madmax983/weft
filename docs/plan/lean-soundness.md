@@ -3517,9 +3517,23 @@ of `SleepF` are one lemma, and the first step of their unwinding can wait.
   `sleepF_congr` and `fresh_below` take a root fact with a third case (`rootFits_re3`).
 - Mutations `mu5h` to `mu5j`. No change of the checker, so the counts stay.
 
-Next (P6): drop `NoKidsE`. `UnwTF0` will hold `NoPend` for its first step in place of the
-`NoScopeW` facts, and a state of `FreshW` whose scopes have live children is a new case
-of `QState`: its step waits for the children (`waitChildren`).
+- P6, part 1: the first step of the unwinding of `FreshW` can wait for children.
+  `UnwTF0` is `UnwTF0G KidsQ`: before its first step, no frame below the clause mark is a
+  scope mark, or the children of the scopes are done (`NoPend`; `noPend_congr`: `childrenIn`
+  reads only the scopes and the records). `childrenIn` of the unwinding finds only children
+  of scopes of the running task (`KidsIn`, `unwTF0G_kids`). The third case of `QState` is a
+  task at the start of such an unwinding (`RunBase`, `FreshW`); if a child is not done, the
+  step cancels the children and blocks the task (`quantumRoundW`, `wait_childrenF`;
+  `sched_blk` takes `NoFresh` or `FreshW`). The sleep in a fresh clause no longer needs a
+  program with no `spawn`: a cancel or the failure of a child at the call gives `FreshW`
+  (`sleep_fresh_step`, `FreshSt` in `task_step`; `othersStep_int`, `othersStep_aborted`).
+  Mutations `mu6a` and `mu6b`.
+
+Next (P6, part 2): drop `NoKidsE` from `SleepF`, `SleepPre`, `PadG` and `UnwTP`. Open: the
+frames of the fresh record can hold a scope mark if the handled body makes a scope, and a
+pad that runs `UnwindKont` unwinds them with a new first step (`pre = false`) that can
+wait too. So part 2 needs a fact that these frames hold no scope mark, or the wait of
+that inner unwinding (U5g.4).
 
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
