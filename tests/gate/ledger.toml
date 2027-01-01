@@ -627,7 +627,7 @@ files = [
     "tests/programs/113_returned_closures.wf",
 ]
 codes = ["W0301"]
-reason = "F13 (stored values): the vector that a callee fills with closures holds the places of their environments from the first weak definition of its variable on (as a `Vec<&T>` local in both pipelines: `points_into` is not by node), so the call that fills it after a change of the referent is W0301 one line earlier than old, and a control that fills it after the change is W0301 too; the block values are W0301 at the use (block-value-line class). Rejected in both"
+reason = "F13 (stored values): the vector that a callee fills with closures holds the places of their environments from the first weak definition of its variable on (as a `Vec<&T>` local in both pipelines: `points_into` is not by node), so the call that fills it after a change of the referent is W0301 one line earlier than old, and a control that fills it after the change is W0301 too; the block values are W0301 at the use (block-value-line class). Rejected in both. Stale since the first stores into lists (program 534): `out_elem_param` is W0301 at the read, as old, and the file changed, so its old record is a copy of the ir record (class `same`). The entry stays for the numbers of the later entries"
 stage = "F13"
 
 [[entry]]
