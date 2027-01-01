@@ -1180,4 +1180,282 @@ theorem stack_freshCall_jump (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨⟨g', hat', hnew, hgb, hgc, hgv, hpm'⟩, hft⟩
     exact ⟨h, hfl⟩
 
+/-- A call of a plain body by the clause frame under `FreshInv`, at a block before the
+`resume`, gives `FreshCall` (U5g.2): the callee frame is on top at its entry, and the
+clause frame waits with the facts of the fresh record below it. -/
+theorem fresh_call_entry (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hs : FreshInv env tys B ann s) (hO : Others s)
+    (hcall : ∀ f ws, s.frames = .code f :: ws → ∃ (bd : Body) (blk : Block) (fn : FnId)
+      (ty : Array TyId) (args : Array Operand) (dest : Place) (caps : CapArgs) (nn : BlockId)
+      (u : Option BlockId) (d : FnDecl) (cbi : BodyId),
+      env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
+      f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
+      env.prog.fns[fn]? = some d ∧ d.body = some cbi ∧ PlainB env cbi ∧ f.block < nn ∧
+      tskOf tys bd dest.local = false ∧ ¬ HasMulti env ∧ ¬ RetAbort env tys B bd ∧
+      ∀ P vk, P f.block → PreRes env tys bd (ann f.body).2 vk P → P nn) :
+    Safe (step env) s fun _ s' => (FreshCall env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
+  obtain ⟨f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, N, ids, n0, hfr, hws, hB, hb, hat, hch,
+    hvw, hpm, hid, hfo, hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0,
+    hQu, hkc, hmr, hW, hnk, hki, hnb⟩ := hs
+  obtain ⟨bd', blk, fn, ty, args, dest, caps, nn, u, d0, cbi, hb', hblk, hend, hkd, hd0, hdb0,
+    hpl, hflt, htd, hnm, hnra, hPn⟩ := hcall f ws hfr
+  rw [hb] at hb'; cases hb'
+  have htys := hat.tyEq
+  have hat1 := hat
+  obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := hat
+  rw [hblk] at hblk'; cases hblk'
+  -- No nested record: the clause body of a nested record calls no body before its `resume`.
+  have hN : N = [] := by
+    by_cases hNe : N = []
+    · exact hNe
+    · obtain ⟨-, ⟨-, -, -, hpre⟩, hfp, -, -⟩ := hnb hNe
+      have h := (hpre f.block blk hfp hblk).2 fun ko arg dest' n' u' e => by rw [hkd] at e; cases e
+      rw [hkd] at h
+      exact h.2.elim
+  subst hN
+  have hids : ids = [] := hW.nil
+  subst hids
+  have hrm0 : r.multi = false := hrm.resolve_right fun h => hnm h.1
+  obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnra
+  obtain ⟨hpk0, hf0id⟩ := hpk.resolve_right fun h => hnra h.2
+  have hcf0 : contFrames s = r.frames := by rw [hcf]; rfl
+  -- The cells of the frames below the clause frame and of the parked frames.
+  have hWlt : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      a < s.heap.size := by
+    intro w hw l a ha
+    rw [hws, hcf0, hrf] at hw
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hw
+    rcases hw with (rfl | rfl | hw) | (rfl | hw | rfl)
+    · simp [SFrame.cellOf] at ha
+    · exact chain_lt (.code g :: fs) f.body (he := g.henv) ⟨hwg, rfl, hcg⟩ _
+        (List.mem_cons_self ..) l a ha
+    · exact chain_lt (.code g :: fs) f.body (he := g.henv) ⟨hwg, rfl, hcg⟩ w
+        (List.mem_cons_of_mem _ hw) l a ha
+    · obtain ⟨-, -, _, _, _, -, hinv0⟩ := parkedT_inv (X := False) (.inl ⟨hpk0, hf0id⟩)
+      exact addr_lt hinv0 ((cellOf_code _ l a).mp ha)
+    · exact hcq.lt w (List.mem_append_left _ hw) l a ha
+    · exact hcq.lt _ (List.mem_append_right _ (List.mem_cons_self ..)) l a ha
+  have hlt0 : ∀ a, IsCell s a → a < s.heap.size := by
+    rintro a (⟨w, hw, x, hx⟩ | ⟨w, hw, x, hx⟩)
+    · rw [hfr] at hw
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · exact addr_lt hinv ((cellOf_code f x a).mp hx)
+      · exact hWlt w (List.mem_append_left _ hw') x a hx
+    · rcases List.mem_append.mp hw with hw | hw
+      · exact hWlt w (List.mem_append_right _ hw) x a hx
+      · exact (hO w hw x a hx).1
+  have hdis : ∀ w ∈ ws ++ contFrames s, Disj (.code f) w := fun w hw =>
+    (List.pairwise_cons.mp hd).1 w ((fresh_rest_mem hws w).mp hw)
+  have hcell : ∀ w ∈ ws ++ contFrames s, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      IsCell s a := by
+    intro w hw l a ha
+    rcases List.mem_append.mp hw with hw | hw
+    · exact .inl ⟨w, by rw [hfr]; exact List.mem_cons_of_mem _ hw, l, ha⟩
+    · exact .inr ⟨w, park_of_cont hw, l, ha⟩
+  -- The call is a call of a body of the fragment.
+  obtain ⟨d, cbj, cb, nn', hnn, hproj, hd', hdb, hBc, he, hty, hro, hz⟩ | hnat | htc :=
+    hP.call f.body bd hB hb f.block blk c0 i0 hblk hc0 hi0 fn ty args dest caps (some nn) u hkd
+  rotate_left
+  · obtain ⟨d1, hd1, hb1⟩ := hnat.noBody
+    rw [hd0] at hd1; cases hd1; rw [hdb0] at hb1; cases hb1
+  · exfalso
+    rcases htc with ⟨d1, -, -, -, -, -, -, -, -, hd1, hb1, -⟩ |
+      ⟨d1, -, -, -, -, -, -, -, -, hd1, hb1, -⟩ | ⟨⟨d1, -, -, -, -, hd1, hb1, -⟩, -⟩ <;>
+      (rw [hd0] at hd1; cases hd1; rw [hdb0] at hb1; cases hb1)
+  cases hnn
+  have e1 : d0 = d := Option.some.inj (hd0.symm.trans hd'); subst e1
+  have e2 : cbi = cbj := Option.some.inj (hdb0.symm.trans hdb); subst e2
+  obtain ⟨l, pj⟩ := dest
+  simp only at hproj
+  subst hproj
+  have hat0 : At env tys bd (ann f.body).1 (ann f.body).2 s f :=
+    ⟨hb, (frag_unique hP f.body bd hB hb).2, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, by omega, hinv⟩,
+      htys, (noGuard_term hblk hend).guard _ _⟩
+  -- The arguments: of the fragment, or the move of a `Vec` field at the entry (M7 part 5).
+  obtain ⟨O0, hO1, hO2, hOT, hrd⟩ : ∃ O0 : Addr → Prop, (∀ a, IsCell s a → ¬ O0 a) ∧
+      (∀ a, O0 a → s.capture.getD a false = false) ∧ (∀ b, TaskBuf s b → ¬ O0 b) ∧
+      Safe (args.toList.mapM readOperand) s fun vs s1 =>
+        FrameInv tys bd s1 f (c0.run (stmtsOps bd blk blk.stmts.size))
+          ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps)) ∧
+        Foot f O0 s s1 ∧ (parsOf cb).length = vs.length ∧
+        (∀ x ∈ (parsOf cb).zip vs, ArgV tys cb s1 f.henv x.1 x.2) ∧ Loose s1 vs := by
+    have hinv' := hinv
+    rw [hend] at hinv'
+    rcases hty with hty | ⟨hent, x, j, e, rest, l0, ls, hargs, hpars, hxe, hxi, hje, hl0, hty⟩
+    · exact ⟨fun _ => False, fun _ _ h => h, fun _ h => h.elim, fun _ _ h => h,
+        safe_mono _ s _ _ (mapM_read (O := fun _ => False) _ _ _ _ s [] hinv'
+          (hvw.envArg fun _ _ _ _ h => h) hty (loose_nil s))
+          fun vs s1 h => ⟨h.1, h.2.1, h.2.2.2.1, h.2.2.2.2.1, by simpa using h.2.2.2.2.2.1⟩⟩
+    · obtain ⟨caps', hcaps⟩ := Option.ne_none_iff_exists'.mp (hvw.vals.has x hxe)
+      obtain ⟨hcsz, -⟩ := hvw.vals.vals x caps' hcaps
+      have hj : j < caps'.size := by rw [hcsz]; exact envFieldB_lt hje
+      have hL : VecLoose s e caps'[j] := by
+        rcases hpm with h | h
+        · exact absurd hent h
+        · exact h x caps' hcaps j hj e hje
+      obtain ⟨b0, -, hnc, hcp, hnb, -⟩ := id hL
+      refine ⟨(· = caps'[j]), fun a ha e => hnc (e ▸ ha), fun a e => e ▸ hcp,
+        fun b ⟨w, hw, l, c, hc, hb⟩ e => hnb c (isCell_task hw hc) (e ▸ hb), ?_⟩
+      rw [hargs, hpars]
+      exact safe_mono _ s _ _ (entryArgs_read hinv' x caps' j e hcaps hj hL hxi rest l0 ls hl0 hty
+        (hvw.envArg fun a v hv hfl ha => by
+          obtain ⟨b1, hb1, -⟩ := id hL
+          rw [ha, hb1] at hv; cases hv; cases hfl))
+        fun vs s1 h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1⟩
+  refine safe_mono _ s _ _ (call_step (O := O0) env tys bd _ _ s f hat0 blk c0 i0 hblk hc0 hi0 hend fn ty
+    args ⟨l, #[]⟩ caps nn u hkd d0 cbi cb hd0 hdb0 he hrd hlt0) ?_
+  rintro _ s' ⟨vs, s1, fs1, hfs, hfr1, hinv1, hft, hs', hG, hfr', hsz, hold, hnew⟩
+  rw [hfr] at hfs; cases hfs
+  have _hcm : Calm s s' := Calm.trans (hs' ▸ calm_callState _ _ _ _ _ _ _ _) hft.2.2.2.1
+  have hcs : ContsSame s s' := _hcm.conts
+  have hcfe : contFrames s' = contFrames s := hcs.frames
+  have hs1 : s.heap.size ≤ s1.heap.size := hft.1
+  have hks : s'.kept.size ≤ s'.heap.size := hG.ksz
+  have hfl : ∀ (l' : LocalId) (a : Addr), f.cells[l']? = some (some a) → a < s1.heap.size :=
+    fun l' a ha => addr_lt hinv1 ha
+  -- A cell of a frame below or of a parked frame keeps its value or its shape.
+  have hbelow : ∀ w ∈ ws ++ contFrames s, ∀ (l' : LocalId) (a : Addr), w.cellOf l' = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false := by
+    intro w hw l' a ha
+    have hal := hWlt w hw l' a ha
+    have hnf : ∀ j : LocalId, j ∉ f.lent → f.cells[j]? ≠ some (some a) :=
+      fun j hnj hj => hdis w hw j l' a (ownCell_code hnj hj) ha
+    obtain ⟨hk1, hk2, -⟩ := hft.2.1 a hal hnf (hO1 a (hcell w hw l' a ha))
+    obtain ⟨hk3, hk4, -⟩ := hold a (Nat.lt_of_lt_of_le hal hs1)
+    exact ⟨keeps_trans hk1 (keeps_of_eq hk3), hk4.trans hk2⟩
+  -- A capture cell keeps its value and its flag.
+  have hcapk : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true := by
+    intro a hca
+    obtain ⟨hk1, hc1⟩ := foot_capture hinv.own hfr hO2 hft a hca
+    obtain ⟨hk3, -, hk5⟩ := hold a (Nat.lt_of_lt_of_le (lt_of_capture hinv.own hca) hs1)
+    exact ⟨keeps_trans hk1 (keeps_of_eq hk3), hk5.trans hc1⟩
+  generalize hGdef : entryFrame cbi cb f.henv
+    (argCells cb vs (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })) = G at hG hfr' hnew
+  have hGb : G.body = cbi := by rw [← hGdef]; rfl
+  have hOS : OthersStep s s' := by
+    refine ⟨othersKept_of_foot hfr hO hO1 hft (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩)
+      (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _) hinv.own hOT (fun b h _ => (hold b h).1), ?_, bgKeep_of_calm hcapk _hcm,
+      markFrom_push hfr hfr' _hcm.conts.frames _hcm.expired⟩
+    intro w hw l' a ha
+    rw [hfr', _hcm.conts.frames] at hw
+    rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · exact .inr (Nat.le_trans hs1 (hnew l' a ((cellOf_code G l' a).mp ha)))
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact .inl ⟨.code f, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..), l',
+          (cellOf_code f l' a).mpr ((cellOf_code _ l' a).mp ha)⟩
+      · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l',
+          ha⟩
+    · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
+  have hob : OthersHoldB s s' := othersHoldB_of_view hinv.own hOS.1 _hcm.1
+  have hlk : ∀ w ∈ ws ++ contFrames s, ∀ (l' : LocalId) (a : Addr), w.cellOf l' = some a →
+      LinKeepAt s s' a := fun w hw l' a ha =>
+    linKeep_below hfr hft.2.2.2.2 (by rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _) hw ha
+      (hWlt w hw l' a ha) (fun j hnj hj => hdis w hw j l' a (ownCell_code hnj hj) ha)
+      (hO1 a (hcell w hw l' a ha))
+  have hsubW : ∀ w ∈ ws ++ contFrames s, w ∈ s'.frames ∨ w ∈ contFrames s' := by
+    intro w hw
+    rcases List.mem_append.mp hw with hw | hw
+    · exact .inl (by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))
+    · exact .inr (by rw [hcfe]; exact hw)
+  have hLW : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i cl o :: .code g :: fs), w ∈ ws ++ contFrames s :=
+    fresh_mem hws (hcf0.trans hrf)
+  obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
+    fresh_below (ids := []) (X := False) (hob := hob) hwg hcg hk hrst
+      (fun j r2 h1 h3 h2 => hoth j r2 h1 h3 h2) (.inl ⟨hpk0, hf0id⟩) hcq
+      (fun w hw => hbelow w (hLW w hw)) hcapk hks hG.own (fun w hw => hsubW w (hLW w hw))
+      (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId _hcm.scopesLe (.inl _hcm.rootOf)
+  obtain ⟨hpk2, hf0id'⟩ := hpk'.resolve_right (fun h => h.2)
+  have hws0 := hws
+  subst hws0
+  -- The clause frame waits for the callee; it has no fact about its continuation cell.
+  have hwf : WaitsN env tys B ann s' { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ }
+      (.clause k :: .code g :: fs) G.body := by
+    refine ⟨fun bd' hb' => ?_, hB, hfo,
+      edge_of hb hblk (hkd ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd0,
+        .inl (hGb ▸ hdb0)⟩),
+        hP.erefWL hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by
+          rw [hkd]
+          refine itemTerm_fn fun t px hargs => ?_
+          rcases hty with hty | ⟨-, x, j, e, rest, l0, ls, hargs', -⟩
+          · rw [hargs] at hty; exact .inr hty.noSref1
+          · rw [hargs] at hargs'; cases hargs'; exact .inl rfl), bd, blk, c0, i0, args, l, nn, cb, hb,
+      hblk, hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hkd, .inl ⟨fn, ty, rfl,
+        fun d' hd'' hnb => by rw [hd0] at hd''; cases hd''; rw [hdb0] at hnb; cases hnb⟩,
+        fun fn' ty' d' bb e hd'' hbb => by
+          cases e; rw [hd0] at hd''; cases hd''; rw [hdb0] at hbb; cases hbb; exact hGb⟩, rfl, hch,
+      hGb ▸ he.body, hro, ?_⟩
+    · rw [hb] at hb'; cases hb'
+      exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩)
+        (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
+        hcapk fun _ => hob
+    · have hsc1 : ScopesKeep s1 s' := by
+        rw [hs']; first
+          | exact (calm_callState _ _ _ _ _ _ _ _ _).scopesLe
+          | exact (calm_callState _ _ _ _ _ _ _ _).scopesLe
+      have h1 := inv_keep (s' := { s' with frames := .code f :: .clause k :: .code g :: fs })
+        (hsc := hsc1) hinv1 ⟨_, rfl⟩
+        (fun l' a ha => ⟨keeps_of_eq (hold a (hfl l' a ha)).1, (hold a (hfl l' a ha)).2.1⟩) hks
+        (by rw [hfr1])
+        (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le
+          (hWlt w (List.mem_append_left _ (by rw [hfr1] at hw; exact hw)) l' b hb) hs1)).1)
+        (own_sub hG.own rfl rfl rfl fun a ⟨w, hw, l', hl⟩ => by
+          rcases List.mem_cons.mp hw with rfl | hw
+          · exact ⟨.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ },
+              by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_self ..), l', hl⟩
+          · exact ⟨w, by rw [hfr']; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw),
+              l', hl⟩)
+        (fun a hc => ⟨keeps_of_eq (hold a (lt_of_capture hinv1.own hc)).1, by
+          show s'.capture.getD a false = true
+          rw [(hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
+        (fun _ _ _ => linKeepAt_of_eq (by show s'.lins = s1.lins; rw [hs']; exact lins_callState _ _ _ _ _ _ _ _ _))
+        (by show s1.conts.size ≤ s'.conts.size; rw [hs']; exact Nat.le_of_eq (calm_callState _ _ _ _ _ _ _ _ _).conts.size.symm)
+        (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1)
+        (hot := fun _ b hb => ⟨by
+          show ForkHeld s' b
+          rw [hs']
+          first
+            | exact (calm_callState _ _ _ _ _ _ _ _ _).forkHeld b hb
+            | exact (calm_callState _ _ _ _ _ _ _ _).forkHeld b hb,
+          fun hlt => keeps_of_eq (hold b hlt).1⟩)
+      exact inv_move h1 ⟨_, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨⟨⟨G, cb, { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ }, _, bd, k, r', f0, Q, i, cl, o,
+    g, fs, vk, hfr', rfl, hGb ▸ hBc, hGb ▸ he.body, ?_, by rw [← hGdef]; rfl,
+    by rw [← hGdef]; rfl, ?_,
+    .inr (fun l c hl j hj e he' => by
+      rw [← hGdef] at hl
+      have hc := envViews_caps _ _ _ _ hl
+      subst hc
+      exact absurd hj (by simp)), hGb ▸ hpl, by rw [← hGdef]; rfl,
+    by rw [← hGdef]; exact fun p hp => Nat.lt_of_lt_of_le (hid p hp) _hcm.nextId,
+    hB, hb, hwf, hch, ⟨P, by simpa [pendNext] using hPn P vk hPb hPre, hPre⟩, ?_, hwg', hhe,
+    hcg', hk', hrst', hrm'.trans hrm0, hrf'.trans hrf, by rw [hcfe, hcf0, hrf'],
+    fun j r2 h1 h2 => hoth' j r2 h1 (by simp) h2, hpk2, hf0id', hcq', hcl0, hQu, hnk,
+    hnm, by simpa [pendNext] using hflt, fun l' n' hp => by
+      simp only [Option.some.injEq] at hp
+      injection hp with h1 h2
+      injection h1 with h3
+      subst h3; exact htd⟩, _hcm⟩, hOS⟩
+  · have hfc := (frag_unique hP cbi cb hBc he.body).1
+    exact at_entry env tys cb _ _ s' G (hGb ▸ he.body) (hGb ▸ he.reg) htys (hGb ▸ hfc)
+      (by rw [← hGdef]; rfl) (by rw [← hGdef]; rfl) he.entry
+      (hGb ▸ fun t ht => hP.envFree cbi cb hBc he.body _ t (.inl ht))
+      (hGb ▸ fun t ht => hP.envFree cbi cb hBc he.body _ t (.inr ht)) he.noUp hG
+  · rw [← hGdef]
+    exact views_entry (by simp [hz]) (fun j hj => absurd hj (by simp))
+      (fun a ha => by simp at ha) (fun j hj => absurd hj (by simp))
+  · -- The frames are disjoint: the callee has new cells.
+    rw [hcfe]
+    have hd1 := List.pairwise_cons.mp hd
+    refine List.pairwise_cons.mpr ⟨?_, List.pairwise_cons.mpr ⟨fun w hw =>
+      (disj_code_congr rfl rfl).1 (hd1.1 w hw), hd1.2⟩⟩
+    intro w hw l₁ l₂ a h₁ h₂
+    have hge := hnew l₁ a ((cellOf_code G l₁ a).mp (ownCell_cellOf h₁))
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact absurd (hfl l₂ a ((cellOf_code _ l₂ a).mp h₂)) (Nat.not_lt.mpr hge)
+    · exact absurd (Nat.lt_of_lt_of_le (hWlt w ((fresh_rest_mem rfl w).mpr hw) l₂ a h₂) hs1)
+        (Nat.not_lt.mpr hge)
+
 end Weft.Safety
