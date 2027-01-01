@@ -309,7 +309,10 @@ pub fn finish(
 /// `forks` gets a value that a `fork` branch captures (W0401); a type argument
 /// in the part `relocates` gets a value that moves (W0604). In a generic body these
 /// variables are linear through a type parameter too, so [`finish`] finds
-/// them. `names` gives the name of a type parameter of an item.
+/// them. `names` gives the name of a type parameter of an item. Returns the nodes
+/// whose abort the summary of the body does not have: a handler of the item
+/// catches it (`Summary::lost`), or a value that the item runs has it
+/// (`Summary::held_over`).
 pub fn item_values(
     p: &weft_ir::Program,
     tys: &weft_ir::TyTable,
@@ -317,7 +320,7 @@ pub fn item_values(
     comp: &[weft_ir::BodyId],
     names: &dyn Fn(weft_ir::FnId, u32) -> String,
     facts: &mut FnFacts,
-) {
+) -> BTreeSet<NodeId> {
     use weft_ir::{Operand, StmtKind, TermKind};
     let mut found: Vec<(weft_ir::FnId, Vec<weft_ir::TyId>, weft_ir::Span)> = Vec::new();
     let mut add = |op: &Operand, at: weft_ir::Span| {
@@ -349,6 +352,7 @@ pub fn item_values(
             }
         }
     }
+    let mut lost_at = BTreeSet::new();
     for (f, targs, at) in found {
         let (Ok(sum), Some(decl)) = (sums.get(f), p.fns.get(f.index())) else {
             continue;
@@ -381,7 +385,12 @@ pub fn item_values(
                 how.copied |= multi;
             }
             if how.abort || how.multi {
-                held_across(facts, tys, span, (names(f, j), &item), t, how);
+                let a = held_across(facts, tys, span, (names(f, j), &item), t, how);
+                // The body does not say which values it gives the item, so a
+                // caller of a generic body has the abort too (hole hunt
+                // round 85).
+                let caught = sum.lost.contains(&j) || over.contains(&j);
+                lost_at.extend(a.filter(|_| caught));
             }
         }
         for &j in &sum.drops {
@@ -401,6 +410,7 @@ pub fn item_values(
             }
         }
     }
+    lost_at
 }
 
 /// The callee `callee` moves a value of type `t` (the part `relocates`): a
@@ -550,7 +560,8 @@ pub(super) fn held_var(
 /// The node can abort (`abort`) or resume more than once (`multi`), and it is in a
 /// part of the graph of its own: a variable named `name.0` binds, the node of the
 /// callee `name.1` comes, and the callee gives the value back (W0602, W0503 of the
-/// variable; `hold_generic` of the old lowering).
+/// variable; `hold_generic` of the old lowering). Returns the node of the callee,
+/// if the value has a variable.
 pub fn held_across(
     facts: &mut FnFacts,
     tys: &weft_ir::TyTable,
@@ -558,7 +569,7 @@ pub fn held_across(
     name: (String, &str),
     t: weft_ir::TyId,
     how: HeldHow,
-) {
+) -> Option<NodeId> {
     let temp = weft_facts::VarKind::Temp;
     let v = if how.copied {
         // Each resume runs with a copy of the value, so a `!Move` value has
@@ -567,16 +578,14 @@ pub fn held_across(
     } else {
         linear_var(facts, tys, span, name.0, temp, t)
     };
-    let Some(v) = v else {
-        return;
-    };
-    let a = held_node(facts, span, v, name.1);
+    let a = held_node(facts, span, v?, name.1);
     if how.abort {
         facts.may_abort.push(a);
     }
     if how.multi || how.copied {
         facts.multi_at.push(a);
     }
+    Some(a)
 }
 
 /// The part of the graph of its own of a value of variable `v` that the

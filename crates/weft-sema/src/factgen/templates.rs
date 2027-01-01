@@ -4624,7 +4624,7 @@ fn held_args(
         if given.is_empty() {
             let how = super::generic::held_how(sum, j);
             if how.abort || how.multi {
-                super::generic::held_across(
+                let a = super::generic::held_across(
                     em.facts,
                     em.tys,
                     at,
@@ -4632,6 +4632,11 @@ fn held_args(
                     targ,
                     how,
                 );
+                // A caller of a generic body checks the abort that the
+                // callee catches too (hole hunt round 85).
+                if sum.lost.contains(&j) {
+                    em.hx.lost_at.extend(a);
+                }
             }
             continue;
         }

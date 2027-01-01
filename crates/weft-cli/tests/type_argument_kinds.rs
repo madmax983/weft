@@ -373,3 +373,96 @@ fn a_fork_branch_gets_a_value_of_a_type_argument() {
         );
     }
 }
+
+/// The body of the inner generic function of the fourth test, and true if
+/// it holds the value at an abort for each `g`.
+const INNER: [(&str, bool); 6] = [
+    (
+        "handle O { fn o() { () } } in { let a = f(); O.o(); h(a) }",
+        true,
+    ),
+    (
+        "handle O { fn o() { () } } in { let a = f(); g(); O.o(); h(a) }",
+        true,
+    ),
+    ("let a = f(); g(); h(a)", false),
+    (
+        "handle O { fn o() { () } } in { let a = f(); g(); h(a) }",
+        false,
+    ),
+    (
+        "handle O { fn o() { () } } in { O.o(); h(f()) }; h(f())",
+        false,
+    ),
+    (
+        "handle O { fn o() { resume(()) } } in { O.o(); h(f()) }; g()",
+        false,
+    ),
+];
+
+/// How a generic function calls the inner one.
+const MIDDLE: [&str; 10] = [
+    "inner(f, g, h)",
+    "let k = || inner(f, g, h); k()",
+    "let k = inner; k(f, g, h)",
+    "ap(inner, f, g, h)",
+    "ap(|x, y, z| inner(x, y, z), f, g, h)",
+    "if true { inner(f, g, h) }",
+    "inner2(f, g, h)",
+    "for i in 0..1 { inner(f, g, h) }",
+    "handle P { fn p() { inner(f, g, h); resume(()) } } in { P.p() }",
+    "let l = [inner]; let k = l[0]; k(f, g, h)",
+];
+
+/// The text and the kind of program `n` of the fourth test.
+fn caught(n: u64) -> (String, String) {
+    let n = usize::try_from(n).unwrap();
+    let inner = INNER[n % INNER.len()].0;
+    let middle = MIDDLE[n / INNER.len() % MIDDLE.len()];
+    let n = n / INNER.len() / MIDDLE.len();
+    let g = ["|| ()", "|| O.o()"][n % 2];
+    let (make, end) = [("open", "close"), ("one", "|x| print(x)")][n / 2 % 2];
+    let src = format!(
+        "linear struct File {{ n: u64 }}
+effect O {{ fn o() }}
+effect P {{ fn p() }}
+fn open() -> File {{ File {{ n: 1 }} }}
+fn one() -> u64 {{ 1 }}
+fn close(f: File) {{
+ let File(n) = f
+ print(n)
+}}
+fn ap<T>(k: fn(fn() -> T, fn(), fn(T)), f: fn() -> T, g: fn(), h: fn(T)) {{ k(f, g, h) }}
+fn inner<T>(f: fn() -> T, g: fn(), h: fn(T)) {{ {inner} }}
+fn inner2<T>(f: fn() -> T, g: fn(), h: fn(T)) {{ inner(f, g, h) }}
+fn go<T>(f: fn() -> T, g: fn(), h: fn(T)) {{ {middle} }}
+fn main() {{ handle O {{ fn o() {{ () }} }} in {{ go({make}, {g}, {end}) }} }}
+"
+    );
+    (src, format!("{inner} | {middle} | {g} | {make}"))
+}
+
+#[test]
+fn a_caller_of_a_caller_sees_the_abort_of_a_generic_function() {
+    let all = INNER.len() * MIDDLE.len() * 2 * 2;
+    let results = outcomes("CAUGHT_KINDS", u64::try_from(all).unwrap(), caught);
+    assert_faults("CAUGHT_KINDS", &results);
+    let count = |made: &str| {
+        let of = results.iter().filter(|(c, _)| c.kind.ends_with(made));
+        of.filter(|(_, o)| o.text.contains("W0602")).count()
+    };
+    for (case, o) in &results {
+        let (inner, middle) = (
+            INNER[usize::try_from(case.seed).unwrap() % INNER.len()],
+            case.kind.as_str(),
+        );
+        // A linear value at the abort of the function itself.
+        if inner.1 && middle.ends_with("open") {
+            assert!(o.text.contains("W0602"), "{middle}:\n{}", o.text);
+        }
+    }
+    assert_eq!(count("one"), 0);
+    if results.len() == all {
+        assert!(count("open") >= 50, "{}", count("open"));
+    }
+}

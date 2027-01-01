@@ -1,0 +1,63 @@
+// A generic function holds a value at an abort, and a handler of the function
+// catches the abort (hole hunt round 85). The value is linear only for some
+// callers. The error must reach a caller of a caller too: no generic function
+// between them knows the type.
+
+linear struct File { n: u64 }
+effect Stop { fn stop() }
+fn open() -> File { File { n: 1 } }
+fn close(f: File) {
+    let File(n) = f
+    print(n)
+}
+
+fn stops<T>(f: fn() -> T, h: fn(T)) {
+    handle Stop { fn stop() { () } } in {
+        let a = f()
+        Stop.stop()
+        h(a)
+    }
+}
+fn twice<T>(f: fn() -> T, h: fn(T)) { stops(f, h) }
+fn as_value<T>(f: fn() -> T, h: fn(T)) {
+    let k = stops
+    k(f, h)
+}
+
+// The abort comes from a callback.
+fn with<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let a = f()
+    g()
+    h(a)
+}
+fn with_value<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let k = with
+    k(f, g, h)
+}
+
+// The value is not there at the abort.
+fn before<T>(f: fn() -> T, h: fn(T)) {
+    handle Stop { fn stop() { () } } in { Stop.stop() }
+    h(f())
+}
+fn before_twice<T>(f: fn() -> T, h: fn(T)) { before(f, h) }
+
+fn bad() {
+    stops(open, close)   //~ W0602
+    twice(open, close)   //~ W0602
+    as_value(open, close)   //~ W0602
+    handle Stop { fn stop() { () } } in { with_value(open, || Stop.stop(), close) }   //~ W0602
+}
+
+fn good() {
+    before(open, close)
+    before_twice(open, close)
+    twice(|| 1, |x| print(x))
+    as_value(|| 1, |x| print(x))
+    handle Stop { fn stop() { () } } in { with_value(|| 1, || Stop.stop(), |x| print(x)) }
+}
+
+fn main() {
+    bad()
+    good()
+}

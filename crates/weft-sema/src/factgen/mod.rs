@@ -1855,7 +1855,7 @@ pub fn emit_parts(
             (&hx.gret_puts, &inner_uses, &table.instructions()),
         ),
     );
-    generic::item_values(p, &tys, sums, &comp, &names, facts);
+    let item_lost_at = generic::item_values(p, &tys, sums, &comp, &names, facts);
     // The runs whose results the body changes (issue #156).
     mark_ret_changed(
         &gret::changed_keys(facts, &roots, (&fn_run_reads, &fn_run_lends)),
@@ -1884,7 +1884,7 @@ pub fn emit_parts(
                 lost_at.insert(*at);
             }
         }
-        lost_at.extend(hx.lost_at.iter().copied());
+        lost_at.extend(hx.lost_at.iter().chain(&item_lost_at).copied());
         // The nodes that run a value of the interface.
         let mut at = hx.over_at.clone();
         at.extend(fn_run_at.iter().chain(&more).chain(&in_tasks));

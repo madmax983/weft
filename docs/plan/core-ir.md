@@ -20497,6 +20497,23 @@ Limits:
 Tests: programs 506, 507 and 508, and `type_argument_kinds.rs` (4,152 programs). Its second test
 compares 960 generic functions with their copies for one `!Move` type.
 
+### Aborts that a generic callee catches as built (hole hunt round 85)
+
+`stops<T>` holds a value at an abort that its own handler catches. Its summary has the type
+parameter in `holds` and in `lost`, so a call with a linear type gets W0602. A generic caller
+of `stops` had the type parameter only in `holds`. Its summary has no abort (the abort does not
+leave `stops`), so its own callers got no error. Now the nodes of such held values are in
+`Handlers::lost_at`, and the part `lost` goes up through each caller.
+
+An item value of a generic function in a generic body (`let k = with; k(f, g, h)`) had the same
+problem for the part `held_over`. The body does not say which values the item gets, so the
+caller gets the error for the worst function values (`generic::item_values`). This is the limit
+of round 84 for item values, also through a generic body.
+
+No rule of the spec changes. Tests: program 509, and the fourth test of
+`type_argument_kinds.rs` (240 programs). Before the fix, 37 of them had no error and a run-time
+fault (56 before round 84).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
