@@ -193,6 +193,39 @@ pub fn edges(
     Ok(out)
 }
 
+/// The orders of the blocks of one body for [`run_from`].
+///
+/// They depend only on the body, so each body gets them once
+/// (`clause::Handlers::block_order`): the runs of a clause at each perform
+/// made them again at each run.
+#[derive(Clone, Debug)]
+pub struct BlockOrder {
+    /// The blocks in reverse post-order (`weft_ir::order::reverse_post_order`).
+    pub order: Vec<BlockId>,
+    /// The rank of each block in `order` ([`widen::ranks_in`]).
+    pub rank: Vec<usize>,
+    /// The join blocks ([`join_blocks`]), before the seeds of a run.
+    pub join: Vec<bool>,
+    /// The loop heads ([`widen::heads`]).
+    pub heads: Vec<bool>,
+}
+
+impl BlockOrder {
+    /// The orders of the blocks of body `b`.
+    pub fn of(b: &weft_ir::Body) -> Self {
+        let order = weft_ir::order::reverse_post_order(b);
+        let rank = widen::ranks_in(b, &order);
+        let join = join_blocks(b, &rank);
+        let heads = widen::heads(b, &rank);
+        Self {
+            order,
+            rank,
+            join,
+            heads,
+        }
+    }
+}
+
 /// The join blocks of body `b` (see [`States`]): the entry, each block with
 /// a number of edges in other than one, and each block if the body has a
 /// back edge (an edge to a block whose `rank` is not higher).
@@ -656,10 +689,9 @@ pub fn run_from(
         .get(body.index())
         .ok_or_else(|| AlphaError::BadPlace(format!("no body b{}", body.0)))?;
     let all = mode.all;
-    let order = weft_ir::order::reverse_post_order(b);
-    let rank = widen::ranks(b);
-    let mut join = join_blocks(b, &rank);
-    let is_head = widen::heads(b, &rank);
+    let orders = cx.hx.block_order(body, b);
+    let (order, rank, is_head) = (&orders.order, &orders.rank, &orders.heads);
+    let mut join = orders.join.clone();
     let mut heads: Vec<Option<widen::Head>> = vec![None; b.blocks.len()];
     let mut work: BTreeSet<usize> = BTreeSet::new();
     let mut entry: Vec<Option<State>> = vec![None; b.blocks.len()];
