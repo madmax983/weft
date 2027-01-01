@@ -2019,13 +2019,15 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The block ends with the `resume`: it is not a jump and not a root `perform`.
   have hra : ResumeIn tys bd (ann f.body).2 vk f.block := by
     rcases hPre.1 f.block blk hPb hblk with h | ⟨-, ⟨n', hk', -⟩ | ⟨on, arms, o', hk', -⟩ | ⟨hR, -⟩ |
-        hSP | ⟨_, _, _, _, _, _, _, _, _, _, hnm⟩⟩
+        hSP | ⟨_, _, _, _, _, _, _, _, _, _, hnm⟩ |
+        ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnm2⟩⟩
     · exact h
     · exact absurd (.inl ⟨n', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd (.inr ⟨on, arms, o', hk'⟩) (hnj f ws hfr bd blk hb hblk)
     · exact absurd hR.1 (hnrt f ws hfr bd blk hb hblk)
     · exact absurd hSP.sleepT (hns f ws hfr bd blk hb hblk)
     · exact absurd hHM0 hnm.1
+    · exact absurd hHM0 hnm2
   -- A clause that can `resume` is not a clause of the `fail` of a timeout (U5e).
   obtain ⟨hpk, hid0⟩ := hpk.resolve_right fun ⟨_, h⟩ => hnrA h
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra

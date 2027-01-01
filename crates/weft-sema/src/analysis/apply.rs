@@ -426,6 +426,14 @@ fn self_kept(
             given(cx, m)?
         };
         let ks = given(cx, k)?;
+        // The argument is the value of a parameter of the body: the pair can
+        // go to the caller of the body (`Passed`).
+        if item && !back {
+            if let Some(pass) = passed(cx, n, s, (m, k, *how), (&ms, &ks))? {
+                cx.hx.passed_kept.insert(pass);
+                continue;
+            }
+        }
         // The two places can be one for a caller only: the pair goes into the
         // summary of the body that has this node too.
         let all = ms
@@ -454,6 +462,156 @@ fn self_kept(
         }
     }
     Ok(())
+}
+
+/// A pair of `Summary::self_kept` of a callee that a call gives to the caller
+/// of its body, with no check at the call.
+///
+/// The callee changes a place through parameter `i` and keeps a reference
+/// that parameter `i` gives. The argument is the value of parameter `j` of
+/// the body: σ(`Param(i)`) is the pointee of parameter `j`, and
+/// σ(`Held(i)`) is the wildcard place of what the references behind
+/// parameter `j` point into. The body sees all these references as one
+/// place, so the pair clashes in the body (a false W0312). But the body
+/// does not know if the two references are one. The caller of the body
+/// knows. Thus the pair goes into the summary of the body, with the root
+/// place of `Held(j)` for `Held(i)`, as the callee has it.
+///
+/// This is correct only if the body does not change the references behind
+/// parameter `j`: then the references of the argument are those that the
+/// caller gave. [`passed_pairs`] examines the changes of the body. If the
+/// body changes them, the call gets its check (the rows `coarse`) as if the
+/// pair did not go to the caller.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Passed {
+    /// The call node.
+    pub node: NodeId,
+    /// The pointee of parameter `j` of the body (the root place).
+    pub param: PlaceId,
+    /// The pairs for the summary of the body.
+    pub pairs: Vec<Pair>,
+    /// The pairs of the usual σ, if the body changes the references.
+    pub coarse: Vec<Pair>,
+}
+
+/// The pair `(m, k, how)` of `Summary::self_kept` of a callee at the call
+/// node `n` as a [`Passed`] pair, if it is one. `ms` and `ks` are the places
+/// of the usual σ `s`.
+///
+/// # Errors
+///
+/// The errors of σ.
+fn passed(
+    cx: &mut Cx<'_>,
+    n: NodeId,
+    s: &Sigma,
+    (m, k, how): (&IPlace, &IPlace, Clash),
+    (ms, ks): (&[PlaceId], &[PlaceId]),
+) -> Result<Option<Passed>, AlphaError> {
+    let Some(entry) = cx.hx.pass_entry else {
+        return Ok(None);
+    };
+    let param_of = |p: &IPlace| match p.root {
+        IRoot::Param(i) | IRoot::Held(i) => Some(i),
+        _ => None,
+    };
+    let Some(i) = param_of(m).filter(|&i| param_of(k) == Some(i)) else {
+        return Ok(None);
+    };
+    let i = i as usize;
+    let facts = &*cx.facts;
+    let info = |q: PlaceId| facts.places.get(q.index());
+    let role = |q: PlaceId| info(q).and_then(|x| cx.roots.role(x.root));
+    // σ(`Param(i)`) is the root place of the pointee of parameter `j`.
+    let (Some([a]), Some([w])) = (
+        s.args.get(i).map(Vec::as_slice),
+        s.helds.get(i).map(Vec::as_slice),
+    ) else {
+        return Ok(None);
+    };
+    let (a, w) = (*a, *w);
+    let Some(Role::Param(b, j)) = role(a) else {
+        return Ok(None);
+    };
+    if b != entry || info(a).is_none_or(|x| x.parent.is_some()) {
+        return Ok(None);
+    }
+    // σ(`Held(i)`) is the wildcard place of the root of `Held(j)`.
+    let Some(h) = info(w).and_then(|x| x.parent) else {
+        return Ok(None);
+    };
+    let wild = info(w)
+        .and_then(|x| x.steps.last())
+        .is_some_and(weft_facts::is_wild_step);
+    if !wild || info(h).is_none_or(|x| x.parent.is_some()) || role(h) != Some(Role::Held(b, j)) {
+        return Ok(None);
+    }
+    let mut exact = s.clone();
+    if let Some(x) = exact.helds.get_mut(i) {
+        *x = vec![h];
+    }
+    let (qs, xs) = (
+        places(cx, &exact, m, Base::Args)?,
+        places(cx, &exact, k, Base::Args)?,
+    );
+    let pairs: Vec<Pair> = qs
+        .iter()
+        .flat_map(|&q| xs.iter().map(move |&x| (q, x, how)))
+        .collect();
+    // A pair that clashes in the places of the callee clashes here too.
+    if pairs.is_empty() || pairs.iter().any(|&x| clashes(cx.facts, x)) {
+        return Ok(None);
+    }
+    let coarse = ms
+        .iter()
+        .flat_map(|&q| ks.iter().map(move |&x| (q, x, how)))
+        .collect();
+    Ok(Some(Passed {
+        node: n,
+        param: a,
+        pairs,
+        coarse,
+    }))
+}
+
+/// The pairs of `Summary::self_kept` of the [`Passed`] pairs `passed` of a
+/// function body with the facts `facts`.
+///
+/// If the body changes a place of the pointee of the parameter (a row of
+/// `mutates_at`, `lends_mut`, `releases_at` or `moved_part` in a place with
+/// its root), the references of the argument can be others than those that
+/// the caller gave. Then the call node gets the check of the usual σ
+/// (W0312, as `self_kept` does), and the pairs of the usual σ.
+pub fn passed_pairs(facts: &mut weft_facts::FnFacts, passed: &BTreeSet<Passed>) -> Vec<Pair> {
+    let mut out = Vec::new();
+    for x in passed {
+        let root = |q: PlaceId| facts.places.get(q.index()).map(|i| i.root);
+        let top = root(x.param);
+        let changes = facts
+            .mutates_at
+            .iter()
+            .chain(&facts.lends_mut)
+            .chain(&facts.releases_at)
+            .map(|r| r.1)
+            .chain(facts.moved_part.iter().map(|r| r.0));
+        let changed = changes.into_iter().any(|q| root(q) == top);
+        if !changed {
+            out.extend(x.pairs.iter().copied());
+            continue;
+        }
+        out.extend(x.coarse.iter().copied());
+        let bad: Vec<Pair> = x
+            .coarse
+            .iter()
+            .copied()
+            .filter(|&p| clashes(facts, p))
+            .collect();
+        for (q, k, how) in bad {
+            facts.call_arg.push((x.node, k, how.root()));
+            facts.call_mut.push((x.node, q, crate::roots::KEPT_CHANGE));
+        }
+    }
+    out
 }
 
 /// Why a program with a conflict of stage ALIASRUN goes to the old pipeline.

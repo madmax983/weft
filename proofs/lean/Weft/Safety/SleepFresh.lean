@@ -305,11 +305,15 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hk] at h <;> cases h
   obtain ⟨fn, ty, args, dest, caps, nn, u, i0', hkd, hus, hi0', hsc, hlt, hPn, hnsp⟩ :
       SleepPre env tys bd (ann f.body).2 P f.block blk := by
-    obtain ⟨fn, ty, args, dest, caps, n, u, d, hk, -⟩ := hsT
+    obtain ⟨fn, ty, args, dest, caps, n, u, d, hk, hdd, hdbn, -⟩ := hsT
     rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
       ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ | h |
-        ⟨_, _, _, _, _, _, hk', -⟩⟩
+        ⟨_, _, _, _, _, _, hk', -⟩ | ⟨_, _, _, _, _, _, _, d', _, hkc, hd', hdb', -⟩⟩
     · rw [hblk] at hblk2; cases hblk2; rw [hk] at hterm; cases hterm
+    rotate_right
+    · rw [hk] at hkc; cases hkc
+      rw [hdd] at hd'; cases hd'
+      rw [hdbn] at hdb'; cases hdb'
     all_goals first
       | exact h
       | (rw [hk] at hk'; cases hk')

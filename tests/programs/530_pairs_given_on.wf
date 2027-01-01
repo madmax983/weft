@@ -1,0 +1,100 @@
+// A function that gives its parameter on to a callee, and the callee changes
+// through one reference in the value while it keeps another one.
+//
+// The callee cannot know if the two references point into one place, so the
+// call gets the check. A function that only gives its own parameter on does
+// not know it either: the value comes from its caller. Thus the pair goes
+// into the summary of the function, and the caller of the function gets the
+// check. A function that changes the references before the call, or makes a
+// new value, has the check at its call.
+
+fn push_and_read(k: &(&Vec<u64>, &u64)) {
+    k.0.push(1)
+    print(k.1)
+}
+
+fn give(k: &(&Vec<u64>, &u64)) { push_and_read(k) }
+
+fn give_again(k: &(&Vec<u64>, &u64)) { give(k) }
+
+fn give_a_copy(k: &(&Vec<u64>, &u64)) {
+    let c = k
+    push_and_read(c)
+}
+
+fn push_and_count(l: &Vec<&Vec<u64>>) {
+    l[0].push(1)
+    print(l[1].len())
+}
+
+fn give_list(l: &Vec<&Vec<u64>>) { push_and_count(l) }
+
+fn two_places() {
+    let v = [1]
+    let w = 2
+    let k = (&v, &w)
+    give(&k)
+    give_again(&k)
+    give_a_copy(&k)
+    print(v.len())
+}
+
+fn two_lists() {
+    let a = [1]
+    let b = [2]
+    give_list(&[&a, &b])
+    print(a.len())
+}
+
+// Two references to one list: the callee keeps a reference to the list, not
+// into its elements, so a change of the elements leaves it valid.
+fn one_list_two_times() {
+    let a = [1]
+    give_list(&[&a, &a])
+    print(a.len())
+}
+
+// Bad: the second reference points into the list of the first one.
+fn into_the_list() {
+    let v = [1]
+    let k = (&v, &v[0])
+    give(&k) //~ W0312
+}
+
+fn into_the_list_two_calls_down() {
+    let v = [1]
+    let k = (&v, &v[0])
+    give_again(&k) //~ W0312
+}
+
+fn into_the_list_through_a_copy() {
+    let v = [1]
+    let k = (&v, &v[0])
+    give_a_copy(&k) //~ W0312
+}
+
+// Bad: the function changes the references before the call. Then they point
+// into one place, also if the caller gives two places.
+fn tie_then_give(k: &(&Vec<u64>, &u64)) {
+    k.1 = k.0.get(0)
+    push_and_read(k) //~ W0312
+}
+
+fn tie(k: &(&Vec<u64>, &u64)) { k.1 = k.0.get(0) }
+
+fn call_tie_then_give(k: &(&Vec<u64>, &u64)) {
+    tie(k)
+    push_and_read(k) //~ W0312
+}
+
+// Bad: a new value with two references into one place.
+fn give_a_new_pair(k: &(&Vec<u64>, &u64)) {
+    let t = (k.0, &k.0[0])
+    push_and_read(&t) //~ W0312
+}
+
+fn main() {
+    two_places()
+    two_lists()
+    one_list_two_times()
+}
