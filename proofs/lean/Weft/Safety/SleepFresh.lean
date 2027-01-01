@@ -1068,7 +1068,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨by rw [hrf]; exact List.cons_ne_nil _ _, hnkE⟩
   refine ⟨⟨.inl ⟨[.code F], .code g :: (P ++ [.timeout id h]), rest, .fail "timeout" h, false, k, r, hSf,
     (fun _ e => by cases e), hk',
-    hrst, hkowS, hnk, hnw, hnsc, .inr ⟨F, rfl, hGd⟩, hV⟩, hStill⟩, ?_, ?_, ?_, ?_⟩
+    hrst, hkowS, hnk, hnw, hnsc, .inr ⟨F, rfl, hGd⟩, .ofTX hV⟩, hStill⟩, ?_, ?_, ?_, ?_⟩
   · exact othersKept_of_eq hSh hSk hSl
   · intro w hw l' a ha
     refine .inl ?_
