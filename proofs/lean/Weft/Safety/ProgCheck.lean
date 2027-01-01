@@ -646,6 +646,47 @@ theorem itemB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} 
       by simpa using hkt, by simpa using hut, hkl, hil⟩
   · cases ha
 
+/-- The check of a call of `Vec.append(move r, move x)` in init state `i` (stage AP). -/
+def appendB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDecl)
+    (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
+  n.isSome && decide (dest.proj = #[]) && d.intrinsic.isNone &&
+    (env.externs.find? (·.f == fn)).isNone && d.name == "Vec.append" &&
+    kindOf tys bd dest.local == some .unit &&
+    match args.toList with
+    | [.Move ⟨r, pr⟩, .Move ⟨x, px⟩] =>
+      pr.isEmpty && px.isEmpty && i.has r && freeOf (targets tys bd) i r &&
+        ((targets tys bd).getD r []).all i.has &&
+        !keptL bd r && !upvarL bd r &&
+        i.has x && freeOf (targets tys bd) i x && freeOf (targets tys bd) (i.run [.kill r]) x &&
+        !upvarL bd x && erefFree tys bd i &&
+        (match vrefOf tys bd r with
+         | some (.vec e) => vecOf tys bd x == some e
+         | _ => false)
+    | _ => false
+
+theorem appendB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} {d : FnDecl}
+    {args : Array Operand} {dest : Place} {n : Option BlockId}
+    (h : appendB env tys bd i fn d args dest n = true) (hd : env.prog.fns[fn]? = some d)
+    (hdb : d.body = none) : AppendCall env tys bd i fn args dest n := by
+  simp only [appendB, Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨nn, hn⟩, hp⟩, hi⟩, hx⟩, hnm⟩, hkl⟩, ha⟩ := h
+  refine ⟨d, nn, hn, hp, hd, hdb, hi, hx, hnm, ?_⟩
+  split at ha
+  · rename_i r pr x px hargs
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpr, hpx⟩, hir⟩, hfr⟩, htg⟩, hkr⟩, hur⟩, hix⟩, hfx⟩, hfx1⟩, hux⟩, hef⟩, hv⟩ := ha
+    obtain ⟨e, he, hxe⟩ : ∃ e, vrefOf tys bd r = some (.vec e) ∧ vecOf tys bd x = some e := by
+      split at hv
+      · rename_i e he; exact ⟨e, he, by simpa using hv⟩
+      · cases hv
+    have hpr' : pr = #[] := by simpa using hpr
+    have hpx' : px = #[] := by simpa using hpx
+    subst hpr' hpx'
+    exact ⟨r, x, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfr,
+      List.all_eq_true.mp htg, hkr, hur, hix, hxe, hfx, hfx1, hux, hkl, hef⟩
+  · cases ha
+
 /-- The check of a call of `sim.clock.advance` with one constant `Duration` (stage V). -/
 def advanceB (env : Env) (tys : Tys) (bd : Body) (fn : FnId) (d : FnDecl)
     (args : Array Operand) (dest : Place) (n : Option BlockId) : Bool :=
@@ -2746,7 +2787,7 @@ def callB (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : Cells) (en
       | none => newB env tys bd fn d args dest n || pushB env tys bd i fn d args dest n ||
           lenB env tys bd i fn d args dest n || sleepB env tys bd i d args dest n ||
           clearB env tys bd i fn d args dest n || anyB env tys bd i fn d args dest n ||
-          itemB env tys bd i fn d args dest n || timeoutB env tys bs bd i d args dest n || simB env tys bs bd i d args dest n ||
+          itemB env tys bd i fn d args dest n || appendB env tys bd i fn d args dest n || timeoutB env tys bs bd i d args dest n || simB env tys bs bd i d args dest n ||
           advanceB env tys bd fn d args dest n
     | none => false
   | .Call (.Value (.Copy ⟨x, px⟩)) args dest _ n _ =>
@@ -2797,14 +2838,15 @@ theorem callB_sound (env : Env) (tys : Tys) (bs : List BodyId) (bd : Body) (i : 
       · simp at h
     · rename_i hdb
       simp only [Bool.or_eq_true] at h
-      rcases h with ((((((((h | h) | h) | h) | h) | h) | h) | h) | h) | h
+      rcases h with (((((((((h | h) | h) | h) | h) | h) | h) | h) | h) | h) | h
       · exact Or.inr (.inl (.inl (newB_sound h hd hdb)))
       · exact Or.inr (.inl (.inr (.inl (pushB_sound h hd hdb))))
       · exact Or.inr (.inl (.inr (.inr (.inl (lenB_sound h hd hdb)))))
       · exact Or.inr (.inl (.inr (.inr (.inr (.inl (sleepB_sound h hd hdb))))))
       · exact Or.inr (.inl (.inr (.inr (.inr (.inr (.inl (clearB_sound h hd hdb)))))))
       · exact Or.inr (.inl (.inr (.inr (.inr (.inr (.inr (.inl (anyB_sound h hd hdb))))))))
-      · exact Or.inr (.inl (.inr (.inr (.inr (.inr (.inr (.inr (itemB_sound h hd hdb))))))))
+      · exact Or.inr (.inl (.inr (.inr (.inr (.inr (.inr (.inr (.inl (itemB_sound h hd hdb)))))))))
+      · exact Or.inr (.inl (.inr (.inr (.inr (.inr (.inr (.inr (.inr (appendB_sound h hd hdb)))))))))
       · exact Or.inr (.inr (.inl (timeoutB_sound h hd hdb)))
       · exact Or.inr (.inr (.inr (.inl (simB_sound h hd hdb))))
       · exact Or.inr (.inr (.inr (.inr (advanceB_sound h hd hdb))))

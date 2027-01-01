@@ -4718,6 +4718,26 @@ No change to the machine. Yield: 951 to 973 in the program fragment, 1209 to 124
 scalar fragment (on the 193 programs of the C1 survey). The bodies that write through an
 item reference wait for stage C4. Mutations mc2d-mc2i.
 
+### Stage AP: `Vec.append` (2026-12-31)
+
+A `reduce` of a parallel chain that joins lists calls `a.append(b)`: a receiver of a `Vec`
+and a move of a whole `Vec` local. After the survey that followed C2, this was the best
+next step: a trial of C4 (writes through item references) gave only 4 bodies, and it needs
+facts about writes of other tasks.
+
+As built (`Append.lean`):
+
+- `run_native_append`: the buffer of the moved `Vec` gets an empty list, and the buffer of
+  the receiver gets the elements of both lists.
+- `append_step`: the moves of the receiver and of the `Vec`, then the two stores. After the
+  move, no cell owns the buffer of the moved `Vec` (`inv_storeFree`). The check asks that
+  no live reference can point to the moved `Vec` (`freeOf`), so the receiver points to
+  another cell (`vref_target_ne`) and the two buffers are different.
+- `AppendCall` is the last case of `NativeCall`; `appendB` is its check.
+
+No change to the machine. Yield: 973 to 983 in the program fragment (on the 193 programs of
+the C1 survey); 984 to 994 in `ir-corpus` (200 programs). Mutations mvap1-mvap3.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.
