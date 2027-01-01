@@ -4220,6 +4220,11 @@ impl Frames {
         self.reentry.get(&h).map_or(&[], Vec::as_slice)
     }
 
+    /// The handlers that have [`Self::reentries`], in their order.
+    pub fn reentry_handlers(&self) -> impl Iterator<Item = HandlerId> + '_ {
+        self.reentry.keys().copied()
+    }
+
     /// The handled body of the outermost local handler whose later `resume`
     /// runs the terminator of block `block` of body `body` again
     /// ([`Self::reentries`]): the frames up to it are copied.

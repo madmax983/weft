@@ -9216,13 +9216,7 @@ pub fn continuations(
         m
     };
     let own_changes: BTreeSet<PlaceId> = changes.values().flatten().copied().collect();
-    let rg = Region {
-        p,
-        ix: &ix,
-        hx,
-        succ: &succ,
-        multi: multi_handlers(facts, hx, &multi),
-    };
+    let rg = Region::new(p, &ix, hx, &succ, multi_handlers(facts, hx, &multi));
     let mut given_index: Option<GivenIndex> = None;
     for &(r, h, c) in &hx.resumes {
         let Some(seen) = rg.of(h, c) else {
@@ -9392,9 +9386,10 @@ pub fn continuations(
         // too, but not while the run waits. With no other run of a clause of
         // the handler in the rest, `Post` runs no other code of a clause.
         let mut nodes = seen;
-        let mut others = hx.runs.iter().filter(|x| !x.post && x.handler == h);
+        let runs = || rg.runs_of_handler.get(&h).into_iter().flatten();
+        let mut others = runs().filter(|x| !x.post);
         if !others.any(|x| x.clause != c && nodes.contains(&x.node)) && !rg.reruns(h, c) {
-            for x in hx.runs.iter().filter(|x| x.post && x.handler == h) {
+            for x in runs().filter(|x| x.post) {
                 nodes.remove(&x.node);
             }
         }
@@ -9898,9 +9893,55 @@ struct Region<'a> {
     /// The nodes that run a clause that can resume more than once, with its
     /// handler ([`multi_handlers`]).
     multi: HashMap<NodeId, Option<HandlerId>>,
+    /// The runs of each clause and of each handler (`hx.runs`), and the ends
+    /// of each handler (`hx.ends`). A look at all of them for each clause is
+    /// quadratic.
+    runs_of_clause: HashMap<BodyId, Vec<&'a ClauseRun>>,
+    runs_of_handler: HashMap<HandlerId, Vec<&'a ClauseRun>>,
+    ends_of: HashMap<HandlerId, Vec<NodeId>>,
+    /// The handlers of each handled body.
+    handlers_of: HashMap<BodyId, Vec<u32>>,
 }
 
-impl Region<'_> {
+impl<'a> Region<'a> {
+    /// The tables of the regions of all clauses.
+    fn new(
+        p: &'a Program,
+        ix: &'a Index,
+        hx: &'a Handlers,
+        succ: &'a HashMap<NodeId, Vec<NodeId>>,
+        multi: HashMap<NodeId, Option<HandlerId>>,
+    ) -> Self {
+        let mut rg = Region {
+            p,
+            ix,
+            hx,
+            succ,
+            multi,
+            runs_of_clause: HashMap::new(),
+            runs_of_handler: HashMap::new(),
+            ends_of: HashMap::new(),
+            handlers_of: HashMap::new(),
+        };
+        for x in &hx.runs {
+            rg.runs_of_clause.entry(x.clause).or_default().push(x);
+            rg.runs_of_handler.entry(x.handler).or_default().push(x);
+        }
+        for &(h, e, po) in &hx.ends {
+            rg.ends_of.entry(h).or_default().extend([e, po]);
+        }
+        for (i, d) in p.handlers.iter().enumerate() {
+            let i = u32::try_from(i).unwrap_or(u32::MAX);
+            rg.handlers_of.entry(d.handled).or_default().push(i);
+        }
+        rg
+    }
+
+    /// The runs of clause `c`.
+    fn runs(&self, c: BodyId) -> impl Iterator<Item = &'a ClauseRun> + '_ {
+        self.runs_of_clause.get(&c).into_iter().flatten().copied()
+    }
+
     /// The handled body of handler `h`.
     fn handled(&self, h: HandlerId) -> Option<BodyId> {
         self.p.handlers.get(h.index()).map(|d| d.handled)
@@ -9908,12 +9949,7 @@ impl Region<'_> {
 
     /// The `Exit` and `Post` nodes of handler `h`.
     fn ends(&self, h: HandlerId) -> Vec<NodeId> {
-        self.hx
-            .ends
-            .iter()
-            .filter(|(x, _, _)| *x == h)
-            .flat_map(|(_, e, po)| [*e, *po])
-            .collect()
+        self.ends_of.get(&h).cloned().unwrap_or_default()
     }
 
     /// The nodes of handled body `hb` and of the bodies that splice into it,
@@ -9931,15 +9967,11 @@ impl Region<'_> {
             .into_iter()
             .filter(|&b| splice_root(self.p, b) == root && b != root)
             .collect();
-        let dests: HashSet<u32> = self
-            .p
-            .handlers
+        let dests: HashSet<u32> = bodies
             .iter()
-            .enumerate()
-            .filter(|(_, d)| bodies.contains(&d.handled))
-            .map(|(i, _)| {
-                super::frames::FIRST_HANDLER.saturating_add(u32::try_from(i).unwrap_or(u32::MAX))
-            })
+            .filter_map(|b| self.handlers_of.get(b))
+            .flatten()
+            .map(|&i| super::frames::FIRST_HANDLER.saturating_add(i))
             .collect();
         self.ix
             .nodes(&bodies)
@@ -9975,10 +10007,8 @@ impl Region<'_> {
     fn starts(&self, c: BodyId, body: &HashSet<NodeId>) -> Option<Vec<(NodeId, bool)>> {
         let mut out: Vec<(NodeId, bool)> = Vec::new();
         let mut todo: Vec<(&ClauseRun, bool)> = self
-            .hx
-            .runs
-            .iter()
-            .filter(|x| !x.post && x.clause == c)
+            .runs(c)
+            .filter(|x| !x.post)
             .map(|x| (x, false))
             .collect();
         let mut done: HashSet<BodyId> = HashSet::new();
@@ -10007,15 +10037,8 @@ impl Region<'_> {
                     // capability of its maker (plan stage R0z Z8, part c)
                     // are no node that runs a closure.
                     let mut runs = self
-                        .hx
-                        .runs
-                        .iter()
-                        .filter(|y| {
-                            y.clause == c
-                                && y.given.is_some()
-                                && !y.maker
-                                && !self.in_w0314_task(y.at)
-                        })
+                        .runs(c)
+                        .filter(|y| y.given.is_some() && !y.maker && !self.in_w0314_task(y.at))
                         .peekable();
                     let some = runs.peek().is_some();
                     let in_body = runs.any(|y| body.contains(&y.node));
@@ -10042,13 +10065,7 @@ impl Region<'_> {
                 }
                 Some(c1) if c1 != c => {
                     if done.insert(c1) {
-                        todo.extend(
-                            self.hx
-                                .runs
-                                .iter()
-                                .filter(|y| y.clause == c1)
-                                .map(|y| (y, true)),
-                        );
+                        todo.extend(self.runs(c1).map(|y| (y, true)));
                     }
                 }
                 _ => return None,
@@ -10081,9 +10098,8 @@ impl Region<'_> {
         // (D-COPY-WAIT) count too.
         let all = self.of_quiet(h, c).unwrap_or_default();
         let firsts: HashSet<NodeId> = starts.iter().map(|&(n, _)| n).collect();
-        self.hx.runs.iter().any(|x| {
-            x.clause == c
-                && !x.post
+        self.runs(c).any(|x| {
+            !x.post
                 && (seen.contains(&x.node) || (all.contains(&x.node) && !firsts.contains(&x.node)))
         })
     }

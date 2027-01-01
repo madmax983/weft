@@ -28,6 +28,9 @@ pub const AGREEMENT: &[&str] = &[
     "--test",
     "agreement_random",
 ];
+/// The scale tests run one at a time: a test that measures its time must not
+/// share the processors with the other tests.
+///
 /// The time bounds of the scale tests hold only in a release build. In a
 /// debug build `cargo test --workspace` ignores them.
 pub const SCALE: &[&str] = &[
@@ -39,6 +42,7 @@ pub const SCALE: &[&str] = &[
     "scale",
     "--",
     "--nocapture",
+    "--test-threads=1",
 ];
 /// The mutation test of the spec (ADR 0020), in release.
 pub const SPEC_MUTANTS: &[&str] = &[
@@ -117,7 +121,7 @@ mod tests {
         );
         assert_eq!(FMT.join(" "), "fmt --all --check");
         assert!(COVERAGE.join(" ").contains("--fail-under-lines 85"));
-        assert!(SCALE.join(" ").ends_with("-- --nocapture"));
+        assert!(SCALE.join(" ").ends_with("-- --nocapture --test-threads=1"));
         assert!(AGREEMENT.contains(&"--release"));
     }
 
