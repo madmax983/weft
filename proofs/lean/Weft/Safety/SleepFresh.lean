@@ -838,7 +838,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hSl : S'.lins = W.lins := by rw [hS']
   have hk' : S'.conts[k]? = some r := by rw [hSc]; exact hk
   have hkowS : r.owner = S'.cur := by rw [hS']; exact hQ.2.2
-  let V0 := vOf S' [.code F] (.code g :: (P ++ [.timeout id h])) rest h false k r
+  let V0 := vOf S' [.code F] (.code g :: (P ++ [.timeout id h])) rest (.fail "timeout" h) false k r
   have hVf : V0.frames = .unwind ([.code F] ++ r.frames ++ (.code g :: (P ++ [.timeout id h]))) []
       (.fail "timeout" h) false [] :: rest := rfl
   have hV0h : V0.heap = W.heap := hSh
@@ -1066,7 +1066,8 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     · refine .inr ⟨bd, blk, p, pblk, st, kl, a, hb, hch, hblk, Nat.le_of_eq hst.symm, hp, hpb, hst0,
         hkd', hcl', by rw [hSh]; exact hall k r hk hrst hQ.2.2, ?_⟩
       exact ⟨by rw [hrf]; exact List.cons_ne_nil _ _, hnkE⟩
-  refine ⟨⟨.inl ⟨[.code F], .code g :: (P ++ [.timeout id h]), rest, h, false, k, r, hSf, hk',
+  refine ⟨⟨.inl ⟨[.code F], .code g :: (P ++ [.timeout id h]), rest, .fail "timeout" h, false, k, r, hSf,
+    (fun _ e => by cases e), hk',
     hrst, hkowS, hnk, hnw, hnsc, .inr ⟨F, rfl, hGd⟩, hV⟩, hStill⟩, ?_, ?_, ?_, ?_⟩
   · exact othersKept_of_eq hSh hSk hSl
   · intro w hw l' a ha

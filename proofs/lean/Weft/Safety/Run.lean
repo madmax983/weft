@@ -418,13 +418,13 @@ theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
       (Nat.le_of_eq (by simp [vP, inlK]))
     rcases isCell_clW.mp ha with hc | hc
     · exact isCell_clW.mpr (.inl (((clW_vP hfr hk hst hac hr a).2).mp hc))
-    · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .code G1 :: .unwind (r.frames ++ W1) [] (.fail "timeout" hh) true [] :: rest) hk hst)).mpr hc))
+    · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .code G1 :: .unwind (r.frames ++ W1) [] hh true [] :: rest) hk hst)).mpr hc))
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hst, hkow, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK]))
   rcases isCell_clW.mp ha with hc | hc
   · exact isCell_clW.mpr (.inl (((clW_vOf hfr hk hst hac hr a).2).mp hc))
-  · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .unwind (X ++ r.frames ++ W1) [] (.fail "timeout" hh) pre [] :: rest) hk hst)).mpr hc))
+  · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .unwind (X ++ r.frames ++ W1) [] hh pre [] :: rest) hk hst)).mpr hc))
 
 theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OthersF s := by

@@ -4634,14 +4634,14 @@ theorem noWait_or {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inr (.inr (.inl h))
   · exact .inr (.inr (.inr (.inl h)))
   · exact .inr (.inr (.inr (.inr h)))
-  · obtain ⟨X, W1, rest, h, pre, k, r, hf, hk, -, -, hnk, hnw, hnc, hX, hv⟩ := h
+  · obtain ⟨X, W1, rest, h, pre, k, r, hf, hnd, hk, -, -, hnk, hnw, hnc, hX, hv⟩ := h
     refine .inl fun fs ab af p Y e => ?_
     rw [hf] at e
     simp only [List.cons.injEq, SFrame.unwind.injEq] at e
     obtain ⟨⟨rfl, rfl, -, rfl, -⟩, -⟩ := e
     rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, -⟩
     · exact ⟨(fun e => by cases e), (fun _ _ _ e => by cases e; exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩), (fun _ _ e => by cases e)⟩
-    · exact ⟨fun _ => noPend_of_nil (childrenIn_fresh hk (vOf_framesU hv) hTd hnk hnw hnc),
+    · exact ⟨fun _ => noPend_of_nil (childrenIn_fresh hk (vOf_framesU hnd hv) hTd hnk hnw hnc),
         (fun _ _ _ e => by cases e; exact ⟨fun _ e => (by cases e), fun _ _ _ e => (by cases e)⟩), (fun _ _ e => by cases e)⟩
   · obtain ⟨_, _, _, _, _, _, hf, -⟩ := h
     exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e

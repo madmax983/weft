@@ -332,9 +332,9 @@ theorem tmIn_inlK {t : State} {X W1 rest : List SFrame} {ab : List Val} {af : Af
 
 /-- The virtual state of `UnwTF`: the frames of continuation `k` are in the unwinding in
 place of its clause mark. -/
-def vOf (s : State) (X W1 rest : List SFrame) (h : HEnv) (pre : Bool) (k : Nat) (r : ContRec) :
+def vOf (s : State) (X W1 rest : List SFrame) (h : After) (pre : Bool) (k : Nat) (r : ContRec) :
     State :=
-  inlK s k r (.unwind (X ++ r.frames ++ W1) [] (.fail "timeout" h) pre [] :: rest)
+  inlK s k r (.unwind (X ++ r.frames ++ W1) [] h pre [] :: rest)
 
 /-- Frame `G` leaves an unwinding with no pad, and its own cells have no linear value
 (U5f.6c). -/
@@ -357,8 +357,8 @@ def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) : Prop :=
 virtual state (`vOf`) has the invariant `UnwT` or `UnwTH`. -/
 def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) : Prop :=
-  ∃ (X W1 rest : List SFrame) (h : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
-    s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest ∧
+  ∃ (X W1 rest : List SFrame) (h : After) (pre : Bool) (k : Nat) (r : ContRec),
+    s.frames = .unwind (X ++ .clause k :: W1) [] h pre [] :: rest ∧ (∀ v, h ≠ .deliver v) ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧
     SFrame.clause k ∉ r.frames ∧ SFrame.clause k ∉ W1 ∧
     (∀ w ∈ r.frames ++ W1, NoScopeW w) ∧
@@ -392,12 +392,12 @@ theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
 
 /-- The frames of the virtual state of `UnwTF` have `FramesU`. -/
 theorem vOf_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
-    {ann : BodyId → CellAnn × CellAnn} {s : State} {X W1 rest : List SFrame} {h : HEnv}
-    {pre : Bool} {k : Nat} {r : ContRec}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {X W1 rest : List SFrame} {h : After}
+    {pre : Bool} {k : Nat} {r : ContRec} (hnd : ∀ v, h ≠ .deliver v)
     (hv : UnwT env tys B (vOf s X W1 rest h pre k r) ∨ UnwTH env tys B ann (vOf s X W1 rest h pre k r)) :
     FramesU env (vOf s X W1 rest h pre k r) ((X ++ r.frames ++ W1) ++ rest) := by
   obtain ⟨after, rest0, hU⟩ := unwTX_inv hv
-  exact unwInvR_topF hU rfl (fun v e => by cases e)
+  exact unwInvR_topF hU rfl hnd
 
 /-- The other records of `inlK` are the records of the state. -/
 theorem inlK_ne {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} {j : Nat} (e : j ≠ k) :
@@ -422,9 +422,9 @@ theorem clauseDone_of_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame
 /-- The drop of the clause mark of `UnwTF` (no frame `G` above it): the state after the
 step is the virtual state, with `UnwT` or `UnwTH` (U5f.6c). -/
 theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (s : State) (W1 rest : List SFrame) (h : HEnv) (k : Nat)
+    (ann : BodyId → CellAnn × CellAnn) (s : State) (W1 rest : List SFrame) (h : After) (k : Nat)
     (r : ContRec)
-    (hfr : s.frames = .unwind (.clause k :: W1) [] (.fail "timeout" h) true [] :: rest)
+    (hfr : s.frames = .unwind (.clause k :: W1) [] h true [] :: rest) (hnd : ∀ v, h ≠ .deliver v)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hkow : r.owner = s.cur)
     (hv : UnwT env tys B (vOf s [] W1 rest h true k r) ∨
       UnwTH env tys B ann (vOf s [] W1 rest h true k r)) :
@@ -434,14 +434,14 @@ theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
   unfold Safe
   rw [run_unwindStep_clauseK env s k r W1 _ rest hfr hk hst]
   have hnu : ∀ w ∈ r.frames, isUnwind w = false := fun w hw =>
-    (vOf_framesU hv).noU w (List.mem_append_left _ (List.mem_append_left _
+    (vOf_framesU hnd hv).noU w (List.mem_append_left _ (List.mem_append_left _
       (List.mem_append_right _ hw)))
   refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
       templEq_inlK hk hst, kmineA_inlK⟩, fun x => ⟨fun hx => ?_,
       fun _ hx hn => absurd hx hn⟩⟩
-  have hfr' : s.frames = .unwind ([] ++ .clause k :: W1) [] (.fail "timeout" h) true [] :: rest :=
+  have hfr' : s.frames = .unwind ([] ++ .clause k :: W1) [] h true [] :: rest :=
     hfr
   exact .inl ((tmIn_inlK hfr' hk hst hnu x).mp hx)
 
@@ -512,9 +512,10 @@ theorem childrenIn_fresh {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W1 
 frame above the clause mark. The step is a step of the virtual state (`unwT_step`,
 `unwTH_step`) (U5f.6c). -/
 theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
-    (ann : BodyId → CellAnn × CellAnn) (s : State) (W1 rest : List SFrame) (h : HEnv)
+    (ann : BodyId → CellAnn × CellAnn) (s : State) (W1 rest : List SFrame) (h : After)
     (pre : Bool) (k : Nat) (r : ContRec) (G : Frame)
-    (hfr : s.frames = .unwind (.code G :: .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest)
+    (hfr : s.frames = .unwind (.code G :: .clause k :: W1) [] h pre [] :: rest)
+    (hnd : ∀ v, h ≠ .deliver v)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hkow : r.owner = s.cur)
     (hnk : SFrame.clause k ∉ r.frames)
     (hnw : SFrame.clause k ∉ W1) (hnc : ∀ w ∈ r.frames ++ W1, NoScopeW w)
@@ -525,7 +526,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     Safe (step env) s fun _ s' =>
       (UnwTF0 env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨bd, hb, hpad, hfo, hnl⟩ := hG
-  have hU := vOf_framesU hv
+  have hU := vOf_framesU hnd hv
   have hGU : FrameU env (vOf s [.code G] W1 rest h pre k r) G := by
     rcases hU.each (.code G) (List.mem_cons_self ..) with ⟨f, hf, hfu⟩ | hm
     · cases hf; exact hfu
@@ -541,8 +542,8 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨v', hv'', hn⟩ := hnl a ha
     rw [hv'] at hv''; cases hv''; exact .inl hn
   -- The real step.
-  let s2 : State := { s with frames := .unwind (.clause k :: W1) [] (.fail "timeout" h) true [] :: rest }
-  let S1 : State := abortPop s2 bd G (.unwind (.clause k :: W1) [] (.fail "timeout" h) true [] :: rest)
+  let s2 : State := { s with frames := .unwind (.clause k :: W1) [] h true [] :: rest }
+  let S1 : State := abortPop s2 bd G (.unwind (.clause k :: W1) [] h true [] :: rest)
   have hci := childrenIn_fresh hk hU hTd hnk hnw hnc
   have hreal : StateT.run (ExceptT.run (step env)) s = (.ok (), S1) := by
     rw [run_unwindStep_frame env s (.code G) (.clause k :: W1) _ pre rest hfr
@@ -560,7 +561,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact .inl ⟨.code G, List.mem_cons_self .., l, hl⟩
       · rcases List.mem_append.mp hw with hw | hw
         · rcases (contFrames_inlK (fr := .unwind ([.code G] ++ r.frames ++ W1) []
-              (.fail "timeout" h) pre [] :: rest) hk).mp hw with hw | hw
+              h pre [] :: rest) hk).mp hw with hw | hw
           · exact .inl ⟨w, by simp [hw], l, hl⟩
           · exact .inr ⟨w, List.mem_append_left _ hw, l, hl⟩
         · exact .inr ⟨w, List.mem_append_right _ (by
@@ -568,7 +569,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
             rw [vOf, taskFrames_inlK hk hst]; exact hw), l, hl⟩
   -- The step of the virtual state.
   have hfr0 : (vOf s [.code G] W1 rest h pre k r).frames =
-      .unwind (.code G :: (r.frames ++ W1)) [] (.fail "timeout" h) pre [] :: rest := rfl
+      .unwind (.code G :: (r.frames ++ W1)) [] h pre [] :: rest := rfl
   have hvnp : NoPend (vOf s [.code G] W1 rest h pre k r) (.code G :: (r.frames ++ W1)) :=
     by
       obtain ⟨out, h1, -, h3⟩ := run_childrenIn (.code G :: (r.frames ++ W1)) _
@@ -580,14 +581,14 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact noScopeW_code _
         · exact hnc w hw
   have hvirt : StateT.run (ExceptT.run (step env)) (vOf s [.code G] W1 rest h pre k r) =
-      (.ok (), inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) := by
+      (.ok (), inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest)) := by
     rw [run_unwindStep_frame env _ (.code G) (r.frames ++ W1) _ pre rest hfr0 fun _ => hvnp]
     rw [run_unwindFrame_free env bd { vOf s [.code G] W1 rest h pre k r with
-      frames := .unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest } G (r.frames ++ W1) []
+      frames := .unwind (r.frames ++ W1) [] h true [] :: rest } G (r.frames ++ W1) []
       _ true [] rest ((r.frames ++ W1) ++ rest) rfl hb hpad hfo hU.own (ownList_nodup hGU.distinct) hnoLin]
-    show (Except.ok (), abortPop (inlK s2 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest))
+    show (Except.ok (), abortPop (inlK s2 k r (.unwind (r.frames ++ W1) [] h true [] :: rest))
       bd G (.unwind (r.frames ++ W1) ([] ++ (popOut s2 bd G).1) _ true [] :: rest)) = _
-    rw [popOut_nil (s := s2) hfd, abortPop_inlK s2 bd G k r _ _ (.unwind (.clause k :: W1) [] (.fail "timeout" h) true [] :: rest)]
+    rw [popOut_nil (s := s2) hfd, abortPop_inlK s2 bd G k r _ _ (.unwind (.clause k :: W1) [] h true [] :: rest)]
     rfl
   have hkw : NoWait (vOf s [.code G] W1 rest h pre k r) := by
     intro fs ab af p Y e
@@ -596,16 +597,16 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro ⟨_, _, _, e⟩; rw [hfr0] at e; simp at e
   have hab : ¬ UnwAb (vOf s [.code G] W1 rest h pre k r) := by
     rintro ⟨_, _, _, _, _, _, _, e⟩; rw [hfr0] at e; simp at e
-  have hpost : (UnwT env tys B (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) ∨
-      UnwTH env tys B ann (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest))) ∧
+  have hpost : (UnwT env tys B (inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest)) ∨
+      UnwTH env tys B ann (inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest))) ∧
       StillD (vOf s [.code G] W1 rest h pre k r)
-        (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) ∧
+        (inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest)) ∧
       MarkFrom (vOf s [.code G] W1 rest h pre k r)
-        (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) ∧
+        (inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest)) ∧
       OthersKept (vOf s [.code G] W1 rest h pre k r)
-        (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) ∧
+        (inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest)) ∧
       BgKeepS (vOf s [.code G] W1 rest h pre k r)
-        (inlK S1 k r (.unwind (r.frames ++ W1) [] (.fail "timeout" h) true [] :: rest)) := by
+        (inlK S1 k r (.unwind (r.frames ++ W1) [] h true [] :: rest)) := by
     rcases hv with hT | hH
     · have hs := unwT_step env tys B _ hT hne hab hkw htk (hTd.inlK hk hst)
       unfold Safe at hs; rw [hvirt] at hs
@@ -615,8 +616,8 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact ⟨.inr hs.1.1, hs.1.2, hs.2.2.2, hs.2.1, hs.2.2.1⟩
   have hnu : ∀ w ∈ r.frames, isUnwind w = false := fun w hw =>
     hU.noU w (by simp [hw])
-  have hfrS : S1.frames = .unwind ([] ++ .clause k :: W1) [] (.fail "timeout" h) true [] :: rest := rfl
-  have hfrs : s.frames = .unwind ([.code G] ++ .clause k :: W1) [] (.fail "timeout" h) pre [] :: rest :=
+  have hfrS : S1.frames = .unwind ([] ++ .clause k :: W1) [] h true [] :: rest := rfl
+  have hfrs : s.frames = .unwind ([.code G] ++ .clause k :: W1) [] h pre [] :: rest :=
     hfr
   have hmf : MarkFrom s S1 := by
     intro x
@@ -627,7 +628,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact (tmIn_inlK hfrs hk hst hnu x).mp ((hpost.2.2.1 x).2 hl he hn)
   unfold Safe
   rw [hreal]
-  exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hk, hst, hkow, hnk, hnw, hnc, .inl ⟨rfl, rfl⟩, hpost.1⟩,
+  exact ⟨⟨⟨[], W1, rest, h, true, k, r, hfrS, hnd, hk, hst, hkow, hnk, hnw, hnc, .inl ⟨rfl, rfl⟩, hpost.1⟩,
     hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
       (by rw [taskFrames_inlK (show S1.conts[k]? = some r from hk) hst]; exact hw'),
     ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j _ hj => hj,
@@ -732,9 +733,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     rfl
   have hk' : S'.conts[s.conts.size]? = some rec := by rw [hSc, hRc]; simp
   have hSo : rec.owner = S'.cur := by rw [hS']; exact hro'
-  have hVt : taskFrames (vOf S' [.code G] (.code g :: (P ++ [.timeout id h])) rest h false
+  have hVt : taskFrames (vOf S' [.code G] (.code g :: (P ++ [.timeout id h])) rest (.fail "timeout" h) false
       s.conts.size rec) = taskFrames S' := taskFrames_inlK hk' hrs
-  let V0 := vOf S' [.code G] (.code g :: (P ++ [.timeout id h])) rest h false s.conts.size rec
+  let V0 := vOf S' [.code G] (.code g :: (P ++ [.timeout id h])) rest (.fail "timeout" h) false s.conts.size rec
   let fsL := F0 ++ .code g :: (P ++ .timeout id h :: rest)
   have hSu : S'.cur = s.cur := hSo.symm.trans hro
   have hV0u : V0.cur = s.cur := hSu
@@ -956,7 +957,8 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact hnotk _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _
         (List.mem_append_left _ hm)))) rfl
     · simp at hm
-  refine ⟨⟨[.code G], .code g :: (P ++ [.timeout id h]), rest, h, false, s.conts.size, rec, hSf, hk',
+  refine ⟨⟨[.code G], .code g :: (P ++ [.timeout id h]), rest, .fail "timeout" h, false, s.conts.size, rec, hSf,
+    (fun _ e => by cases e), hk',
     hrs, hSo, hnk, hnw, hnsc,
     .inr ⟨G, rfl, .inl (by rw [hS']; exact hGd)⟩, hV⟩, hStill, ?_, ?_, ?_, ?_⟩
   · rw [hS']; exact hOS.1
@@ -1178,15 +1180,15 @@ theorem others_of_clW {s t : State} (h : Others t) (ht : taskFrames s = taskFram
 frames of the unwinding and below it are code frames and marks. -/
 theorem unwTF0_parts {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF0 env tys B ann s) :
-    ∃ (X W1 rest : List SFrame) (hh : HEnv) (pre : Bool) (k : Nat) (r : ContRec),
-      s.frames = .unwind (X ++ .clause k :: W1) [] (.fail "timeout" hh) pre [] :: rest ∧
+    ∃ (X W1 rest : List SFrame) (hh : After) (pre : Bool) (k : Nat) (r : ContRec),
+      s.frames = .unwind (X ++ .clause k :: W1) [] hh pre [] :: rest ∧
       s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧ AllCode (X ++ r.frames ++ W1) ∧
       AllCode rest ∧ (∀ w ∈ X ++ r.frames ++ W1 ++ rest, ∀ si o, w = .sim si o → si < s.sims.size) ∧
       (∃ after rest0, UnwInvR env after rest0 (vOf s X W1 rest hh pre k r)) ∧
       s.kept.size ≤ s.heap.size := by
-  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hst, hkow, -, -, -, -, hv⟩ := h
-  have hac := (vOf_framesU hv).code
-  have hns := (vOf_framesU hv).simLt
+  obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hnd, hk, hst, hkow, -, -, -, -, hv⟩ := h
+  have hac := (vOf_framesU hnd hv).code
+  have hns := (vOf_framesU hnd hv).simLt
   obtain ⟨h1, h2⟩ := allCode_app.mp hac
   have hks : s.kept.size ≤ s.heap.size := by
     rcases hv with ⟨_, _, _, _, hks, -⟩ | ⟨_, _, _, _, _, _, _, _, hks, -⟩ <;> exact hks
@@ -1225,7 +1227,7 @@ theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     UnwTF0 env tys B ann s' := by
-  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hkr, hst, hkow, hnk, hnw, hnc, hX, hv⟩ := h
+  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hkr, hst, hkow, hnk, hnw, hnc, hX, hv⟩ := h
   obtain ⟨r', hr', hrs⟩ := hct.2.1 k r hkr
   have hkow' : r.owner = s'.cur := hkow.trans hct.2.2.2.symm
   have e : r' = r := by
@@ -1248,7 +1250,7 @@ theorem unwTF0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact ⟨r0, hj, contSame_refl _⟩
     · simp only [ej, ↓reduceIte] at hj ⊢
       exact hct.2.1 j r0 hj
-  refine ⟨X, W1, rest, h0, pre, k, r, hf.trans hfr, hr', hst, hkow', hnk, hnw, hnc, ?_, ?_⟩
+  refine ⟨X, W1, rest, h0, pre, k, r, hf.trans hfr, hnd, hr', hst, hkow', hnk, hnw, hnc, ?_, ?_⟩
   · rcases hX with hX | ⟨G, hG, ⟨bd, hb, hnp, hGo, hall⟩ | ⟨bd, blk, p, pblk, st, kl, a, hP⟩⟩
     · exact .inl hX
     · refine .inr ⟨G, hG, .inl ⟨bd, hb, hnp, hGo, fun a ha => ?_⟩⟩
