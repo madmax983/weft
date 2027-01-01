@@ -32,6 +32,72 @@ def KeepBelow (s s' : State) (ws : List SFrame) : Prop :=
     (∀ j h, ClauseDone s j h → ClauseDone s' j h) ∧ ScopesKeep s s' ∧
     (∀ b, RootFits s b → RootFits s' b) ∧ s.sims.size ≤ s'.sims.size ∧ OthersHoldB s s'
 
+/-- `return_drop` with no mark between the frames, to a cell that holds no task handle: the
+flow stays when the caller goes on at a later block (U5g.2). -/
+theorem return_dropF (env : Env) (bd : Body) (s : State) (f g : Frame)
+    (rest : List SFrame) (a : Addr) (v : Val) (l : LocalId) (b : Addr) (old : Val)
+    (n : BlockId)
+    (hfr : s.frames = .code f :: .code g :: rest) (hb : env.prog.bodies[f.body]? = some bd)
+    (hret : f.cells[bd.ret]? = some (some a)) (hv : s.heap[a]? = some (some v))
+    (hown : OwnInv (storeCell s a .moved))
+    (hcl : ∀ x ∈ ownList (storeCell s a .moved) bd f, IsCell (storeCell s a .moved) x)
+    (hnd : (ownList (storeCell s a .moved) bd f).Nodup)
+    (hnt : NoTaskIn (storeCell s a .moved) (ownList (storeCell s a .moved) bd f))
+    (hch : g.chain = false) (hp : g.pending = some ⟨⟨l, #[]⟩, some n⟩)
+    (hl : PlainLocal g l b)
+    (ho2 : (popState (storeCell s a .moved) bd f (.code g :: rest)).heap[b]? = some (some old))
+    (hownP : OwnInv (popState (storeCell s a .moved) bd f (.code g :: rest)))
+    (hr : NoRegion env g.body) (hnot : ∀ t, old ≠ .task t) :
+    Safe (execTerm env bd .Return) s fun _ s' =>
+      TopIs s' { g with pending := none, chain := false, block := n, stmt := 0 } ∧
+      s'.heap = (storeCell (dropBufs (popState (storeCell s a .moved) bd f (.code g :: rest)).heap
+        (popState (storeCell s a .moved) bd f (.code g :: rest)) b) b v).heap ∧
+      s'.kept = s.kept ∧ s'.capture = s.capture ∧ s'.frames.tail = rest ∧ s'.lins = s.lins ∧
+      CalmP s s' ∧ (g.block < n → s'.flow = s.flow) := by
+  let s1 := storeCell s a .moved
+  let s2 := popState s1 bd f (.code g :: rest)
+  have e0 : StateT.run (ExceptT.run (execTerm env bd .Return)) s =
+      StateT.run (ExceptT.run (deliver env v)) { s2 with frames := [] ++ .code g :: rest } := by
+    show StateT.run (ExceptT.run (top >>= fun f => match f.cells[bd.ret]? with
+      | some (some a) => load ⟨a, []⟩ >>= fun v => store ⟨a, []⟩ .moved >>= fun _ =>
+          endFrame env f >>= fun _ => pop >>= fun _ => deliver env v
+      | _ => ub "the result has no cell")) s = _
+    simp only [run_bind, run_top s f ⟨_, hfr⟩, hret, run_load s a v hv, run_store_cell s a v _ hv,
+      run_endFrame env _ f bd hb hown hcl hnd hnt]
+    rw [run_pop _ (.code f) ([] ++ .code g :: rest) (by rw [frames_endState]; exact hfr)]
+    rfl
+  obtain ⟨S, eS, hSc, hSh, hSk, hScp, hSl, hSf⟩ : ∃ S : State,
+      StateT.run (ExceptT.run (deliver env v)) { s2 with frames := [] ++ .code g :: rest } =
+        StateT.run (ExceptT.run (deliver env v)) S ∧ Calm s2 S ∧ S.heap = s2.heap ∧
+      S.kept = s2.kept ∧ S.capture = s2.capture ∧ S.lins = s2.lins ∧ S.frames = .code g :: rest :=
+    ⟨s2, rfl, calm_same rfl rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have hownS : OwnInv S := own_eq hownP hSh hSk hScp (by rw [hSf]; rfl) (by first | (apply linsUp_of_eq; rw [hSl]; done) | (apply linsUp_of_eq; rw [hSl]; rfl) | (rw [hSl]; exact Nat.le_refl _))
+    hSc.conts
+  have h := deliver_dropN env S g rest v l b old n hSf hch hp hl (by rw [hSh]; exact ho2) hownS
+    hr hnot
+  unfold Safe at h ⊢
+  rw [e0, eS]
+  split at h
+  · rename_i heq
+    rw [heq]
+    obtain ⟨ht, hh, hk, hcp, htl, hli, hcm, hfl⟩ := h
+    refine ⟨ht, by rw [hh, heap_storeCell_congr (heap_dropBufs_congr _ _ _ _ hSh) b v, hSh], ?_, ?_,
+      htl, ?_, (hcm.trans hSc).trans (calm_endState s1 _), fun hlt => ?_⟩
+    · rw [hk, hSk]
+      show (endState s1 (ownList s1 bd f)).kept = s.kept
+      rw [kept_endState]; rfl
+    · rw [hcp, hScp]
+      show (endState s1 (ownList s1 bd f)).capture = s.capture
+      rw [capture_endState]; rfl
+    · rw [hli, hSl]
+      show (endState s1 (ownList s1 bd f)).lins = s.lins
+      rw [lins_endState]; rfl
+    · rw [hfl hlt, hSc.2.1]
+      show (endState s1 (ownList s1 bd f)).flow = s.flow
+      rw [endState_eq]; rfl
+  · rename_i heq; rw [heq]; exact h
+  · rename_i heq; rw [heq]; split <;> simp_all
+
 /-- `KeepBelow` with the default proofs of `chain_keep`. -/
 theorem keepBelow_of {s s' : State} {ws : List SFrame}
     (hh : ∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
