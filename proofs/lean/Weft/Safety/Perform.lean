@@ -425,7 +425,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨hstep, hpre⟩ : Safe (step env) s (fun _ s' =>
       ((∃ g', At env tys bd (ann f.body).1 (ann f.body).2 s' g' ∧ NewCells f g' s ∧
         g'.body = f.body ∧ g'.chain = f.chain ∧ Moved bd f g' ∧
-        ((∃ P, P g'.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
+        ((∃ P, P g'.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B (ann f.body).2 bd) ∧
         f.block < g'.block) ∧
         FootP f (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a) s s') ∧ s'.flow = s.flow) ∧
       (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) := by
@@ -433,7 +433,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     rotate_left
     · -- A `Goto` or a `Switch` (U5g.7): the clause is before its `resume`.
       have hjn : ∀ m ∈ blk.term.kind.normalSuccs, f.block < m ∧
-          ((∃ P, P m ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) := by
+          ((∃ P, P m ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B (ann f.body).2 bd) := by
         rcases hra with ⟨P, hPb, hPre⟩ | hab
         · rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
             ⟨-, ⟨n, hk', hlt, hPn⟩ | ⟨on, arms, o', hk', hlt, hPo, hPa⟩ |
@@ -457,7 +457,9 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
           · rcases hj with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at hk' <;> cases hk'
           · rcases hj with ⟨_, h⟩ | ⟨_, _, _, h⟩ <;> rw [h] at hk' <;> cases hk'
         · exfalso
-          rcases hab.1.1 f.block blk hblk hcl with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
+          rcases hab.1.not_call hblk hcl (fun _ _ _ _ _ _ e => by
+              rcases hj with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> rw [h'] at e <;> cases e) with
+            h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
             rcases hj with ⟨_, h'⟩ | ⟨_, _, _, h'⟩ <;> rw [h'] at h <;> cases h
       refine ⟨safe_mono _ s _ _ (jump_at (O := (fun b => ∃ a : Addr, IsCellS s a ∧ b ∈ bufsAt s.heap a)) env tys bd _ _ s f hfrag
         hat blk hblk hst hj fun m hm => (hjn m hm).1) fun _ s' h => ?_, ?_⟩
@@ -485,7 +487,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     -- `RetAbort`. The next block comes after the block, and the frame there has the same
     -- case.
     have hfw : f.block < n ∧ ((∃ P, P n ∧ PreRes env tys bd (ann f.body).2 vk P) ∨
-        RetAbort env tys B bd) := by
+        RetAbort env tys B (ann f.body).2 bd) := by
       rcases hra with ⟨P, hPb, hPre⟩ | hab
       · rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
           ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨hRF, hPn⟩ | ⟨_, _, _, _, _, _, _, _, hk', -⟩ |
@@ -499,7 +501,7 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [(hnop _ hce0).1] at hstd; cases hstd
         · rw [hkd] at hk'; cases hk'
       · refine ⟨?_, .inr hab⟩
-        rcases hab.1.1 f.block blk hblk hcl with h | h
+        rcases hab.1.not_call hblk hcl (fun _ _ _ _ _ _ e => by rw [hkd] at e; cases e) with h | h
         · rw [hkd] at h; cases h
         · exact h.2 cap op args dest n u hkd
     obtain ⟨hfw, hnext⟩ := hfw
@@ -659,10 +661,10 @@ theorem stack_fresh_fwd (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgb ▸ hat', hgc ▸ hch,
     views_keep (hot := fun _ => hob) hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
-    hgv.2.1.trans hfo, ?_, hnext.imp (fun ⟨P, hp, hpr⟩ => ⟨P, hp, by rw [hgb]; exact hpr⟩) id,
+    hgv.2.1.trans hfo, ?_, hnext.imp (fun ⟨P, hp, hpr⟩ => ⟨P, hp, by rw [hgb]; exact hpr⟩) (by rw [hgb]; exact id),
     hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
     (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf,
-    hcfe.trans (hcf.trans (by rw [hrf'])), hoth', hpk', hcq',
+    hcfe.trans (hcf.trans (by rw [hrf'])), hoth', (by rw [hgb]; exact hpk'), hcq',
     hgb ▸ hcl0, hQu,
     fun hl => absurd (hl.1.trans hl.2.1) (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hgblt)),
     fun hm => .inl (fresh_ret hra hblk
@@ -1118,7 +1120,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         rcases hra with ⟨P, hp, hpr⟩ | h
         · exact .inl ⟨P, by rw [show G.block = cbb.entry by rw [← hG]; simp [cFrameL, cFrame]]; exact hp,
             by rw [hGb]; exact hpr⟩
-        · exact .inr h), ?_,
+        · exact .inr (by rw [hGb]; exact h)), ?_,
       hGh.trans hog, ?_, ?_, rfl, hFM, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7,
       fun _ => .inr E7, (fun hq => by
@@ -1463,9 +1465,9 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
       hRf, rfl, hGb ▸ hBc, hGb ▸ hok.body, ?_, by rw [← hG]; rfl,
       viewsOk_nil hGv hok.isEnv, (.inr fun l' c hl' => by rw [hGv] at hl'; cases hl'),
       (fun p hp => by rw [hGh] at hp; rw [hRn]; exact Nat.lt_trans (hlto p hp) hidl),
-      by rw [← hG]; rfl, ?_, .inr hra, ?_, hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl,
-      hcfR, ?_, .inr ⟨?_, hra⟩, ?_,
-      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7, fun _ => .inl hra.1, (fun hq => by
+      by rw [← hG]; rfl, ?_, .inr (hra.anyIa _), ?_, hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl,
+      hcfR, ?_, .inr ⟨?_, hra.anyIa _⟩, ?_,
+      ⟨cl, hcm, hGb.symm⟩, hQu, fun _ => E7, fun hm => .inl (hra.1.retT hm), (fun hq => by
         cases Q with
         | nil => cases hq
         | cons w Q' =>
@@ -1789,7 +1791,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases hra with h | hab
     · exact h
     · exfalso
-      rcases hab.1.1 f.block blk hblk hcl with h | h
+      rcases hab.1.not_call hblk hcl (fun _ _ _ _ _ _ e => by rw [hkd] at e; cases e) with h | h
       · rw [hkd] at h; cases h
       · exact hnR h.1
   obtain ⟨hlt, hPn, hnop, hnm, hntm⟩ : f.block < n ∧ P n ∧
@@ -1818,7 +1820,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
         ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
           (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-          (ResumeR env tys cbb (ann p.2).2 vk' ∨ RetAbort env tys B cbb) := by
+          (ResumeR env tys cbb (ann p.2).2 vk' ∨ RetAbort env tys B (ann p.2).2 cbb) := by
     rcases hbr with ⟨l, vk', od, hdl, hkl, hod, -, hcls⟩ | hF | hRo
     · exact ⟨l, vk', od, hdl, hkl, hod, trivial, hcls⟩
     · rw [hF.1] at hstd; cases hstd
@@ -2214,8 +2216,8 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             subst hw
             simp [SFrame.cellOf] at hy
     -- The old record `k` and the facts of its frames.
-    have hnRA : ¬ RetAbort env tys B bd := fun hab => by
-      rcases hab.1.1 f.block blk hblk hcl with h | h
+    have hnRA : ¬ RetAbort env tys B (ann f.body).2 bd := fun hab => by
+      rcases hab.1.not_call hblk hcl (fun _ _ _ _ _ _ e => by rw [hkd] at e; cases e) with h | h
       · rw [hkd] at h; cases h
       · exact hnR h.1
     obtain ⟨hpk0, hpkI⟩ := hpk.resolve_right fun h => hnRA h.2
@@ -2301,7 +2303,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       by rw [← hG]; simp [cFrameL, cFrame], ?_, (by
         rcases hra' with ⟨P', hp, hpr⟩ | h
         · exact .inl ⟨P', by rw [hGe]; exact hp, by rw [hGb]; exact hpr⟩
-        · exact .inr h), ?_,
+        · exact .inr (by rw [hGb]; exact h)), ?_,
       hGh.trans hog, ?_, ?_, rfl, .inl rfl, rfl, hcfR, ?_, ?_, ?_,
       ⟨cl, hcm, hGb.symm⟩, ?_, fun _ => E7, fun _ => .inr E7, ?_, ?_, ?_,
       fun _ => ⟨E7, hNB, by rw [hGe]; exact hNB.2.2.1, hnm, hntm⟩, hRcur.symm,

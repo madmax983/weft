@@ -435,8 +435,8 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact h
   rw [hst] at hinv
   -- A clause that can not `resume` ends each block with `Return` or a root `perform`.
-  have hnrA : ¬ RetAbort env tys B bd := fun ⟨hrt, _⟩ => by
-    rcases hrt.1 f.block blk hblk hcl with hkR | hkR
+  have hnrA : ¬ RetAbort env tys B (ann f.body).2 bd := fun ⟨hrt, _⟩ => by
+    rcases hrt.not_sleep hblk hcl (hns f ws hfr bd blk hb hblk) with hkR | hkR
     · exact hnr f ws hfr bd blk hb hblk hkR
     · exact hnrt f ws hfr bd blk hb hblk hkR.1
   obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnrA

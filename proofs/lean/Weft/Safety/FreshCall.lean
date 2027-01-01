@@ -1196,7 +1196,7 @@ theorem fresh_call_entry (env : Env) (tys : Tys) (B : BodyId → Prop)
       env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
       f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
       env.prog.fns[fn]? = some d ∧ d.body = some cbi ∧ PlainB env cbi ∧ f.block < nn ∧
-      tskOf tys bd dest.local = false ∧ ¬ HasMulti env ∧ ¬ RetAbort env tys B bd ∧
+      tskOf tys bd dest.local = false ∧ ¬ HasMulti env ∧ ¬ RetAbort env tys B (ann f.body).2 bd ∧
       ∀ P vk, P f.block → PreRes env tys bd (ann f.body).2 vk P → P nn) :
     Safe (step env) s fun _ s' => (FreshCall env tys B ann s' ∧ Calm s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, N, ids, n0, hfr, hws, hB, hb, hat, hch,
@@ -1538,7 +1538,7 @@ theorem fresh_callFacts {env : Env} {tys : Tys} {B : BodyId → Prop}
       env.prog.bodies[f.body]? = some bd ∧ bd.blocks[f.block]? = some blk ∧
       f.stmt = blk.stmts.size ∧ blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
       env.prog.fns[fn]? = some d ∧ d.body = some cbi ∧ PlainB env cbi ∧ f.block < nn ∧
-      tskOf tys bd dest.local = false ∧ ¬ HasMulti env ∧ ¬ RetAbort env tys B bd ∧
+      tskOf tys bd dest.local = false ∧ ¬ HasMulti env ∧ ¬ RetAbort env tys B (ann f.body).2 bd ∧
       ∀ P vk, P f.block → PreRes env tys bd (ann f.body).2 vk P → P nn := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, N, ids, n0, hfr, hws, hB, hb, hat, hch,
     hvw, hpm, hid, hfo, hd, hra, -⟩ := hs
@@ -1561,8 +1561,10 @@ theorem fresh_callFacts {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [hblk] at hblk'; cases hblk'
       exact hlt)
   obtain ⟨fn, ty, args, dest, caps, nn, u, d, cbi, hk, hd, hdb⟩ := hcu
-  have hnra : ¬ RetAbort env tys B bd := fun hab => by
-    rcases hab.1.1 f.block blk hblk hcl with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
+  have hnra : ¬ RetAbort env tys B (ann f.body).2 bd := fun hab => by
+    have hns : ¬ SleepT env blk.term.kind := fun ⟨_, _, _, _, _, _, _, d', e, hd', hdb', _⟩ => by
+      rw [hk] at e; cases e; rw [hd] at hd'; cases hd'; rw [hdb] at hdb'; cases hdb'
+    rcases hab.1.not_sleep hblk hcl hns with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
       rw [hk] at h <;> cases h
   obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnra
   obtain ⟨hpl, hlt, -, htd, hnm⟩ := preRes_callFwd hPre hPb hblk hk hd hdb

@@ -31,7 +31,7 @@ def FreshTail (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
       (r'.st ≠ .fresh ∨ r'.owner = s.cur) → Settled r') ∧
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
-      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ RetAbort env tys B bd)) ∧
+      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ RetAbort env tys B (ann f.body).2 bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
     Q.head? ≠ some (.clause k) ∧ r.owner = s.cur
@@ -44,7 +44,7 @@ theorem fresh_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
       At env tys bd (ann f.body).1 (ann f.body).2 s f ∧ f.chain = false ∧
       ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧ (∀ p ∈ f.henv, p.2 < s.nextId) ∧
       f.owned = [] ∧
-      ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
+      ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B (ann f.body).2 bd) ∧
       (LivePre bd f → KontFresh bd s f) ∧ (HasMulti env → RetT env bd ∨ KontFresh bd s f) ∧
       FreshTail env tys B ann vk bd s f ws := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
@@ -67,7 +67,7 @@ theorem fresh_of_tail {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hb : env.prog.bodies[f.body]? = some bd) (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (hch : f.chain = false) (hvw : ViewsOk tys bd s f ws) (hpm : PreMove tys bd s f)
     (hid : ∀ p ∈ f.henv, p.2 < s.nextId) (hfo : f.owned = [])
-    (hra : (∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd)
+    (hra : (∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B (ann f.body).2 bd)
     (hT : FreshTail env tys B ann vk bd s f ws) (hkc : ∀ k, LivePre bd f → KontCell bd s f k)
     (hmr : HasMulti env → RetT env bd ∨ KontFresh bd s f) :
     FreshInv env tys B ann s := by
@@ -155,7 +155,7 @@ theorem freshTail_keepP {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsubW w (hLW w hw)) (fun w hw => hlk w (hLW w hw)) hcs _hcm.nextId
       _hcm.scopesLe (.inl _hcm.rootOf)
   refine ⟨k, r', f0, Q, i, c, o, g, fs, hws, ?_, hgb ▸ hwg', hhe.trans hhe0, hcg', hk', hrst',
-    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq',
+    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', (by rw [hgb]; exact hpk'), hcq',
     hgb ▸ hcl0, ⟨hQ.1, hQ.2.1, hcs.owner hk hk' hQ.2.2⟩⟩
   rw [hcfe]
   refine List.pairwise_cons.mpr ⟨?_, (List.pairwise_cons.mp hd).2⟩
@@ -256,7 +256,8 @@ def SleepF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     ViewsOk tys bd s f ws ∧
     (f.block ≠ bd.entry ∨ ∀ (j : Nat) (e : VTy), envFieldB tys bd j ≠ some (.vec e)) ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
-    f.block < n ∧ P n ∧ PreRes env tys bd (ann f.body).2 vk P ∧
+    f.block < n ∧ P n ∧
+    (PreRes env tys bd (ann f.body).2 vk P ∨ RetAbort env tys B (ann f.body).2 bd) ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ PadS bd s f blk) ∧
     (HasMulti env → RetT env bd ∨ (KontFresh bd s f ∧ ∀ t, bd.kont ≠ some (l, t))) ∧
     NoKidsE env ∧ FreshTail env tys B ann vk bd s f ws ∧
@@ -295,16 +296,20 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hblk] at hblk'; cases hblk'
       exact hlt)
   rw [hst] at hinv
-  -- The block is a block of `SleepPre`: a clause of `RetAbort` does not call `sleep`.
-  obtain ⟨P, hPb, hPre⟩ : ∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P := by
-    rcases hra with h | ⟨⟨hrt, -⟩, -⟩
-    · exact h
-    · exfalso
+  -- The block is a block of `SleepPre`: of the pre-region of a clause that can `resume`, or
+  -- of a clause of `RetAbort` (U5g.3 part B1).
+  obtain ⟨P, hPre, hSP⟩ : ∃ P : BlockId → Prop,
+      (PreRes env tys bd (ann f.body).2 vk P ∨ RetAbort env tys B (ann f.body).2 bd) ∧
+        SleepPre env tys bd (ann f.body).2 P f.block blk := by
+    rcases hra with ⟨P, hPb, hPre⟩ | hab
+    rotate_left
+    · refine ⟨fun _ => True, .inr hab, ?_⟩
       obtain ⟨fn, ty, args, dest, caps, n, u, d, hk, -⟩ := hsT
-      rcases hrt f.block blk hblk hcl with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ <;>
-        rw [hk] at h <;> cases h
-  obtain ⟨fn, ty, args, dest, caps, nn, u, i0', hkd, hus, hi0', hsc, hlt, hPn, hnsp⟩ :
-      SleepPre env tys bd (ann f.body).2 P f.block blk := by
+      rcases hab.1.1 f.block blk hblk hcl with h | ⟨⟨_, _, _, _, _, _, _, _, h, -⟩, -⟩ | ⟨-, h⟩
+      · rw [hk] at h; cases h
+      · rw [hk] at h; cases h
+      · exact h
+    refine ⟨P, .inl hPre, ?_⟩
     obtain ⟨fn, ty, args, dest, caps, n, u, d, hk, hdd, hdbn, -⟩ := hsT
     rcases hPre.1 f.block blk hPb hblk with ⟨blk2, _, _, _, _, _, _, hblk2, -, hterm, -⟩ |
       ⟨-, ⟨_, hk', -⟩ | ⟨_, _, _, hk', -⟩ | ⟨⟨⟨_, _, _, _, _, _, _, _, hk', -⟩, -⟩, -⟩ | h |
@@ -317,6 +322,7 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     all_goals first
       | exact h
       | (rw [hk] at hk'; cases hk')
+  obtain ⟨fn, ty, args, dest, caps, nn, u, i0', hkd, hus, hi0', hsc, hlt, hPn, hnsp⟩ := hSP
   rw [hi0] at hi0'
   have hii : i0 = i0' := by injection hi0' with h; injection h
   subst hii
@@ -523,7 +529,8 @@ theorem sleep_wakeF (env : Env) (tys : Tys) (B : BodyId → Prop)
     preMoveS_top hxs (hgb ▸ hb) hpmS (noGuard_zero hg0), hfl hfn⟩
   exact fresh_of_tail hxs (hgb ▸ hB) (hgb ▸ hb) (hgb ▸ hat') (hgch ▸ hch) hvw'
     (hpmS.imp id entryLoose_noVec) (fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId)
-    (hgv.2.1.trans hfo) (.inl ⟨P, by rw [hgn]; exact hPn, by rw [hgb]; exact hPre⟩) hT'
+    (hgv.2.1.trans hfo) (hPre.elim (fun hPre => .inl ⟨P, by rw [hgn]; exact hPn, by rw [hgb]; exact hPre⟩)
+      fun hab => .inr (by rw [hgb]; exact hab)) hT'
     (fun _ hl => absurd (hgn.symm.trans (hl.1.trans hl.2.1))
       (Nat.ne_of_gt (Nat.lt_of_le_of_lt (Nat.zero_le _) hfn)))
     (fun hm => (hmrS hm).imp id fun ⟨hkf, hlk⟩ => kontFresh_keep hkf hgc _hcm.conts

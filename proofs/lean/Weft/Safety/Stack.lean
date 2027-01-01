@@ -546,6 +546,41 @@ def RetT (env : Env) (bd : Body) : Prop :=
     blk.term.kind = .Return ∨ RootFwd env bd b blk.term.kind) ∧
   ∀ blk, bd.blocks[bd.entry]? = some blk → blk.stmts.size = 0 → blk.term.kind.unwindSucc = none
 
+/-- `RetT` with calls of `sleep` (U5g.3 part B1): each block of body `bd` that is not a
+cleanup block ends with `Return`, with a `perform` that the root handler takes, or, in a
+program with no `multi` operation, with a call of `sleep` whose next block comes after the
+block (`SleepPre`). The entry condition is the condition of `RetT`. -/
+def RetTS (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) : Prop :=
+  (∀ b blk, bd.blocks[b]? = some blk → blk.cleanup = false →
+    blk.term.kind = .Return ∨ RootFwd env bd b blk.term.kind ∨
+      (¬ HasMulti env ∧ SleepPre env tys bd ia (fun _ => True) b blk)) ∧
+  ∀ blk, bd.blocks[bd.entry]? = some blk → blk.stmts.size = 0 → blk.term.kind.unwindSucc = none
+
+theorem RetT.toS {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} (h : RetT env bd) :
+    RetTS env tys bd ia :=
+  ⟨fun b blk hb hc => (h.1 b blk hb hc).imp_right .inl, h.2⟩
+
+/-- In a program with a `multi` operation, `RetTS` is `RetT`. -/
+theorem RetTS.retT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} (h : RetTS env tys bd ia)
+    (hm : HasMulti env) : RetT env bd :=
+  ⟨fun b blk hb hc => (h.1 b blk hb hc).imp_right fun e => e.resolve_right fun e' => e'.1 hm,
+    h.2⟩
+
+/-- A block of `RetTS` that is not a call of `sleep` is a block of `RetT`. -/
+theorem RetTS.not_sleep {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn}
+    (h : RetTS env tys bd ia) {b : BlockId} {blk : Block} (hb : bd.blocks[b]? = some blk)
+    (hc : blk.cleanup = false) (hns : ¬ SleepT env blk.term.kind) :
+    blk.term.kind = .Return ∨ RootFwd env bd b blk.term.kind :=
+  (h.1 b blk hb hc).imp_right fun e => e.resolve_right fun e' => hns e'.2.sleepT
+
+/-- A block of `RetTS` that ends with no call is a block of `RetT`. -/
+theorem RetTS.not_call {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn}
+    (h : RetTS env tys bd ia) {b : BlockId} {blk : Block} (hb : bd.blocks[b]? = some blk)
+    (hc : blk.cleanup = false)
+    (hnc : ∀ cal args dest caps n u, blk.term.kind ≠ .Call cal args dest caps n u) :
+    blk.term.kind = .Return ∨ RootFwd env bd b blk.term.kind :=
+  h.not_sleep hb hc fun ⟨_, _, _, _, _, _, _, _, hk, _⟩ => hnc _ _ _ _ _ _ hk
+
 /-- The operation `fail` of effect `e`, as `failWith` finds it. -/
 def failOp (env : Env) (e : EffectId) : OpIdx :=
   ((env.tys.effects[e]?.bind fun d => d.ops.toList.findIdx? (·.name == "fail"))).getD 0
@@ -606,9 +641,19 @@ theorem ScopesUp.ok {env : Env} {tys : Tys} {B : BodyId → Prop} {s s' : State}
 body of `B` is `Abortable`, and the return local of `bd` is plain (M9 step D part 4, U5g):
 a clause body of this form returns while its continuation is fresh, so the parked frames
 of the continuation unwind. -/
-def RetAbort (env : Env) (tys : Tys) (B : BodyId → Prop) (bd : Body) : Prop :=
-  RetT env bd ∧ AllAbort env tys B ∧
+def RetAbort (env : Env) (tys : Tys) (B : BodyId → Prop) (ia : CellAnn) (bd : Body) : Prop :=
+  RetTS env tys bd ia ∧ AllAbort env tys B ∧
     plainL tys bd bd.ret = true
+
+/-- A clause of `RetAbort` with no annotation of init cells has no call of `sleep`, so it is
+a clause of `RetAbort` for each annotation (U5g.3 part B1). -/
+theorem RetAbort.anyIa {env : Env} {tys : Tys} {B : BodyId → Prop} {bd : Body}
+    (h : RetAbort env tys B #[] bd) (ia : CellAnn) : RetAbort env tys B ia bd := by
+  refine ⟨⟨fun b blk hb hc => ?_, h.1.2⟩, h.2⟩
+  rcases h.1.1 b blk hb hc with e | e | ⟨-, ⟨_, _, _, _, _, _, _, _, -, -, e, -⟩⟩
+  · exact .inl e
+  · exact .inr (.inl e)
+  · simp at e
 
 /-- A `perform` of the standard effect `Fail` (M9 step D part 3): no handler of the
 program takes the effect, so the root handler aborts the task. The text of the argument
@@ -639,7 +684,7 @@ def TmH (env : Env) (tys : Tys) (B : BodyId → Prop) : Prop :=
     ∀ p ∈ hd.clauses.toList, p.1 = failOp env e →
       ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
         (parsOf cbb).map (kindOf tys cbb) = [some VTy.str] ∧ (∀ l, upOf cbb l = none) ∧
-        RetAbort env tys B cbb
+        RetAbort env tys B #[] cbb
 
 /-- A `with_timeout` of the fragment (U5): each body of `B` can abort, the `fail` of a
 timeout is the `fail` of the standard `Fail`, and a handler of the program can take it
@@ -660,7 +705,7 @@ theorem AllAbort.tmOk {env : Env} {tys : Tys} {B : BodyId → Prop} (h : AllAbor
   obtain ⟨d, od, h1, h2, h3, h4⟩ := hh e he hid hd hhd hde
   refine ⟨d, od, h1, h2, h3, fun p hp hpe => ?_⟩
   obtain ⟨cbb, kl, h5, h6, h7, hup, h8, h9⟩ := h4 p hp hpe
-  exact ⟨cbb, kl, h5, h6, h7, hup, h8, h, h9⟩
+  exact ⟨cbb, kl, h5, h6, h7, hup, h8.toS, h, h9⟩
 
 /-- Frame `g` is at a block that ends with a call of `with_timeout` or with a `Scope`
 terminator (stage X4): the end of an unwinding of the frames above it can run `fail` with
@@ -844,7 +889,7 @@ structure ProgFrag (env : Env) (tys : Tys) (B : BodyId → Prop)
           hd.effect = e → ∀ p ∈ hd.clauses.toList, p.1 = op →
           ∃ cbb kl, B p.2 ∧ ClauseOk env tys p.2 cbb kl ∧
             (parsOf cbb).map (kindOf tys cbb) = ks.map some ∧
-            (ResumeR env tys cbb (ann p.2).2 vk ∨ RetAbort env tys B cbb)) ∨
+            (ResumeR env tys cbb (ann p.2).2 vk ∨ RetAbort env tys B (ann p.2).2 cbb)) ∨
         FailOk env tys B e d ks ∨ RootOk env tys bd e d op dest)
   /-- Each `Scope` of a body of `B` (M10 part 3) has a scope body of `B` of `ScopeBodyOk`,
   whose result fits the destination. -/
@@ -2837,7 +2882,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     f.chain = false ∧ ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     List.Pairwise Disj (.code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
-    ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
+    ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B (ann f.body).2 bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧
@@ -2847,7 +2892,7 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
       (r'.st ≠ .fresh ∨ r'.owner = s.cur) → Settled r') ∧
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
-      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ RetAbort env tys B bd)) ∧
+      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ RetAbort env tys B (ann f.body).2 bd)) ∧
     ChainF env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
     (LivePre bd f → KontCell bd s f k) ∧ (HasMulti env → RetT env bd ∨ KontCell bd s f k) ∧
@@ -5449,7 +5494,7 @@ def FreshInvO (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     f.chain = false ∧ ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧
     (∀ p ∈ f.henv, p.2 < s.nextId) ∧ f.owned = [] ∧
     List.Pairwise Disj (.code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
-    ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B bd) ∧
+    ((∃ P, P f.block ∧ PreRes env tys bd (ann f.body).2 vk P) ∨ RetAbort env tys B (ann f.body).2 bd) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
     Chain env tys B ann s g.body g.henv fs ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧
@@ -5459,7 +5504,7 @@ def FreshInvO (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
       (r'.st ≠ .fresh ∨ r'.owner = s.cur) → Settled r') ∧
     ((Parked env tys B ann s f0 (Q ++ .handle i c o :: .code g :: fs) vk ∧
         ∀ p ∈ f0.henv, p.2 < s.nextId) ∨
-      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ RetAbort env tys B bd)) ∧
+      (DropT env tys B s f0 (Q ++ .handle i c o :: .code g :: fs) ∧ RetAbort env tys B (ann f.body).2 bd)) ∧
     Chain env tys B ann s f0.body f0.henv (Q ++ .handle i c o :: .code g :: fs) ∧
     (∃ cl ∈ c, cl.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
     (LivePre bd f → KontCell bd s f k) ∧ (HasMulti env → RetT env bd ∨ KontCell bd s f k) ∧
@@ -5511,6 +5556,13 @@ theorem NestBody.not_retT {env : Env} {tys : Tys} {bd : Body} (h : NestBody env 
   rcases hr.1 b blk hblk hcl with e | ⟨⟨_, _, _, _, _, _, _, _, e, -⟩, -⟩ <;> rw [hk] at e <;>
     cases e
 
+/-- A `NestBody` body is not `RetTS` (U5g.3 part B1). -/
+theorem NestBody.not_retTS {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn}
+    (h : NestBody env tys bd) (hr : RetTS env tys bd ia) : False := by
+  obtain ⟨⟨b, blk, ko, arg, dest, n, u, hblk, hcl, hk⟩, -⟩ := h
+  rcases hr.not_call hblk hcl (fun _ _ _ _ _ _ e => by rw [hk] at e; cases e) with
+    e | ⟨⟨_, _, _, _, _, _, _, _, e, -⟩, -⟩ <;> rw [hk] at e <;> cases e
+
 /-- The records of the stack are nested (stage N): the frames of the fresh records are
 not only the frames of the record of the top clause mark. -/
 def Nested (s : State) : Prop :=
@@ -5537,7 +5589,7 @@ theorem FreshInv.toO_of {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨-, hnb', -, hnm, -⟩ := hnb hne
       rcases hra with ⟨P, hPb, hPre⟩ | hRA
       · exact (hN f bd k r _ N vk P (by rw [hfr, hws]) hb hk hcf hne hnb' hnm hPb hPre).elim
-      · exact (hnb'.not_retT hRA.1).elim
+      · exact (hnb'.not_retTS hRA.1).elim
   subst hN0
   rw [List.nil_append] at hcf
   have hids := hNW.nil
@@ -6000,18 +6052,18 @@ theorem KontFresh.isSome {bd : Body} {s : State} {f : Frame} (h : KontFresh bd s
 never resumes, or its block is `KStrict` (stage MM). -/
 theorem fresh_strict {env : Env} {tys : Tys} {B : BodyId → Prop} {bd : Body} {ia : CellAnn}
     {vk : VTy} {f : Frame} {blk : Block}
-    (hra : (∃ P, P f.block ∧ PreRes env tys bd ia vk P) ∨ RetAbort env tys B bd)
+    (hra : (∃ P, P f.block ∧ PreRes env tys bd ia vk P) ∨ RetAbort env tys B ia bd)
     (hblk : bd.blocks[f.block]? = some blk) (hm : HasMulti env) :
     RetT env bd ∨ KStrict tys bd blk := by
   rcases hra with ⟨P, hp, hpr⟩ | h
   · exact .inr (hpr.2 hm f.block blk hp hblk)
-  · exact .inl h.1
+  · exact .inl (h.1.retT hm)
 
 /-- A fresh clause frame in a program with a `multi` operation, at a block that does not
 end with a `resume` or a call, is a frame of a body that never resumes (stage MM). -/
 theorem fresh_ret {env : Env} {tys : Tys} {B : BodyId → Prop} {bd : Body} {ia : CellAnn}
     {vk : VTy} {f : Frame} {blk : Block}
-    (hra : (∃ P, P f.block ∧ PreRes env tys bd ia vk P) ∨ RetAbort env tys B bd)
+    (hra : (∃ P, P f.block ∧ PreRes env tys bd ia vk P) ∨ RetAbort env tys B ia bd)
     (hblk : bd.blocks[f.block]? = some blk)
     (hnr : ∀ ko arg dest n u, blk.term.kind ≠ .Resume ko arg dest n u)
     (hnc : ∀ cal args dest caps n u, blk.term.kind ≠ .Call cal args dest caps n u) :
@@ -6205,8 +6257,8 @@ theorem stack_fresh_stmt (env : Env) (tys : Tys) (B : BodyId → Prop)
     hgb ▸ hat', hgc ▸ hch,
     views_keep hvw hgv.1 hnew.raw (fun w hw y a hy => (hbelow w (List.mem_append_left _ hw) y a hy).1)
       hcap (fun _ => othersHoldB_of_view hinv.own hOS.1 _hcm.1), ?_, fun p hp => Nat.lt_of_lt_of_le (hid p (hgv.2.2.1 ▸ hp)) _hcm.nextId,
-    hgv.2.1.trans hfo, ?_, hra.imp (fun ⟨P, hp, hpr⟩ => ⟨P, by rw [hgbl]; exact hp, by rw [hgb]; exact hpr⟩) id, hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
-    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans (by rw [hrf'])), hoth', hpk', hcq',
+    hgv.2.1.trans hfo, ?_, hra.imp (fun ⟨P, hp, hpr⟩ => ⟨P, by rw [hgbl]; exact hp, by rw [hgb]; exact hpr⟩) (by rw [hgb]; exact id), hgb ▸ hwg', hgv.2.2.1.trans hhe, hcg', hk', hrst',
+    (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans (by rw [hrf'])), hoth', (by rw [hgb]; exact hpk'), hcq',
     hgb ▸ hcl0, hQu, fun hl => hkS g' xs hxs hgbl hgst hl, hkM g' xs hxs, by rw [hrf']; exact hW',
     hnk, hki, fun hne => ⟨hkN g' xs hxs hne, (hnb hne).2.1,
       by rw [hgbl]; exact (hnb hne).2.2.1, (hnb hne).2.2.2⟩, hcs.owner hk hk' hkow.1,
@@ -9324,8 +9376,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact h
   rw [hst] at hinv
   -- A clause that can not `resume` ends each block with `Return` or a root `perform`.
-  have hnrA : ¬ RetAbort env tys B bd := fun ⟨hrt, _⟩ => by
-    rcases hrt.1 f.block blk hblk hcl with hkR | hkR
+  have hnrA : ¬ RetAbort env tys B (ann f.body).2 bd := fun ⟨hrt, _⟩ => by
+    rcases hrt.not_sleep hblk hcl (hns f ws hfr bd blk hb hblk) with hkR | hkR
     · exact hnr f ws hfr bd blk hb hblk hkR
     · exact hnrt f ws hfr bd blk hb hblk hkR.1
   obtain ⟨P, hPb, hPre⟩ := hra.resolve_right hnrA
