@@ -136,8 +136,8 @@ def TopInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
 
 theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f g : Frame)
-    (rest : List SFrame) (bd : Body) (ms : List SFrame) (hms : MarkList s ms)
-    (hfr : s.frames = .code f :: (ms ++ .code g :: rest))
+    (rest : List SFrame) (bd : Body)
+    (hfr : s.frames = .code f :: .code g :: rest)
     (hB : B f.body) (hb : env.prog.bodies[f.body]? = some bd)
     (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
     (K : State → Frame → List SFrame → Prop) (hc : Waits env tys B ann s g rest f.body)
@@ -150,10 +150,12 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hblk : bd.blocks[f.block]? = some blk) (hend : f.stmt = blk.stmts.size)
     (hk : blk.term.kind = .Return)
     (hdC : ∀ w ∈ contFrames s, Disj (.code f) w)
-    (hdgC : ∀ w ∈ contFrames s, Disj (.code g) w) (hO : Others s) :
+    (hdgC : ∀ w ∈ contFrames s, Disj (.code g) w) (hO : Others s)
+    (hnT : ∀ bdg, env.prog.bodies[g.body]? = some bdg → ∀ l n, g.pending = some ⟨⟨l, #[]⟩, some n⟩ →
+      tskOf tys bdg l = false) :
     Safe (step env) s fun _ s' =>
-      ((TopInv env tys B ann K s' ∧ CalmP (tmDelM ms s) s') ∧ OthersStep s s') ∧
-      FlowPM env tys s s' := by
+      ((TopInv env tys B ann K s' ∧ CalmP s s') ∧ OthersStep s s') ∧
+      (g.block < pendNext g → s'.flow = s.flow) := by
   have htys := hat.tyEq
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, -, -, hinv⟩, -⟩ := hat
   rw [hblk] at hblk'; cases hblk'
@@ -228,9 +230,9 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
       ⟨sc, sd, u, hkg, -⟩ <;> exact hfragg.udests _ _ hblkg _ (by rw [hkg]; rfl)
   -- No cell of the callee is a cell of the caller or of a frame below it.
   have hsubm : ∀ w ∈ (SFrame.code g :: rest), w ∈ s.frames := fun w hw => by
-    rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_right ms hw)
+    rw [hfr]; exact List.mem_cons_of_mem _ (List.mem_append_right [] hw)
   have hd0 : List.Pairwise Disj (SFrame.code f :: SFrame.code g :: rest) :=
-    (hfr ▸ hd).sublist (List.Sublist.cons_cons _ (List.sublist_append_right ms _))
+    (hfr ▸ hd).sublist (List.Sublist.cons_cons _ (List.sublist_append_right [] _))
   have hdf : ∀ w ∈ (SFrame.code g :: rest), Disj (.code f) w := (List.pairwise_cons.mp hd0).1
   have hdg' : ∀ w ∈ rest, Disj (.code g) w :=
     (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).1
@@ -375,13 +377,14 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact ho
   refine (safe_congr _ _ s _ (run_step_code env s f _ bd blk hfr he hblk)).mpr ?_
   simp only [show ¬ f.stmt < blk.stmts.size by omega, ↓reduceDIte, hk]
-  refine safe_mono _ s _ _ (return_drop env bd s f g rest a v l b old n ms hms hfr he ha hv hown1 hcl1
-    hnd1 (ownList_noTask hinv a hax ha (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg) ?_
-  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm⟩
-  have hcmC : ContsSame s s' := (tmDelM_conts ms s).trans hcm.conts
-  have hcmS : ScopesKeep s s' := (tmDelM_scopes ms s).trans hcm.scopesLe
-  have hcmN : s.nextId ≤ s'.nextId := tmDelM_nextId ms s ▸ hcm.nextId
-  have hcmZ : s.sims.size ≤ s'.sims.size := by have := hcm.simsLe; rwa [tmDelM_sims] at this
+  have hnot : ∀ t, old ≠ .task t := hcvo.notTask (hnT bdg hbg l n hpg)
+  refine safe_mono _ s _ _ (return_dropF env bd s f g rest a v l b old n hfr he ha hv hown1 hcl1
+    hnd1 (ownList_noTask hinv a hax ha (hfrag.noTskAtRet hblk hc0 hk)) hchg hpg (plain_of_inv hinvg hbc) ho2 hownP hrg hnot) ?_
+  rintro _ s' ⟨htop, hheap, hkept, hcapt, htl, hli, hcm, hflw⟩
+  have hcmC : ContsSame s s' := hcm.conts
+  have hcmS : ScopesKeep s s' := hcm.scopesLe
+  have hcmN : s.nextId ≤ s'.nextId := hcm.nextId
+  have hcmZ : s.sims.size ≤ s'.sims.size := hcm.simsLe
   obtain ⟨xs, hxs⟩ := htop
   rw [hxs] at htl; simp only [List.tail_cons] at htl; subst htl
   have hfrP := freed_dropBufs P.heap P b
@@ -617,7 +620,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact o1 (hcsR w hw l' y hl')
   have h3 := inv_move (s' := s')
     (g := { g with pending := none, chain := false, block := n, stmt := 0 })
-    (hfh := fun _ x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr
+    (hfh := fun _ x h => hcm.forkHeld x ((tmDelM_forkHeld [] s x).mpr
       ((forkHeld_dropBufs.mp (forkHeld_storeCell.mp h)).congr hPcur.symm hPtk.symm
         (.of_eq hPsc.symm))))
     h2 ⟨xs, hxs⟩ rfl rfl rfl hheap (by rw [hkept, ← hPk]; show _ = (dropBufs P.heap P b).kept; rw [hfrP.1])
@@ -680,12 +683,12 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
         · exact .inl rfl
         · refine .inr (List.mem_append_left _ ?_)
           rw [hfr]
-          exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ hw))
+          exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)
       · exact .inr (List.mem_append_right _ hw)
     · by_cases hx' : x ∈ s'.expired
       · exact .inl hx'
       · refine .inr ?_
-        obtain ⟨th, hth⟩ := tmDelM_exp ms s x hx (by rw [← hcm.expired]; exact hx')
+        obtain ⟨th, hth⟩ := tmDelM_exp [] s x hx (by rw [show tmDelM [] s = s from rfl, ← hcm.expired]; exact hx')
         refine ⟨th, mem_flatU.mpr (.inl (List.mem_append_left _ ?_))⟩
         rw [hfr]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
@@ -758,15 +761,15 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
       (hcb x (hcs (.code g) (List.mem_cons_self ..) kl x hx))]
     exact h3
   suffices h0 : TopInv env tys B ann K s' from
-    ⟨⟨⟨h0, hcm⟩, hOS⟩, .inr (preMoveS_top hxs hbg (.inl hne))⟩
+    ⟨⟨⟨h0, hcm⟩, hOS⟩, fun hlt => hflw (by simpa [pendNext, hpg] using hlt)⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
     hbg, ⟨hbg, hrg, ⟨bdg.blocks[n], t, t', Array.getElem?_eq_getElem hnl, ht, ht', hncl,
       Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
-  · have hobS := othersHoldB_of_kept hinv.own hOS.1 (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1, otherTF_tmDelM]; exact hw)) fun x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr h)
+  · have hobS := othersHoldB_of_kept hinv.own hOS.1 (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1]; exact hw)) fun x h => hcm.forkHeld x h
     have hrf0 : ∀ b, RootFits s b → RootFits s' b :=
-      fun b h => RootFits.of_eq h (hcm.rootOf.trans (tmDelM_rootOf ms s))
+      fun b h => RootFits.of_eq h hcm.rootOf
     have hkb1 : KeepBelow s s' xs := by
       exact keepBelow_of hkx hkc hks h4.own
         (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw))
@@ -784,8 +787,8 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
       (List.pairwise_cons.mp (List.pairwise_cons.mp hd0).2).2⟩
   · refine ⟨views_keep (hvg bdg hbg) rfl (fun l' x hx => .inl ⟨l', hx⟩)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc (fun _ => othersHoldB_of_kept hinv.own hOS.1
-        (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1, otherTF_tmDelM]; exact hw))
-        fun x h => hcm.forkHeld x ((tmDelM_forkHeld ms s x).mpr h)), .inl hne,
+        (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1]; exact hw))
+        fun x h => hcm.forkHeld x h), .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog, htk'⟩
 
 end Weft.Safety
