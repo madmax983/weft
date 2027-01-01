@@ -61,12 +61,12 @@ theorem lentIn_of_nil {W : List SFrame} (h : ∀ g, SFrame.code g ∈ W → g.le
 /-- `FramesU` of the frames `W` and clause marks `M` in another order (U5g.7 part 3). -/
 theorem framesU_perm {env : Env} {s : State} {W W' : List SFrame} (hk : NoKidsE env)
     (h : FramesU env s W)
-    (M : List SFrame) (hM : ∀ w ∈ M, ∃ j r, w = .clause j ∧ s.conts[j]? = some r)
+    (M : List SFrame) (hM : ∀ w ∈ M, ∃ j r, w = .clause j ∧ s.conts[j]? = some r ∧ KMine s j)
     (hp : W'.Perm (M ++ W)) : FramesU env s W' := by
   have hmem : ∀ w ∈ W', w ∈ M ∨ w ∈ W := fun w hw => List.mem_append.mp (hp.subset hw)
   have hMm : ∀ w ∈ M, MarkU s w := fun w hw => by
-    obtain ⟨j, r, rfl, hr⟩ := hM w hw
-    exact .inr (.inl ⟨j, r, rfl, hr⟩)
+    obtain ⟨j, r, rfl, hr, hj⟩ := hM w hw
+    exact .inr (.inl ⟨j, r, rfl, hr, hj⟩)
   have hMc : ∀ w ∈ M, ∀ l, w.cellOf l = none := fun w hw l => by
     obtain ⟨j, r, rfl, -⟩ := hM w hw; rfl
   have heach : ∀ w ∈ W', (∃ f, w = .code f ∧ FrameU env s f) ∨ MarkU s w := fun w hw =>
@@ -242,7 +242,7 @@ theorem unwTP_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       simp only [List.cons_append, List.append_assoc]
       exact (List.perm_middle.trans (List.perm_middle.cons _)).trans (List.Perm.swap _ _ _)
     have hF2 := framesU_perm hkE hF1 [.clause k]
-      (fun w hw => ⟨k, _, List.mem_singleton.mp hw, hkv⟩) hp
+      (fun w hw => ⟨k, _, List.mem_singleton.mp hw, hkv, KMine.of_st hkv (by simp)⟩) hp
     have hF3 : FramesU env (inlK s k r F')
         (r.frames ++ .code { G1 with stmt := G1.stmt + 1 } :: ((.clause k :: W1) ++ rest)) :=
       framesU_congr (s' := inlK s k r F') hF2 rfl rfl rfl rfl rfl rfl
@@ -254,7 +254,7 @@ theorem unwTP_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨?_, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
-      templEq_inlK hk hst⟩, ?_⟩
+      templEq_inlK hk hst, kmineA_inlK⟩, ?_⟩
   · rcases hv with hT | hH
     · obtain ⟨m, hh, rest', hU, hks, hto, hfd, hne'⟩ := hT
       exact .inl ⟨m, hh, rest', hInv _ _ hU, hks, hto, hfd, hne'⟩
@@ -415,7 +415,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     ⟨hpost.2.2.2.2.1, by rw [← hS1]; exact Nat.le_refl _,
       by rw [← hS1]; exact Nat.le_refl _, fun j _ hj => by rw [← hS1]; exact hj,
       ScopesKeep.of_view (by rw [← hS1]; rfl), by rw [← hS1]; exact Nat.le_refl _,
-      by rw [← hS1]; exact .refl _⟩, hmf⟩
+      by rw [← hS1]; exact .refl _, KMineAll.of_eq (by rw [← hS1])⟩, hmf⟩
 
 /-! ## The two forms of the unwinding of a fresh clause after a timeout -/
 

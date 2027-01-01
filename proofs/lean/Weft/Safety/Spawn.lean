@@ -247,10 +247,11 @@ theorem calmP_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = [])
 
 theorem othersStep_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = [])
     (h : OthersStep (pushT s r) (pushT s' r)) (ht : s'.tasks = s.tasks) : OthersStep s s' := by
-  obtain ⟨h1, h2, ⟨b1, b2, b3, b4, b5, b6⟩, h6⟩ := h
+  obtain ⟨h1, h2, ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩, h6⟩ := h
   exact ⟨fun w hw hw' => h1 w (by rw [taskFrames_pushT _ _ hr]; exact hw)
     (by rw [taskFrames_pushT _ _ hr]; exact hw'), h2,
-    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩, ⟨b6.1, by simpa [pushT, templRs] using b6.2.1, b6.2.2⟩⟩,
+    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩, b6,
+      ⟨by simpa [pushT, templRs] using b7.1, b7.2⟩, b8⟩,
     h6⟩
 
 /-- The first frame of the body of a closure with the capture cells `caps`, from state `s`

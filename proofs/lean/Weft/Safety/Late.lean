@@ -488,9 +488,9 @@ theorem late_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hobX : ∀ X : State, X.heap = s1.heap → X.tasks = s1.tasks → X.cur = s1.cur →
       X.scopes = sc' → OthersHoldB s X := fun X h1 h2 h3 h4 =>
     hob.right h1 fun _ hb => hb.congr h3 h2 (ScopesUp.grow (s := s1) (s' := X) (by rw [h4, hs1sc]; exact hup))
-  refine .inr ⟨_, g, fs, b', hU2, .inl (waits_keep (hob := hobX _ rfl rfl rfl rfl) g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS), hat,
+  refine .inr ⟨_, g, fs, b', hU2, .inl (waits_keep (hob := hobX _ rfl rfl rfl rfl) (hkm := hcm1.conts.kmine) g fs b' hwg hh hkc hks' hown' hsub hlk hct hScS), hat,
     ?_, hks', htm, hty⟩
-  exact chain_keep (hob := hobX _ rfl rfl rfl rfl) fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
+  exact chain_keep (hob := hobX _ rfl rfl rfl rfl) (hkm := hcm1.conts.kmine) fs g.body g.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
     hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
     (fun w hw => hlk w (List.mem_cons_of_mem _ hw)) hct hcm1.2.2.2 (fun _ _ h => h.keep hcm1.conts)
     hScS (fun h => h.of_eq hcm1.rootOf)
@@ -638,7 +638,7 @@ theorem unwT_end (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
     intro msg
     refine ⟨⟨⟨⟨.failed msg, ⟨_, .inl ⟨rest, [], _, false, _, _, rfl, .base, abVs_nil, .inr rfl, rfl⟩, ?_⟩, hks, by end_r⟩, htm.1⟩, ⟨rfl, rfl⟩⟩,
       othersKept_of_eq rfl rfl rfl, ?_, ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-        Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _, Nat.le_refl _, .refl _⟩, ?_⟩
+        Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _, Nat.le_refl _, .refl _, KMineAll.of_eq rfl⟩, ?_⟩
     · rw [List.append_nil]
       exact framesU_congr hFU' rfl rfl rfl rfl rfl rfl
     · intro w hw l a ha

@@ -152,6 +152,21 @@ theorem inlK_size {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
     (inlK s k r fr).conts.size = s.conts.size := by
   simp [inlK]
 
+/-- `inlK` keeps `KMine` of each task: record `k` becomes dropped. -/
+theorem kmineA_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
+    KMineAll s (inlK s k r fr) := by
+  intro t j hm0 _ r' hr' he
+  rw [inlK_conts] at hr'
+  split at hr'
+  · cases e : s.conts[j]? with
+    | none => rw [e] at hr'; cases hr'
+    | some x => rw [e] at hr'; cases hr'; cases he
+  · exact hm0 (Array.getElem?_eq_some_iff.mp hr').1 r' hr' he
+
+theorem kmineUp_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
+    KMineUp s (inlK s k r fr) :=
+  kmineA_inlK.up rfl
+
 /-- The frames of the continuations of `s` are the frames of record `k` and the frames of
 the continuations of `inlK`. -/
 theorem contFrames_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
@@ -407,7 +422,7 @@ theorem unwTF_stepK (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine ⟨⟨hv, Still.d ⟨rfl, rfl⟩⟩, fun w hw _ l a ha => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩,
     ⟨fun a ha => ⟨keeps_of_eq rfl, ha⟩, Nat.le_of_eq inlK_size.symm, Nat.le_refl _,
       fun j _ hj => clauseDone_inlK hk hst hj, ScopesKeep.of_view rfl, Nat.le_refl _,
-      templEq_inlK hk hst⟩, fun x => ⟨fun hx => ?_,
+      templEq_inlK hk hst, kmineA_inlK⟩, fun x => ⟨fun hx => ?_,
       fun _ hx hn => absurd hx hn⟩⟩
   have hfr' : s.frames = .unwind ([] ++ .clause k :: W1) [] (.fail "timeout" h) true [] :: rest :=
     hfr
@@ -445,13 +460,13 @@ frame of `NoKids` in the state. -/
 theorem noKids_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List SFrame}
     (hU : FramesU env (inlK s k r fr) W) (hTd : TemplDrop env s) {w : SFrame} (hw : w ∈ W)
     (hne : w ≠ .clause k) (hns : NoScopeW w) : NoKids s w := by
-  rcases hU.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj⟩ | ⟨id, th, rfl⟩ |
+  rcases hU.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj, hjk⟩ | ⟨id, th, rfl⟩ |
     ⟨si, rfl, -⟩ | ⟨sid, _, rfl, -⟩ | ⟨sid, ts, h, _, rfl, -⟩
   · exact .inl ⟨f, rfl⟩
   · exact .inr (.inl ⟨i, c, o, rfl⟩)
   · have e : j ≠ k := fun e => hne (by rw [e])
     have hj' : s.conts[j]? = some r' := by rw [← inlK_ne (fr := fr) (r := r) e]; exact hj
-    exact .inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.rec_of hj' (hU.nf j r' hj).1).1.ch⟩))
+    exact .inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.rec_of hj' (hU.nf j r' hj (hjk.rel hj)).1).1.ch⟩))
   · exact .inr (.inr (.inr (.inl ⟨id, th, rfl⟩)))
   · exact .inr (.inr (.inr (.inr ⟨si, 0, rfl⟩)))
   · exact absurd rfl (hns.1 sid)
@@ -599,7 +614,7 @@ theorem unwTF_stepG (env : Env) (tys : Tys) (B : BodyId → Prop)
     hpost.2.1⟩, fun w hw hw' => hpost.2.2.2.1 w (by rw [vOf, taskFrames_inlK hk hst]; exact hw)
       (by rw [taskFrames_inlK (show S1.conts[k]? = some r from hk) hst]; exact hw'),
     ⟨hpost.2.2.2.2.1, Nat.le_refl _, Nat.le_refl _, fun j _ hj => hj,
-      hpost.2.1.scopesLe, Nat.le_refl _, templEq_of_conts rfl⟩, hmf⟩
+      hpost.2.1.scopesLe, Nat.le_refl _, templEq_of_conts rfl, KMineAll.of_eq rfl⟩, hmf⟩
 
 /-- The frames of the continuations after a push of `rec` on continuations with no frames
 are the frames of `rec`. -/
@@ -704,6 +719,17 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       s.conts.size rec) = taskFrames S' := taskFrames_inlK hk' hrs
   let V0 := vOf S' [.code G] (.code g :: (P ++ [.timeout id h])) rest h false s.conts.size rec
   let fsL := F0 ++ .code g :: (P ++ .timeout id h :: rest)
+  have hSu : S'.cur = s.cur := hSo.symm.trans hro
+  have hV0u : V0.cur = s.cur := hSu
+  have hkmR : KMineUp R S' := KMineUp.of_eq hSc (hSu.trans hRcur.symm)
+  have hkmS : KMineUp s S' := (kmineA_push (R := S') (by rw [hSc, hRc]) fun _ => hro).up hSu
+  have hcS : s.conts.size ≤ S'.conts.size := by rw [hSc, hRc]; simp
+  have hkmRV : KMineUp R V0 := KMineUp.trans hkmR kmineUp_inlK (Nat.le_of_eq (by rw [hSc]))
+  have hkmSV : KMineUp s V0 := KMineUp.trans hkmS kmineUp_inlK hcS
+  have hcRV : R.conts.size ≤ V0.conts.size := by
+    show R.conts.size ≤ (inlK _ _ _ _).conts.size; rw [inlK_size, hSc]; exact Nat.le_refl _
+  have hcSV : s.conts.size ≤ V0.conts.size := by
+    show s.conts.size ≤ (inlK _ _ _ _).conts.size; rw [inlK_size]; exact hcS
   have hW : ([.code G] ++ rec.frames ++ (.code g :: (P ++ [.timeout id h]))) ++ rest =
       .code G :: .code gT :: fsL := by rw [hrf]; simp [fsL]
   have hV0c : ∀ j, j ≠ s.conts.size → V0.conts[j]? = s.conts[j]? := by
@@ -767,24 +793,25 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
       rcases List.mem_cons.mp hw with rfl | hw
       · exact .inl ⟨G, rfl, frameU_keep hGU (fun l a _ => keeps_of_eq (by
           show S'.heap[a]? = R.heap[a]?; rw [hSh])) (fun _ _ _ => linKeepAt_of_eq hSl)
-          fun t ht => by show ResT S' t; rw [hS']; exact ht⟩
+          (fun t ht => by show ResT S' t; rw [hS']; exact ht) hkmRV hcRV⟩
       rcases hFU.each w hw with ⟨f, rfl, hf⟩ | hm
       · refine .inl ⟨f, rfl, frameU_keep hf (fun l a ha => keeps_of_eq ?_)
           (fun _ _ _ => linKeepAt_of_eq (hSl.trans hRl))
-          fun t ht => by
+          (fun t ht => by
             have hR := ht.keep (s' := R) (by
               have hv := hRv; simp only [schedView, Prod.mk.injEq] at hv
               exact .of_eq hv.2.2.2.2.2.1 hv.2.1 (.of_eq hv.1))
-            show ResT S' t; rw [hS']; exact hR⟩
+            show ResT S' t; rw [hS']; exact hR) hkmSV hcSV⟩
         show S'.heap[a]? = s.heap[a]?
         rw [hSh]
         exact (hold a (hlt _ hw l a ((cellOf_code f l a).mpr ha))).1
       · refine .inr ?_
-        rcases hm with hm | ⟨j, r', rfl, hj⟩ | hm | ⟨si, rfl, hsi⟩ |
+        rcases hm with hm | ⟨j, r', rfl, hj, hjk⟩ | hm | ⟨si, rfl, hsi⟩ |
           ⟨sid, sc, rfl, hsc, how⟩ | ⟨sid, ts, h0, sc, rfl, hsc, how⟩
         · exact .inl hm
         · have e : j ≠ s.conts.size := Nat.ne_of_lt (lt_of_getElem? hj)
-          exact .inr (.inl ⟨j, r', rfl, by rw [hV0c j e]; exact hj⟩)
+          exact .inr (.inl ⟨j, r', rfl, by rw [hV0c j e]; exact hj, fun x hx hst =>
+            (hjk x (by rw [← hV0c j e]; exact hx) hst).trans hV0u.symm⟩)
         · exact .inr (.inr (.inl hm))
         · exact .inr (.inr (.inr (.inl ⟨si, rfl, by
             show si < S'.sims.size
@@ -792,14 +819,14 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
             rw [sims_of_view hRv]; exact hsi⟩)))
         · exact absurd rfl ((hnS _ hw).1 sid)
         · exact absurd rfl ((hnS _ hw).2 sid ts h0)
-    · intro j r' hj
+    · intro j r' hj ho
       by_cases e : j = s.conts.size
       · subst e
         simp only [V0, vOf, inlK_conts, ↓reduceIte, hk', Option.map_some, Option.some.injEq] at hj
         subst hj
         exact settled_dropped rfl rfl
       · rw [hV0c j e] at hj
-        exact hFU.nf j r' hj
+        exact hFU.nf j r' hj (by rw [hV0u] at ho; exact ho)
     · intro w hw l a ha
       have hw' : w ∈ taskFrames s := by rw [← hSt, ← hVt]; exact hw
       obtain ⟨hla, hno⟩ := hFU.ot w hw' l a ha
@@ -836,7 +863,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     subst e
     rcases hFU.each _ hw with ⟨f, e, -⟩ | hm
     · cases e
-    · rcases hm with ⟨_, _, _, e⟩ | ⟨j, r', e, hj⟩ | ⟨_, _, e⟩ | ⟨_, e, _⟩ |
+    · rcases hm with ⟨_, _, _, e⟩ | ⟨j, r', e, hj, -⟩ | ⟨_, _, e⟩ | ⟨_, e, _⟩ |
         ⟨_, _, e, _⟩ | ⟨_, _, _, _, e, _⟩
       · cases e
       · cases e; exact Nat.lt_irrefl _ (lt_of_getElem? hj)
@@ -892,9 +919,9 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     have hnid : s.nextId ≤ V0.nextId := by
       show s.nextId ≤ S'.nextId; rw [hLn, hRn]; exact Nat.le_refl _
     exact .inr ⟨_, g2, fs2, b', hU2,
-      .inl (waits_keep (hob := hobV) g2 fs2 b' hwg hh hkc hks' hown' hsub
+      .inl (waits_keep (hob := hobV) (hkm := hkmSV) g2 fs2 b' hwg hh hkc hks' hown' hsub
         (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hsc), .inl hat,
-      chain_keep (hob := hobV) fs2 g2.body g2.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
+      chain_keep (hob := hobV) (hkm := hkmSV) fs2 g2.body g2.henv hcf (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq (hSl.trans hRl)) hct hnid hcs hsc
         (fun h => h.of_eq hrt), hks', htm, hty⟩

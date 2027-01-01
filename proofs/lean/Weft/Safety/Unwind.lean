@@ -505,6 +505,23 @@ structure FrameU (env : Env) (s : State) (f : Frame) : Prop where
     f.cells[l₂]? = some (some a) → l₁ = l₂
   /-- Only upvar locals of the body hold lent cells. -/
   lent : ∀ bd, env.prog.bodies[f.body]? = some bd → ∀ l ∈ f.lent, upvarL bd l = true
+  /-- A cell of the frame that holds a continuation names a record of the running task
+  when the record is fresh (stage U5g.3). -/
+  kmine : ∀ (l : LocalId) (a : Addr) (k : Nat), f.cells[l]? = some (some a) →
+    s.heap[a]? = some (some (.kont k)) → k < s.conts.size ∧ KMine s k
+
+/-- The `kmine` field of `FrameU` for a frame `g` whose cells are cells of a frame `f` of
+`FrameU`, when these cells keep their values and the fresh records of the running task
+stay its records. -/
+theorem FrameU.kmine_of {env : Env} {s s' : State} {f g : Frame} (h : FrameU env s f)
+    (hsub : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → f.cells[l]? = some (some a))
+    (hh : ∀ (l : LocalId) (a : Addr), g.cells[l]? = some (some a) → s'.heap[a]? = s.heap[a]?)
+    (hkm : KMineUp s s') (hc : s.conts.size ≤ s'.conts.size) :
+    ∀ (l : LocalId) (a : Addr) (k : Nat), g.cells[l]? = some (some a) →
+      s'.heap[a]? = some (some (.kont k)) → k < s'.conts.size ∧ KMine s' k := by
+  intro l a k ha hv
+  obtain ⟨hlt, hm⟩ := h.kmine l a k (hsub l a ha) (by rw [← hh l a ha]; exact hv)
+  exact ⟨Nat.lt_of_lt_of_le hlt hc, hkm k hlt hm⟩
 
 /-- A local of the body that is not foreign holds no lent cell in a frame of an
 unwinding. -/
@@ -520,7 +537,7 @@ state, a `with_timeout` mark (U5b), a `sim` mark that names a simulation of the 
 and gives back worker 0 (stage X1), or the mark of a scope or of a `fork` of the running
 task (stage X, stage FK). -/
 def MarkU (s : State) (w : SFrame) : Prop :=
-  (∃ i c o, w = .handle i c o) ∨ (∃ k r, w = .clause k ∧ s.conts[k]? = some r) ∨
+  (∃ i c o, w = .handle i c o) ∨ (∃ k r, w = .clause k ∧ s.conts[k]? = some r ∧ KMine s k) ∨
     (∃ id h, w = .timeout id h) ∨ (∃ si, w = .sim si 0 ∧ si < s.sims.size) ∨
     (∃ sid sc, w = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur) ∨
     ∃ sid ts h sc, w = .fork sid ts h ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
@@ -542,23 +559,27 @@ structure MarksLe (s s' : State) : Prop where
   scps : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner = s.cur →
     ∃ sc' : Weft.Sem.ScopeRec, s'.scopes[x]? = some sc' ∧ sc'.owner = s'.cur
   tsk : ∀ t, ResT s t → ResT s' t
+  /-- A fresh record of the running task stays one of the running task (stage U5g.3). -/
+  km : KMineUp s s'
 
-theorem MarksLe.of {s s' : State} (h : ScopesKeep s s') (hz : s.sims.size ≤ s'.sims.size) :
-    MarksLe s s' :=
+theorem MarksLe.of {s s' : State} (h : ScopesKeep s s') (hz : s.sims.size ≤ s'.sims.size)
+    (hkm : KMineUp s s' := by kmine) : MarksLe s s' :=
   ⟨hz, fun x sc hx ho => by
     obtain ⟨sc', h1, h2⟩ := h.2.2.1 x sc hx
-    exact ⟨sc', h1, h2.1.trans (ho.trans h.2.1.symm)⟩, fun _ hr => hr.keep h⟩
+    exact ⟨sc', h1, h2.1.trans (ho.trans h.2.1.symm)⟩, fun _ hr => hr.keep h, hkm⟩
 
 theorem MarksLe.of_eq {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
-    (hc : s'.cur = s.cur) (ht : s'.tasks = s.tasks) : MarksLe s s' :=
+    (hc : s'.cur = s.cur) (ht : s'.tasks = s.tasks) (hkm : KMineUp s s' := by kmine) :
+    MarksLe s s' :=
   ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩,
-    fun _ h => h.keep (.of_eq hs hc (.of_eq ht))⟩
+    fun _ h => h.keep (.of_eq hs hc (.of_eq ht)), hkm⟩
 
 /-- `MarksLe` when the unwinder ends task handles (stage X3). -/
 theorem MarksLe.of_hdl {s s' : State} (hz : s'.sims = s.sims) (hs : s'.scopes = s.scopes)
-    (hc : s'.cur = s.cur) (ht : HdlAb s s'.tasks) : MarksLe s s' :=
+    (hc : s'.cur = s.cur) (ht : HdlAb s s'.tasks) (hkm : KMineUp s s' := by kmine) :
+    MarksLe s s' :=
   ⟨by rw [hz]; exact Nat.le_refl _, fun x sc hx ho => ⟨sc, by rw [hs]; exact hx, by rw [hc]; exact ho⟩,
-    fun _ h => h.keep (.of_eqT hs hc (.of_map ht.keep))⟩
+    fun _ h => h.keep (.of_eqT hs hc (.of_map ht.keep)), hkm⟩
 
 /-- The default proof of `MarksLe` for the lemmas on the frames of an unwinding. -/
 syntax "marks_le0" : tactic
@@ -569,10 +590,10 @@ macro_rules
 
 theorem MarkU.congr {s s' : State} {w : SFrame} (h : MarkU s w) (hc : s'.conts = s.conts)
     (hz : MarksLe s s' := by marks_le0) : MarkU s' w := by
-  rcases h with hm | ⟨k, r, hw, hr⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩ |
+  rcases h with hm | ⟨k, r, hw, hr, hkm⟩ | hm | ⟨si, hw, hs⟩ | ⟨sid, sc, hw, hs, ho⟩ |
     ⟨sid, ts, h, sc, hw, hs, ho⟩
   · exact .inl hm
-  · exact .inr (.inl ⟨k, r, hw, by rw [hc]; exact hr⟩)
+  · exact .inr (.inl ⟨k, r, hw, by rw [hc]; exact hr, hz.km k (lt_of_getElem? hr) hkm⟩)
   · exact .inr (.inr (.inl hm))
   · exact .inr (.inr (.inr (.inl ⟨si, hw, Nat.lt_of_lt_of_le hs hz.sims⟩)))
   · obtain ⟨sc', h1, h2⟩ := hz.scps sid sc hs ho

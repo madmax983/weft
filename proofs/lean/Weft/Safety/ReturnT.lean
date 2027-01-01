@@ -606,7 +606,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hinv.own.disj b y hbc (hyc y hy) (fun e => hnb (e ▸ hy)) x hx hm
   have h1 : FrameInv tys bdg T g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
-    refine inv_keepB (s' := T) (hsc := ScopesKeep.of_eq (eTsc.trans hPsc) (eTcur.trans hPcur)
+    refine inv_keepB (s' := T) (hkm := hcsT.kmine) (hsc := ScopesKeep.of_eq (eTsc.trans hPsc) (eTcur.trans hPcur)
       (.of_eq (eTtk.trans hPtk))) hinvg ⟨xs, eTf⟩ ?_
       (by rw [eTk', hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq (eTsz.trans hPs).symm))
       (by rw [eTf] <;> rfl) ?_ hownT ?_ (hlk := fun _ _ _ => linKeepAt_of_eq (eTl'.trans hPl))
@@ -850,7 +850,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (by rw [hexp]; exact hx)
   have hOS : OthersKept s s' ∧ CellsFrom s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
     refine ⟨fun w hw hw' l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmD.1.symm, hcmN,
-      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templS⟩, hmf⟩
+      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templS, hcmD.kmineA⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -930,7 +930,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
-  · refine chain_keep (hob := hobR) xs g.body g.henv hcr hkx hkc hks h4.own
+  · refine chain_keep (hob := hobR) (hkm := hcmD.kmine) xs g.body g.henv hcr hkx hkc hks h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hlk := fun _ _ _ _ _ => linKeepAt_of_eq hli) (hct := Nat.le_of_eq hcmD.1.symm)
       (hnid := hcmN) (hcs := fun _ _ h => h.keepD hcmD) (hsco := hcmS)
       (hrf := fun h => RootFits.of_eq h (rootOf_of_view hview)) (hsz := hcmZ)

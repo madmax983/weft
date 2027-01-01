@@ -86,7 +86,8 @@ theorem BgKeep.trans {s1 s2 s3 : State} (h1 : BgKeep s1 s2) (h2 : BgKeep s2 s3) 
   ⟨fun a ha => ⟨keeps_trans (h1.1 a ha).1 (h2.1 a (h1.1 a ha).2).1, (h2.1 a (h1.1 a ha).2).2⟩,
     Nat.le_trans h1.2.1 h2.2.1, Nat.le_trans h1.2.2.1 h2.2.2.1,
     fun j h hc => h2.2.2.2.1 j h (h1.2.2.2.1 j h hc), h1.2.2.2.2.1.trans h2.2.2.2.2.1,
-    Nat.le_trans h1.2.2.2.2.2.1 h2.2.2.2.2.2.1, h1.2.2.2.2.2.2.trans h2.2.2.2.2.2.2⟩
+    Nat.le_trans h1.2.2.2.2.2.1 h2.2.2.2.2.2.1, h1.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.1,
+    h1.kmA.trans h2.kmA h1.2.1 h1.2.2.2.2.1.2.1⟩
 
 /-- `fail_live_sc` at a `join`: the frame moved the handle out of local `x` (its cell is
 `a`) and it waits for a result that does not come. The facts are relative to the state `s`

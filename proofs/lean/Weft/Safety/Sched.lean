@@ -26,7 +26,7 @@ theorem sleepInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size := by sims_le)
-    (hot : OthersHoldB S S' := by others_heapB) :
+    (hot : OthersHoldB S S' := by others_heapB) (hkm : KMineUp S S' := by kmine) :
     SleepInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, hfr, hB, hb, hr, htys, hblk, hc0,
     hi0, hcl, hkd, hp, hch, hkl, hinv, hc, hd, hvw, hpm, hid, hfo⟩ := h
@@ -107,7 +107,7 @@ theorem sleepInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     SleepInv0 env tys B ann (swState s' i) :=
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
-  sleepInv0_keep h hfr
+  sleepInv0_keep (hkm := hbg.kmA.at i) h hfr
     (fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self hw) l a ha) hbg.1
     ((own_sw hi' hc' hown).of_flat (by rw [hfr]; exact sleepInv0_flat h)) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
@@ -412,15 +412,16 @@ theorem UnwS.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hfr : S'.frames = S.frames)
     (hK : ∀ w ∈ flatU S.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps S S' a ∧ S'.kept.getD a false = S.kept.getD a false ∧ LinKeepAt S S' a)
-    {T : State → State → Prop} (hbg : BgKeepG T S S') (hown : OwnInv S')
+    {T : State → State → Prop} (hbg : BgKeepU T S S') (hown : OwnInv S')
     (hks : S'.kept.size ≤ S'.heap.size)
     (hrt : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hot : ∀ W, OwnInv { S with frames := W } → OthersHoldB S S') :
     UnwS env tys B ann S' := by
   have hKU : ∀ w ∈ flatU S.frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
       Keeps S S' a ∧ LinKeepAt S S' a := fun w hw l a ha => ⟨(hK w hw l a ha).1, (hK w hw l a ha).2.2⟩
+  have hkmS : KMineUp S S' := hbg.2.2.2.2.2.2.2
   rcases h with ⟨after, rest, hU, h2⟩ | ⟨g, fs, b, after, hU, hW, hC, haf, hty, hD⟩
-  · exact .inl ⟨after, rest, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2.1), h2⟩
+  · exact .inl ⟨after, rest, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2.1 hkmS), h2⟩
   have hrs := hU.rest
   obtain ⟨-, -, _, _, _, -, -, hinv0⟩ := hW.dropT
   have hot' : OthersHoldB S S' := hot _ hinv0.own
@@ -433,14 +434,14 @@ theorem UnwS.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
         (atG S' g fs).kept.getD a false = (atG S g fs).kept.getD a false ∧
         LinKeepAt (atG S g fs) (atG S' g fs) a :=
     fun w hw l a ha => hK w (mem_flatU_self (hrs w hw)) l a ha
-  refine .inr ⟨g, fs, b, after, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2.1),
-    waitsK_keep (hob := hot') g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
+  refine .inr ⟨g, fs, b, after, hU.keep hfr hKU hbg.2.1 (.of hbg.2.2.2.2.1 hbg.2.2.2.2.2.1 hkmS),
+    waitsK_keep (hob := hot') (hkm := hkmS) g fs b hW (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
       hbg.2.2.2.2.1, ?_, haf.mono hbg.2.2.1, hty, hD.imp id fun hW1 =>
-    waits_keep (hob := hot') g fs b hW1 (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
+    waits_keep (hob := hot') (hkm := hkmS) g fs b hW1 (fun w hw l a ha => ⟨(hh w hw l a ha).1, (hh w hw l a ha).2.1⟩) hbg.1
       hks hown' (fun w hw => .inl hw) (fun w hw l a ha => (hh w hw l a ha).2.2) hbg.2.1
       hbg.2.2.2.2.1⟩
-  exact chain_keep (hob := hot') fs g.body g.henv hC
+  exact chain_keep (hob := hot') (hkm := hkmS) fs g.body g.henv hC
     (fun w hw l a ha => ⟨(hh w (List.mem_cons_of_mem _ hw) l a ha).1,
       (hh w (List.mem_cons_of_mem _ hw) l a ha).2.1⟩) hbg.1 hks hown'
     (fun w hw => .inl (List.mem_cons_of_mem _ hw))
@@ -475,7 +476,7 @@ theorem unwS_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     | some t => rw [ht] at hw; exact task_mem_taskFrames hi ht hw
   exact h.keep (T := fun _ _ => True) hfr (fun w hw l a ha => hOK.sw hi hi' htk w hw l a ha)
     ⟨hbg.1, hbg.2.1, hbg.2.2.1, hbg.2.2.2.1, hbg.2.2.2.2.1.sw i,
-      by simpa [swState] using hbg.2.2.2.2.2.1, trivial⟩
+      by simpa [swState] using hbg.2.2.2.2.2.1, trivial, hbg.kmA.at i⟩
     (own_sw hi' hc' hown).toOwn hks
     (.inl (by rw [rootOf_sw, rootOf_sw, hfr]))
     (fun _ hW => othersHoldB_swW hW hcur hc' htkA hOK hpar hoth)
@@ -578,8 +579,8 @@ theorem SleepF.not_noFresh {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hn : NoFresh s) : False := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, -, -, -, -, -, -, -, -,
     -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hT, hef⟩ := h
-  obtain ⟨k, r, f0, Q, i, c, o, g, fs, -, -, -, -, -, hk, hrst, -⟩ := hT
-  exact (hn k r hk).1 hrst
+  obtain ⟨k, r, f0, Q, i, c, o, g, fs, -, -, -, -, -, hk, hrst, -, -, -, -, -, -, -, -, -, hko⟩ := hT
+  exact (hn k r hk (.inr hko)).1 hrst
 
 /-- A stack in an unwinding has an unwinding frame, so it is not all code. -/
 theorem unwInvRS_not_code {env : Env} {after : After} {rest : List SFrame} {s : State}
@@ -651,7 +652,8 @@ theorem forkTop_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     ForkTop env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
-  refine forkTop_keep (hob := othersHoldB_sw (forkTop_own h).1 hcur hc' htkA hOK hpar hoth) h hfr
+  refine forkTop_keep (hob := othersHoldB_sw (forkTop_own h).1 hcur hc' htkA hOK hpar hoth)
+    (hkm := hbg.kmA.at i) h hfr
     (fun w hw l a ha => hOK.sw hi hi' htk w (mem_flatU_self hw) l a ha) hbg.1
     (own_cells (own_sw hi' hc' hown) rfl rfl rfl (fun a ha => .inl (IsCell.toF ha))) hks
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)

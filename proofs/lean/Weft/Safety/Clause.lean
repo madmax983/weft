@@ -162,7 +162,8 @@ theorem scpOf_of_kont {tys : Tys} {bd : Body} {l : LocalId} (h : kontOf tys bd l
 invariant, and the local has a value after it. -/
 theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd s f c i) (l : LocalId) (a : Addr) (ha : f.cells[l]? = some (some a))
-    (hk : kontOf tys bd l = true) (k : Nat) (hlt : k < s.conts.size) (hsz : l < i.size) :
+    (hk : kontOf tys bd l = true) (k : Nat) (hlt : k < s.conts.size) (hsz : l < i.size)
+    (hkm : KMine s k) :
     FrameInv tys bd (storeCell s a (.kont k)) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   have hi : ∀ l' : LocalId, (i.run (setOps l)).has l' = true → l' ≠ l → i.has l' = true :=
@@ -183,7 +184,8 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
       rw [kindOf_of_kont hk] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_kont hk)
       fun _ _ _ _ => not_heavyL (vecOf_of_kont hk) (ownOf_of_kont hk),
-    srefs_set h ha hasz hsz (srefOf_of_kont hk)⟩
+    srefs_set h ha hasz hsz (srefOf_of_kont hk),
+    kmall_storeCell h.kmall hasz ha h.distinct fun n e => by cases e; exact ⟨hk, hkm⟩⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -224,9 +226,10 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
   · intro l' hl' hv'
     by_cases he : l' = l
     · subst he
-      exact ⟨a, k, ha, by rw [heap_storeCell s a a _ hasz]; simp, hlt⟩
-    obtain ⟨a', k', ha', hb, hlt'⟩ := h.konts l' (hi l' hl' he) hv'
-    refine ⟨a', k', ha', ?_, hlt'⟩
+      exact ⟨a, k, ha, by rw [heap_storeCell s a a _ hasz]; simp, hlt,
+        KMineUp.of_eq (s := s) rfl rfl k hlt hkm⟩
+    obtain ⟨a', k', ha', hb, hlt', hm'⟩ := h.konts l' (hi l' hl' he) hv'
+    refine ⟨a', k', ha', ?_, hlt', KMineUp.of_eq (s := s) rfl rfl k' hlt' hm'⟩
     rw [heap_storeCell s a a' _ hasz]
     have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
     simp only [this, ↓reduceIte]; exact hb
@@ -235,7 +238,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noKont cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs, h.kmall⟩
 
 theorem ClauseOk.isEnv {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
     (hok : ClauseOk env tys b cb kl) (l : LocalId) : isEnvL cb l = false :=
@@ -274,6 +277,19 @@ theorem conts_argCells (cb : Body) (args : List Val) (s : State) :
     (argCells cb args s).2.conts = s.conts := by
   have : ∀ (xs : List (LocalId × Val)) (p : Array (Option Addr) × State),
       (xs.foldl (fun p x => argStep x p) p).2.conts = p.2.conts := by
+    intro xs
+    induction xs with
+    | nil => intro p; rfl
+    | cons x xs ih =>
+      intro p
+      simp only [List.foldl_cons]; rw [ih]
+      unfold argStep; split <;> rfl
+  exact this _ _
+
+theorem cur_argCells (cb : Body) (args : List Val) (s : State) :
+    (argCells cb args s).2.cur = s.cur := by
+  have : ∀ (xs : List (LocalId × Val)) (p : Array (Option Addr) × State),
+      (xs.foldl (fun p x => argStep x p) p).2.cur = p.2.cur := by
     intro xs
     induction xs with
     | nil => intro p; rfl
@@ -332,7 +348,7 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     (hok : ClauseOk env tys b cb kl) (hlen : (parsOf cb).length = args.length)
     (hty : ∀ x ∈ (parsOf cb).zip args, ArgV tys (noKont cb) s henv x.1 x.2)
     (hks : s.kept.size ≤ s.heap.size) (hown : OwnInv s) (hL : Loose s args)
-    (hlt : ∀ a, IsCell s a → a < s.heap.size) (hk : k < s.conts.size) :
+    (hlt : ∀ a, IsCell s a → a < s.heap.size) (hk : k < s.conts.size) (hkm : KMine s k) :
     let R := clauseState s g fs b cb kl henv args k
     let G := cFrame b cb henv kl (argCells cb args s)
     FrameInv tys cb R G (cEntryC0 cb kl) (cEntryI0 cb kl) ∧
@@ -366,6 +382,8 @@ theorem clause_entry (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List 
     rw [hS']; simp only [allocState]; rw [conts_argCells]
   have St := store_kont_inv L kl S.heap.size hcell hok.kind k
     (by simp [withTop, allocState, h2, hSc, hk]) (by rw [size_run]; exact hI)
+    (KMineUp.of_eq (s := s) (by simp [withTop, allocState, h2, hSc])
+      (by rw [cur_withTop, hS']; simp [allocState, cur_argCells]) k hk hkm)
   have hfr2 : (storeCell (withTop (allocState S .moved)
       { G0 with cells := G0.cells.set! kl (some S.heap.size) }) S.heap.size (.kont k)).frames =
       .code { G0 with cells := G0.cells.set! kl (some S.heap.size) } ::
@@ -493,7 +511,7 @@ theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List
     (hok : ClauseOk env tys b cb kl) (hlen : (parsOf cb).length = args.length)
     (hty : ∀ x ∈ (parsOf cb).zip args, ArgV tys (noKont cb) s henv x.1 x.2)
     (hks : s.kept.size ≤ s.heap.size) (hown : OwnInv s) (hL : Loose s args)
-    (hlt : ∀ a, IsCell s a → a < s.heap.size) (hk : k < s.conts.size)
+    (hlt : ∀ a, IsCell s a → a < s.heap.size) (hk : k < s.conts.size) (hkm : KMine s k)
     (hpar : ∀ l ∈ parsOf cb, ∃ kd, kindOf tys cb l = some kd) (hlend : LendOk tys cb s g0)
     (hbl : ∃ w ∈ SFrame.code g :: fs, ∀ (x : LocalId) (a : Addr),
       g0.cells[x]? = some (some a) → w.cellOf x = some a) :
@@ -509,7 +527,7 @@ theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List
     R.lins = s.lins ∧ R.conts = s.conts ∧ KontCell cb R G k := by
   intro R G
   obtain ⟨E1, E2, E3, E4, E5, E6, E7⟩ := clause_entry env tys s g fs dest next b cb kl henv args k
-    hfr hp hok hlen hty hks hown hL hlt hk
+    hfr hp hok hlen hty hks hown hL hlt hk hkm
   obtain ⟨w, hw, hwc⟩ := hbl
   have hsz : (argCells cb args s).1.size = cb.locals.size := argCells_size cb args s
   have hni : ∀ r : LocalId, (cEntryI0 cb kl).has r = true →
@@ -746,6 +764,12 @@ operation. -/
 def performState (s : State) (idx : Nat) (m : Bool := false) : State :=
   { s with conts := s.conts.push { multi := m, st := .fresh, frames := s.frames.take (idx + 1), owner := s.cur },
            frames := s.frames.drop (idx + 1) }
+
+/-- The new record of a `perform` is a record of the running task. -/
+theorem kmine_performState (s : State) (idx : Nat) (m : Bool) :
+    KMine (performState s idx m) s.conts.size := fun r hr _ => by
+  simp [performState] at hr
+  subst hr; rfl
 
 /-- A `perform` that finds the clause `cl` of an operation with the flag `m` (`multi`),
 whose body is a clause body of `ClauseOk`: the clause frame goes on top of the clause

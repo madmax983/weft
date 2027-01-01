@@ -119,9 +119,16 @@ the other cells keep their values. -/
 theorem frameU_moved {env : Env} {s s' : State} {f : Frame} {a : Addr} (h : FrameU env s f)
     (hh : ∀ x, x ≠ a → s'.heap[x]? = s.heap[x]?) (ha : s'.heap[a]? = some (some .moved))
     (hl : s'.lins = s.lins)
-    (hz : ∀ t, ResT s t → ResT s' t := by first | exact fun _ h => h | exact MarksLe.tsk (by marks_le)) :
+    (hz : ∀ t, ResT s t → ResT s' t := by first | exact fun _ h => h | exact MarksLe.tsk (by marks_le))
+    (hkm : KMineUp s s' := by first | kmine | exact MarksLe.km (by marks_le))
+    (hc : s.conts.size ≤ s'.conts.size := by first | assumption | conts_le) :
     FrameU env s' f := by
-  refine ⟨h.body, h.noRegion, h.owned, fun l x hx => ?_, h.distinct, h.lent⟩
+  refine ⟨h.body, h.noRegion, h.owned, fun l x hx => ?_, h.distinct, h.lent, fun l x k hx hv => ?_⟩
+  rotate_left
+  · by_cases e : x = a
+    · subst e; rw [ha] at hv; cases hv
+    · obtain ⟨hlt, hm⟩ := h.kmine l x k hx (by rw [← hh x e]; exact hv)
+      exact ⟨Nat.lt_of_lt_of_le hlt hc, hkm k hlt hm⟩
   by_cases e : x = a
   · subst e; exact ⟨_, ha, .inl noLin_moved, fun _ => noLin_moved⟩
   · rw [hh x e]
@@ -144,6 +151,19 @@ theorem dropConts_get (c : Array ContRec) (k : Nat) (r : ContRec) (j : Nat) :
   by_cases e : k = j
   · subst e; by_cases h : k < c.size <;> simp [h]
   · simp [e]
+
+/-- `dropConts` keeps `KMine` of each task: the record `k` becomes dropped. -/
+theorem kmineA_dropConts {s s' : State} {k : Nat} {r : ContRec}
+    (hc : s'.conts = dropConts s.conts k r) : KMineAll s s' := by
+  intro t j hm _ r' hr' he
+  rw [hc, dropConts_get] at hr'
+  split at hr'
+  · cases hr'; cases he
+  · exact hm (Array.getElem?_eq_some_iff.mp hr').1 r' hr' he
+
+theorem kmineUp_dropConts {s s' : State} {k : Nat} {r : ContRec}
+    (hc : s'.conts = dropConts s.conts k r) (hcur : s'.cur = s.cur := by cur_eq) : KMineUp s s' :=
+  (kmineA_dropConts hc).up hcur
 
 /-- The drop of the fresh continuation `k` keeps the templates and the frames of the
 other tasks. -/
@@ -204,9 +224,10 @@ theorem templEq_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k
 frames. -/
 theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec}
     (hoth : ∀ (j : Nat) (r' : ContRec), j ≠ k → s.conts[j]? = some r' →
-      Settled r')
-    (hc : s'.conts = dropConts s.conts k r) : NoFresh s' := by
-  intro j r' hj
+      (r'.st ≠ .fresh ∨ r'.owner = s.cur) → Settled r')
+    (hc : s'.conts = dropConts s.conts k r) (hcur : s'.cur = s.cur := by cur_eq) :
+    NoFresh s' := by
+  intro j r' hj ho
   rw [hc, dropConts_get] at hj
   split at hj
   · cases hj; exact settled_dropped rfl rfl
@@ -215,7 +236,7 @@ theorem noFresh_dropConts {s s' : State} {k : Nat} {r : ContRec}
     · subst e
       have hlt := lt_of_getElem? hj
       exact absurd ⟨rfl, hlt⟩ hn
-    · exact hoth j r' e hj
+    · exact hoth j r' e hj (by rw [hcur] at ho; exact ho)
 
 
 /-- The `Return` of a clause frame whose continuation is fresh (M9 step D part 4): no
@@ -323,6 +344,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   let W := r.frames ++ .code g :: fs
   let S1 : State := { storeCell s a .moved with conts := dropConts s.conts k r }
   have hnf1 : NoFresh S1 := noFresh_dropConts hoth rfl
+  have hkm1 : KMineUp s S1 := kmineUp_dropConts rfl rfl
   have htS1 : taskFrames S1 = taskFrames s :=
     taskFrames_dropConts (s' := S1) hk hrst rfl rfl rfl hkow
   have hd2 : List.Pairwise Disj (.code f :: W) := by
@@ -371,13 +393,15 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact .inr ⟨w, List.mem_append_right _ hw', l', hl'⟩
     · intro w hw
       rcases List.mem_cons.mp hw with rfl | hw
-      · exact .inl ⟨f, rfl, frameU_moved hfU h1h h1a rfl⟩
+      · exact .inl ⟨f, rfl, frameU_moved hfU h1h h1a rfl (hkm := hkm1)
+          (hc := Nat.le_of_eq (dropConts_size _ _ _).symm)⟩
       have hna : ∀ (l' : LocalId) (x : Addr), w.cellOf l' = some x → x ≠ a := fun l' x hx e =>
         hdf w hw bd.ret l' x (ownCell_code (hinv.notLent hfrag.uret) (e ▸ ha)) hx
       rcases hWU w hw with ⟨g', rfl, hU⟩ | hm
-      · exact .inl ⟨g', rfl, frameU_keep hU fun l' x hx =>
-          keeps_of_eq (h1h x (hna l' x ((cellOf_code g' l' x).mpr hx)))⟩
-      · exact .inr (hm.size (dropConts_size _ _ _))
+      · exact .inl ⟨g', rfl, frameU_keep hU (fun l' x hx =>
+          keeps_of_eq (h1h x (hna l' x ((cellOf_code g' l' x).mpr hx)))) (hkm := hkm1)
+          (hc := Nat.le_of_eq (dropConts_size _ _ _).symm)⟩
+      · exact .inr (hm.size (dropConts_size _ _ _) (.of_eq rfl rfl rfl rfl hkm1))
     · rcases List.mem_append.mp hw with hw | hw
       · exact hw
       · have hw' : w ∈ contFrames S1 := hw
@@ -437,7 +461,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; show (endState _ _).tasks = _; rw [endState_eq]
   have hFU : FramesU env s' W :=
     framesU_congr (framesU_pop bd hFU1 he) hs'h hs'k hs'cp hs'l hs'c (hs't.trans htS1.symm)
-      (.of_eq hs'sm hs'o hs'u hs'q)
+      (.of_eq hs'sm hs'o hs'u hs'q (KMineUp.of_eq hs'c hs'u))
   obtain ⟨hk1, hk2⟩ := keep_endState bd hFU1 he
   -- The frame at the `handle` and the frames below it keep their invariants.
   have hgW : ∀ w ∈ (SFrame.code g :: fs), w ∈ W := fun w hw => List.mem_append_right _ hw
@@ -505,7 +529,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [hs'h, keep_endState_otB bd hFU1 b ⟨w, by rw [htS1]; exact hw, l', x, hx, hb1⟩]
           exact h1h b hba)⟩,
       fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j h0 hj => ?_, hs'sc, hsz,
-        templEq_dropConts hk hrst hs'c hs'u hkow⟩, hmf⟩
+        templEq_dropConts hk hrst hs'c hs'u hkow, kmineA_dropConts hs'c⟩, hmf⟩
     rotate_right
     · obtain ⟨r', hr', hst', hto⟩ := hj
       unfold ClauseDone
@@ -528,13 +552,14 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       · obtain ⟨w', hw', l'', hl''⟩ := cellOf_unwind_mem hx
         exact .inl ⟨w', hWs w' (List.mem_cons_of_mem _ (List.mem_append_left _ hw')), l'', hl''⟩
       · exact .inl ⟨w, hWs w (List.mem_cons_of_mem _ (hgW w hw)), l', hx⟩
+  have hkmS : KMineUp s s' := kmineUp_dropConts hs'c hs'u
   have hob : OthersHoldB s s' := othersHoldB_of_kept hinv.own hOS.1
     (fun w hw => by rw [hs't]; exact List.mem_append_left _ hw)
     fun b hb => hb.congr (by rw [hs'u]; rfl) (by rw [hs'q]; rfl) (.of_eq (by rw [hs'o]; rfl))
   have hW' : Waits env tys B ann s' g fs f.body :=
-    waits_keep (hob := hob) g fs _ hwg hh hkc hks hown' hsub (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct hs'sc
+    waits_keep (hob := hob) (hkm := hkmS) g fs _ hwg hh hkc hks hown' hsub (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct hs'sc
   have hC' : Chain env tys B ann s' g.body g.henv fs := by
-    refine chain_keep (hob := hob) fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
+    refine chain_keep (hob := hob) (hkm := hkmS) fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
       hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
       (fun _ _ _ _ _ => linKeepAt_of_eq hs'l) hct (by rw [hs'n]; exact Nat.le_refl _) ?_ hs'sc
       (fun h => h.of_eq hs'r)

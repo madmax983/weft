@@ -30,7 +30,8 @@ def KeepBelow (s s' : State) (ws : List SFrame) : Prop :=
     (∀ w ∈ ws, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → LinKeepAt s s' a) ∧
     s.conts.size ≤ s'.conts.size ∧ s.nextId ≤ s'.nextId ∧
     (∀ j h, ClauseDone s j h → ClauseDone s' j h) ∧ ScopesKeep s s' ∧
-    (∀ b, RootFits s b → RootFits s' b) ∧ s.sims.size ≤ s'.sims.size ∧ OthersHoldB s s'
+    (∀ b, RootFits s b → RootFits s' b) ∧ s.sims.size ≤ s'.sims.size ∧ OthersHoldB s s' ∧
+    KMineUp s s'
 
 /-- `return_drop` with no mark between the frames, to a cell that holds no task handle: the
 flow stays when the caller goes on at a later block (U5g.2). -/
@@ -114,16 +115,16 @@ theorem keepBelow_of {s s' : State} {ws : List SFrame}
     (hsco : ScopesKeep s s' := by scopes_le)
     (hrf : ∀ b, RootFits s b → RootFits s' b)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
-    (hob : OthersHoldB s s' := by others_heapB) : KeepBelow s s' ws :=
-  ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco, hrf, hsz, hob⟩
+    (hob : OthersHoldB s s' := by others_heapB) (hkm : KMineUp s s' := by kmine) : KeepBelow s s' ws :=
+  ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco, hrf, hsz, hob, hkm⟩
 
 /-- `Chain` keeps under `KeepBelow`. -/
 theorem chain_keepB {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s s' : State} {ws : List SFrame} {b : BodyId} {he : HEnv}
     (h : Chain env tys B ann s b he ws) (hk : KeepBelow s s' ws) :
     Chain env tys B ann s' b he ws := by
-  obtain ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco, hrf, hsz, hob⟩ := hk
-  exact chain_keep ws b he h hh hkc hks hown hsub hlk hct hnid hcs hsco (hrf _) hsz hob
+  obtain ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcs, hsco, hrf, hsz, hob, hkm⟩ := hk
+  exact chain_keep ws b he h hh hkc hks hown hsub hlk hct hnid hcs hsco (hrf _) hsz hob hkm
 
 /-- `StackInv0` with the chain below the top frame left to `K` (U5g.2). -/
 def TopInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
@@ -440,7 +441,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine inv_keepB (s' := P) (hsc := ScopesKeep.of_eq hPsc hPcur (.of_eq hPtk))
       (hbs := fun he => absurd he (erefFreeL_none (erefFreeL_mono
         (herg bdg blkg c0g i0g hbg hblkg hc0g hi0g) fun x hx => has_of_initOps _ _ x hx)))
-      (hot := fun _ => hobP)
+      (hot := fun _ => hobP) (hkm := KMineUp.of_eq hPct hPcur)
       hinvg ⟨xs, rfl⟩ ?_
       (by rw [hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq hPs.symm)) rfl ?_ hownP ?_
     rotate_left 2
@@ -696,7 +697,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hfr]
         exact List.mem_cons_of_mem _ (List.mem_append_left _ hth)
   have hOS : OthersStep s s' := by
-    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templEq⟩, hmf⟩
+    refine ⟨fun w hw _ l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmC.1.symm, hcmN, fun _ _ h => h.keep hcmC, hcmS, hcmZ, hcmC.templEq, hcmC.kmineA⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ (List.mem_append_right _ hw)) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
@@ -760,11 +761,11 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact keepBelow_of hkx hkc hks h4.own
         (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq (by rw [hli, ← hPl])) (Nat.le_of_eq hcmC.1.symm) hcmN
-        (fun _ _ h => h.keep hcmC) hcmS hrf0 hcmZ hobS
+        (fun _ _ h => h.keep hcmC) hcmS hrf0 hcmZ hobS hcmC.kmine
     have hkb2 : KeepBelow s s' (contFrames s) := by
       exact keepBelow_of hkC hkc hks h4.own (fun w hw => .inr (by rw [hcmC.frames]; exact hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq (by rw [hli, ← hPl])) (Nat.le_of_eq hcmC.1.symm) hcmN
-        (fun _ _ h => h.keep hcmC) hcmS hrf0 hcmZ hobS
+        (fun _ _ h => h.keep hcmC) hcmS hrf0 hcmZ hobS hcmC.kmine
     refine hK s' _ hkb1 hkb2 hcmC rfl rfl ?_ rfl rfl rfl ?_
     · simp only [pendNext, hpg]
     · intro bd' hb'; rw [hbg] at hb'; cases hb'; exact hne
@@ -852,7 +853,7 @@ theorem fresh_call_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inr (by rw [hcf, hrf]; exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_singleton_self _)))
     · exact .inl (List.mem_cons_of_mem _ hw)
-  obtain ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcd, hsco, hrf0, hsz, hob⟩ :=
+  obtain ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcd, hsco, hrf0, hsz, hob, -⟩ :=
     KeepBelow.union hkb hkC hL
   obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
     fresh_below (ids := []) (X := False) (hob := hob) hwg hcg hk hrst
@@ -886,7 +887,7 @@ theorem waitsN_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId 
       LinKeepAt s s' a)
     (hct : s.conts.size ≤ s'.conts.size := by conts_le)
     (hsc : ScopesKeep s s' := by scopes_le)
-    (hob : OthersHoldB s s' := by others_heapB) :
+    (hob : OthersHoldB s s' := by others_heapB) (hkm : KMineUp s s' := by kmine) :
     WaitsN env tys B ann s' g ws b := by
   obtain ⟨hvw, hB, hwo, hed, her, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
     h7, h8, h11, h12, hinv⟩ := h
@@ -1398,8 +1399,12 @@ theorem fresh_call_entry (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [hs']; first
           | exact (calm_callState _ _ _ _ _ _ _ _ _).scopesLe
           | exact (calm_callState _ _ _ _ _ _ _ _).scopesLe
+      have hkm1 : KMineUp s1 s' := by
+        rw [hs']; first
+          | exact (calm_callState _ _ _ _ _ _ _ _ _).conts.kmine
+          | exact (calm_callState _ _ _ _ _ _ _ _).conts.kmine
       have h1 := inv_keep (s' := { s' with frames := .code f :: .clause k :: .code g :: fs })
-        (hsc := hsc1) hinv1 ⟨_, rfl⟩
+        (hsc := hsc1) (hkm := hkm1) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfl l' a ha)).1, (hold a (hfl l' a ha)).2.1⟩) hks
         (by rw [hfr1])
         (fun w hw l' b hb => keeps_of_eq (hold b (Nat.lt_of_lt_of_le

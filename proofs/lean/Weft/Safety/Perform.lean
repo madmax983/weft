@@ -880,6 +880,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by apply linsUp_of_eq; rw [hSl])
         (Nat.le_of_lt (by rw [← hSd, ← hs2]; simp [performState])))
       (loose_flat S vs hflat) (fun a h => hSh ▸ hlt1 a (hSS a h)) hkS
+      (by rw [← hSd]; exact kmine_performState _ _ _)
       (fun l' hl' => by
         have hm : kindOf tys cbb l' ∈ (parsOf cbb).map (kindOf tys cbb) := List.mem_map_of_mem hl'
         rw [hpk] at hm
@@ -905,6 +906,11 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRS.1, ← hSd, ← hs2]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRcur : R.cur = s1.cur := cur_of_view (hRS.2.2.1.trans hSn.2.1)
+    have hkmR1 : KMineUp s1 R := (kmineA_push hRc fun _ => rfl).up hRcur
+    have hkmR : KMineUp s R := KMineUp.trans _hcm1.conts.kmine hkmR1 (Nat.le_of_eq _hcm1.conts.size.symm)
+    have hkmAR : KMineAll s R :=
+      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc fun _ => rfl) (Nat.le_of_eq _hcm1.conts.size.symm)
+        _hcm1.conts.2.2.2
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
     have hscR1 : ScopesKeep s1 R :=
       (ScopesKeep.of_view hSn.2.1).trans (ScopesKeep.of_view hRS.2.2.1)
@@ -996,7 +1002,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             · exact .inr ⟨w, park_of_cont h, y, hy⟩
         · exact .inr ⟨w, hw, y, hy⟩
       have h1 := inv_keep (s' := { R with frames := .code f ::
-          (Q ++ SFrame.handle id' c o' :: SFrame.code g :: fs) })
+          (Q ++ SFrame.handle id' c o' :: SFrame.code g :: fs) }) (hkm := hkmR1)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfle l' a ha)).1, (hold a (hfle l' a ha)).2.1⟩) hksR
         (by rw [hs1f])
@@ -1042,7 +1048,7 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl hinv.own (notTaskBuf_of_own hinv.own hO) (fun b h _ => (hold b h).1),
         fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
-        hcdR, hscR, hszR, _hcm1.conts.templEq.trans (templEq_push hRc rfl hRcur.symm hRcur)⟩, hmf⟩
+        hcdR, hscR, hszR, _hcm1.conts.templEq.trans (templEq_push hRc rfl hRcur.symm hRcur), hkmAR⟩, hmf⟩
       rw [hRf, hcfR] at hw
       rcases List.mem_append.mp hw with hw | hw
       · rcases List.mem_cons.mp hw with rfl | hw
@@ -1173,13 +1179,13 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp [SFrame.ownCell] at h₁
     · -- The frame `g` waits for the clause body.
       rw [hGb]
-      exact waits_keep (hob := hobR) g fs cl.body hWg
+      exact waits_keep (hob := hobR) (hkm := hkmR) g fs cl.body hWg
         (fun w hw l' a ha => hbelow w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)) l' a ha)
         hcapk hksR E1.own
         (fun w hw => hsubW w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)))
         (fun w hw l' a ha => hlkW w (List.mem_append_right _ (List.mem_cons_of_mem _ hw)) l' a ha)
         hctR hscR
-    · exact chain_keep (hob := hobR) fs g.body g.henv hcg
+    · exact chain_keep (hob := hobR) (hkm := hkmR) fs g.body g.henv hcg
         (fun w hw l' a ha => hbelow w (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
         hcapk hksR E1.own
@@ -1188,11 +1194,11 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) l' a ha)
         hctR hRn hcdR hscR (fun h => h.of_eq hrtR)
     · rw [hRc, Array.getElem?_push, hk1]; simp
-    · intro j r' hj hr'
+    · intro j r' hj hr' ho
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
       rw [hRc, Array.getElem?_push] at hr'
       simp only [hj', ↓reduceIte] at hr'
-      exact (hnf.keep _hcm1.conts) j r' hr'
+      exact (hnf.keep _hcm1.conts) j r' hr' (by rw [hRcur] at ho; exact ho)
     · have hf1k : f1.block = f.block := by rw [← hf1]
       have hf1s : f1.stmt = f.stmt := by rw [← hf1]
       have hf1v : f1.views = f.views := by rw [← hf1]
@@ -1343,6 +1349,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
     [.str m] s.conts.size hSf hgp hok hlen (fun x hx => .inl (hargv x hx))
     (by rw [hSk, hSh]; exact hks) hownS (loose_flat S _ hflat)
     (fun a h => hSh ▸ hlt0 a (hSS a h)) hkS
+    (fun r hr _ => by rw [hSn] at hr; simp at hr; subst hr; rw [← hSd]; rfl)
   rw [← cEntryC_nil hnup, ← cEntryI_nil hnup] at E1
   generalize hR : clauseState S g fs' cl.body cbb kl o' [.str m] s.conts.size = R
     at hrun E1 E2 E3 E4 E5 E6 E7
@@ -1415,6 +1422,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl (.inr (.inr (.inl h)))
     · exact .inl (.inr (.inr (.inr h)))
   have hctR : s.conts.size ≤ R.conts.size := by rw [hRc']; simp
+  have hkmR : KMineUp s R := (kmineA_push hRc' fun _ => rfl).up (cur_of_view hRv)
   have hcdR : ∀ j h, ClauseDone s j h → ClauseDone R j h := by
     rintro j h0 ⟨r0, hr0, h1, h2⟩
     refine ⟨r0, ?_, h1, h2⟩
@@ -1433,7 +1441,8 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact e
   have hOS : OthersStep s R := by
     refine ⟨fun w hw _ l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
-      hcdR, hscR, hszR, templEq_push hRc' rfl (cur_of_view hRv).symm (cur_of_view hRv)⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
+      hcdR, hscR, hszR, templEq_push hRc' rfl (cur_of_view hRv).symm (cur_of_view hRv),
+      kmineA_push hRc' fun _ => rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl, fun b hb =>
         keeps_of_eq (hold b (hown.out a b (.inr ⟨w, List.mem_append_right _ hw, l, ha⟩) hb).2.1).1⟩
@@ -1489,22 +1498,22 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
         simp [SFrame.ownCell] at h₁
     · -- The frame `g` waits for the clause body.
       rw [hGb]
-      exact waits_keep (hob := hobR) g fs' cl.body hWg (fun w hw l' a ha => hkeep w (hmG hw) l' a ha)
+      exact waits_keep (hob := hobR) (hkm := hkmR) g fs' cl.body hWg (fun w hw l' a ha => hkeep w (hmG hw) l' a ha)
         hcapk E1.ksz E1.own (fun w hw => hsubW w (hmG hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR hscR
-    · exact chain_keep (hob := hobR) fs' g.body g.henv hcg
+    · exact chain_keep (hob := hobR) (hkm := hkmR) fs' g.body g.henv hcg
         (fun w hw l' a ha => hkeep w (hmG (List.mem_cons_of_mem _ hw)) l' a ha)
         hcapk E1.ksz E1.own (fun w hw => hsubW w (hmG (List.mem_cons_of_mem _ hw)))
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR (Nat.le_of_eq hRn.symm) hcdR hscR
         (fun h => h.of_eq hrtR)
     · rw [hRc', Array.getElem?_push]; simp
-    · intro j r' hj hr'
+    · intro j r' hj hr' ho
       rw [hRc', Array.getElem?_push] at hr'
       simp only [hj, ↓reduceIte] at hr'
-      exact hnfr j r' hr'
-    · exact dropT_keep (hob := hobR) gT _ hT hkeep hcapk E1.ksz E1.own hsubW
+      exact hnfr j r' hr' (by rw [cur_of_view hRv] at ho; exact ho)
+    · exact dropT_keep (hob := hobR) (hkm := hkmR) gT _ hT hkeep hcapk E1.ksz E1.own hsubW
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR hscR
-    · exact chain_keep (hob := hobR) _ gT.body gT.henv hC
+    · exact chain_keep (hob := hobR) (hkm := hkmR) _ gT.body gT.henv hC
         (fun w hw l' a ha => hkeep w (List.mem_cons_of_mem _ hw) l' a ha)
         hcapk E1.ksz E1.own (fun w hw => hsubW w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hRl) hctR (Nat.le_of_eq hRn.symm) hcdR hscR
@@ -1992,6 +2001,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       (own_cells hinv1.own hSh hSk hSc (fun a h => .inl (hSS a h)) (by apply linsUp_of_eq; rw [hSl])
         (Nat.le_of_lt (by rw [← hSd, ← hs2]; simp [performState])))
       (loose_flat S vs hflat) (fun a h => hSh ▸ hlt1 a (hSS a h)) hkS
+      (by rw [← hSd]; exact kmine_performState _ _ _)
       (fun l' hl' => by
         have hm : kindOf tys cbb l' ∈ (parsOf cbb).map (kindOf tys cbb) := List.mem_map_of_mem hl'
         rw [hpk'] at hm
@@ -2017,6 +2027,11 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRS.1, ← hSd, ← hs2, hwsQ]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Qf.length)]
     have hRcur : R.cur = s1.cur := cur_of_view (hRS.2.2.1.trans hSn.2.1)
+    have hkmR1 : KMineUp s1 R := (kmineA_push hRc fun _ => rfl).up hRcur
+    have hkmR : KMineUp s R := KMineUp.trans _hcm1.conts.kmine hkmR1 (Nat.le_of_eq _hcm1.conts.size.symm)
+    have hkmAR : KMineAll s R :=
+      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc fun _ => rfl) (Nat.le_of_eq _hcm1.conts.size.symm)
+        _hcm1.conts.2.2.2
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
     have hscR1 : ScopesKeep s1 R :=
       (ScopesKeep.of_view hSn.2.1).trans (ScopesKeep.of_view hRS.2.2.1)
@@ -2088,11 +2103,15 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hctR : s.conts.size ≤ R.conts.size := by
       rw [hRc, Array.size_push, _hcm1.conts.size]; exact Nat.le_succ _
     have hgrow : ContsGrow s R := by
-      refine ⟨hctR, fun j r0 hr0 => ?_⟩
+      refine ⟨hctR, fun j r0 hr0 => ?_, hRcur.trans _hcm1.conts.2.2.2⟩
       obtain ⟨r1, hr1, hs1'⟩ := _hcm1.conts.2.1 j r0 hr0
       have hlt' : j < s1.conts.size := lt_of_getElem? hr1
       refine ⟨r1, ?_, hs1'⟩
       rw [hRc, Array.getElem?_push]; simp [Nat.ne_of_lt hlt', hr1]
+    have hkmAR : KMineAll s R :=
+      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc fun _ => rfl) (Nat.le_of_eq _hcm1.conts.size.symm)
+        _hcm1.conts.2.2.2
+    have hkmR : KMineUp s R := hkmAR.up hgrow.2.2
     have hcdR : ∀ j h, ClauseDone s j h → ClauseDone R j h := fun j h hj => hj.keepG hgrow
     have hfc := (frag_unique hP cl.body cbb hBc hok.body).1
     have hf1b : f1.body = f.body := by rw [← hf1]
@@ -2112,7 +2131,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             · exact .inl ⟨w, h, y, hy⟩
             · exact .inr ⟨w, park_of_cont h, y, hy⟩
         · exact .inr ⟨w, hw, y, hy⟩
-      have h1 := inv_keep (s' := { R with frames := .code f :: ws })
+      have h1 := inv_keep (s' := { R with frames := .code f :: ws }) (hkm := (kmineA_push hRc fun _ => rfl).up hRcur)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfle l' a ha)).1, (hold a (hfle l' a ha)).2.1⟩) hksR
         (by rw [hs1f])
@@ -2169,7 +2188,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine ⟨othersKept_of_foot hfr hO (notBuf_of_own hinv.own) hft
         (fun a h _ => ⟨(hold a h).1, (hold a h).2.1⟩) hRl hinv.own (notTaskBuf_of_own hinv.own hO) (fun b h _ => (hold b h).1),
         fun w hw y a hy => ?_, ⟨hcapk, hctR, hRn,
-        hcdR, hscR, hszR, _hcm1.conts.templEq.trans (templEq_push hRc rfl hRcur.symm hRcur)⟩, hmf⟩
+        hcdR, hscR, hszR, _hcm1.conts.templEq.trans (templEq_push hRc rfl hRcur.symm hRcur), hkmAR⟩, hmf⟩
       rcases List.mem_append.mp hw with hw | hw
       · rw [hRf] at hw
         rcases List.mem_cons.mp hw with rfl | hw
@@ -2201,12 +2220,12 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact hnR h.1
     obtain ⟨hpk0, hpkI⟩ := hpk.resolve_right fun h => hnRA h.2
     have hmr0 : r.multi = false := hrm.resolve_right fun h => hnm h.1
-    obtain ⟨rR, hkR, hsR⟩ := hgrow.2 k r hk
+    obtain ⟨rR, hkR, hsR⟩ := hgrow.2.1 k r hk
     have hstR : rR.st = .fresh := by
       rcases hsR.2.2 with e | ⟨hne, -⟩
       · rw [e, hrst]
       · exact absurd hrst hne
-    have hfk : FreshK R k := ⟨rR, hkR, hstR⟩
+    have hfk : FreshK R k := ⟨rR, hkR, hstR, hsR.2.2.2.trans (hkow.trans hgrow.2.2.symm)⟩
     have hklt : k < s.conts.size := lt_of_getElem? hk
     have hkk : k ≠ k' := by rw [hk1, _hcm1.conts.size]; omega
     have hmem0 : ∀ w ∈ SFrame.code f0 :: (Q ++ SFrame.handle i c o :: SFrame.code g :: (Qv ++ SFrame.handle id' c' o' :: SFrame.code g' :: fs')),
@@ -2233,19 +2252,19 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hobR : OthersHoldB s R := othersHoldB_of_view hinv.own hOS.1
       (hRS.2.2.1.trans (hSn.2.1.trans _hcm1.1))
       ((heldFrames_push hRc hRcur.symm hRcur).trans _hcm1.conts.held)
-    have hpkR := parked_keep (hob := hobR) f0 _ vk hpk0 (fun w hw => hbelow w (hmem0 w hw)) hcapk hksR E1.own
+    have hpkR := parked_keep (hob := hobR) (hkm := hkmR) f0 _ vk hpk0 (fun w hw => hbelow w (hmem0 w hw)) hcapk hksR E1.own
       (fun w hw => hsubW w (hmem0 w hw)) (fun w hw => hlkW w (hmem0 w hw)) hctR hscR
       (fun _ _ _ h => h.keepG hgrow)
-    have hcqR := hcq.keep (hob := hobR) (fun w hw => hbelow w (hmem0 w (List.mem_cons_of_mem _ hw))) hcapk hksR
+    have hcqR := hcq.keep (hob := hobR) (hkm := hkmR) (fun w hw => hbelow w (hmem0 w (List.mem_cons_of_mem _ hw))) hcapk hksR
       E1.own (fun w hw => hsubW w (hmem0 w (List.mem_cons_of_mem _ hw)))
       (fun w hw => hlkW w (hmem0 w (List.mem_cons_of_mem _ hw))) hctR hRn hcdR hscR
       (hcq.rootFits_re (.inl hrtR)) hszR fun _ _ _ h => h.keepG hgrow
     have hWR := NestW.keep (hob := hobR) n0 hW (fun w hw => hbelow w (hmemN w hw)) hcapk hksR E1.own
       (fun w hw => hsubW w (hmemN w hw)) (fun w hw => hlkW w (hmemN w hw)) hgrow hRn hscR
       (.inl hrtR) hszR
-    have hwgR := waits_keep (hob := hobR) g _ f.body hwg (fun w hw => hbelow w (hmemG w hw)) hcapk hksR E1.own
+    have hwgR := waits_keep (hob := hobR) (hkm := hkmR) g _ f.body hwg (fun w hw => hbelow w (hmemG w hw)) hcapk hksR E1.own
       (fun w hw => hsubW w (hmemG w hw)) (fun w hw => hlkW w (hmemG w hw)) hctR hscR
-    have hcgR := chain_keep (hob := hobR) _ g.body g.henv hcg (fun w hw => hbelow w (hmemF w hw)) hcapk hksR
+    have hcgR := chain_keep (hob := hobR) (hkm := hkmR) _ g.body g.henv hcg (fun w hw => hbelow w (hmemF w hw)) hcapk hksR
       E1.own (fun w hw => hsubW w (hmemF w hw)) (fun w hw => hlkW w (hmemF w hw)) hctR hRn hcdR
       hscR (fun h => h.of_eq hrtR) hszR
     have hf1k : f1.block = f.block := by rw [← hf1]
@@ -2347,20 +2366,20 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
         simp [SFrame.ownCell] at h₁
     · -- The frame `g'` waits for the clause body.
       rw [hGb]
-      exact waits_keep (hob := hobR) g' fs' cl.body hWg (fun w hw => hbelow w (hmemW w hw)) hcapk hksR E1.own
+      exact waits_keep (hob := hobR) (hkm := hkmR) g' fs' cl.body hWg (fun w hw => hbelow w (hmemW w hw)) hcapk hksR E1.own
         (fun w hw => hsubW w (hmemW w hw)) (fun w hw => hlkW w (hmemW w hw)) hctR hscR
-    · exact chain_keep (hob := hobR) fs' g'.body g'.henv hcg' (fun w hw => hbelow w (hmemW' w hw)) hcapk hksR
+    · exact chain_keep (hob := hobR) (hkm := hkmR) fs' g'.body g'.henv hcg' (fun w hw => hbelow w (hmemW' w hw)) hcapk hksR
         E1.own (fun w hw => hsubW w (hmemW' w hw)) (fun w hw => hlkW w (hmemW' w hw))
         hctR hRn hcdR hscR (fun h => h.of_eq hrtR) hszR
     · rw [hRc, Array.getElem?_push, hk1]; simp
     · -- The other records.
-      intro j r'' hj hji hr''
+      intro j r'' hj hji hr'' ho
       have hj' : j ≠ s1.conts.size := hk1 ▸ hj
       rw [hRc, Array.getElem?_push] at hr''
       simp only [hj', ↓reduceIte] at hr''
-      obtain ⟨r0, hr0, e1, e2, e3⟩ := _hcm1.conts.back hr''
-      exact Settled.keep (hoth j r0 (fun h => hji (h ▸ List.mem_cons_self ..))
-        (fun h => hji (List.mem_cons_of_mem _ h)) hr0) ⟨e1, e2, e3⟩
+      exact _hcm1.conts.settled_back hr'' (by rw [hRcur] at ho; exact ho) fun r0 hr0 ho0 =>
+        hoth j r0 (fun h => hji (h ▸ List.mem_cons_self ..))
+          (fun h => hji (List.mem_cons_of_mem _ h)) hr0 ho0
     · -- The frame `f1` is parked at the `perform`.
       refine .inl ⟨⟨fun bd' hb' => ?_, hf1b ▸ hB, by rw [← hf1]; exact hfo,
         .inr ⟨k, .code g :: (Qv ++ SFrame.handle id' c' o' :: SFrame.code g' :: fs'), by rw [← hQf]; rfl, hfk⟩,
@@ -2408,7 +2427,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             simp only [List.head?_cons, Option.some.injEq] at hx
             subst hx
             obtain ⟨r0, hr0, hst0⟩ := chain_clause_nf hch
-            obtain ⟨r1, hr1, -, -, hs1⟩ := hgrow.2 x r0 hr0
+            obtain ⟨r1, hr1, -, -, hs1⟩ := hgrow.2.1 x r0 hr0
             refine .inr ⟨r1, hr1, ?_⟩
             rcases hs1 with e | ⟨-, e⟩
             · rw [e]; exact hst0
@@ -2420,8 +2439,8 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
           by_cases hxi : x ∈ ids
           · exact .inl hxi
           · exfalso
-            obtain ⟨r0, hr0, hst0⟩ := hfx
-            exact (hoth x r0 (fun e' => hnk (by rw [hx, e'])) hxi hr0).1 hst0
+            obtain ⟨r0, hr0, hst0, ho0⟩ := hfx
+            exact (hoth x r0 (fun e' => hnk (by rw [hx, e'])) hxi hr0 (.inr ho0)).1 hst0
     · rw [← hQf]
       simp only [List.head?_cons, ne_eq, Option.some.injEq, SFrame.clause.injEq]
       exact hkk
@@ -2447,7 +2466,7 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hns : StackInv0 env tys B ann s → NoFresh s → ¬ AtSleep env tys ann s)
     (hO : Others s) (hTo : TemplsOk env tys B ann s) (hTS : TemplSepO s)
     (hm1 : FreshInv env tys B ann s → FreshResume env s → ∀ (k : Nat) (r : ContRec),
-      s.conts[k]? = some r → r.st = .fresh → r.multi = false)
+      s.conts[k]? = some r → r.st = .fresh → r.owner = s.cur → r.multi = false)
     (hnw : StackInv0 env tys B ann s → NoFresh s → ¬ AtWaitB env s)
     (hnsp : StackInv0 env tys B ann s → NoFresh s → ¬ AtTask env s)
     (hntc : StackInv0 env tys B ann s → NoFresh s → ¬ AtTimeoutC env tys B ann s)
@@ -2724,7 +2743,8 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
           (t.cancel = true ∧ UnwF env s' ∧ AllAbort env tys B) ∨
             UnwT env tys B s' ∨ UnwTH env tys B ann s') := by
   by_cases hmr : FreshInv env tys B ann s ∧ FreshResume env s ∧
-      ∃ (k : Nat) (r : ContRec), s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = true
+      ∃ (k : Nat) (r : ContRec), s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = true ∧
+        r.owner = s.cur
   · -- The first `resume` of a fresh `multi` continuation keeps its template (stage MM).
     obtain ⟨hf, ⟨hk0, hrt, hR⟩, hmk⟩ := hmr
     refine safe_mono _ s _ _ (stack_resume_multi env tys B ann hP s hf hO hTo hmk hk0 hR
@@ -2739,15 +2759,15 @@ theorem stack_step (env : Env) (tys : Tys) (B : BodyId → Prop)
         (Nat.le_of_eq hL.nextId.symm)
       obtain ⟨⟨hT, hst⟩, hOS'⟩ := late_inv0 hP h.1.1.1.1 h.1.1.1.2 hO4.2.1 (hso.of_steady h.1.1.2) hL.int
       obtain ⟨_, _, _, _, -, -, -, rfl⟩ := hL
-      obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := hO4.2.2.1
+      obtain ⟨b1, b2, b3, b4, b5, b6, ⟨b7, b8⟩, b9⟩ := hO4.2.2.1
       exact ⟨⟨.ofT hT, h.1.1.2.trans hst.steady⟩,
         ⟨hO4.1, hO4.2.1.step' hOS'.1 hOS'.2.1 rfl,
-          ⟨b1, b2, b3, b4, b5, b6, b7.congr rfl rfl rfl rfl, b8⟩, hML⟩, .inr (.inr (.inr hT))⟩
+          ⟨b1, b2, b3, b4, b5, b6, ⟨b7.congr rfl rfl rfl rfl, b8⟩, b9⟩, hML⟩, .inr (.inr (.inr hT))⟩
   refine safe_mono _ s _ _ (stack_step_eq env tys B ann hP s hs hl he t ht hsw hca hso hns hO hTo hTS
-    (fun hf hfr k r hk hst => ?_) hnw hnsp hntc hnsm hfsl hcs hsc hkw hnfk)
+    (fun hf hfr k r hk hst hko => ?_) hnw hnsp hntc hnsm hfsl hcs hsc hkw hnfk)
     fun _ _ ⟨h1, ⟨hok, ho, hbg, hmf⟩, h3⟩ => ⟨h1, ⟨hok, ho, BgKeepS.out hTo hbg hok, hmf⟩, h3⟩
   cases e : r.multi
   · rfl
-  · exact absurd ⟨hf, hfr, k, r, hk, hst, e⟩ hmr
+  · exact absurd ⟨hf, hfr, k, r, hk, hst, e, hko⟩ hmr
 
 end Weft.Safety

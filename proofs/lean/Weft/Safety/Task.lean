@@ -572,7 +572,7 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
   obtain ⟨hE, hh, hk, hcp, hli, hct, hn⟩ := hE
   obtain ⟨hfr, -, hcur, hsco, hT, hTK⟩ := hE.facts
   refine ⟨fun w hw _ l a ha => ?_, ⟨fun a ha => ?_, ?_, ?_, fun j _ hj => ?_, ?_⟩, ?_, ?_,
-    fun k r h => hnf k r (by rw [← hct]; exact h)⟩
+    fun k r h ho => hnf k r (by rw [← hct]; exact h) (by rw [hcur] at ho; exact ho)⟩
   · obtain ⟨h1, h2, h3, h4⟩ := hOK w hw (htf w hw) l a ha
     refine ⟨?_, by rw [hk]; exact h2, fun v hv n oa hn e => by rw [hli]; exact h3 v hv n oa hn e,
       fun b hb => by have k := h4 b hb; unfold Keeps at k ⊢; rw [hh]; exact k⟩
@@ -586,7 +586,7 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     exact ⟨r0, by rw [hct]; exact hr0, h1, h2⟩
   · exact ⟨hbg.2.2.2.2.1.trans (ScopesKeep.of_eqT hsco hcur hTK),
       by rw [hE.simsz]; exact hbg.2.2.2.2.2.1,
-      hbg.2.2.2.2.2.2.trans (templEq_of_conts hct)⟩
+      hbg.2.2.2.2.2.2.1.trans (templEq_of_conts hct), hbg.kmA.trans (KMineAll.of_eq hct) hbg.2.1 hbg.2.2.2.2.1.2.1⟩
   · refine own_cells hown hh hk hcp (fun a ha => .inl ?_) (by first | (apply linsUp_of_eq; rw [hli]; done) | (apply linsUp_of_eq; rw [hli]; rfl) | (rw [hli]; exact Nat.le_refl _))
     rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · rw [hfr] at hw; cases hw
@@ -873,7 +873,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨fun c hc => ⟨keeps_of_eq (hPh c (fun hm => ?_) (fun e => ?_) fun y hy hm => ?_),
       by rw [hPc]; exact hc⟩, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
       fun j _ hj => ?_, ScopesKeep.of_eq hPsc hPcur, Nat.le_of_eq (by rw [hPsm]),
-      templEq_of_conts hPct⟩
+      templEq_of_conts hPct, KMineAll.of_eq hPct⟩
     · obtain ⟨j, hj⟩ := mem_ownList hm
       have hc' := hinv.own.capC c (isCell_top ⟨_, hfr⟩ hj)
       rw [hc'] at hc; cases hc
@@ -890,7 +890,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
   exact ⟨⟨w, D, s3, by rw [hw']; exact hfits, h1, h3.trans he2, by rw [h4, ht2, hc2], h5, h6⟩,
     endKeep_of_eq (Q := (· = TaskRes.ok v)) ⟨⟨w, D, s3, hw, h1, h3, h4, h5, h6⟩, hE⟩ hOK hbg hownP (by rw [hPk, hPs]; exact hinv.ksz)
       (htf := fun _ h => htP ▸ h)
-      fun k r h => hnf k r (by rw [← hPct]; exact h)⟩
+      fun k r h ho => hnf k r (by rw [← hPct]; exact h) (by rw [hPcur] at ho; exact ho)⟩
 
 /-- The end of an unwinding of the task (M9 step D part 3): no UB, and the task ends
 with the result of the unwinding. A child of a scope ends here only with a cancel: the end
@@ -904,7 +904,7 @@ theorem unwEnd_safe (env : Env) {tys : Tys} {B : BodyId → Prop} (s : State) (r
   have hOK : OthersKept s s := fun _ _ _ _ _ _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl, fun _ _ => keeps_of_eq rfl⟩
   have hbg : BgKeep s s :=
     ⟨fun _ h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h, ScopesKeep.refl _,
-      Nat.le_refl _, .refl _⟩
+      Nat.le_refl _, .refl _, KMineAll.of_eq rfl⟩
   let s0 : State := { s with frames := [] }
   have e : StateT.run (ExceptT.run (step env)) s =
       StateT.run (ExceptT.run (finishTask s0.cur r >>= fun _ =>

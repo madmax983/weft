@@ -98,7 +98,8 @@ theorem ref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     itrs_set h ha hasz hsz (by obtain ⟨k, hk⟩ := hv.kind; exact itrOf_of_ref hk)
       fun _ _ _ _ => by
         obtain ⟨k, hk⟩ := hv.kind; exact not_heavyL (vecOf_of_ref hk) (ownOf_of_ref hk),
-    srefs_set h ha hasz hsz (by obtain ⟨k, hk⟩ := hv.kind; exact srefOf_of_ref hk)⟩
+    srefs_set h ha hasz hsz (by obtain ⟨k, hk⟩ := hv.kind; exact srefOf_of_ref hk),
+    kmall_storeCell h.kmall hasz ha h.distinct (by obtain ⟨b, _, hvb⟩ := hv.isRef; rw [hvb]; kont_no)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

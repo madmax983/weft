@@ -386,6 +386,9 @@ macro_rules
     | exact contsSame_of_eq (by conts_eq))
 
 macro_rules
+  | `(tactic| kmine) => `(tactic| exact ContsSame.kmine (by conts_same))
+
+macro_rules
   | `(tactic| own_cz) => `(tactic| (apply ContsSame.le; assumption))
 macro_rules
   | `(tactic| own_cz) => `(tactic|

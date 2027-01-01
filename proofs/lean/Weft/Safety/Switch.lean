@@ -507,7 +507,7 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsz : S.sims.size ≤ S'.sims.size)
     (hbs : ∀ (a y : Addr), (∃ w ∈ S.frames, ∃ l : LocalId, w.cellOf l = some a) →
       y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?)
-    (hot : OthersHoldB S S') :
+    (hot : OthersHoldB S S') (hkm : KMineUp S S' := by kmine) :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo, htk⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -565,7 +565,7 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
     (by simpa [swState] using hbg.2.2.2.2.2.1)
     (fun a y ⟨w, hw, l, hl⟩ hy => hOK.swB hi hi' htk w (mem_flatU_self hw) l a hl y hy)
-    (othersHoldB_sw h.own hcur hc' htkA hOK hpar hoth)
+    (othersHoldB_sw h.own hcur hc' htkA hOK hpar hoth) (hbg.kmA.at i)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 

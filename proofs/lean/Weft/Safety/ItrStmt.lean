@@ -65,7 +65,8 @@ theorem itr_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_itr hk)) hi
       (by rw [hvb]; intro _ e; cases e) (.inl (tskOf_of_itr hk)), h.lent,
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_itr hk] at hk'; cases hk'), ?_,
-    srefs_storeCell h ha hasz (.inl (srefOf_of_itr hk)) hi⟩
+    srefs_storeCell h ha hasz (.inl (srefOf_of_itr hk)) hi,
+    kmall_storeCell h.kmall hasz ha h.distinct (by rw [hvb]; kont_no)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

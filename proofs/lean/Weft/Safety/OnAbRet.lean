@@ -296,7 +296,7 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       by rw [hPk], linKeepAt_of_eq hPl,
       fun b hb => keeps_of_eq (hPB w (List.mem_append_right _ hw) l' x hx b hb)⟩, fun w hw l' x hx => ?_,
       ⟨hkc, by rw [hPct]; exact Nat.le_refl _, by rw [hPn]; exact Nat.le_refl _,
-        fun j _ hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templEq_of_conts hPct⟩, ?_⟩
+        fun j _ hj => hj.keep (contsSame_of_eq hPct htP), hPsc, hPz, templEq_of_conts hPct, KMineAll.of_eq hPct⟩, ?_⟩
     · rw [hncP, List.append_nil] at hw
       exact .inl ⟨w, by rw [hnc, List.append_nil]; exact hsubm w hw, l', hx⟩
     · refine markFrom_flat (fun w hw => .inr (.inr ?_)) (fun x hx => .inl (by rw [hPx]; exact hx))
@@ -343,17 +343,18 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hsub : ∀ w ∈ (SFrame.code g :: fs), w ∈ P.frames ∨ w ∈ contFrames P :=
       fun w hw => .inl (hgw w hw)
     have hct : s.conts.size ≤ P.conts.size := by rw [hPct]; exact Nat.le_refl _
+    have hkmP : KMineUp s P := KMineUp.of_eq hPct hPcur
     have hW' : WaitsK env tys B ann P g fs b :=
-      waitsK_keep (hob := hobP) g fs _ hW hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
+      waitsK_keep (hob := hobP) (hkm := hkmP) g fs _ hW hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
     have hC' : Chain env tys B ann P g.body g.henv fs :=
-      chain_keep (hob := hobP) fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
+      chain_keep (hob := hobP) (hkm := hkmP) fs g.body g.henv hcg (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks
         hownP (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct (by first | (apply linsUp_of_eq; rw [hPn]; done) | (apply linsUp_of_eq; rw [hPn]; rfl) | (rw [hPn]; exact Nat.le_refl _))
         (fun j _ hj => hj.keep (contsSame_of_eq hPct htP)) hPsc (fun h => h.of_eq hPr)
     rcases hdl with ⟨haa, hW1, v', bdg, l, n, kk, rfl, hid, hbg, hpg, hkl, hvk'⟩ |
       ⟨⟨m, rfl⟩, hatg, htm⟩
     · have hW1' : Waits env tys B ann P g fs b :=
-        waits_keep (hob := hobP) g fs _ hW1 hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
+        waits_keep (hob := hobP) (hkm := hkmP) g fs _ hW1 hh hkc hks hownP hsub (fun _ _ _ _ _ => linKeepAt_of_eq hPl) hct hPsc
       exact .inr (.inl ⟨v', g, fs, b, bdg, l, n, kk, hU0, hW1', hC',
         fun q hq => by rw [hPn]; exact hid q hq, hks, hbg, hpg, hkl, hvk', hty, haa⟩)
     · exact .inr (.inr (.inr ⟨m, g, fs, b, hU0, hW', hatg, hC', hks, htm, hty⟩))

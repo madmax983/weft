@@ -111,7 +111,8 @@ theorem sref_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_sref hk] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_sref hk)
       fun _ _ _ _ => not_heavyL (vecOf_of_sref hk) (ownOf_of_sref hk),
-    srefs_store_sref h ha hasz hsz hk0 ⟨c0, hvb0, hsl⟩⟩
+    srefs_store_sref h ha hasz hsz hk0 ⟨c0, hvb0, hsl⟩,
+    kmall_storeCell h.kmall hasz ha h.distinct (by rw [hvb0]; kont_no)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

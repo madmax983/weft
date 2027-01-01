@@ -1755,6 +1755,182 @@ theorem Settled.keepD {r r' : ContRec} (h : Settled r) (hc : ContSameD r r') : S
     · exact .inl ⟨rfl, hf⟩
     · exact .inr ⟨rfl, .inl hd⟩
 
+/-- A fresh record at `k` is a record of the running task (U5g.3): a continuation local
+of the running task does not hold the continuation of another task. -/
+def KMineC (cs : Array ContRec) (cur k : Nat) : Prop :=
+  ∀ r, cs[k]? = some r → r.st = .fresh → r.owner = cur
+
+/-- `KMineC` of the records and the running task of a state. -/
+abbrev KMine (s : State) (k : Nat) : Prop := KMineC s.conts s.cur k
+
+theorem KMine.rel {s : State} {k : Nat} {r : ContRec} (h : KMine s k) (hr : s.conts[k]? = some r) :
+    r.st ≠ .fresh ∨ r.owner = s.cur := by
+  by_cases e : r.st = .fresh
+  · exact .inr (h r hr e)
+  · exact .inl e
+
+/-- A record that is not fresh has `KMine`. -/
+theorem KMine.of_st {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st ≠ .fresh) : KMine s k := fun r' hr' he => by
+  rw [hr] at hr'; cases hr'; exact absurd he hst
+
+/-- A step keeps `KMine` of the records before it. -/
+def KMineUpC (cs : Array ContRec) (cur : Nat) (cs' : Array ContRec) (cur' : Nat) : Prop :=
+  ∀ k, k < cs.size → KMineC cs cur k → KMineC cs' cur' k
+
+/-- `KMineUpC` of the records and the running tasks of two states. Only these parts of the
+states count, so a change of the frames keeps it by definition. -/
+abbrev KMineUp (s s' : State) : Prop := KMineUpC s.conts s.cur s'.conts s'.cur
+
+theorem KMineUp.of_eq {s s' : State} (hc : s'.conts = s.conts) (hcur : s'.cur = s.cur) :
+    KMineUp s s' := by
+  intro k _ h r hr hst
+  rw [hc] at hr; rw [hcur]; exact h r hr hst
+
+theorem KMineUp.trans {s1 s2 s3 : State} (h1 : KMineUp s1 s2) (h2 : KMineUp s2 s3)
+    (hsz : s1.conts.size ≤ s2.conts.size) : KMineUp s1 s3 :=
+  fun k hk h => h2 k (Nat.lt_of_lt_of_le hk hsz) (h1 k hk h)
+
+/-- `ContSame` keeps a record fresh only if it was fresh, with the same owner. -/
+theorem ContSame.fresh_back {r r' : ContRec} (h : ContSame r r') (hst : r'.st = .fresh) :
+    r.st = .fresh := by
+  rcases h.2.2.1 with e | ⟨-, e⟩
+  · rw [← e]; exact hst
+  · rw [e] at hst; cases hst
+
+/-- The record before a `ContSame` step is not fresh, or it is of the running task, if
+the record after it is (U5g.3). -/
+theorem ContSame.rel_back {r r' : ContRec} {t t' : Nat} (h : ContSame r r')
+    (ho : r'.st ≠ .fresh ∨ r'.owner = t') (ht : t' = t) : r.st ≠ .fresh ∨ r.owner = t := by
+  rcases ho with ho | ho
+  · exact .inl fun e => ho (by
+      rcases h.2.2.1 with e' | ⟨hn, -⟩
+      · rw [e', e]
+      · exact absurd e hn)
+  · exact .inr (by rw [← h.2.2.2, ho, ht])
+
+/-- No step makes an old record fresh, no step changes the owner of a fresh record, and a
+new fresh record is of the running task: `KMineUpC` for each task, with the new records
+(U5g.3). -/
+def KMineAll (s s' : State) : Prop :=
+  ∀ t k, (k < s.conts.size → KMineC s.conts t k) → (s.conts.size ≤ k → t = s.cur) →
+    KMineC s'.conts t k
+
+/-- `KMineAll` gives `KMineUpC` for each task. -/
+theorem KMineAll.at {s s' : State} (h : KMineAll s s') (t : Nat) :
+    KMineUpC s.conts t s'.conts t :=
+  fun k hk hm => h t k (fun _ => hm) fun hle => absurd hk (Nat.not_lt.mpr hle)
+
+/-- `KMineAll` of a step whose fresh records were fresh before it, with the same owner. -/
+theorem KMineAll.of_back {s s' : State}
+    (h : ∀ (j : Nat) (r' : ContRec), s'.conts[j]? = some r' → r'.st = .fresh →
+      ∃ r : ContRec, s.conts[j]? = some r ∧ r.st = .fresh ∧ r'.owner = r.owner) : KMineAll s s' := by
+  intro t j hm _ r' hr' hst
+  obtain ⟨r, hr, hs, ho⟩ := h j r' hr' hst
+  rw [ho]; exact hm (Array.getElem?_eq_some_iff.mp hr).1 r hr hs
+
+/-- A push of a record keeps `KMine` of the records before it. -/
+theorem kmineA_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push rec)
+    (ho : rec.st = .fresh → rec.owner = s.cur) : KMineAll s R := by
+  intro t j hm hn r' hr' hst
+  rw [hRc, Array.getElem?_push] at hr'
+  split at hr'
+  · rename_i e
+    cases hr'
+    rw [ho hst, hn (Nat.le_of_eq e.symm)]
+  · exact hm (Array.getElem?_eq_some_iff.mp hr').1 r' hr' hst
+
+theorem KMineAll.up {s s' : State} (h : KMineAll s s') (hcur : s'.cur = s.cur) : KMineUp s s' := by
+  show KMineUpC s.conts s.cur s'.conts s'.cur
+  rw [hcur]; exact h.at s.cur
+
+theorem KMineAll.of_eq {s s' : State} (hc : s'.conts = s.conts) : KMineAll s s' := by
+  intro t k h _ r hr hst
+  rw [hc] at hr; exact h (Array.getElem?_eq_some_iff.mp hr).1 r hr hst
+
+theorem KMineAll.trans {s1 s2 s3 : State} (h1 : KMineAll s1 s2) (h2 : KMineAll s2 s3)
+    (hsz : s1.conts.size ≤ s2.conts.size) (hcur : s2.cur = s1.cur) : KMineAll s1 s3 :=
+  fun t k hm hn => h2 t k (fun _ => h1 t k hm hn) fun hle => by
+    rw [hcur]; exact hn (Nat.le_trans hsz hle)
+
+theorem ContsSame.kmineA {s s' : State} (h : ContsSame s s') : KMineAll s s' := by
+  intro t k hm0 _ r' hr' hst
+  have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
+  have hm := hm0 hlt
+  obtain ⟨r'', hr'', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+  rw [hr'] at hr''; cases hr''
+  rw [hs.2.2.2]
+  exact hm _ (Array.getElem?_eq_getElem hlt) (hs.fresh_back hst)
+
+/-- Each fresh record is of the running task (U5g.3): no other task holds a fresh record. -/
+def OthFree (s : State) : Prop := ∀ k, KMine s k
+
+/-- A step of the running task keeps `OthFree`. -/
+theorem OthFree.keep {s s' : State} (h : OthFree s) (hk : KMineAll s s')
+    (hcur : s'.cur = s.cur := by cur_eq) : OthFree s' := fun k => by
+  show KMineC s'.conts s'.cur k
+  rw [hcur]; exact hk s.cur k (fun _ => h k) fun _ => rfl
+
+theorem OthFree.congr {s s' : State} (h : OthFree s) (hc : s'.conts = s.conts)
+    (hcur : s'.cur = s.cur) : OthFree s' := fun k r hr hst => by
+  rw [hcur]; rw [hc] at hr; exact h k r hr hst
+
+/-- With `OthFree`, no task that does not run holds fresh frames. -/
+theorem OthFree.held {s : State} (h : OthFree s) : heldFrames s = [] := by
+  unfold heldFrames
+  refine List.flatMap_eq_nil_iff.mpr fun r hr => ?_
+  obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
+  rw [Array.getElem_toList] at e
+  have h1 := h k r (by rw [← e]; exact Array.getElem?_eq_getElem _)
+  unfold freshFrO freshFr
+  split
+  · rfl
+  · rename_i hne
+    cases e' : r.st with
+    | fresh => exact absurd (h1 e') hne
+    | _ => rfl
+
+theorem ContsSameD.kmineA {s s' : State} (h : ContsSameD s s') : KMineAll s s' := by
+  intro t k hm0 _ r' hr' hst
+  have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
+  have hm := hm0 hlt
+  obtain ⟨r'', hr'', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+  rw [hr'] at hr''; cases hr''
+  rcases hs with hs | ⟨-, hd, -⟩
+  · rw [hs.2.2.2]
+    exact hm _ (Array.getElem?_eq_getElem hlt) (hs.fresh_back hst)
+  · rw [hd] at hst; cases hst
+
+theorem ContsSame.kmine {s s' : State} (h : ContsSame s s') : KMineUp s s' := by
+  intro k _ hm r' hr' hst
+  have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
+  obtain ⟨r'', hr'', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+  rw [hr'] at hr''; cases hr''
+  rw [hs.2.2.2, h.2.2.2]
+  exact hm _ (Array.getElem?_eq_getElem hlt) (hs.fresh_back hst)
+
+theorem ContsSameD.kmine {s s' : State} (h : ContsSameD s s') : KMineUp s s' := by
+  intro k _ hm r' hr' hst
+  have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
+  obtain ⟨r'', hr'', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+  rw [hr'] at hr''; cases hr''
+  rcases hs with hs | ⟨-, hd, -⟩
+  · rw [hs.2.2.2, h.2.2.2]
+    exact hm _ (Array.getElem?_eq_getElem hlt) (hs.fresh_back hst)
+  · rw [hd] at hst; cases hst
+
+/-- The continuations do not change a fresh record of another task: the default proof
+for `KontsAt` (U5g.3). -/
+syntax "kmine" : tactic
+macro_rules
+  | `(tactic| kmine) => `(tactic| first
+    | assumption
+    | exact ContsSame.kmine (by assumption)
+    | exact ContsSameD.kmine (by assumption)
+    | exact KMineUp.of_eq (by assumption) (by cur_eq)
+    | exact KMineUp.of_eq rfl rfl
+    | exact KMineUp.of_eq rfl (by cur_eq))
+
 /-- Address `a` is the cell of a local of a frame of `s`: a frame of the stack, or a
 frame of a continuation (M9). -/
 def IsCell (s : State) (a : Addr) : Prop :=

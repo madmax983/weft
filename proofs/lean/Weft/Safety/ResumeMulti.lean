@@ -382,7 +382,7 @@ theorem FrameInv.lentCell {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i :
     (h : FrameInv tys bd s f c i) (hw : WaitI tys bd i) {l : LocalId} {a : Addr}
     (hf : bd.foreign l = true) (ha : f.cells[l]? = some (some a)) : LentCell tys bd s l a := by
   refine ⟨h.live l a ha, fun hr hv hvr ho hfn hk hsc ht hit hsr => ?_, fun hv => ?_,
-    fun v k hv hk hfl => h.flatv l a v k ha hv hk hfl⟩
+    fun v k hv hk hfl => h.flatv l a v k ha hv hk hfl, fun k hv => (h.kmall l a k ha hv).1⟩
   · obtain ⟨a', v, k, ha', hv', hk', hok⟩ := h.init l ((hw l).1 hf) hr hv hvr ho hfn hk hsc ht hit hsr
     rw [ha] at ha'; cases ha'
     exact ⟨v, k, hv', hk', hok⟩
@@ -1066,6 +1066,16 @@ keeps its frames as the template. -/
 def resumeM (s : State) (k : Nat) (r : ContRec) : State :=
   { s with conts := s.conts.set! k { r with st := .resumed } }
 
+/-- A `resume` of a fresh `multi` continuation makes no record fresh (U5g.3). -/
+theorem kmineA_resumeM (s : State) (k : Nat) (r : ContRec) : KMineAll s (resumeM s k r) := by
+  intro t j hm0 _ r' hr' hst
+  simp only [resumeM, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hr'
+  split at hr'
+  · split at hr'
+    · cases hr'; cases hst
+    · cases hr'
+  · exact hm0 (Array.getElem?_eq_some_iff.mp hr').1 r' hr' hst
+
 /-- A `resume` of a fresh `multi` continuation: the record keeps its frames, and a copy of
 them goes on top of the stack. -/
 theorem run_resume_multi (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Val)
@@ -1479,7 +1489,7 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun g hg => hinjG g (hQm _ hg))
   exact deliver_parked env tys B ann hP sD (cpF m f0) W W vk v hDfr hpkD
     (fun w hw => hw) rfl hchD hdD hownD hksD hvv (fun p hp => by rw [hDnid]; exact hid0 p hp)
-    (fun k r h => hNF k r (by rw [← hDconts]; exact h)) htys
+    (fun k r h ho => hNF k r (by rw [← hDconts]; exact h) (by rw [← hDcur]; exact ho)) htys
     fun b' hb' l b hc hnl e => by
       have hge : sR.heap.size ≤ b :=
         hcopyO (.code (cpF m f0)) (by rw [hfrE]; exact List.mem_cons_self ..) l b (ownCell_code hnl hc)
@@ -1508,7 +1518,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨-, -, ⟨blk', c0, i0, hblk', hc0, hi0, hcl, -, hinv⟩, -⟩ := id hat
   rw [hblk] at hblk'; cases hblk'
   rw [hst] at hinv
-  obtain ⟨a', k', vk, hkont, ha', hv', hlt, hvk⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hkd
+  obtain ⟨a', k', vk, hkont, ha', hv', hlt, hkmk, hvk⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hkd
   rw [ha] at ha'; cases ha'
   rw [hv] at hv'; cases hv'
   obtain ⟨kl, kp⟩ := kont
@@ -1551,7 +1561,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   simp only [List.cons.injEq, SFrame.handle.injEq, and_true] at e6
   obtain ⟨rfl, rfl, rfl⟩ := e6
   have hmul : r.multi = true := by
-    rcases (hnf k r hk).2 with ⟨-, h0⟩ | ⟨h1, -⟩
+    rcases (hnf k r hk (hkmk.rel hk)).2 with ⟨-, h0⟩ | ⟨h1, -⟩
     · exact absurd (hfrN h0) hne
     · exact h1
   -- The kind of the value of the `resume` is the kind of the result of the `perform`.
@@ -1965,7 +1975,8 @@ clause frame. The value goes to the copy of the parked frame. -/
 theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : FreshInv env tys B ann s) (hO : Others s) (hT : TemplsOk env tys B ann s)
-    (hmk : ∃ (k : Nat) (r : ContRec), s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = true)
+    (hmk : ∃ (k : Nat) (r : ContRec), s.conts[k]? = some r ∧ r.st = .fresh ∧ r.multi = true ∧
+      r.owner = s.cur)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
     (hnr : ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
@@ -1983,22 +1994,22 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hHM0 : HasMulti env := by
     obtain ⟨_, _, _, k, r, _, _, _, _, _, _, _, _, _, ids, n, _, _, _, _, _, _, _, _, _, _, _, _, _,
       _, _, hk, _, hmf0, _, _, hoth, _, _, _, _, _, _, hNW, _⟩ := hs
-    obtain ⟨k1, r1, hk1, hst1, hm1⟩ := hmk
+    obtain ⟨k1, r1, hk1, hst1, hm1, ho1⟩ := hmk
     by_cases e : k1 = k
     · subst e; rw [hk] at hk1; cases hk1
       exact (hmf0.resolve_left (by rw [hm1]; exact Bool.noConfusion)).1
     by_cases hi : k1 ∈ ids
     · rw [(hNW.multi n k1 hi r1 hk1).1] at hm1; cases hm1
-    · exact absurd hst1 (hoth k1 r1 e hi hk1).1
+    · exact absurd hst1 (hoth k1 r1 e hi hk1 (.inr ho1)).1
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hra, hwg, hhe, hcg, hk, hrst, hmf0, hrf, hcf, hoth, hpk, hcq, hcl0⟩ :=
     hs.toO fun _ _ _ _ _ _ hnm => hnm hHM0
   have hkow : r.owner = s.cur := hcl0.2.2.2.2.2
   have hrm : r.multi = true := by
-    obtain ⟨k1, r1, hk1, hst1, hm1⟩ := hmk
+    obtain ⟨k1, r1, hk1, hst1, hm1, ho1⟩ := hmk
     by_cases e : k1 = k
     · subst e; rw [hk] at hk1; cases hk1; exact hm1
-    · exact absurd hst1 (hoth k1 r1 e hk1).1
+    · exact absurd hst1 (hoth k1 r1 e hk1 (.inr ho1)).1
   obtain ⟨hHM, hflT, hRA, hQc⟩ := hmf0.resolve_left (by rw [hrm]; exact Bool.noConfusion)
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -2036,7 +2047,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨blk2, i02, kl, arg, l, n, u, hblk2, hi02, hterm, hvk⟩ := hra
   rw [hblk] at hblk2; cases hblk2
   rw [hi0] at hi02; cases hi02
-  obtain ⟨a, k', -, -, ha, hv, hlt, -⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hterm
+  obtain ⟨a, k', -, -, ha, hv, hlt, hkmk, -⟩ := resume_facts hP hB hb hblk hc0 hi0 hcl hinv hterm
   -- The frames below the clause frame and the parked frames.
   have hLW := fresh_mem (f0 := f0) (Q := Q) (i := i) (c := c) (o := o) hws (hcf.trans hrf)
   have hLlt : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
@@ -2108,7 +2119,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   rotate_left
   · -- Another continuation was resumed or dropped: a fault.
     obtain ⟨r0, hr0, e1, e2, e3⟩ := hcs2.back (Array.getElem?_eq_getElem hlt2)
-    have hS := Settled.keep (hoth k' r0 hkk hr0) ⟨e1, e2, e3⟩
+    have hrel0 : r0.st ≠ .fresh ∨ r0.owner = s.cur := hkmk.rel hr0
+    have hS := Settled.keep (hoth k' r0 hkk hr0 hrel0) ⟨e1, e2, e3⟩
     refine safe_resume_done env _ k' _ v _ (Array.getElem?_eq_getElem hlt2) hS.1 ?_
     cases hm : (withTop s1 { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }).conts[k'].multi
     · exact .inl rfl
@@ -2127,7 +2139,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
             rw [ha] at hc0'; cases hc0'
             rw [hv] at hv0; cases hv0
             exact hkk rfl
-        · exact hT.dropped hmu hr0 (hoth k' r0 hkk hr0) (by rw [← e2, hm])
+        · exact hT.dropped hmu hr0 (hoth k' r0 hkk hr0 hrel0) (by rw [← e2, hm])
       rcases e3 with e | ⟨-, e⟩
       · rw [e, hd]
       · exact e
@@ -2229,7 +2241,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hk''] at hr0; cases hr0
     exact hst''
   have hNFR0 : NoFresh (resumeM s2 k' r'') := by
-    intro j r' h
+    intro j r' h ho
     rw [resumeM_conts] at h
     split at h
     · cases h
@@ -2237,9 +2249,13 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rename_i hn
       by_cases hj : j = k'
       · subst hj; exact absurd ⟨rfl, hlt2⟩ hn
-      · obtain ⟨r1, hr1', e1, e2, e3⟩ := hcs2.back h
-        exact Settled.keep (hoth j r1 hj hr1') ⟨e1, e2, e3⟩
-  generalize hSR : resumeM s2 k' r'' = sR at hTR hRR hCR hRsz0 hRk0 hRot0 hcdR0 hNFR0
+      · exact hcs2.settled_back h ho fun r1 hr1' => hoth j r1 hj hr1'
+  have hkmAR : KMineAll s (resumeM s2 k' r'') :=
+    hcs2.kmineA.trans (kmineA_resumeM s2 k' r'') (Nat.le_of_eq hcs2.1.symm) hcs2.2.2.2
+  have hkmR : KMineUp s (resumeM s2 k' r'') := hkmAR.up hcs2.2.2.2
+  have hkm1R : KMineUp s1 (resumeM s2 k' r'') := by
+    rw [← hs2]; exact (kmineA_resumeM _ k' r'').up rfl
+  generalize hSR : resumeM s2 k' r'' = sR at hTR hRR hCR hRsz0 hRk0 hRot0 hcdR0 hNFR0 hkmR hkm1R hkmAR
   have hRheap : sR.heap = s1.heap := by rw [← hSR]; exact h2heap
   have hRkept : sR.kept = s1.kept := by rw [← hSR]; exact h2kept
   have hRcap : sR.capture = s1.capture := by rw [← hSR]; exact h2cap
@@ -2334,10 +2350,10 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => by rw [hRheap]))
     (hRsv.trans _hcm1.1) (heldFrames_of_otherTF (hRsv.trans _hcm1.1) hRot0)
   have hwgR := waits_keep (hob := hobR) g fs _ hwg (fun w hw => hbelow w (hgL w hw)) hcapR hksR hownR
-    (fun w hw => .inl (hgR w hw)) (fun w hw => hlkR w (hgL w hw)) hctR hscR
+    (fun w hw => .inl (hgR w hw)) (fun w hw => hlkR w (hgL w hw)) hctR hscR (hkm := hkmR)
   have hcgR := chain_keep (hob := hobR) fs g.body g.henv hcg (fun w hw => hbelow w (hfL w hw)) hcapR hksR hownR
     (fun w hw => .inl (hgR w (List.mem_cons_of_mem _ hw))) (fun w hw => hlkR w (hfL w hw)) hctR
-    hnidR hcdR0 hscR (fun h => h.of_eq hrtR) hszR
+    hnidR hcdR0 hscR (fun h => h.of_eq hrtR) hszR (hkm := hkmR)
   -- The facts of the template in `sR`.
   have hpkR : ParkedF env tys B ann sR f0 vk :=
     (hpk.toF hS hf0S).keep fun x a hx => hbelow _ (List.mem_cons_self ..) x a (ownCell_cellOf hx)
@@ -2457,7 +2473,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun _ hc => ⟨keeps_of_eq (by show sR.heap[_]? = _; rw [hRheap]),
         by show sR.capture.getD _ _ = _; rw [hRcap]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq hRlins) (by rw [hRsz0, ← _hcm1.conts.size]; exact Nat.le_refl _)
-      hsc1R
+      hsc1R (hkm := hkm1R)
       (hot := fun _ => othersHold_of_heap (fun b hb => schedView_forkHeld hRsv b hb)
         (fun _ _ => by show sR.heap[_]? = _; rw [hRheap]))
     have h2 := inv_move (s' := { sR with frames := .code f1 :: ws }) (g := f1) h1 ⟨ws, rfl⟩ hf1c hf1e
@@ -2752,8 +2768,9 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hBG4 : BgKeepG (TemplOut env tys B ann) s s4 :=
     ⟨hkc, Nat.le_trans hctR (Nat.le_of_eq hcpR4.conts.size.symm), Nat.le_trans hnidR hcpR4.2.2.2,
       fun j h0 hj => (hcdR0 j h0 hj).keep hcpR4.conts, hscR.trans hcpR4.scopesLe,
-      Nat.le_trans hszR hcpR4.simsLe, hT4, .inr hHM, hTF4,
-      hcpR4.conts.held.trans (heldFrames_of_otherTF (hRsv.trans _hcm1.1) hRot0)⟩
+      Nat.le_trans hszR hcpR4.simsLe, ⟨hT4, .inr hHM, hTF4,
+      hcpR4.conts.held.trans (heldFrames_of_otherTF (hRsv.trans _hcm1.1) hRot0)⟩,
+      hkmAR.trans hcpR4.conts.kmineA hctR (by rw [← hSR]; exact hcs2.2.2.2)⟩
   have hMF4 : MarkFrom s s4 := by
     refine markFrom_sub (fun w hw => ?_) (fun x hx => .inl ?_)
     · rw [hcf4, List.append_nil] at hw
