@@ -804,10 +804,44 @@ def TaskSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     (t.st = .blocked ∧ (∃ sid, t.wait = some (.scope sid)) ∧ t.suspended = true ∧
       t.wake = none ∧ ForkTop env tys B ann S)
 
-/-- The invariant of task `j`, which does not run. -/
+/-- Task `j` has a fresh record (U5g.3). -/
+def HasFresh (s : State) (j : Nat) : Prop :=
+  ∃ (k : Nat) (r : ContRec), s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = j
+
+theorem HasFresh.of_conts {s s' : State} {j : Nat} (h : HasFresh s' j) (hc : s'.conts = s.conts) :
+    HasFresh s j := by
+  obtain ⟨k, r, hk, h1, h2⟩ := h
+  exact ⟨k, r, by rw [← hc]; exact hk, h1, h2⟩
+
+/-- With `NoFresh`, the running task has no fresh record. -/
+theorem NoFresh.noHas {s : State} (h : NoFresh s) : ¬ HasFresh s s.cur := fun ⟨k, r, hk, hst, ho⟩ =>
+  (h k r hk (.inr ho)).1 hst
+
+/-- A step of the running task gives no fresh record to another task (U5g.3). -/
+theorem HasFresh.back {s s' : State} {j : Nat} (h : HasFresh s' j) (hk : KMineAll s s')
+    (hj : j ≠ s.cur) : HasFresh s j := by
+  obtain ⟨k, r, hr, hst, ho⟩ := h
+  rcases KMineAll0.back hk.1 hr hst with ⟨r0, hr0, hs0, e⟩ | ⟨-, e⟩
+  · exact ⟨k, r0, hr0, hs0, e.symm.trans ho⟩
+  · exact absurd (e.symm.trans ho) (Ne.symm hj)
+
+/-- A task whose stack has a frame is not done. -/
+theorem TaskSt.not_done {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {X : State} {t : Weft.Sem.Task}
+    (h : TaskSt env tys B ann X t) (hf : X.frames ≠ []) : t.st ≠ .done := by
+  intro hd
+  rcases h with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, -, h3⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, -⟩ |
+    ⟨h1, -⟩
+  rotate_left 3
+  · exact hf h3
+  all_goals (rw [hd] at h1; cases h1)
+
+/-- The invariant of task `j`, which does not run. A task with a fresh record sleeps in
+the clause of the record (U5g.3). -/
 def TaskInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
     (s : State) (j : Nat) : Prop :=
-  ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B s.sims.size t ∧ TaskSt env tys B ann (TaskView s j) t
+  ∃ t, s.tasks[j]? = some t ∧ TaskOkN env tys B s.sims.size t ∧ TaskSt env tys B ann (TaskView s j) t ∧
+    (HasFresh s j → SleepF env tys B ann (TaskView s j))
 
 /-- A step of the running task keeps the invariant of each other task: the task
 records of the other tasks do not change (the unwinder can end the handle of a child,
@@ -825,7 +859,7 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
       s'.scopes[x]? = some sc) (hNS : NFSettled s) :
     TaskInv env tys B ann s' j := by
-  obtain ⟨t, ht, hok, hst⟩ := h
+  obtain ⟨t, ht, hok, hst, hHF⟩ := h
   have hj' : j ≠ s'.cur := hcur ▸ hj
   have hv : TaskView s j = swState s j := by simp [TaskView, hj]
   have hv' : TaskView s' j = swState s' j := by simp [TaskView, hj']
@@ -836,11 +870,19 @@ theorem taskInv_step {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hfr : (swState s' j).frames = (swState s j).frames := by
     rw [swState_frames _ hj', swState_frames _ hj, htm]
   have hok' := hok.mono hbg.2.2.2.2.2.1
+  have hHF' : HasFresh s' j → SleepF env tys B ann (TaskView s' j) := fun hf => by
+    have hSF := hHF (hf.back hbg.kmA hj)
+    rw [hv] at hSF; rw [hv']
+    exact sleepF_sw hSF hj hj' hc' htm hOK hbg hown hks hcur htkA
+      (hpar j t hj ht (TaskSt.not_done (X := TaskView s j) hst (by
+        rw [hv]
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr0, -⟩ := hSF
+        rw [hfr0]; exact List.cons_ne_nil _ _))) hoth hNS
   suffices hG : TaskSt env tys B ann (TaskView s' j) t by
     rcases htk with htk | ⟨⟨-, x, hx, hxs⟩, htk⟩
-    · exact ⟨t, htk.trans ht, hok', hG⟩
+    · exact ⟨t, htk.trans ht, hok', hG, hHF'⟩
     · rw [ht] at hx; cases hx
-      exact ⟨{ t with handle := .aborted }, by rw [htk, ht]; rfl, ⟨fun _ => hxs, hok'.2⟩, hG⟩
+      exact ⟨{ t with handle := .aborted }, by rw [htk, ht]; rfl, ⟨fun _ => hxs, hok'.2⟩, hG, hHF'⟩
   rw [hv] at hst; rw [hv']
   rcases hst with ⟨h1, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5⟩ | ⟨h1, h2, h3⟩ |
     ⟨h1, h2, h3, h4, h5, h6, h7⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, h3, h4, h5, h6⟩ | ⟨h1, h2, h3⟩ |

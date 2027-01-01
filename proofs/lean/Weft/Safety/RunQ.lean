@@ -903,7 +903,7 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hS : SchedN env tys B ann S) (hp : Popped S P c) :
     Safe (startQuantum env c) P fun _ s' => QState env tys B ann c s' := by
   obtain ⟨tc, hc, hrd⟩ := hS.q.ready c (hp.perm.mem_iff.mpr (List.mem_cons_self ..))
-  obtain ⟨t1, ht1, hok, hst⟩ := hS.task c (lt_of_getElem? hc)
+  obtain ⟨t1, ht1, hok, hst, -⟩ := hS.task c (lt_of_getElem? hc)
   rw [hc] at ht1; cases ht1
   -- The start of an unwinding at the start of the quantum.
   have hunw : ∀ {X X5 : State}, RunBase env tys B ann X → X.flow = .cont → X.cur = c →
@@ -1082,7 +1082,7 @@ theorem SchedN.live {env : Env} {tys : Tys} {B : BodyId → Prop}
       have := lt_of_getElem? ht; omega
     | succ n ih =>
       intro j t hn ht hd
-      obtain ⟨t1, ht1, -, hst⟩ := hS.task j (lt_of_getElem? ht)
+      obtain ⟨t1, ht1, -, hst, -⟩ := hS.task j (lt_of_getElem? ht)
       rw [ht] at ht1; cases ht1
       rcases hst with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨h1, h2, -⟩ | ⟨h1, -⟩ | ⟨h1, ⟨sid, h2⟩ | ⟨jn, h2⟩, -⟩ | ⟨h1, -⟩ |
         ⟨h1, ⟨ks, h2⟩, -⟩ | ⟨h1, -⟩ | ⟨h1, ⟨sid, h2⟩, -⟩
@@ -1285,7 +1285,8 @@ theorem sched_start (env : Env) (tys : Tys) (B : BodyId → Prop)
     obtain ⟨o1, o2, o3, o4, o5⟩ := hok
     refine ⟨t', by rw [hT]; rfl, ⟨(fun e => by rw [show t'.handle = t.handle from rfl, o1] at e; cases e),
       (fun e => by rw [show t'.cancel = t.cancel from rfl, o2] at e; cases e), ⟨fun si e => (by rw [show t'.sim = t.sim from rfl, o4.1] at e; cases e), o4.2⟩, .inl o5,
-      .inl o5⟩, .inl ⟨hst, o3, ?_, ?_, fun _ => ?_⟩⟩
+      .inl o5⟩, .inl ⟨hst, o3, ?_, ?_, fun _ => ?_⟩,
+      fun hf => (hnf.noHas (by rw [hc]; exact hf.of_conts e.conts)).elim⟩
     · rw [hv]; exact stackInv0_seq h0 e
     · rw [hv]; exact hpm.frames e.frames
     · rw [hv, e.frames]; exact hnu
