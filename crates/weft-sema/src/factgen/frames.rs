@@ -28,6 +28,9 @@
 //!   the node: to the local `Fail` handler (its clause cannot resume, W0504,
 //!   so it gives a value), or past the function. `ScopeWait` is the same,
 //!   with the environment of the `Scope` site.
+//! - A terminator in a scope body that can wait (`sleep`, a `join`, a call of
+//!   code that can wait) stops when a task of the scope fails: it aborts to
+//!   the `Fail` handler of the `Scope` site too.
 //! - `Assert`, `Scope`, a `perform` through the capability of a caller and
 //!   a `resume` abort past the function. A `perform` through the capability
 //!   of a local handler aborts to that handler.
@@ -1311,6 +1314,11 @@ fn reach(
         }
         _ => out.push(Dest::Past),
     }
+    // A task of a scope around the terminator fails while the code waits: the
+    // code stops here, and the failure goes to the handlers of the scope.
+    if can_wait(p, tys, sums, body, t) {
+        out.extend(open_scopes(p, body).map(|sb| fails(site_env_of(p, sb))));
+    }
     // A call does not name the operation: a handler with no clause for an
     // operation passes it on to the handler that serves it, out of the
     // closure, or to a caller (stage R0d, `clause::serving_paths`).
@@ -1420,6 +1428,128 @@ fn value_effects(
             None => local,
         },
         _ => local,
+    }
+}
+
+/// The scope bodies around body `body` in the same frame that can have a task:
+/// the frame of each one is on the stack while the code of `body` runs.
+///
+/// A failure of a task stops the code of its scope where the code waits, not
+/// only at a `join` or at the end of the scope (ADR 0010, hole hunt round
+/// 43).
+fn open_scopes(p: &Program, body: BodyId) -> impl Iterator<Item = BodyId> + '_ {
+    let up = move |b: &BodyId| {
+        let x = p.bodies.get(b.index())?;
+        x.kind.has_upvars().then_some(x.parent).flatten()
+    };
+    let unowned = crate::analysis::tasks::unowned(p);
+    std::iter::successors(Some(body), up)
+        .take(p.bodies.len())
+        .filter(move |b| match p.bodies.get(b.index()).map(|x| x.kind) {
+            Some(BodyKind::Scope(k)) => unowned || p.spawns.iter().any(|d| d.scope == Some(k)),
+            _ => false,
+        })
+}
+
+/// The scope bodies that a failure of a task can stop while terminator `t` of
+/// body `body` waits, each with the local handler whose clause of `Fail`
+/// runs then.
+///
+/// The code of the scope body unwinds first, and the clause runs after that,
+/// outside the scope (hole hunt round 46).
+pub fn stopped_by(
+    p: &Program,
+    tys: &TyTable,
+    sums: &Summaries,
+    body: BodyId,
+    t: &TermKind,
+) -> Vec<(BodyId, HandlerId)> {
+    if t.unwind().is_none() || !can_wait(p, tys, sums, body, t) {
+        return Vec::new();
+    }
+    let to = |sb: BodyId| {
+        let env = site_env_of(p, sb)?;
+        match resolve(p, tys, env, FAIL, true) {
+            Dest::Handler { handler, .. } => Some((sb, handler)),
+            Dest::Past => None,
+        }
+    };
+    open_scopes(p, body).filter_map(to).collect()
+}
+
+/// True if the code of a callee of call `t` can unwind before the clause of
+/// `Fail` runs: a task of a scope of the callee fails, or a time limit ends
+/// (hole hunt round 47).
+///
+/// A callee that performs `fail` itself runs the clause first.
+pub fn fails_inside(p: &Program, sums: &Summaries, t: &TermKind) -> bool {
+    match t {
+        TermKind::Call {
+            callee: Callee::Fn(f, _),
+            ..
+        } => {
+            let intrinsic = p.fns.get(f.index()).is_some_and(|d| d.intrinsic.is_some());
+            sums.get(*f).map_or(true, |sum| {
+                intrinsic || !sum.runs.is_empty() || sum.aborts.contains(&Abort::Raises)
+            })
+        }
+        // A branch of a `fork` is a task: its frames end first too (round 48).
+        TermKind::Call { .. } | TermKind::Fork { .. } => true,
+        _ => false,
+    }
+}
+
+/// True if terminator `t` of body `body` can wait, so that a failure of a
+/// task can stop the code there: a `join`, an operation of the runtime such as
+/// `sleep`, or a call of code that can do so.
+///
+/// An operation of a handler of the program does not wait: its clause runs,
+/// and a `resume` is no check (ADR 0010).
+fn can_wait(p: &Program, tys: &TyTable, sums: &Summaries, body: BodyId, t: &TermKind) -> bool {
+    let waits =
+        |e: &str| crate::effects::is_std(e) && !matches!(e, "Log" | "Rand" | "Fail" | "Par");
+    match t {
+        TermKind::Join { .. }
+        | TermKind::Fork { .. }
+        | TermKind::ScopeWait { .. }
+        | TermKind::Resume { .. } => true,
+        TermKind::Perform {
+            cap: CapOperand::Row(e),
+            ..
+        } => identity(tys, *e).is_some_and(waits),
+        TermKind::Call {
+            callee: Callee::Fn(f, _),
+            ..
+        } => {
+            let intrinsic = p.fns.get(f.index()).is_some_and(|d| d.intrinsic.is_some());
+            sums.get(*f).map_or(true, |sum| {
+                intrinsic
+                    || !sum.runs.is_empty()
+                    || sum.aborts.iter().any(|a| match a {
+                        Abort::Perform(pf) => waits(&pf.effect),
+                        Abort::Raises => true,
+                        Abort::Assert => false,
+                    })
+            })
+        }
+        TermKind::Call {
+            callee: Callee::Value(f),
+            ..
+        } => {
+            let q = match f {
+                weft_ir::Operand::Copy(q) | weft_ir::Operand::Move(q) if q.proj.is_empty() => q,
+                _ => return true,
+            };
+            let ty = p.body(body).and_then(|b| b.local(q.local)).map(|d| d.ty);
+            match ty.and_then(|t| tys.try_get(t)) {
+                Some(weft_ir::Ty::Fn(fty)) => fty.row.as_ref().is_none_or(|row| {
+                    let mut row = row.iter().filter_map(|&e| identity(tys, e));
+                    row.any(waits)
+                }),
+                _ => true,
+            }
+        }
+        _ => false,
     }
 }
 
@@ -4088,6 +4218,11 @@ impl Frames {
     /// (the re-entry edges, `docs/ir.md` 6.5).
     pub fn reentries(&self, h: HandlerId) -> &[(BodyId, BlockId)] {
         self.reentry.get(&h).map_or(&[], Vec::as_slice)
+    }
+
+    /// The handlers that have [`Self::reentries`], in their order.
+    pub fn reentry_handlers(&self) -> impl Iterator<Item = HandlerId> + '_ {
+        self.reentry.keys().copied()
     }
 
     /// The handled body of the outermost local handler whose later `resume`

@@ -279,8 +279,12 @@ use weft_sema::Options;
 /// The program 446 (the properties of the parts of a value) adds 47.
 /// The program 470 (the places of a callback result) adds 12.
 /// The program 493 (the places behind a callback result) adds 16.
-/// The program 530 (pairs that a function gives on) brings the count to 9576.
-const BORROWING_BODIES: usize = 9576;
+/// The programs 483 and 484 (hole hunt, round 42) add 61.
+/// The program 485 (hole hunt, round 43) adds 13, and 486 (round 46) adds 10.
+/// The program 487 (round 47) adds 11, and 488 (round 48) adds 10.
+/// The programs 489 to 492 (rounds 52 to 56) add 72.
+/// The programs 494 and 495 (rounds 57 and 59) add 51.
+const BORROWING_BODIES: usize = 9873;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -430,8 +434,12 @@ const BORROWING_BODIES: usize = 9576;
 /// The program 446 (the properties of the parts of a value) adds 34.
 /// The program 470 (the places of a callback result) adds 15.
 /// The program 493 (the places behind a callback result) adds 21.
-/// The program 530 (pairs that a function gives on) brings the count to 9866.
-const EFFECTS_BODIES: usize = 9866;
+/// The programs 483 and 484 (hole hunt, round 42) add 71.
+/// The program 485 (hole hunt, round 43) adds 15, and 486 (round 46) adds 12.
+/// The program 487 (round 47) adds 13, and 488 (round 48) adds 11.
+/// The programs 489 to 492 (rounds 52 to 56) add 78.
+/// The programs 494 and 495 (rounds 57 and 59) add 56.
+const EFFECTS_BODIES: usize = 10197;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -457,8 +465,7 @@ const EFFECTS_BODIES: usize = 9866;
 /// adds 2: 300.
 /// Program 446 (the properties of the parts of a value) brings the count
 /// to 351.
-/// Program 530 (pairs that a function gives on) brings the count to 353.
-const EFFECTS_BY_MODEL: usize = 353;
+const EFFECTS_BY_MODEL: usize = 351;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The bodies are
@@ -659,8 +666,12 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 446 (the properties of the parts of a value) adds 34.
 /// The program 470 (the places of a callback result) adds 12.
 /// The program 493 (the places behind a callback result) adds 16.
-/// The program 530 (pairs that a function gives on) brings the count to 9018.
-const PROVED_BODIES: usize = 9018;
+/// The programs 483 and 484 (hole hunt, round 42) add 61.
+/// The program 485 (hole hunt, round 43) adds 13, and 486 (round 46) adds 10.
+/// The program 487 (round 47) adds 11, and 488 (round 48) adds 10.
+/// The programs 489 to 492 (rounds 52 to 56) add 72.
+/// The programs 494 and 495 (rounds 57 and 59) add 51.
+const PROVED_BODIES: usize = 9315;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -823,8 +834,12 @@ const PROVED_BODIES: usize = 9018;
 /// The program 446 (the properties of the parts of a value) adds 29.
 /// The program 470 (the places of a callback result) adds 8.
 /// The program 493 (the places behind a callback result) adds 8.
-/// The program 530 (pairs that a function gives on) brings the count to 4250.
-const PROVED_FUNCTIONS: usize = 4250;
+/// The programs 483 and 484 (hole hunt, round 42) add 11.
+/// The program 485 (hole hunt, round 43) adds 4, and 486 (round 46) adds 3.
+/// The program 487 (round 47) adds 3, and 488 (round 48) adds 2.
+/// The programs 489 to 492 (rounds 52 to 56) add 18.
+/// The programs 494 and 495 (rounds 57 and 59) add 16.
+const PROVED_FUNCTIONS: usize = 4329;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

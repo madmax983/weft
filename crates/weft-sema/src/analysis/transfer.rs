@@ -457,6 +457,7 @@ pub fn place_value(
     st: &State,
     place: &Place,
 ) -> Result<Tree, AlphaError> {
+    let st = &*cx.hx.waiting.with_locals(cx.p, body, st);
     if let Some((k, path)) = move_path(cx.p, body, place)? {
         let mut v = if path.is_empty() {
             st.value(k, &path)
@@ -801,7 +802,8 @@ fn copy_env_value(
     // those of the capture.
     if let Some((sb, src)) = super::apply::frame_capture_source(cx.p, c, k as usize, body) {
         let known = st.tree(key(cx.p, sb, src.local)?).is_some();
-        let sv = place_value(cx, sb, st, &src)?.flat();
+        let of = cx.hx.waiting.of_maker(cx.p, sb, st);
+        let sv = place_value(cx, sb, &of, &src)?.flat();
         if known && fns_ty {
             v.fns.clone_from(&sv.fns);
         }
@@ -849,7 +851,8 @@ fn copy_env_value_of(
             None => false,
         };
         if let (Some((sb, q)), true) = (&src, known) {
-            let sv = place_value(cx, *sb, st, q)?.flat();
+            let of = cx.hx.waiting.of_maker(cx.p, *sb, st);
+            let sv = place_value(cx, *sb, &of, q)?.flat();
             v.join(&sv);
         } else if fns_ty {
             if has_made(&whole.fns, c) {
@@ -1281,6 +1284,36 @@ pub fn live(p: &Program, body: BodyId, st: &mut State, l: LocalId) -> Result<(),
     Ok(())
 }
 
+/// The body that makes a closure that keeps a variable ([`keeper`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keeper {
+    /// The body of the variable.
+    Own,
+    /// Only bodies inside it: a scope body or a handled body, where the
+    /// variable is an upvar local (hole hunt round 67).
+    Inner,
+}
+
+/// The maker of the closures that keep variable `k` (`Kept`): `None` if no
+/// closure keeps it.
+pub(crate) fn keeper(p: &Program, k: Key) -> Option<Keeper> {
+    let mut out = None;
+    for c in &p.closures {
+        let keeps = c.captures.iter().any(|cap| {
+            cap.mode == weft_ir::CaptureMode::Kept
+                && cap.source.proj.is_empty()
+                && key(p, c.maker, cap.source.local) == Ok(k)
+        });
+        if keeps && c.maker == k.0 {
+            return Some(Keeper::Own);
+        }
+        if keeps {
+            out = Some(Keeper::Inner);
+        }
+    }
+    out
+}
+
 /// `Dead(l)`: the local has no value after its end, but a variable that a
 /// closure keeps (`Kept`) keeps its last value.
 ///
@@ -1291,15 +1324,8 @@ pub fn dead(p: &Program, body: BodyId, st: &mut State, l: LocalId) -> Result<(),
     // A closure that keeps the variable (`Kept`) reads its last value when
     // it runs after the end of the variable (a closure that a loop makes
     // from a local of the loop body).
-    let kept = p.closures.iter().any(|c| {
-        c.maker == body
-            && c.captures.iter().any(|cap| {
-                cap.mode == weft_ir::CaptureMode::Kept
-                    && cap.source.proj.is_empty()
-                    && cap.source.local == l
-            })
-    });
     let k = key(p, body, l)?;
+    let kept = keeper(p, k).is_some();
     // A task handle that ends with its local: the task runs on (plan stage
     // F18).
     let ts: Vec<weft_ir::SpawnId> = st
@@ -2356,6 +2382,23 @@ pub(crate) fn apply_apps(cx: &mut Cx<'_>, st: &mut State, apps: &[Applied], fns:
                 st.write(*k, &[], v.clone());
             }
         }
+        // The stores into the parts of such a variable that can come after its new
+        // value (`|| { h = H { r: a }; h.r = b }`, hole hunt round 57).
+        let part = |cx: &Cx<'_>, q: PlaceId| {
+            let info = cx.facts.places.get(q.index());
+            let at = cx.roots.path_of(cx.facts, q);
+            at.filter(|(k, _)| {
+                info.is_some_and(|i| i.parent.is_some()) && app.late_parts.contains(k)
+            })
+        };
+        for (q, refs) in &app.stores {
+            if let Some((k, path)) = part(cx, *q) {
+                st.add(k, &path, &Tree::leaf(AbsVal::refs(refs.iter().copied())));
+            }
+        }
+        let fns = app.put_fns.iter().filter(|x| part(cx, x.0).is_some());
+        let put_fns: Vec<(PlaceId, BTreeSet<FnVal>)> = fns.cloned().collect();
+        apply_put_fns(cx, st, &put_fns, &app.summary, &BTreeSet::new());
     }
 }
 
@@ -3379,6 +3422,9 @@ pub struct Applied {
     /// The captured variables that the run gives a whole new value (part
     /// `rebinds`): the key of the variable and its new value.
     pub rebinds: Vec<(Key, Tree)>,
+    /// The variables of `rebinds` that can get a store into a part after the
+    /// new value (part `late_parts`).
+    pub late_parts: BTreeSet<Key>,
     /// The variables that the run uses (part `uses`): the index of each
     /// `Kept` and `ByRef` capture and its source, in the body of its maker.
     pub uses: Vec<(u32, BodyId, Place)>,
@@ -4172,6 +4218,9 @@ struct Apps {
     /// What each made closure holds from the runs that gave it, for all runs
     /// of the node ([`Self::holds_of`]).
     holds: BTreeMap<FnVal, [BTreeSet<PlaceId>; 2]>,
+    /// The references of the operands that have each made closure
+    /// ([`Self::also_holds`]).
+    operands: BTreeMap<FnVal, BTreeSet<PlaceId>>,
     /// The other ways to the apps of `out`: a value that the node applied
     /// before with the same places runs again from another frame
     /// (hole hunt round 26). [`Self::settle`] joins them into the apps.
@@ -4270,6 +4319,28 @@ impl Apps {
         at.map(|(_, &k)| k)
             .chain(self.seen.get(v).copied())
             .collect()
+    }
+
+    /// The places that the closure `g` of an operand with the references
+    /// `refs` can hold too: another operand of the node has the same closure
+    /// with other references (one run node can give back two closures of one
+    /// literal, hole hunt round 61). None if this is the first operand, or if
+    /// it has no new reference.
+    fn also_holds(&mut self, g: &FnVal, refs: &BTreeSet<PlaceId>) -> Vec<PlaceId> {
+        match self.operands.entry(g.clone()) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(refs.clone());
+                Vec::new()
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                let have = e.get_mut();
+                if refs.is_subset(have) {
+                    return Vec::new();
+                }
+                have.extend(refs);
+                have.iter().copied().collect()
+            }
+        }
     }
 
     /// Adds `more` to what the closure `g` holds, and gives all of it. One
@@ -5222,7 +5293,8 @@ fn capture_slot_keys(
         let Some(cap) = decl.captures.get(k as usize) else {
             return Ok(none);
         };
-        let held = reach_fns(cx, maker, st, &Operand::Copy(cap.source.clone()))?;
+        let of = cx.hx.waiting.of_maker(cx.p, maker, st);
+        let held = reach_fns(cx, maker, &of, &Operand::Copy(cap.source.clone()))?;
         if held.is_empty() || held.contains(&FnVal::Unknown) {
             return Ok(none);
         }
@@ -9336,8 +9408,23 @@ fn apply_runs(
         // The other arguments of the call: the callee can keep references
         // into them across the run (`Sigma::others`).
         let mut others = Vec::new();
+        // The places behind another function value that gives the callee no
+        // reference (`fn co(f: fn(), h: fn())`): only that value uses them. A
+        // change of such a place is an error only if it makes a reference of
+        // that value invalid (`Sigma::kept`, hole hunt round 61).
+        let mut behind_fns = Vec::new();
         for (i, a) in sigma.args.iter().enumerate() {
             if !run.capture && i == run.param as usize {
+                continue;
+            }
+            let quiet = sigma
+                .declared
+                .get(i)
+                .is_some_and(|&t| gives_no_refs(cx.tys, t));
+            if quiet {
+                behind_fns.extend(sigma.values.get(i).into_iter().flatten().copied());
+                behind_fns.extend(sigma.helds.get(i).into_iter().flatten().copied());
+                behind_fns.extend(sigma.deps.get(i).into_iter().flatten().copied());
                 continue;
             }
             let given = if a.is_empty() {
@@ -9376,7 +9463,10 @@ fn apply_runs(
         // The places that a reference of the callee keeps across the run
         // (`Run::kept`, stage ALIASRUN): the value must not change them so
         // that the reference becomes invalid (W0312).
-        let kept = super::apply::kept_places(cx, sigma, &run.kept)?;
+        let mut kept = super::apply::kept_places(cx, sigma, &run.kept)?;
+        kept.extend(behind_fns);
+        kept.sort();
+        kept.dedup();
         // The places that are gone at the run (`Run::lost`).
         let lost = all_iplaces(cx, sigma, &run.lost)?;
         // The places of each position of the run, at the caller.
@@ -9481,8 +9571,14 @@ fn apply_runs(
         for g in &fns {
             // A run of a result: a closure that it runs holds what the earlier
             // runs of the value gave back (hole hunt round 30).
-            let holds = if matches!(g, FnVal::Made(..)) {
-                apps.holds_of(cx.facts, g, &order.holds(index))
+            let holds = if matches!(
+                g,
+                FnVal::Made(..) | FnVal::ParamResult(_) | FnVal::CaptureResult(_)
+            ) {
+                let mut more = order.holds(index);
+                let refs = operand(cx, src_body, r.st, &src)?.flat().refs;
+                more.0.extend(apps.also_holds(g, &refs));
+                apps.holds_of(cx.facts, g, &more)
             } else {
                 HoldsKey::default()
             };
@@ -11279,6 +11375,20 @@ fn apply_value_at(
                         .map(|&q| cx.facts.wildcard(q))
                         .collect()
                 }
+                // The same for a run that a callee does (hole hunt round 61:
+                // `let f = m(&v); one(f)`).
+                Given::Opaque(..)
+                    if matches!(fv, FnVal::ParamResult(_) | FnVal::CaptureResult(_)) =>
+                {
+                    let mut refs = operand(cx, cb, st, callee)?.flat().refs;
+                    refs.extend(holds.refs);
+                    let (cells, held) = cell_values(cx, st, &refs)?;
+                    let refs: Vec<PlaceId> = refs.into_iter().collect();
+                    let behind = super::apply::held_closure(cx, st, &refs);
+                    (refs.iter().chain(&behind).chain(&cells).chain(&held))
+                        .map(|&q| cx.facts.wildcard(q))
+                        .collect()
+                }
                 Given::Opaque(..) => Vec::new(),
             };
             sigma.ret_ty = ret_ty;
@@ -11489,6 +11599,7 @@ fn apply_value_at(
                 muts: Vec::new(),
                 stores: Vec::new(),
                 rebinds: Vec::new(),
+                late_parts: BTreeSet::new(),
                 uses: Vec::new(),
                 once: Vec::new(),
                 once_args: Vec::new(),
@@ -11875,6 +11986,7 @@ fn apply_value_at(
                 muts,
                 stores,
                 rebinds: Vec::new(),
+                late_parts: BTreeSet::new(),
                 uses: Vec::new(),
                 once: Vec::new(),
                 once_args: Vec::new(),
@@ -12067,7 +12179,8 @@ fn apply_value_at(
                     for f in &summary.ret.fns {
                         if let (super::summary::RetFn::Capture(k), false) = (f, made) {
                             if let Some(cap) = decl.captures.get(*k as usize) {
-                                let x = place_value(cx, decl.maker, st, &cap.source)?;
+                                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                                let x = place_value(cx, decl.maker, &of, &cap.source)?;
                                 let x = x.flat();
                                 v.top.many |= x.many;
                                 if summary.ret.fns.len() == 1 {
@@ -12094,6 +12207,7 @@ fn apply_value_at(
             // The new value of each capture that the body rebinds on each
             // path: a whole local of the maker gets it (a strong update).
             let mut rebinds = Vec::new();
+            let mut late_parts: BTreeSet<Key> = BTreeSet::new();
             let mut whole: Vec<(u32, Key)> = Vec::new();
             for &k in summary.rebinds.iter().filter(|_| !made) {
                 let Some(cap) = decl.captures.get(k as usize) else {
@@ -12170,6 +12284,9 @@ fn apply_value_at(
                 }
                 whole.push((k, key));
                 rebinds.push((key, Tree::leaf(v)));
+                if summary.late_parts.contains(&k) {
+                    late_parts.insert(key);
+                }
             }
             // The other values that the body puts into a place of the caller
             // (a weak update).
@@ -12293,6 +12410,7 @@ fn apply_value_at(
                 muts,
                 stores,
                 rebinds,
+                late_parts,
                 uses,
                 once: Vec::new(),
                 once_args: Vec::new(),
@@ -12433,10 +12551,11 @@ fn apply_value_at(
                     // N1 of the second review of the ABC preview:
                     // `|| run(mk())`).
                     let src = Operand::Copy(cap.source.clone());
-                    let fns = reach_fns(cx, maker, st, &src)?;
+                    let of = cx.hx.waiting.of_maker(cx.p, maker, st);
+                    let fns = reach_fns(cx, maker, &of, &src)?;
                     let fns = if run.result {
                         let env: Vec<PlaceId> =
-                            reach_refs(cx, maker, st, &src)?.into_iter().collect();
+                            reach_refs(cx, maker, &of, &src)?.into_iter().collect();
                         results_of(cx, Run0 { env: &env, ..r }, &fns)?
                     } else {
                         fns
@@ -12677,7 +12796,8 @@ fn made_fns(
     if let Some((sb, src)) = source {
         let ty = place_ty(cx, sb, &src)?;
         if !matches!(cx.tys.try_get(ty), Some(Ty::Fn(_))) {
-            let fns = reach_fns(cx, sb, r.st, &Operand::Copy(src))?;
+            let of = cx.hx.waiting.of_maker(cx.p, sb, r.st);
+            let fns = reach_fns(cx, sb, &of, &Operand::Copy(src))?;
             if !fns.is_empty() {
                 return Ok(fns);
             }
@@ -12833,6 +12953,20 @@ fn behind_result(cx: &Cx<'_>, f: &FnVal, ret: &super::summary::Ret) -> Vec<super
     out.sort();
     out.dedup();
     out
+}
+
+/// True if `t` is a function type whose values give no reference and no
+/// function value to the code that runs them: no parameter and no result can
+/// hold one, and it states no effect (the callee can handle it and get a
+/// reference in an operation).
+fn gives_no_refs(tys: &TyTable, t: TyId) -> bool {
+    let Some(Ty::Fn(f)) = tys.try_get(t) else {
+        return false;
+    };
+    let plain = |t: TyId| {
+        !ir_props(tys, t).holds_refs && !crate::props::ir_has_fns(tys, t) && !tys.mentions_param(t)
+    };
+    plain(f.ret) && f.params.iter().all(|&x| plain(x)) && f.row.as_ref().is_none_or(Vec::is_empty)
 }
 
 /// The values that one run of each value of `level` gives back (part
@@ -13027,7 +13161,8 @@ fn capture_fns(
     };
     match decl.captures.get(k as usize) {
         Some(cap) if cap.mode != weft_ir::CaptureMode::ByMove => {
-            reach_fns(cx, decl.maker, r.st, &Operand::Copy(cap.source.clone()))
+            let of = cx.hx.waiting.of_maker(cx.p, decl.maker, r.st);
+            reach_fns(cx, decl.maker, &of, &Operand::Copy(cap.source.clone()))
         }
         // The closure owns the value of a `ByMove` capture: the value of the
         // closure holds the values of it (a `once` closure `f` stays `once`
@@ -13151,8 +13286,9 @@ fn capture_refs(
     match cap {
         Some((maker, cap)) if !made && cap.mode != weft_ir::CaptureMode::ByMove => {
             let src = Operand::Copy(cap.source.clone());
-            let mut out = reach_refs(cx, maker, r.st, &src)?;
-            for fv in reach_fns(cx, maker, r.st, &src)? {
+            let of = cx.hx.waiting.of_maker(cx.p, maker, r.st);
+            let mut out = reach_refs(cx, maker, &of, &src)?;
+            for fv in reach_fns(cx, maker, &of, &src)? {
                 out.extend(result_refs(cx, r, &fv, (&src, maker), &mut Vec::new())?);
             }
             Ok(out)
@@ -13247,7 +13383,8 @@ fn result_refs(
             continue;
         }
         let src = Operand::Copy(cap.source.clone());
-        for g in reach_fns(cx, decl.maker, r.st, &src)? {
+        let of = cx.hx.waiting.of_maker(cx.p, decl.maker, r.st);
+        for g in reach_fns(cx, decl.maker, &of, &src)? {
             out.extend(result_refs(cx, r, &g, (&src, decl.maker), seen)?);
         }
     }

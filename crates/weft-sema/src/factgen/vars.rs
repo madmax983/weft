@@ -74,6 +74,34 @@ pub enum VarKey {
     N(BodyId, LocalId, Place, u32),
 }
 
+impl VarKey {
+    /// The body of the variable.
+    #[must_use]
+    pub const fn body(&self) -> BodyId {
+        match self {
+            Self::S(b, _)
+            | Self::H(b, _)
+            | Self::U(b, _)
+            | Self::C(b, _)
+            | Self::E(b, _)
+            | Self::D(b, ..)
+            | Self::W(b, ..)
+            | Self::N(b, ..) => *b,
+        }
+    }
+
+    /// The local of the variable, if it has the value or a part of the value
+    /// of one local.
+    #[must_use]
+    pub const fn local(&self) -> Option<(BodyId, LocalId)> {
+        match self {
+            Self::H(b, q) | Self::U(b, q) | Self::W(b, q, _) => Some((*b, q.local)),
+            Self::S(b, l) | Self::C(b, l) | Self::N(b, l, ..) => Some((*b, *l)),
+            Self::E(..) | Self::D(..) => None,
+        }
+    }
+}
+
 /// The temporaries of the borrows of the `ByRef` captures of the closure
 /// aggregates of the bodies `comp`: each operand `move t` of a `ByRef`
 /// capture.

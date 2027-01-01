@@ -1,0 +1,61 @@
+// Hole hunt round 56: an extern function can read what a callback gives back
+// and give it to another callback. Its row states a change of it: `mut(f)`.
+extern fn look(f: fn() -> &Vec<u64>)
+extern fn change(f: fn() -> &Vec<u64>) / mut(f)
+extern fn pass(f: fn(&Vec<u64>), g: fn() -> &Vec<u64>)
+
+mod reads {
+    fn bad() / async, blocking {
+        let x: Vec<u64> = [1]
+        scope { s =>
+            s.spawn(|| { x[0] = 2 })
+            look(|| &x) //~ W0405
+        }
+    }
+
+    // The task writes another list.
+    fn ok() / async, blocking {
+        let x: Vec<u64> = [1]
+        let y: Vec<u64> = [1]
+        scope { s =>
+            s.spawn(|| { y[0] = 2 })
+            look(|| &x)
+        }
+    }
+}
+
+mod changes {
+    fn bad() {
+        let x: Vec<u64> = [1]
+        let r = &x[0]
+        change(|| &x)
+        print(r) //~ W0301
+    }
+
+    // `look` states no change.
+    fn ok() {
+        let x: Vec<u64> = [1]
+        let r = &x[0]
+        look(|| &x)
+        print(r)
+    }
+}
+
+mod passes {
+    fn bad() {
+        let x: Vec<u64> = [1]
+        let r = &x[0]
+        pass(|q| q.clear(), || &x) //~ W0405
+        print(r) //~ W0301
+    }
+
+    // The callback only reads the list.
+    fn ok() {
+        let x: Vec<u64> = [1]
+        let r = &x[0]
+        pass(|q| print(q.len()), || &x)
+        print(r)
+    }
+}
+
+fn main() { () }

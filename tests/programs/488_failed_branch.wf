@@ -1,0 +1,46 @@
+// Hole hunt round 48: a branch of a `fork` fails and stops the other branch.
+// The locals of the branches end before the clause of `Fail` runs.
+effect Run { fn go() }
+
+mod a_fork_in_a_clause {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { print(m) } } in {
+            handle Run {
+                fn go() {
+                    fork(|| { //~ W0301
+                        let x: Vec<u64> = [2]
+                        m = &x[0]
+                        sleep(5.ms)
+                        m = &v[0]
+                    }, || { fail("x"); () })
+                    resume(())
+                }
+            } in go()
+        }
+    }
+
+    // The list is outside the branch.
+    pub fn ok() / clock, par {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { print(m) } } in {
+            handle Run {
+                fn go() {
+                    fork(|| {
+                        m = &x[0]
+                        sleep(5.ms)
+                        m = &v[0]
+                    }, || { fail("x"); () })
+                    resume(())
+                }
+            } in go()
+        }
+    }
+}
+
+fn main() {
+    a_fork_in_a_clause.ok()
+}

@@ -408,7 +408,8 @@ fn the_phases_of_each_terminator_follow_ir_6_2() {
             ),
             "perform" | "join" => (&[Main, Ret], &[Main], &[Main, AbortValue], &[]),
             // A `Task` node for each branch and one where they end (plan
-            // stage F19).
+            // stage F19). The frames of the branches end on the abort path
+            // (hole hunt round 48).
             "fork" => {
                 let k = match &t {
                     TermKind::Fork { branches, .. } => u32::try_from(branches.len()).unwrap_or(0),
@@ -418,7 +419,12 @@ fn the_phases_of_each_terminator_follow_ir_6_2() {
                 v.extend((1..=k + 1).map(Phase::Task));
                 v.push(Ret);
                 assert_eq!(normal, v, "{name}: normal path");
-                (&[Main, Ret], &[Main], &[Main, AbortValue], &[])
+                (
+                    &[Main, Ret],
+                    &[Main, FrameEnd],
+                    &[Main, AbortValue, FrameEnd],
+                    &[],
+                )
             }
             "handle" => (&[Main, Exit, Post, PostValue], &[Main], &[Main], &[Landing]),
             "scope" => (&[Main, Exit, FrameEnd], &[Main], &[Main], &[]),
@@ -1542,6 +1548,7 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         | "call abort value (abort)"
         | "resume abort value (abort)"
         | "join abort value (abort)"
+        | "fork abort value (abort)"
         | "scope wait abort value (abort)" => (
             &[
                 "cfg_edge",
@@ -1584,6 +1591,7 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
             &[],
         ),
         "resume frame end (abort)" => (&["cfg_edge", "unwound_at"], &[]),
+        "fork frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at"], &[]),
         // Tasks (plan stage F18, `docs/ir.md` 6.4). `Main` of a `scope`:
         // the scope capability binds; the scope can abort (a cancel).
         "scope" => (&["cfg_edge", "rebound_at", "empty_at", "may_abort"], &[]),
@@ -1648,7 +1656,12 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
         // `Main` of a `fork` (plan stage F19): its abort; a branch starts
         // at its `Task` node as a spawn, and the last `Task` node ends the
         // branches; `Ret` binds the tuple of the results.
-        "fork" => (&["cfg_edge", "may_abort"], &[]),
+        // The clause of a local `Fail` handler for a branch that fails runs at
+        // `Main`, as for a `join` (hole hunt round 48).
+        "fork" => (
+            &["cfg_edge", "may_abort", "performs_at", "reads_at", "uses"],
+            &[],
+        ),
         // A node of a late slot of a call (plan stage R0z Z9c-B) has the
         // facts of a task node of a call.
         "fork task" | "call task" | "perform task" | "call task late" => (
@@ -1666,6 +1679,7 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
                 "rebound_at",
                 "overwrites",
                 "task",
+                "scope_end",
             ],
             &[],
         ),
@@ -1783,7 +1797,14 @@ fn check_templates(f: &FnFacts, what: &str) -> BTreeMap<String, BTreeSet<&'stati
     let after_abort = |label: &str, rel: &str| {
         let cleanup = label == "dead" || label == "goto" || label.starts_with("unwind ");
         let changes = ["mutates_at", "moved_at", "rest_linear", "multi_at"].contains(&rel);
-        changes && (cleanup || label.ends_with("(abort)"))
+        // The locals of a clause that stops, or that waits when the handled
+        // code stops, end there (`handlers::abort_changes`, programs 492, 494).
+        let changes = changes || rel == "releases_at";
+        // The clause of `Fail` for a failed task runs after the scope body
+        // unwinds: its uses are at the last node of the body
+        // (`handlers::stop_uses`, programs 486, 488).
+        let clause = label.starts_with("unwind ") && rel == "uses";
+        clause || (changes && (cleanup || label.ends_with("(abort)")))
     };
     for (n, rels) in node_rels(f) {
         let label = f.node(n).kind.clone();
@@ -3189,7 +3210,20 @@ fn a_child_failure_aborts_to_the_local_fail_handler_and_a_cancel_past_the_functi
         let copy = table
             .first(body, u, d)
             .expect("a cleanup copy for the handler");
-        assert!(facts.cfg_edge.contains(&(av, copy)));
+        // The frames of the branches of a `fork` end before the cleanup copy.
+        let last = match blk.term.kind {
+            TermKind::Fork { .. } => {
+                let end = table.get(NodeKey {
+                    phase: Phase::FrameEnd,
+                    ..key
+                });
+                let end = end.expect("the end of the frames of the branches");
+                assert!(facts.cfg_edge.contains(&(av, end)));
+                end
+            }
+            _ => av,
+        };
+        assert!(facts.cfg_edge.contains(&(last, copy)));
         assert!(
             table.first(body, u, PAST).is_some(),
             "and one past the function"

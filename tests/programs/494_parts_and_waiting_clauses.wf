@@ -1,0 +1,175 @@
+// Hole hunt round 57.
+//
+// 1. A clause waits at its `resume`, and an abort of the handled code goes past
+//    its handler. The frame of the clause ends there.
+// 2. A clause stores a reference and makes it invalid before it waits, and the
+//    closure that performs stops.
+// 3. A closure gives a variable a new value, and then stores into a part of it.
+effect Run { fn go(k: u64) }
+effect Stop { fn stop() }
+struct Hold<T> { r: T, n: u64 }
+struct Job { run: fn(), n: u64 }
+
+mod an_abort_ends_a_clause_that_waits {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let m = &v[0]
+        handle Stop { fn stop() { () } } in {
+            handle Run {
+                fn go(k) {
+                    let x: Vec<u64> = [k]
+                    m = &x[0]
+                    resume(())
+                }
+            } in {
+                go(1)
+                stop()
+            }
+            m = &v[0]
+        }
+        print(m) //~ W0301
+    }
+
+    // The code after the abort gives the variable a good value.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let m = &v[0]
+        handle Stop { fn stop() { () } } in {
+            handle Run {
+                fn go(k) {
+                    let x: Vec<u64> = [k]
+                    m = &x[0]
+                    resume(())
+                }
+            } in {
+                go(1)
+                stop()
+            }
+        }
+        m = &v[0]
+        print(m)
+    }
+}
+
+mod a_closure_stops_after_a_change_of_a_clause {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let h = Hold { r: &v[0], n: 1 }
+        handle Stop { fn stop() { () } } in {
+            handle Run {
+                fn go(k) {
+                    h.r = &w[0]
+                    w.clear()
+                    resume(())
+                }
+            } in {
+                let run = || {
+                    go(1)
+                    stop()
+                }
+                run()
+                h.r = &v[0]
+            }
+        }
+        print(h.r) //~ W0301
+    }
+
+    // The clause gives the variable a good value before it waits.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let h = Hold { r: &v[0], n: 1 }
+        handle Stop { fn stop() { () } } in {
+            handle Run {
+                fn go(k) {
+                    h.r = &w[0]
+                    w.clear()
+                    h.r = &v[0]
+                    resume(())
+                }
+            } in {
+                let run = || {
+                    go(1)
+                    stop()
+                }
+                run()
+                h.r = &v[0]
+            }
+        }
+        print(h.r)
+    }
+}
+
+mod a_store_into_a_field_after_the_new_value {
+    fn bad() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let h = Hold { r: &v[0], n: 1 }
+        let set = || {
+            h = Hold { r: &v[0], n: 2 }
+            h.r = &w[0]
+        }
+        set()
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            print(h.r) //~ W0405
+        }
+    }
+
+    // The new value comes last.
+    pub fn ok() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let h = Hold { r: &v[0], n: 1 }
+        let set = || {
+            h.r = &w[0]
+            h = Hold { r: &v[0], n: 2 }
+        }
+        set()
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            print(h.r)
+        }
+    }
+}
+
+mod a_store_into_an_element_after_the_new_value {
+    fn bad() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let xs = [&v[0]]
+        let set = || {
+            xs = [&v[0]]
+            xs[0] = &w[0]
+        }
+        set()
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            print(xs[0]) //~ W0405
+        }
+    }
+}
+
+mod a_function_value_in_a_part {
+    fn bad() / async {
+        let w: Vec<u64> = [2]
+        let h = Job { run: || (), n: 1 }
+        let set = || {
+            h = Job { run: || (), n: 2 }
+            h.run = || print(w[0])
+        }
+        set()
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            let f = h.run
+            f() //~ W0405
+        }
+    }
+}
+
+fn main() / async {
+    an_abort_ends_a_clause_that_waits.ok()
+    a_closure_stops_after_a_change_of_a_clause.ok()
+    a_store_into_a_field_after_the_new_value.ok()
+}

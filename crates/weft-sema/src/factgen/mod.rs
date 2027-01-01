@@ -1172,7 +1172,7 @@ pub fn emit_parts(
         // the analysis found: they get re-entry edges, and the analysis runs
         // again with their cycles (plan stage F16).
         let new = new_rows(&hx, &mut known);
-        if new.is_empty() {
+        if new.is_empty() && !hx.waiting.stale {
             real_row_cycles(&mut cycles, p, &comp, &hx);
             break st;
         }
@@ -1302,6 +1302,7 @@ pub fn emit_parts(
             task_end_list: Vec::new(),
             task_frames: Vec::new(),
             last: (!closures.is_empty()).then(crate::analysis::State::new),
+            runtime_starts: a.decls.get(index).is_some_and(|d| d.started),
             aborts: std::collections::BTreeSet::new(),
             union: (!closures.is_empty()).then(crate::analysis::State::new),
             sites: Some(seed_sites.direct.values().map(|&k| (k, None)).collect()),
@@ -1622,6 +1623,7 @@ pub fn emit_parts(
         &fn_inherited,
         &clause_task_ids(&hx.wait_tasks),
     );
+    hx.stop_uses = handlers::stop_uses(p, &tys, sums, &table, &hx.runs);
     let late = handlers::project(
         &handlers::Tables {
             p,
@@ -3311,23 +3313,53 @@ fn uses_of(facts: &FnFacts, root: PlaceId) -> std::collections::BTreeSet<weft_fa
     .collect()
 }
 
+/// The nodes that read a reference out of the value at root `value`: the
+/// body has a copy of the reference after the node, and gives it back or
+/// stores it (hole hunt round 62). What the reference points into has a root
+/// of its own ([`uses_of`]).
+fn copies_from(
+    (p, tys): (&weft_ir::Program, &mut weft_ir::TyTable),
+    (facts, roots): (&FnFacts, &alpha::Roots),
+    value: PlaceId,
+) -> Vec<weft_facts::NodeId> {
+    let of = |q: PlaceId| facts.places.get(q.index()).map(|x| x.root);
+    let mut known = std::collections::BTreeMap::new();
+    facts
+        .reads_at
+        .iter()
+        .filter(|&&(_, q)| of(q) == of(value))
+        .filter(|&&(_, q)| {
+            *known
+                .entry(q)
+                .or_insert_with(|| roots.gives_refs(p, tys, facts, q))
+        })
+        .map(|&(n, _)| n)
+        .collect()
+}
+
 /// The reads of the references in the captures of closure body `cb`. A new
 /// value of the capture ends the reference that it had at the entry. The
 /// references behind a captured reference have a root of their own.
 fn capture_reads(
     p: &weft_ir::Program,
+    tys: &mut weft_ir::TyTable,
     (facts, roots, cb): (&FnFacts, &alpha::Roots, weft_ir::BodyId),
 ) -> Vec<LateReads> {
     let part = |q: PlaceId| roots.env_part(facts, cb, q);
     let held = capture_roots(p, roots, cb);
-    let deep = held
-        .iter()
-        .filter_map(|&(k, _)| roots.capture_deep_at(cb, k))
-        .map(|root| LateReads {
+    let mut deep = Vec::new();
+    for &(k, value) in &held {
+        let Some(root) = roots.capture_deep_at(cb, k) else {
+            continue;
+        };
+        let mut reads = uses_of(facts, root);
+        reads.extend(copies_from((p, tys), (facts, roots), value));
+        deep.push(LateReads {
             root,
-            reads: uses_of(facts, root),
+            reads,
             ends: std::collections::BTreeSet::new(),
         });
+    }
     held.iter()
         .map(|&(k, root)| LateReads {
             root,
@@ -3375,9 +3407,13 @@ fn param_reads(
         if !crate::analysis::apply::many_refs(tys, inner, false) {
             continue;
         }
+        let mut reads = uses_of(facts, root);
+        if let Some(value) = roots.param_of(b, i) {
+            reads.extend(copies_from((p, tys), (facts, roots), value));
+        }
         out.push(LateReads {
             root,
-            reads: uses_of(facts, root),
+            reads,
             ends: std::collections::BTreeSet::new(),
         });
     }
@@ -3543,6 +3579,7 @@ fn fresh_handlers(hx: &mut crate::analysis::clause::Handlers) -> crate::analysis
     out.escapes = std::mem::take(&mut hx.escapes);
     out.seed_ok = std::mem::take(&mut hx.seed_ok);
     out.seed_given = std::mem::take(&mut hx.seed_given);
+    out.waiting = hx.waiting.carry_over();
     out
 }
 
@@ -3832,7 +3869,8 @@ fn env_value(
                 Tree::leaf(AbsVal::refs([cx.roots.capture(cx.facts, cb, k32, &name)]))
             }
             (CaptureMode::ByRef, Some(st)) => {
-                let a = crate::analysis::transfer::alpha(cx, decl.maker, st, &cap.source)?;
+                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                let a = crate::analysis::transfer::alpha(cx, decl.maker, &of, &cap.source)?;
                 Tree::leaf(AbsVal::refs(a.places))
             }
             // A value of a type parameter can be or hold a reference: the
@@ -3845,7 +3883,8 @@ fn env_value(
                 Tree::leaf(v)
             }
             (CaptureMode::ByMove, Some(st)) => {
-                crate::analysis::transfer::place_value(cx, decl.maker, st, &cap.source)?
+                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                crate::analysis::transfer::place_value(cx, decl.maker, &of, &cap.source)?
             }
             // A `Kept` reference points into the `CaptureHeld` root, as a
             // reference through the capture does (stage F12).
@@ -4010,7 +4049,7 @@ fn closure_summary(
             (env, states)
         };
         let new = new_rows(&hx, &mut known);
-        if new.is_empty() {
+        if new.is_empty() && !hx.waiting.stale {
             real_row_cycles(&mut cycles, p, &comp, &hx);
             break r;
         }
@@ -4132,6 +4171,7 @@ fn closure_summary(
             task_end_list: Vec::new(),
             task_frames: Vec::new(),
             last: Some(crate::analysis::State::new()),
+            runtime_starts: false,
             aborts: std::collections::BTreeSet::new(),
             union: Some(crate::analysis::State::new()),
             sites: None,
@@ -4272,6 +4312,7 @@ fn closure_summary(
         // The clauses of the handlers outside the closure run at the node
         // that runs the closure: not in these facts.
         hx.runs.retain(|r| comp.contains(&r.clause));
+        hx.stop_uses = handlers::stop_uses(p, &tys, sums, &table, &hx.runs);
         let late = handlers::project(
             &handlers::Tables {
                 p,
@@ -4353,7 +4394,7 @@ fn closure_summary(
     let mut self_kept = self_kept(&facts, &closure_run_lends);
     self_kept.extend(task_pairs(&facts));
     self_kept.extend(call_pairs(&facts));
-    let mut late_reads = capture_reads(p, (&facts, &roots, cb));
+    let mut late_reads = capture_reads(p, &mut tys, (&facts, &roots, cb));
     late_reads.extend(param_reads(p, &mut tys, (&facts, &roots, cb)));
     let waiting = Waiting {
         p,
@@ -4894,7 +4935,7 @@ fn emit_closure(
         };
         let new = new_rows(&hx, &mut known);
         let rows_comp: &[weft_ir::BodyId] = if nested { unit } else { &[cb] };
-        if new.is_empty() {
+        if new.is_empty() && !hx.waiting.stale {
             real_row_cycles(&mut cycles, p, rows_comp, &hx);
             break r;
         }
@@ -4967,6 +5008,7 @@ fn emit_closure(
         task_end_list: Vec::new(),
         task_frames: Vec::new(),
         last: None,
+        runtime_starts: false,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
         sites: None,
@@ -5153,6 +5195,7 @@ fn merge_handlers(
     into.early_aborts.append(&mut from.early_aborts);
     into.ret_aborts.append(&mut from.ret_aborts);
     into.land_uses.append(&mut from.land_uses);
+    into.stop_uses.append(&mut from.stop_uses);
     into.after_runs.append(&mut from.after_runs);
     into.maker_cap_nodes.append(&mut from.maker_cap_nodes);
     into.all_caps.append(&mut from.all_caps);
@@ -5502,6 +5545,7 @@ fn emit_clause(
         task_end_list: Vec::new(),
         task_frames: Vec::new(),
         last: None,
+        runtime_starts: false,
         aborts: std::collections::BTreeSet::new(),
         union: Some(crate::analysis::State::new()),
         sites: None,
@@ -6785,8 +6829,28 @@ fn emit_block(
         phase,
         dest,
     };
+    // No code runs after the end of a body that the runtime starts: no
+    // closure of an inner body sees the last values of its variables there
+    // (hole hunt round 67).
+    let over = em.runtime_starts
+        && bid == em.body
+        && matches!(
+            blk.term.kind,
+            weft_ir::TermKind::Return | weft_ir::TermKind::UnwindExit
+        );
     if let Some(u) = em.union.as_mut() {
-        u.join(&st);
+        if over {
+            let mut end = st.clone();
+            for l in 0..body.locals.len() {
+                let k = (bid, weft_ir::LocalId(u32::try_from(l).unwrap_or(u32::MAX)));
+                if transfer::keeper(em.p, k) == Some(transfer::Keeper::Inner) {
+                    end.clear(k, &[]);
+                }
+            }
+            u.join(&end);
+        } else {
+            u.join(&st);
+        }
     }
     if let Some(slot) = em.sites.as_mut().and_then(|m| m.get_mut(&(bid, block))) {
         match slot {
@@ -7045,7 +7109,7 @@ fn emit_block(
                 main: n,
                 ret: table.get(at(Phase::Ret, NORMAL)),
                 frame_end: None,
-                aborts: Vec::new(),
+                aborts,
                 may_abort: !dests.is_empty(),
                 values,
                 local_code: true,

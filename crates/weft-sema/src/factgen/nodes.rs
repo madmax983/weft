@@ -431,16 +431,15 @@ pub fn abort_phases(t: &TermKind, value: bool) -> Vec<Phase> {
     use Phase::{AbortValue, FrameEnd, Main};
     let mut v = vec![Main];
     match t {
-        TermKind::Call { .. } | TermKind::Resume { .. } => {
+        // The frames of the branches of a `fork` end before its abort goes on
+        // (hole hunt round 48).
+        TermKind::Call { .. } | TermKind::Resume { .. } | TermKind::Fork { .. } => {
             if value {
                 v.push(AbortValue);
             }
             v.push(FrameEnd);
         }
-        TermKind::Perform { .. }
-        | TermKind::Join { .. }
-        | TermKind::Fork { .. }
-        | TermKind::ScopeWait { .. } => {
+        TermKind::Perform { .. } | TermKind::Join { .. } | TermKind::ScopeWait { .. } => {
             if value {
                 v.push(AbortValue);
             }
@@ -1077,8 +1076,10 @@ impl NodeTable {
             phase,
             dest: NORMAL,
         };
-        for (i, d) in p.handlers.iter().enumerate() {
-            let h = weft_ir::HandlerId(u32::try_from(i).unwrap_or(u32::MAX));
+        for h in frames.reentry_handlers() {
+            let Some(d) = p.handlers.get(h.index()) else {
+                continue;
+            };
             let nodes: Vec<(BodyId, BlockId)> = frames
                 .reentries(h)
                 .iter()
@@ -1136,6 +1137,10 @@ impl NodeTable {
         root: BodyId,
         rows: &[(BodyId, BlockId)],
     ) {
+        // The body of a function can be long, and each clause comes here.
+        if rows.is_empty() {
+            return;
+        }
         let Some(b) = p.bodies.get(root.index()) else {
             return;
         };
@@ -1370,6 +1375,9 @@ impl NodeTable {
         root: BodyId,
         handles: &[(BodyId, BlockId)],
     ) {
+        if handles.is_empty() {
+            return;
+        }
         let Some(b) = p.bodies.get(root.index()) else {
             return;
         };

@@ -6132,6 +6132,8 @@ fn one_body_with(
     // The starts of the locals at the nodes whose `Live` binds a variable:
     // the node and the `Alloc`.
     let mut live_allocs: Vec<(usize, EmbedInstr)> = Vec::new();
+    // The uses at a node that ends a local: the node and the uses.
+    let mut late_calls: Vec<(usize, EmbedInstr)> = Vec::new();
     // The borrows through a reference into an `Rc` object (`rc_via_ref`):
     // the node and the handle root.
     let mut via_handles: Vec<(usize, usize)> = Vec::new();
@@ -6606,8 +6608,15 @@ fn one_body_with(
             // B1+: `Live(l)` is an `Alloc` of the root of `l`, and `Dead(l)`
             // on a normal path is a `Free` (`frees_at`). A kill there (the
             // parts of the old value of the local) is an end.
-            if !uses.get(n).is_none_or(Vec::is_empty) {
-                return Err("a start or an end of a local with a use");
+            // The use of a clause that runs before the local ends (hole hunt
+            // round 47): a new node right before the end has the use.
+            let used = uses.get(n).map_or(&[][..], Vec::as_slice);
+            if !used.is_empty() {
+                if matches!(i, EmbedInstr::Alloc { .. }) || used.iter().any(|&v| is_clo(v)) {
+                    return Err("a start or an end of a local with a use");
+                }
+                let args = used.iter().map(|&v| (v, false)).collect();
+                late_calls.push((n, EmbedInstr::Call { args }));
             }
             i
         } else {
@@ -7755,7 +7764,7 @@ fn one_body_with(
     if any_temps {
         temp_gens(&mut out, &groups, &clos, vars.len());
     }
-    for (n, a) in live_allocs {
+    for (n, a) in live_allocs.into_iter().chain(late_calls) {
         insert_before(&mut out, n, a);
     }
     for j in &joins {
@@ -8205,6 +8214,23 @@ fn one_body_with(
     if loose_load.get() && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         return Err(LOAD_OTHERS);
     }
+    // A closure that a clause stored runs in this body and reads a reference
+    // local of the clause: no node of this body binds that local.
+    let of_clause = |v: usize| {
+        local_of(v).is_some_and(|k| {
+            let mut clauses = p.handlers.iter().flat_map(|h| h.clauses.iter());
+            clauses.any(|c| c.1 == k.0)
+        })
+    };
+    let shared = m.nodes.iter().any(|d| match &d.instr {
+        EmbedInstr::Invoke { args, .. } | EmbedInstr::CallClo { args, .. } => args
+            .iter()
+            .any(|&(v, _)| of_clause(v) && !m.nodes.iter().any(|x| binds(&x.instr, v))),
+        _ => false,
+    });
+    if shared && !embed_errors(&m).is_empty() {
+        return Err(CLAUSE_LOCAL);
+    }
     // The new variables of `reentered_rets` are not results.
     if first_arg > first_new && (!embed_errors(&m).is_empty() || !accepts(&m)) {
         let mut m = m;
@@ -8223,6 +8249,12 @@ fn one_body_with(
     }
     Ok((m, index, rc_borrows))
 }
+
+/// A run of a closure value that reads a reference local of a clause, in a
+/// body that is not the clause: `clear = || a.clear()` in a clause with the
+/// local `a: &Vec<u64>`, and `clear()` after the `handle`. The mirror of the
+/// body has no binding of `a`.
+const CLAUSE_LOCAL: Out = "a run of a closure value that reads a reference local of a clause";
 
 /// A `Ret` node with edges from more than its call and the `Copy` nodes of
 /// a re-entry, or a `Ret` node of a re-entry that the mirror does not hold
@@ -10828,6 +10860,7 @@ fn insert_before(out: &mut Vec<EmbedNode>, n: usize, instr: EmbedInstr) {
             (vec![dst], Vec::new())
         }
         EmbedInstr::Child { dst, src, .. } => (vec![dst], vec![src]),
+        EmbedInstr::Call { ref args } => (Vec::new(), args.iter().map(|a| a.0).collect()),
         _ => (Vec::new(), Vec::new()),
     };
     out.push(EmbedNode {

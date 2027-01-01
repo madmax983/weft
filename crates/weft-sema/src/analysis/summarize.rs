@@ -2214,7 +2214,10 @@ fn generic_values(ir: &weft_ir::Program, tys: &TyTable, body: BodyId) -> Vec<Gen
     let mut table = tys.clone();
     let mut found: Vec<(u32, bool, weft_ir::TyId)> = Vec::new();
     if let Some(b) = ir.body(body) {
-        for (i, l) in (0u32..).zip(&b.params) {
+        // The first parameter of a closure body is its environment: the
+        // interface counts the arguments after it (`closure_place`).
+        let env = usize::from(ir.closure_of(body).is_some());
+        for (i, l) in (0u32..).zip(b.params.iter().skip(env)) {
             found.extend(b.local(*l).map(|d| (i, false, d.ty)));
         }
     }
@@ -2881,6 +2884,65 @@ fn rebound_captures(
         .collect()
 }
 
+/// The part `late_parts` of a closure summary: the captures of closure `decl`
+/// that can get a store into a part after the last whole new value, on some
+/// path from the entry of body `b` to a `Return` (hole hunt round 57).
+///
+/// A store through a reference, and each terminator that runs code, can be a
+/// store into a part of each capture.
+fn late_parts(b: &weft_ir::Body, decl: &weft_ir::ClosureDecl) -> std::collections::BTreeSet<u32> {
+    use std::collections::BTreeSet;
+    use weft_ir::{Proj, StmtKind, TermKind};
+    let all = || (0..decl.captures.len()).filter_map(|k| u32::try_from(k).ok());
+    let env = b.params.first().copied();
+    let store = |set: &mut BTreeSet<u32>, q: &weft_ir::Place| {
+        if let Some(k) = whole_capture(b, decl, q) {
+            set.remove(&k);
+        } else if let (true, Some(Proj::Field(f))) = (Some(q.local) == env, q.proj.first()) {
+            set.insert(f.0);
+        } else if q.has_deref() {
+            set.extend(all());
+        }
+    };
+    let order = weft_ir::order::reverse_post_order(b);
+    let mut at: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); b.blocks.len()];
+    let mut out: BTreeSet<u32> = BTreeSet::new();
+    let mut changed = true;
+    // The sets only grow, so this ends.
+    while changed {
+        changed = false;
+        for &bid in &order {
+            let blk = b.blocks.get(bid.index()).filter(|x| !x.cleanup);
+            let (Some(blk), Some(start)) = (blk, at.get(bid.index())) else {
+                continue;
+            };
+            let mut set = start.clone();
+            for s in &blk.stmts {
+                if let StmtKind::Assign(q, _) = &s.kind {
+                    store(&mut set, q);
+                }
+            }
+            match &blk.term.kind {
+                TermKind::Goto(_) | TermKind::Switch { .. } | TermKind::Unreachable => {}
+                TermKind::Return => out.extend(set.iter().copied()),
+                TermKind::Call { dest, .. } => {
+                    set.extend(all());
+                    store(&mut set, dest);
+                }
+                _ => set.extend(all()),
+            }
+            for to in blk.term.kind.normal_successors() {
+                if let Some(slot) = at.get_mut(to.index()) {
+                    let had = slot.len();
+                    slot.extend(set.iter().copied());
+                    changed |= slot.len() != had;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The part `late_muts` of a closure summary: the interface places that the
 /// facts `facts` change or lend at the nodes that come after a node of
 /// `rebind_nodes` of a capture in `rebinds` (on some path). A call gives the
@@ -3383,6 +3445,8 @@ pub fn closure(
         .collect();
     out.moves = moved_captures(b, decl);
     out.rebinds = rebound_captures(b, decl);
+    out.late_parts = late_parts(b, decl);
+    out.late_parts.retain(|k| out.rebinds.contains(k));
     out.late_muts = late_muts(facts, &out.rebinds, fv.rebind_nodes, &place);
     // The values that the body puts into interface places, and the result. A
     // result of a value of the interface has no place of its own (`|| f()`

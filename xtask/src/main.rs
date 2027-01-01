@@ -48,6 +48,11 @@ enum Task {
     Clippy,
     /// `cargo test --workspace`.
     Test,
+    /// One part of the tests of `cargo test --workspace`.
+    TestPart {
+        /// The part, from 1.
+        part: usize,
+    },
     /// `cargo doc --workspace --no-deps` with `-D warnings`.
     Doc,
     /// The random agreement test in release, with more cases.
@@ -248,6 +253,7 @@ fn run(task: Task) -> Result<()> {
         Task::Fmt => rust::fmt(root),
         Task::Clippy => rust::clippy(root),
         Task::Test => rust::test(root),
+        Task::TestPart { part } => coverage::test_part(root, part),
         Task::Doc => rust::doc(root),
         Task::Agreement => rust::agreement(root),
         Task::Scale => rust::scale(root),
@@ -386,12 +392,13 @@ mod tests {
 
     #[test]
     fn each_task_parses() {
-        let lines: [&[&str]; 30] = [
+        let lines: [&[&str]; 31] = [
             &["ci", "rust"],
             &["ci", "verus", "--verus-dir", "v"],
             &["fmt"],
             &["clippy"],
             &["test"],
+            &["test-part", "2"],
             &["doc"],
             &["agreement"],
             &["scale"],

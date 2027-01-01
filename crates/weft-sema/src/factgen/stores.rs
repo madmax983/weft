@@ -371,7 +371,10 @@ fn written(p: &Program, key: NodeKey) -> Option<Vec<(BodyId, StoreKind, Place)>>
             Phase::Main,
         )
         | (
-            TermKind::Call { .. } | TermKind::Resume { .. } | TermKind::Scope { .. },
+            TermKind::Call { .. }
+            | TermKind::Resume { .. }
+            | TermKind::Scope { .. }
+            | TermKind::Fork { .. },
             Phase::FrameEnd,
         )
         | (

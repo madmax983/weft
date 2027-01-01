@@ -2239,7 +2239,8 @@ and the call applies no summary of the block.
 ### 5.31 `with_timeout` [2.30]
 
 A call. Its summary runs the closure exactly once; the call can abort and perform `fail`
-through the capabilities at the call. A block that resumes the continuation of the clause
+through the capabilities at the call. The result is the result of the closure: it holds
+the places and the function values that the closure gives back (part `ret` of 6.7). A block that resumes the continuation of the clause
 around the call is a runtime resume node (plan stage R0z Z4b, 6.1); the deadline then
 cuts the rest of the handled body at a wait, or holds when the `resume` returns (ADR
 0010), and the call fails.
@@ -3424,7 +3425,8 @@ pub struct NodeKey {
 | --- | --- | --- |
 | `Call`, `Resume` | `Main` → `Ret` → `FrameEnd` → next | `Main` → [`AbortValue(d)` if `d` is a local handler whose clause gives a value] → `FrameEnd(d)` → the cleanup copy for `d` |
 | `Perform` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)`] → the cleanup copy for `d` |
-| `Join`, `Fork` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
+| `Join` | `Main` → `Ret` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler: a child failure, 6.5] → the cleanup copy for `d` |
+| `Fork` | `Main` → a node for each branch → `Ret` → next | as `Join`, with `FrameEnd(d)` (the frames of the branches) before the cleanup copy for `d` |
 | `Handle` | `Main` → (the spliced handled body) → `Exit` → `Post` → `PostValue` → next; [`Post` → `Copy` → `Post` if a clause can run more than once] | the end of an abort to this handler: `Landing` → next; [`Landing` → `Post` if other clauses can wait at their `resume`] |
 | `Scope` | `Main` → (the spliced scope body) → `Exit` → `FrameEnd` → next | through the chain of the scope body to the cleanup copy of the `Scope` |
 | `ScopeWait` | `Main` → next | `Main` → [`AbortValue(d)` if `d` is a local `Fail` handler] → the cleanup copy for `d` |
@@ -4210,7 +4212,8 @@ As built (hole hunt round 14, one value with two references into one place).
   W0312. The same for one capture of a closure (`one_value_pairs`).
 - The references behind a parameter or behind a captured reference are in no variable. Each
   node that uses a place of their root is a use (`kept_by_reads`, `param_reads`): a read, a
-  change or a move.
+  change or a move. A node that reads such a reference out of the value that holds it has a
+  copy of it, so it is a use too (`copies_from`, hole hunt round 62).
 - `Sigma::twins` compares a value of two type parameters with itself
   (`fn f<A, B>(g: fn(A, B), t: (A, B))`). The place itself counts only if two parts of the
   argument can point into it (`Sigma::twice`).
@@ -4228,7 +4231,10 @@ As built (plan stage R0f: task runs, a value of a caller that a callee runs as a
   (`templates::call_tasks`). The worst way: a foreign function (an `extern fn`) runs each
   value on another thread (`thread`: W0401, W0403), two tasks at one time (`twice`:
   W0405, W0502), at the same time as its other values, while it changes and reads each
-  place that it gets (`sig::foreign_fn_parts`, `TaskHow::no_body`); a function of the
+  place that it gets (`sig::foreign_fn_parts`, `TaskHow::no_body`), reads what each value
+  gives back and gives it to each value (`Run::ret_read`, `Run::from`, hole hunt round 56),
+  and changes it if the row has `mut(f)` for the parameter `f` of the value
+  (`Run::ret_changed`); a function of the
   prelude (`http.serve`) runs it so, but not on another thread (the runtime pins its
   tasks, as the old lowering). Code of a caller (a run as a task with no task of the body,
   `summarize::apply_hows`) runs it on another thread, at the same time as the other values
@@ -5040,6 +5046,14 @@ P.Main ──► [P.FrameEnd(d)] ──► cleanup copies from P up to H for d �
   W0504), or past the function through `Row(Fail)`. A failure in the body of
   `with_timeout` and a timeout resolve `Fail` the same way at the call (5.31). The old
   lowering has this rule in `raise_here`.
+- A child failure also stops the code of its scope at each other node that can wait: an
+  operation of the runtime (`sleep`), or a call of code that can wait (ADR 0010). The
+  destination is that of `ScopeWait` of the scope. Each scope with a task around the node
+  counts, up to the function or the closure (`frames::open_scopes`, hole hunt round 43).
+- The clause of `Fail` for a child failure runs after the code of the scope unwinds: its uses are also uses at the last
+  node of the unwinding of the scope body (`Handlers::stop_uses`, hole hunt round 46) or, if the scope is in
+  a callee, at the first node of the cleanup code after the call (round 47). A `fork` is as a call here: its abort path
+  has a `FrameEnd` node, where the frames of the branches end (round 48).
 
 The fact generator makes one copy of the cleanup chain of each frame between `P` and a
 destination for that destination (`NodeKey::dest`). An abort to `h` never reaches the
@@ -6373,6 +6387,7 @@ the body that leaves it), `Caller` (a place of a caller), `Group(adt)`.
 | `forks` | the type parameters of values that a `fork` branch of the body captures (plan stage F20, OL-NR-ptrfork): a nonportable type argument, or a closure in an argument of the type that holds a nonportable value, is W0401 at a call | none (the old pipeline misses OL-NR-ptrfork) |
 | `uses`, `moves` | the environment fields and upvars that the body uses or moves when it runs | `late_join` uses, `moved_captures` |
 | `rebinds` | the `ByRef` captures and upvars that the body gives a whole new value on each path to its `Return` (a must part). At the run node they get `rebound_at` at `Ret`, before the `points_into` of the new value from `stores`, so an old place does not stay (F3-11). A path that can abort has no `Ret`, so it needs no new value | none (F3-11 is open today) |
+| `late_parts` | the captures of `rebinds` that can get a store into a part (`h.r = b`) after the last whole new value, on some path to a `Return`. The run node applies the stores of `puts` into such a part again after the new value (hole hunt round 57) |
 | `uniq_needs` | interface places that the body gives to a `@ uniq` parameter | `uniq_needs` |
 | `only_self` | each change of the body is below its first parameter (`writes_via` at a method call, QA6) | `note_via_call` |
 | `held_results` | the results of runs of values of the interface that the body holds across code of a caller (plan stage R0z GENERIC, `factgen::gret`): the value whose result it holds, the values that run while it holds the result, and if other code of a caller runs then (an operation of a handler of a caller, a task). A result of a type that names a type parameter points into a root of its own (`Role::Gret`), which no node changes. The body holds it where a variable that points into the root is live, or after a call that gets it and changes a place behind a parameter (`s.push(k())`). A call whose type arguments make the result hold a reference gives a node of its own `call_arg` of what the value of the result gives back and `call_mut` of what the other values change (W0312). The summary of a closure has the part too: the node that runs a closure of another function checks it (`Applied::held`, hole hunt round 30). `threads` has what other tasks use while one task or the body changes such a result (hole hunt round 31): the values that read, the values whose results are read, and `twice` for two tasks with the result of one value | the W0312 of a function argument whose result points into a place that another function argument changes |

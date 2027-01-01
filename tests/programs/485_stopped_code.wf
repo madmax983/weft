@@ -1,0 +1,98 @@
+// Hole hunt round 43: code that stops in the middle leaves its changes behind.
+// The code after the stop gives the variable a good reference again, but it
+// does not run.
+effect Stop { fn stop() }
+effect Run { fn go() }
+
+// The clause of `Run` stops at `stop()`: its local ends there.
+mod a_clause_stops {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let m: (&Vec<u64>, u64) = (&v, 1)
+        handle Stop { fn stop() { () } } in {
+            handle Run {
+                fn go() {
+                    let x: Vec<u64> = [2]
+                    m.0 = &x
+                    stop()
+                    m.0 = &v
+                    resume(())
+                }
+            } in go()
+        }
+        print(m.0[0]) //~ W0301
+    }
+
+    // The variable has the good reference before the stop.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: (&Vec<u64>, u64) = (&v, 1)
+        handle Stop { fn stop() { () } } in {
+            handle Run {
+                fn go() {
+                    m.0 = &w
+                    stop()
+                    m.0 = &v
+                    resume(())
+                }
+            } in go()
+        }
+        print(m.0[0])
+    }
+}
+
+// The task fails while the scope body sleeps. The scope body stops there, and
+// the clause of `Fail` ends the scope.
+mod a_failed_task_stops_the_scope {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { () } } in {
+            scope { s =>
+                s.spawn(|| { fail("x"); () })
+                v.clear()
+                sleep(5.ms)
+                m = &w[0]
+            }
+        }
+        print(m) //~ W0301
+    }
+
+    // Nothing changes the list before the scope body waits.
+    pub fn ok() / clock {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { () } } in {
+            scope { s =>
+                s.spawn(|| { fail("x"); () })
+                sleep(5.ms)
+                m = &w[0]
+            }
+        }
+        print(m)
+    }
+
+    // The scope body has no task: nothing stops it at the `sleep`.
+    pub fn ok_without_a_task() / clock {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { () } } in {
+            scope { s =>
+                v.clear()
+                sleep(5.ms)
+                m = &w[0]
+            }
+        }
+        print(m)
+    }
+}
+
+fn main() {
+    a_clause_stops.ok()
+    a_failed_task_stops_the_scope.ok()
+    a_failed_task_stops_the_scope.ok_without_a_task()
+}

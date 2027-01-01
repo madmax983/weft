@@ -1,0 +1,97 @@
+// Hole hunt round 52: a clause runs a closure, and the closure stores another
+// closure outside the handler. The stored closure captures a local of the
+// first closure, not a local of the clause.
+effect E { fn e(k: u64) }
+
+mod a_later_task {
+    fn bad() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: fn() = || print(v[0])
+        handle E {
+            fn e(k) {
+                let g = || {
+                    let r = &w[0]
+                    m = || print(r)
+                }
+                g()
+                resume(())
+            }
+        } in e(1)
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            m() //~ W0405
+        }
+    }
+
+    // The task ends before the call.
+    pub fn ok() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m: fn() = || print(v[0])
+        handle E {
+            fn e(k) {
+                let g = || {
+                    let r = &w[0]
+                    m = || print(r)
+                }
+                g()
+                resume(())
+            }
+        } in e(1)
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            ()
+        }
+        m()
+    }
+}
+
+mod a_list_of_functions {
+    fn bad() / async {
+        let w: Vec<u64> = [2]
+        let m: Vec<fn()> = []
+        handle E {
+            fn e(k) {
+                let g = || {
+                    let r = &w[0]
+                    m.push(|| print(r))
+                }
+                g()
+                resume(())
+            }
+        } in e(1)
+        scope { s =>
+            s.spawn(|| { w[0] = 3 })
+            let q = m[0]
+            q() //~ W0405
+        }
+    }
+
+    // The task writes another list.
+    pub fn ok() / async {
+        let w: Vec<u64> = [2]
+        let x: Vec<u64> = [2]
+        let m: Vec<fn()> = []
+        handle E {
+            fn e(k) {
+                let g = || {
+                    let r = &w[0]
+                    m.push(|| print(r))
+                }
+                g()
+                resume(())
+            }
+        } in e(1)
+        scope { s =>
+            s.spawn(|| { x[0] = 3 })
+            let q = m[0]
+            q()
+        }
+    }
+}
+
+fn main() / async {
+    a_later_task.ok()
+    a_list_of_functions.ok()
+}

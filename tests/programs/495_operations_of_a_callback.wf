@@ -1,0 +1,137 @@
+// Hole hunt round 59.
+//
+// 1. A function performs effects, and it runs a function value that performs
+//    effects of the caller too. The order of the operations is not known.
+// 2. The function performs an effect one time, and the function value performs
+//    it again: the clause can run two times.
+// 3. A generic closure captures its first argument: the reference is not of the
+//    second argument.
+// 4. A generic enum has larger types of itself as parts: the check ends.
+effect Put { fn put(k: u64) }
+effect Clear { fn wipe(k: u64) }
+effect Show { fn show(k: u64) }
+
+mod an_operation_of_a_callback_comes_first {
+    fn run(g: fn()) / Clear, Put, Show {
+        g()
+        wipe(1)
+        show(1)
+    }
+
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m = (&v[0], 1)
+        handle Put { fn put(k) { m.0 = &w[0]; resume(()) } } in {
+            handle Show { fn show(k) { print(m.0); resume(()) } } in {
+                handle Clear { fn wipe(k) { w.clear(); resume(()) } } in {
+                    run(|| put(1)) //~ W0301
+                }
+            }
+        }
+    }
+
+    // The clause changes a list that no reference points into.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let x: Vec<u64> = [3]
+        let m = (&v[0], 1)
+        handle Put { fn put(k) { m.0 = &w[0]; resume(()) } } in {
+            handle Show { fn show(k) { print(m.0); resume(()) } } in {
+                handle Clear { fn wipe(k) { x.clear(); resume(()) } } in {
+                    run(|| put(1))
+                }
+            }
+        }
+    }
+}
+
+mod a_callback_performs_the_effect_again {
+    fn run(g: fn()) / Put {
+        put(1)
+        g()
+    }
+
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m = (&v[0], 1)
+        handle Put {
+            fn put(k) {
+                print(m.0)
+                m.0 = &w[0]
+                w.clear()
+                resume(())
+            }
+        } in {
+            run(|| put(2)) //~ W0301
+        }
+    }
+
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let m = (&v[0], 1)
+        handle Put {
+            fn put(k) {
+                print(m.0)
+                m.0 = &w[0]
+                resume(())
+            }
+        } in {
+            run(|| put(2))
+        }
+    }
+}
+
+mod a_generic_closure_captures_its_first_argument {
+    fn mk<T>(z: T) -> fn(T, &u64) -> fn() {
+        |a: T, b: &u64| {
+            let r = || { let k = a; () }
+            r
+        }
+    }
+
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let g = mk(&v[0])
+        let r = g(&v[0], &w[0])
+        v.clear()
+        r() //~ W0301
+    }
+
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let g = mk(&v[0])
+        let r = g(&v[0], &w[0])
+        w.clear()
+        r()
+    }
+}
+
+mod a_generic_enum_that_grows {
+    enum Grow<T> { End, Left(Grow<(T, bool)>), Right(Grow<(bool, T)>) }
+
+    fn take<T>(e: &Grow<T>) {
+        ()
+    }
+
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let a: Grow<u64> = Grow.End
+        let b: Grow<&u64> = Grow.End
+        take(&a)
+        take(&b)
+        v.clear()
+    }
+}
+
+fn main() {
+    an_operation_of_a_callback_comes_first.ok()
+    a_callback_performs_the_effect_again.ok()
+    a_generic_closure_captures_its_first_argument.ok()
+    a_generic_enum_that_grows.ok()
+}

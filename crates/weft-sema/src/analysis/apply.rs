@@ -880,14 +880,18 @@ fn ref_parts(tys: &mut TyTable, t: TyId, open: bool) -> RefParts {
 /// next to a reference holds more than one (`enum L { End, More(&u64, Rc<L>) }`,
 /// hole hunt round 31).
 fn refs_held(tys: &mut TyTable, t: TyId, open: bool) -> usize {
-    // The types on the way, not more than this many levels: a declaration can
-    // have a larger type of itself as a part.
-    const LEVELS: usize = 32;
+    // A declaration can have larger types of itself as parts (`enum E<T> { End,
+    // L(E<(T, bool)>), R(E<(bool, T)>) }`): the walk ends after this many
+    // types. The answer is then 2: the walk did not see each part.
+    const TYPES: usize = 1024;
     let mut at: std::collections::BTreeMap<TyId, usize> =
         std::collections::BTreeMap::from([(t, 0)]);
     let mut all = vec![(t, ref_parts(tys, t, open))];
     let mut next = 0;
-    for _ in 0..LEVELS {
+    while next < all.len() {
+        if all.len() > TYPES {
+            return 2;
+        }
         let end = all.len();
         let new: Vec<TyId> = all
             .get(next..end)
@@ -1667,8 +1671,9 @@ pub fn closure_sigma(
     for cap in &decl.captures {
         match cap.mode {
             weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef => {
-                let a = transfer::alpha(cx, decl.maker, st, &cap.source)?;
-                let v = transfer::place_value(cx, decl.maker, st, &cap.source)?.flat();
+                let of = cx.hx.waiting.of_maker(cx.p, decl.maker, st);
+                let a = transfer::alpha(cx, decl.maker, &of, &cap.source)?;
+                let v = transfer::place_value(cx, decl.maker, &of, &cap.source)?.flat();
                 let refs: Vec<PlaceId> = v.refs.into_iter().collect();
                 s.cap_deeps.push(held(cx, &refs)?);
                 s.captures.push(a.places);
@@ -1874,11 +1879,13 @@ pub fn made_sigma(
         // body, a handled body and a clause run in the frame of their site:
         // a variable of the site is a variable there too (hole B1 of the
         // review of stage R0g: a run in a scope body, or as a task).
-        if let Some((sb, src)) =
-            frame_capture_source(p, c, k, body).or_else(|| maker_capture_source(p, c, k, body))
+        if let Some((sb, src)) = frame_capture_source(p, c, k, body)
+            .or_else(|| maker_capture_source(p, c, k, body))
+            .or_else(|| cx.hx.waiting.source(p, c, k))
         {
-            let a = transfer::alpha(cx, sb, st, &src)?;
-            let v = transfer::place_value(cx, sb, st, &src)?.flat();
+            let of = cx.hx.waiting.of_maker(cx.p, sb, st);
+            let a = transfer::alpha(cx, sb, &of, &src)?;
+            let v = transfer::place_value(cx, sb, &of, &src)?.flat();
             let refs: Vec<PlaceId> = v.refs.into_iter().collect();
             let mut deeps = Vec::new();
             for &q in &refs {
@@ -2073,6 +2080,11 @@ pub(crate) fn capture_var(
 /// The run node that keeps the variables of closure `c`, for a closure that
 /// run node `inst` gives back (`FnVal::Made`): `None` if no closure changes
 /// a variable that `c` captures.
+///
+/// Two closures of one literal from two nodes can be one value: then the run
+/// node joins what their operands hold (`Apps::also_holds`, hole hunt round
+/// 61). A site for each made closure is more exact, but a program with many
+/// callbacks then has too many values.
 ///
 /// `from` is the site of the closure whose run gives `c` back, if a callee
 /// made that closure too. Then `c` can share a variable of the first maker

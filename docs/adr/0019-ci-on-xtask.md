@@ -43,6 +43,9 @@ Problems:
    DIR` joins the files and checks the same bound (85 %). Each test program is in one
    part, and a lost part is an error. `cargo xtask coverage` still runs all in one
    step.
+   The tests without coverage run in the same parts (`cargo xtask test-part N`, the
+   jobs `test, part N`): one job for all of them came near the six hours too. `cargo
+   xtask test` still runs all in one step.
 8. The mutation scripts (`mutations/*.py`) stay in Python. They are test data: each one
    changes a copy of the sources.
 

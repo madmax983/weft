@@ -1,0 +1,132 @@
+// Hole hunt round 54: a clause stores a reference to its local in a variable
+// of the site, and then stops past its own handler. The code after that
+// handler gives the variable a new value, but the abort does not run that
+// code.
+effect Step { fn step() }
+effect Stop { fn stop() }
+
+mod a_failure {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [9]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { () } } in {
+            handle Step {
+                fn step() {
+                    let x: Vec<u64> = [2]
+                    m = &x[0]
+                    fail("x")
+                    ()
+                }
+            } in step()
+            m = &w[0]
+            ()
+        }
+        print(m) //~ W0301
+    }
+
+    // The list is outside the clause.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [9]
+        let x: Vec<u64> = [2]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { () } } in {
+            handle Step {
+                fn step() {
+                    m = &x[0]
+                    fail("x")
+                    ()
+                }
+            } in step()
+            m = &w[0]
+            ()
+        }
+        print(m)
+    }
+}
+
+mod an_operation {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [9]
+        let m: &u64 = &v[0]
+        handle Stop { fn stop() { () } } in {
+            handle Step {
+                fn step() {
+                    let x: Vec<u64> = [2]
+                    m = &x[0]
+                    stop()
+                    resume(())
+                }
+            } in step()
+            m = &w[0]
+            ()
+        }
+        print(m) //~ W0301
+    }
+
+    // The code after both handlers gives the new value.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [9]
+        let m: &u64 = &v[0]
+        handle Stop { fn stop() { () } } in {
+            handle Step {
+                fn step() {
+                    let x: Vec<u64> = [2]
+                    m = &x[0]
+                    stop()
+                    resume(())
+                }
+            } in step()
+        }
+        m = &w[0]
+        print(m)
+    }
+}
+
+mod after_the_resume {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [9]
+        let m: &u64 = &v[0]
+        handle Stop { fn stop() { () } } in {
+            handle Step {
+                fn step() {
+                    resume(())
+                    v.clear()
+                    stop()
+                }
+            } in step()
+            m = &w[0]
+            ()
+        }
+        print(m) //~ W0301
+    }
+
+    // The clause changes the list only if it did not stop.
+    pub fn ok(n: u64) {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [9]
+        let m: &u64 = &v[0]
+        handle Stop { fn stop() { () } } in {
+            handle Step {
+                fn step() {
+                    resume(())
+                    if n > 0 { stop() }
+                    v.clear()
+                }
+            } in step()
+            m = &w[0]
+            ()
+        }
+        print(m)
+    }
+}
+
+fn main() {
+    after_the_resume.ok(1)
+    a_failure.ok()
+    an_operation.ok()
+}
