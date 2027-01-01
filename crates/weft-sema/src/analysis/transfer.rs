@@ -2822,7 +2822,8 @@ fn note_multi_apps(
         a.summary.performs.iter().any(|pf| {
             matches!(pf.cap, super::summary::CapIface::Cap(_)) && multi_effect(cx.tys, &pf.effect)
         })
-    }) && crate::factgen::frames::captures_multi_again(cx.p, cx.tys, body);
+    }) && crate::factgen::frames::captures_multi_again(cx.p, cx.tys, body)
+        || apps.iter().any(|a| multi_outside(cx, body, a));
     if captured || !rows.is_empty() {
         cx.hx.dyn_rows.insert((body, block));
     }
@@ -2835,6 +2836,39 @@ fn note_multi_apps(
         cx.hx.real_rows.insert((body, block));
     }
     Ok(())
+}
+
+/// True if the applied closure `a` performs a `multi` operation through a
+/// capability of a handler that is outside the closure of body `body`, and
+/// whose clause can resume more than once.
+///
+/// The closure comes from outside too (`let h = || pick(); let zz = || { h();
+/// print(e) }`): a later `resume` runs the rest of body `body` again (hole hunt
+/// round 73).
+fn multi_outside(cx: &Cx<'_>, body: BodyId, a: &Applied) -> bool {
+    use super::clause;
+    use crate::factgen::alpha::{unit_closure, unit_root};
+    let (p, Some(c)) = (cx.p, a.closure) else {
+        return false;
+    };
+    unit_closure(p, body).is_some()
+        && a.summary.performs.iter().any(|pf| {
+            let super::summary::CapIface::Cap(k) = pf.cap else {
+                return false;
+            };
+            multi_effect(cx.tys, &pf.effect)
+                && clause::capture_handler(p, c, k).is_some_and(|h| {
+                    let outside = p
+                        .handlers
+                        .get(h.index())
+                        .is_none_or(|d| unit_root(p, d.handled) != unit_root(p, body));
+                    outside
+                        && clause::serving_all(p, cx.tys, h)
+                            .0
+                            .iter()
+                            .any(|&x| clause::multi_twice(p, x))
+                })
+        })
 }
 
 /// True if the effect with identity `id` has a `multi` operation.

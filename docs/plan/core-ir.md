@@ -20354,6 +20354,36 @@ Tests: program 502 (`tests/programs/502_multi_through_closures.wf`) and
 `multi_through_closures.rs` (936 programs). The checker refuses each bad program and accepts each
 clean one. A random wrap of a statement of a gate program found the hole.
 
+### The rest of a closure runs again as built (hole hunt round 73)
+
+The checker accepted this program, and the second `print(e)` reads a freed cell:
+
+```
+handle Pick { fn pick() { resume(true); resume(false) } } in {
+    let h = || picky()
+    let zz = || { let e = &v[0]; h(); print(e); v.push(1) }
+    zz()
+}
+```
+
+A node that can resume more than once through a handler of a caller is a row
+(`clause::Handlers::dyn_rows`): its body gets the re-entry edges. For a run of a closure that
+performs through a captured capability, `note_multi_apps` made a row only if `zz` itself made the
+closure (`frames::captures_multi_again`). Here `h` comes from outside `zz`, and the code after
+`zz()` uses nothing, so no other node gave the error.
+
+The change (`multi_outside` in `analysis/transfer.rs`): the run is a row also if the handler of the
+capability is outside the closure of the body, and its clause can resume more than once.
+
+No rule of the spec changes.
+
+Limit, as for a perform in `zz` itself: `r = &u[0]; h(); print(r); r = &w[0]`, where `r` is a
+variable outside the `handle` and `u` is a local of `zz`, is refused (W0301). The second run reads
+the good value of `r`, but the facts also have its first value.
+
+Tests: program 503 (`tests/programs/503_rest_of_a_closure_again.wf`) and
+`closures_run_again.rs` (636 programs). The checker refuses each bad program and accepts each clean one.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
