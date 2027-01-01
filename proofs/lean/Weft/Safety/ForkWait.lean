@@ -197,7 +197,7 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU w hw)
   have hScS := hSt.scopesLe
   obtain ⟨hW', hC'⟩ := wcK_move (S' := S') hW0 hC0 (by subst hS'; rfl) (by subst hS'; rfl)
-    (by subst hS'; rfl) (by subst hS'; rfl) (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl))
+    (by subst hS'; rfl) (by subst hS'; rfl) (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl))
     (by subst hS'; exact Nat.le_refl _) hScS (.inl (by subst hS'; rfl)) hown' hsub
     (by subst hS'; exact Nat.le_refl _) hSt.forkHeld
   exact .inr ⟨_, g0, fs0, b0, hU, hW', hat, hC', hks', htm, hty⟩
@@ -285,7 +285,7 @@ theorem fork_fail_mid {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hScS := hSt.scopesLe
   obtain ⟨hW', hC'⟩ := wcK_move (S' := S') (.inr ⟨sid, ts, hW⟩) hC (by subst hS'; rfl)
     (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl)
-    (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl))
+    (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl))
     (by subst hS'; exact Nat.le_refl _) hScS (.inl (by subst hS'; rfl)) hown' hsub
     (by subst hS'; exact Nat.le_refl _) hSt.forkHeld
   exact .inr ⟨_, g, fs, g.body, hU, hW', .inr (.inr hW.atFork), hC', hks', htm, hty⟩

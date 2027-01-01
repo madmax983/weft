@@ -226,8 +226,11 @@ theorem stack_onab_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have htP : taskFrames P = taskFrames s := by
     show taskFrames (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)) = _
     rw [taskFrames_endState, taskFrames_storeCell]
+  have hPcur : P.cur = s.cur := by
+    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).cur = _
+    rw [endState_eq]; rfl
   have hncP : contFrames P = [] := by
-    unfold contFrames at hnc ⊢; rw [hPct]; exact hnc
+    rw [contFrames_of_conts hPct hPcur]; exact hnc
   have frR : ∀ x, IsCell P x →
       ∃ w ∈ ws ++ taskFrames s, ∃ l' : LocalId, w.cellOf l' = some x := by
     intro x hx

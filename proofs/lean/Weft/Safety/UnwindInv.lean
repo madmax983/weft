@@ -88,12 +88,12 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hc : s'.conts = s.conts)
     (ht : taskFrames s' = taskFrames s := by tasks_eq)
-    (hz : MarksLe s s' := by marks_le) : FramesU env s' W := by
+    (hz : MarksLe s s' := by marks_le) (hcur : s'.cur = s.cur := by cur_eq) : FramesU env s' W := by
   refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) (linsUp_of_eq hl), h.disj, ?_, ?_, ?_, ?_⟩
   · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hw, l, hl⟩
     · refine .inr ⟨w, ?_, l, hl⟩
-      have e1 : contFrames s' = contFrames s := by unfold contFrames; rw [hc]
+      have e1 : contFrames s' = contFrames s := contFrames_of_conts hc hcur
       have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
       show w ∈ contFrames s ++ taskFrames s
       rwa [e1, ht] at hw'
@@ -105,7 +105,7 @@ theorem framesU_congr {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
       exact ⟨v, hv, cellU_of_eq hn hl hz.tsk, hln⟩
     · exact .inr (hm.congr hc hz)
   · exact noFresh_congr h.nf hc
-  · exact h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by unfold contFrames; rw [hc]) ht
+  · exact h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (contFrames_of_conts hc hcur) ht
       (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _))
   · exact h.lentIn
 
@@ -146,11 +146,12 @@ theorem framesU_shrink {env : Env} {s s' : State} {g g' : Frame} {fs : List SFra
     (ht : taskFrames s' = taskFrames s := by tasks_eq) (hle : g'.lent = g.lent := by lent_eq)
     (hli : s'.lins = s.lins := by lins_eq)
     (hlc : ∀ l ∈ g.lent, g'.cells[l]? = g.cells[l]? := by intro _ _; rfl)
-    (hsz : MarksLe s s' := by marks_le) : FramesU env s' (.code g' :: fs) := by
+    (hsz : MarksLe s s' := by marks_le) (hcur : s'.cur = s.cur := by cur_eq) :
+    FramesU env s' (.code g' :: fs) := by
   have hd := h.disj
   rw [List.pairwise_cons] at hd
   refine ⟨hown, List.pairwise_cons.mpr ⟨fun y hy l₁ l₂ a h1 h2 => ?_, hd.2⟩, ?_,
-    noFresh_congr h.nf hct, h.ot.virt (fun w hw l a ha => ?_) (by unfold contFrames; rw [hct])
+    noFresh_congr h.nf hct, h.ot.virt (fun w hw l a ha => ?_) (contFrames_of_conts hct hcur)
       ht hz, lentIn_top h.lentIn hle hlc⟩
   · obtain ⟨hn, hc1⟩ := ownCell_code_inv h1
     exact hd.1 y hy l₁ l₂ a (ownCell_code (hle ▸ hn) (hsub l₁ a hc1)) h2
@@ -862,8 +863,9 @@ theorem framesU_same {env : Env} {s s' : State} {g g' : Frame} {fs : List SFrame
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : s'.conts = s.conts)
     (ht : taskFrames s' = taskFrames s := by tasks_eq) (hle : g'.lent = g.lent := by lent_eq)
-    (hsz : MarksLe s s' := by marks_le) : FramesU env s' (.code g' :: fs) := by
-  have h' := framesU_congr h hh hk hcp hl hct ht hsz
+    (hsz : MarksLe s s' := by marks_le) (hcur : s'.cur = s.cur := by cur_eq) :
+    FramesU env s' (.code g' :: fs) := by
+  have h' := framesU_congr h hh hk hcp hl hct ht hsz hcur
   refine framesU_shrink h' ?_ (fun l b hb' => hcl ▸ hb') hb hv hc ho rfl (fun _ _ _ _ _ => rfl)
     (Nat.le_refl _) rfl hle rfl (fun l _ => by rw [hcl])
   refine own_subC h'.own rfl rfl rfl (fun a ⟨w, hw, l, hl'⟩ => ?_)
@@ -881,12 +883,12 @@ theorem framesU_lins {env : Env} {s s' : State} {W : List SFrame} (h : FramesU e
     (hc : s'.conts = s.conts) (hlu : LinsUp s s')
     (hlk : ∀ w ∈ W, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
     (ht : taskFrames s' = taskFrames s := by tasks_eq)
-    (hz : MarksLe s s' := by marks_le) : FramesU env s' W := by
+    (hz : MarksLe s s' := by marks_le) (hcur : s'.cur = s.cur := by cur_eq) : FramesU env s' W := by
   refine ⟨own_cells h.own hh hk hcp (fun a ha => Or.inl ?_) hlu, h.disj, ?_, ?_, ?_, h.lentIn⟩
   · rcases ha with ⟨w, hw, l, hl⟩ | ⟨w, hw, l, hl⟩
     · exact .inl ⟨w, hw, l, hl⟩
     · refine .inr ⟨w, ?_, l, hl⟩
-      have e1 : contFrames s' = contFrames s := by unfold contFrames; rw [hc]
+      have e1 : contFrames s' = contFrames s := contFrames_of_conts hc hcur
       have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
       show w ∈ contFrames s ++ taskFrames s
       rwa [e1, ht] at hw'
@@ -898,7 +900,7 @@ theorem framesU_lins {env : Env} {s s' : State} {W : List SFrame} (h : FramesU e
         (hlk _ hw l a ((cellOf_code f l a).mpr ha)) hv hz.tsk, hln⟩
     · exact .inr (hm.congr hc hz)
   · exact noFresh_congr h.nf hc
-  · exact h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by unfold contFrames; rw [hc]) ht
+  · exact h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (contFrames_of_conts hc hcur) ht
       (by rw [hh]; exact Nat.le_refl _)
 
 /-- A value that the unwinder finds in an own cell of a frame of `FrameU` is a live linear
@@ -1536,14 +1538,14 @@ theorem framesU_dropT {env : Env} {s t : State} {W : List SFrame} {k : Nat} {r :
   have eM : t.sims = s.sims := by rw [hr]
   have hsz : t.heap.size = s.heap.size := hd.size
   have hcs : ContsSameD s t := by
-    obtain ⟨c1, c2, -⟩ := contsSameD_endRec (s := s) hk hst
-    refine ⟨by rw [eC]; exact c1, fun j r0 hj => ?_, ?_⟩
+    obtain ⟨c1, c2, c3, -⟩ := contsSameD_endRec (s := s) hk hst
+    refine ⟨by rw [eC]; exact c1, fun j r0 hj => ?_, ?_, eU⟩
     · rw [eC]; exact c2 j r0 hj
-    · unfold otherTaskFrames; rw [eT, eU]
+    · rw [← c3]; unfold otherTaskFrames stackFrames heldFrames; rw [eT, eU, eC]
   have hcf : contFrames t = contFrames s := hcs.frames
   have htk : ∀ w ∈ taskFrames t, w ∈ taskFrames s := hcs.task
   have htk' : taskFrames t = taskFrames (endRecS s k r) := by
-    unfold taskFrames otherTaskFrames templFrames; rw [eT, eU, eC]
+    unfold taskFrames otherTaskFrames stackFrames heldFrames templFrames; rw [eT, eU, eC]
   -- A cell of a frame of `W` keeps its value.
   have hW : ∀ w ∈ W, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a → t.heap[a]? = s.heap[a]? := by
     intro w hw l a ha
@@ -1606,12 +1608,12 @@ theorem restKeep_dropT {env : Env} {s t : State} {W R : List SFrame} {k : Nat} {
   have eT : t.tasks = s.tasks := by rw [hr]
   have eU : t.cur = s.cur := by rw [hr]
   have hcs : ContsSameD s t := by
-    obtain ⟨c1, c2, -⟩ := contsSameD_endRec (s := s) hk hst
-    refine ⟨by rw [eC]; exact c1, fun j r0 hj => ?_, ?_⟩
+    obtain ⟨c1, c2, c3, -⟩ := contsSameD_endRec (s := s) hk hst
+    refine ⟨by rw [eC]; exact c1, fun j r0 hj => ?_, ?_, eU⟩
     · rw [eC]; exact c2 j r0 hj
-    · unfold otherTaskFrames; rw [eT, eU]
+    · rw [← c3]; unfold otherTaskFrames stackFrames heldFrames; rw [eT, eU, eC]
   have htk' : taskFrames t = taskFrames (endRecS s k r) := by
-    unfold taskFrames otherTaskFrames templFrames; rw [eT, eU, eC]
+    unfold taskFrames otherTaskFrames stackFrames heldFrames templFrames; rw [eT, eU, eC]
   refine ⟨fun w hw l a ha => ?_, fun a ha => ?_, eK, eP, restLins_eq eL, hcs, eN, hd.size,
     fun w _ hw' l a ha => ?_, fun b ⟨w, hw, l, a, ha, hb⟩ => ?_⟩
   · by_cases e : t.heap[a]? = s.heap[a]?

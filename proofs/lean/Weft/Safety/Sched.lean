@@ -872,14 +872,16 @@ theorem stackInv_own {env : Env} {tys : Tys} {B : BodyId → Prop}
 tasks. -/
 theorem taskFrames_modify_cur (s : State) (g : Weft.Sem.Task → Weft.Sem.Task) :
     taskFrames { s with tasks := s.tasks.modify s.cur g } = taskFrames s := by
+  have hs : stackFrames { s with tasks := s.tasks.modify s.cur g } = stackFrames s := by
+    unfold stackFrames
+    simp only [Array.size_modify]
+    congr 1
+    funext i
+    by_cases e : i = s.cur
+    · simp [e]
+    · simp only [e, ↓reduceIte, Array.getElem?_modify, Ne.symm e]
   unfold taskFrames otherTaskFrames
-  simp only [Array.size_modify]
-  congr 1
-  congr 1
-  funext i
-  by_cases e : i = s.cur
-  · simp [e]
-  · simp only [e, ↓reduceIte, Array.getElem?_modify, Ne.symm e]
+  rw [hs]; rfl
 
 /-- A task that sleeps: its stack has `SleepInv`, or it sleeps in a clause whose
 continuation is fresh (`SleepF`, U5g.7 part 2). -/

@@ -171,14 +171,34 @@ theorem templFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.con
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : templFrames s' = templFrames s :=
   templFrames_eq_of_map (by rw [hc]; exact map_templFr_dropConts hr hst)
 
-theorem templEq_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
-    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) : TemplEq s s' :=
-  templEq_of_map (by rw [hc]; exact map_templR_dropConts hr hst)
+theorem map_freshFrO_dropConts {c : Array ContRec} {k : Nat} {r : ContRec} {t : Nat}
+    (hr : c[k]? = some r) (ho : r.owner = t) :
+    (dropConts c k r).toList.map (freshFrO t) = c.toList.map (freshFrO t) := by
+  unfold dropConts
+  rw [map_set_of _ _ _ fun x hx => ?_, map_set_of _ _ _ fun x hx => ?_]
+  · rw [hr] at hx; cases hx; unfold freshFrO; simp [ho]
+  · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
+      (lt_of_getElem? hr)] at hx
+    cases hx; unfold freshFrO; simp [ho]
 
 theorem taskFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
     (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) (ht : s'.tasks = s.tasks)
-    (hcur : s'.cur = s.cur) : taskFrames s' = taskFrames s :=
+    (hcur : s'.cur = s.cur) (ho : r.owner = s.cur) : taskFrames s' = taskFrames s :=
   taskFrames_eq_of_map ht hcur (by rw [hc]; exact map_templFr_dropConts hr hst)
+    (by rw [hc]; exact map_freshFrO_dropConts hr ho)
+
+theorem heldFrames_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hc : s'.conts = dropConts s.conts k r) (hcur : s'.cur = s.cur) (ho : r.owner = s.cur) :
+    heldFrames s' = heldFrames s := by
+  unfold heldFrames
+  have e := map_freshFrO_dropConts (t := s.cur) hr ho
+  rw [hc, hcur]
+  simp only [List.flatMap_def, e]
+
+theorem templEq_dropConts {s s' : State} {k : Nat} {r : ContRec} (hr : s.conts[k]? = some r)
+    (hst : r.st = .fresh) (hc : s'.conts = dropConts s.conts k r) (hcur : s'.cur = s.cur)
+    (ho : r.owner = s.cur) : TemplEq s s' :=
+  templEq_of_map (by rw [hc]; exact map_templR_dropConts hr hst) (heldFrames_dropConts hr hc hcur ho)
 
 /-- After the drop of the fresh continuation `k`, no continuation is fresh or holds
 frames. -/
@@ -210,7 +230,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       bd.blocks[f.block]? = some blk → blk.term.kind ≠ .Return) :
     Safe (step env) s fun _ s' => (UnwD env tys B ann s' ∧ Still s s') ∧ OthersStep s s' := by
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
-    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, -⟩ := hs.toO_ret hR
+    hd, hra, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk, hcq, hcl0, hQu, -, -, -, hkow⟩ :=
+    hs.toO_ret hR
   subst hws
   obtain ⟨-, -, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, -⟩ := id hat
   have hb' := hat.body
@@ -303,7 +324,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   let S1 : State := { storeCell s a .moved with conts := dropConts s.conts k r }
   have hnf1 : NoFresh S1 := noFresh_dropConts hoth rfl
   have htS1 : taskFrames S1 = taskFrames s :=
-    taskFrames_dropConts (s' := S1) hk hrst rfl rfl rfl
+    taskFrames_dropConts (s' := S1) hk hrst rfl rfl rfl hkow
   have hd2 : List.Pairwise Disj (.code f :: W) := by
     rw [hcf] at hd
     exact hd.sublist (List.Sublist.cons_cons _ (List.Sublist.cons _ (List.Sublist.refl _)))
@@ -403,7 +424,8 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hs't : taskFrames s' = taskFrames s := by
     rw [← hs']
     refine (taskFrames_dropConts (s := popState (storeCell s a .moved) bd f (.code g :: fs))
-      (s' := freshDrop (popState (storeCell s a .moved) bd f (.code g :: fs)) k r g fs v) (k := k) (r := r) (by rw [popState, endState_eq]; exact hk) hrst rfl rfl rfl).trans ?_
+      (s' := freshDrop (popState (storeCell s a .moved) bd f (.code g :: fs)) k r g fs v) (k := k) (r := r) (by rw [popState, endState_eq]; exact hk) hrst rfl rfl rfl
+      (by rw [popState, endState_eq]; exact hkow)).trans ?_
     rw [taskFrames_popState]; rfl
   have hs'sm : s'.sims = S1.sims := by
     rw [← hs']; show (endState _ _).sims = _; rw [endState_eq]
@@ -450,7 +472,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hs']; show _ = (endState _ _).sims.size; rw [endState_eq]; rfl)
   -- The timeout marks: the frames of the unwinding are frames of the continuation.
   have hmf : MarkFrom s s' := by
-    have hc' : contFrames s' = [] := by unfold contFrames; rw [hs'c]; exact hnf1.frames
+    have hc' : contFrames s' = [] := by rw [← hnf1.frames]; exact contFrames_of_conts hs'c hs'u
     have hin : ∀ w ∈ W, w ∈ flatU (s.frames ++ contFrames s) :=
       fun w hw => mem_flatU.mpr (.inl (hWs w (List.mem_cons_of_mem _ hw)))
     refine markFrom_flat (fun w hw => ?_) (fun x hx => .inl ?_)
@@ -483,7 +505,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [hs'h, keep_endState_otB bd hFU1 b ⟨w, by rw [htS1]; exact hw, l', x, hx, hb1⟩]
           exact h1h b hba)⟩,
       fun w hw l' x hx => ?_, ⟨hkc, hct, by rw [hs'n]; exact Nat.le_refl _, fun j h0 hj => ?_, hs'sc, hsz,
-        templEq_dropConts hk hrst hs'c⟩, hmf⟩
+        templEq_dropConts hk hrst hs'c hs'u hkow⟩, hmf⟩
     rotate_right
     · obtain ⟨r', hr', hst', hto⟩ := hj
       unfold ClauseDone
@@ -500,7 +522,7 @@ theorem stack_clause_ret (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact h1h x fun e => (hO w hw l' x hx).2 (.code f)
         (by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)) bd.ret
         ((cellOf_code f bd.ret x).mpr (e ▸ ha))
-    · have hc' : contFrames s' = [] := by unfold contFrames; rw [hs'c]; exact hnf1.frames
+    · have hc' : contFrames s' = [] := by rw [← hnf1.frames]; exact contFrames_of_conts hs'c hs'u
       rw [hs'f, hc', List.append_nil] at hw
       rcases List.mem_cons.mp hw with rfl | hw
       · obtain ⟨w', hw', l'', hl''⟩ := cellOf_unwind_mem hx
@@ -714,7 +736,7 @@ theorem unwD_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   have hob : OthersHoldB s s' := othersHoldB_of_kept (unwInvR_own hU) hRK.others
-    (fun w hw => List.mem_append_left _ (by rw [hS.otherTF]; exact hw))
+    (fun w hw => List.mem_append_left _ (by rw [hcs.2.2.1]; exact hw))
     hS.forkHeld
   refine ⟨⟨⟨v, g, fs, b, bd, l, n, k, hU', waits_keep (hob := hob) g fs b hW hh hkc hks' hown' hsub
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, ?_, fun p hp => by rw [hnid]; exact hid p hp,

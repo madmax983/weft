@@ -344,11 +344,11 @@ theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]?
   refine ⟨by simp [dropCont], fun j q hq => ?_, taskFrames_conts_set hr (by
     unfold templFr; cases e : r.st with
     | fresh => exact absurd e hst
-    | _ => rfl)⟩
+    | _ => rfl) (freshFrO_of_not hst (by simp)), rfl⟩
   by_cases e : j = k
   · subst e
     rw [hr] at hq; cases hq
-    refine ⟨{ r with st := .dropped }, ?_, rfl, rfl, .inr ⟨hst, rfl⟩⟩
+    refine ⟨{ r with st := .dropped }, ?_, rfl, rfl, .inr ⟨hst, rfl⟩, rfl⟩
     simp only [dropCont, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
       (lt_of_getElem? hr)]
   · refine ⟨q, ?_, contSame_refl q⟩

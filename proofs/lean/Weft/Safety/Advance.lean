@@ -42,7 +42,7 @@ theorem TmInv.ofIn {s s' : State} (h : TmInv s) (ht : s'.tasks = s.tasks)
 /-- `Others` reads only the frames, the cells and the continuations. -/
 theorem Others.seq {s s' : State} (h : Others s) (e : SchedEq s s') : Others s' := by
   intro w hw l a ha
-  have hc : contFrames s' = contFrames s := by unfold contFrames; rw [e.conts]
+  have hc : contFrames s' = contFrames s := by unfold contFrames; rw [e.conts, e.cur]
   rw [e.taskFrames] at hw
   rw [e.heap, e.frames, hc]
   exact h w hw l a ha

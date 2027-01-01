@@ -1090,14 +1090,14 @@ theorem run_resume_again (env : Env) (s : State) (k : Nat) (r : ContRec) (v : Va
     (hcp : StateT.run (ExceptT.run (copyFrames env r.frames)) s = (.ok fr, sC)) :
     StateT.run (ExceptT.run (resume env k v)) s =
       StateT.run (ExceptT.run (deliver env v)) { sC with frames := fr ++ sC.frames } := by
-  obtain ⟨m, st, frs⟩ := r
+  obtain ⟨m, st, frs, ow⟩ := r
   simp only at hm hst
   subst hm hst
-  have hset : s.conts.set! k ⟨true, .resumed, frs⟩ = s.conts := by
+  have hset : s.conts.set! k ⟨true, .resumed, frs, ow⟩ = s.conts := by
     obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp hk
     simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds, hlt, ↓reduceDIte]
     rw [← e]; exact Array.set_getElem_self hlt
-  have hs : ({ s with conts := s.conts.set! k ⟨true, .resumed, frs⟩ } : State) = s := by
+  have hs : ({ s with conts := s.conts.set! k ⟨true, .resumed, frs, ow⟩ } : State) = s := by
     rw [hset]
   unfold resume
   simp only [run_bind, run_get, hk, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
@@ -1281,7 +1281,8 @@ theorem copy_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hDlins : sD.lins = sR.lins := by rw [← hsD, hrest]
   have hDnid : sD.nextId = sR.nextId := by rw [← hsD, hrest]
   have hDtf : taskFrames sD = taskFrames sR := by rw [← hsD, hrest]; rfl
-  have hDcf : contFrames sD = contFrames sR := contFrames_of_conts hDconts
+  have hDcf : contFrames sD = contFrames sR :=
+    contFrames_of_conts hDconts (by rw [← hsD, hrest])
   have hDpf : parkFrames sD = parkFrames sR := by unfold parkFrames; rw [hDcf, hDtf]
   have hSv : sD.heap.size = sR.heap.size + xs.length := by rw [hDheap]; exact hco.size
   have hDfr2 : sD.frames = fr ++ sR.frames := by rw [← hsD, hrest]
@@ -1643,7 +1644,7 @@ theorem stack_reresume (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hRfr : sR.frames = .code f1 :: ws := by rw [← hSR]
   have hkR : sR.conts[k]? = some r'' := by rw [← hSR]; exact hk''
   have hcsR : ContsSame s sR := hftW.2.2.2.1.conts
-  have hRtask : taskFrames sR = taskFrames s := hcsR.2.2
+  have hRtask : taskFrames sR = taskFrames s := hcsR.2.2.1
   have hRcf : contFrames sR = [] := by rw [hcsR.frames]; exact hnf.frames
   -- The cells of the template keep their values from `s` to `sR`.
   have hnotO : ∀ x, IsCell s x → ¬ ∃ a' : Addr, IsCellS s a' ∧ x ∈ bufsAt s.heap a' :=
@@ -1903,7 +1904,7 @@ theorem resumeM_conts (s : State) (k : Nat) (r : ContRec) (j : Nat) :
 /-- After the record `k` of a fresh continuation becomes resumed and keeps its frames,
 its frames are a template, and they are no longer frames of a fresh continuation. -/
 theorem frames_resumeM {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = some r)
-    (hst : r.st = .fresh) :
+    (hst : r.st = .fresh) (ho : r.owner = s.cur) :
     (∃ A C, templRs s = A ++ C ∧ templRs (resumeM s k r) = A ++ r.frames ++ C) ∧
       ∃ A C, contFrames s = A ++ r.frames ++ C ∧ contFrames (resumeM s k r) = A ++ C := by
   have hlt : k < s.conts.size := lt_of_getElem? hk
@@ -1916,12 +1917,13 @@ theorem frames_resumeM {s : State} {k : Nat} {r : ContRec} (hk : s.conts[k]? = s
       rw [e1, hrk]; unfold templR; rw [hst]; simp
     · show (s.conts.set! k _).toList.flatMap templR = _
       rw [e2]; rfl
-  · obtain ⟨A, C, e1, e2⟩ := flatMap_set_split freshFr s.conts k hlt { r with st := .resumed }
+  · obtain ⟨A, C, e1, e2⟩ := flatMap_set_split (freshFrT s.cur) s.conts k hlt
+      { r with st := .resumed }
     refine ⟨A, C, ?_, ?_⟩
-    · show s.conts.toList.flatMap freshFr = _
-      rw [e1, hrk]; unfold freshFr; rw [hst]
-    · show (s.conts.set! k _).toList.flatMap freshFr = _
-      rw [e2]; simp [freshFr]
+    · show s.conts.toList.flatMap (freshFrT s.cur) = _
+      rw [e1, hrk]; unfold freshFrT freshFr; rw [ite_eq_left ho, hst]
+    · show (s.conts.set! k _).toList.flatMap (freshFrT s.cur) = _
+      rw [e2]; simp [freshFrT, freshFr]
 
 /-- A clause mark that is done stays done when another record becomes resumed. -/
 theorem clauseDone_resumeM {s : State} {k j : Nat} {r : ContRec} {h0 : List SFrame → Prop}
@@ -1991,6 +1993,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs, vk, hfr, hws, hB, hb, hat, hch, hvw, hpm, hid, hfo,
     hd, hra, hwg, hhe, hcg, hk, hrst, hmf0, hrf, hcf, hoth, hpk, hcq, hcl0⟩ :=
     hs.toO fun _ _ _ _ _ _ hnm => hnm hHM0
+  have hkow : r.owner = s.cur := hcl0.2.2.2.2.2
   have hrm : r.multi = true := by
     obtain ⟨k1, r1, hk1, hst1, hm1⟩ := hmk
     by_cases e : k1 = k
@@ -2129,7 +2132,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       · rw [e, hd]
       · exact e
   subst hkk
-  obtain ⟨r'', hk'', hr1, hr2, hr3⟩ := hcs2.2.1 k' r hk
+  obtain ⟨r'', hk'', hr1, hr2, hr3, -⟩ := hcs2.2.1 k' r hk
   have hst'' : r''.st = .fresh := by
     rcases hr3 with e | ⟨hne, -⟩
     · rw [e, hrst]
@@ -2166,7 +2169,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   have h2sv : schedView s2 = schedView s1 := by rw [← hs2]; rfl
   have h2fr : s2.frames = .code f1 :: ws := by rw [← hs2]
   have h2ot : otherTaskFrames s2 = otherTaskFrames s := by
-    have e := hcs2.2.2
+    have e := hcs2.2.2.1
     unfold taskFrames at e
     rw [ht2] at e
     exact List.append_cancel_right e
@@ -2194,7 +2197,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     · cases e
     · cases e; exact hb
   -- The state after the record becomes resumed.
-  obtain ⟨⟨AR, CR, hRsA, hRR⟩, ⟨A', C', hCA, hCR⟩⟩ := frames_resumeM hk'' hst''
+  have hkow2 : r''.owner = s2.cur := hcs2.owner hk hk'' hkow
+  obtain ⟨⟨AR, CR, hRsA, hRR⟩, ⟨A', C', hCA, hCR⟩⟩ := frames_resumeM hk'' hst'' hkow2
   rw [hr''f] at hRR hCA
   have hTA : templFrames s2 = AR.map stripF ++ CR.map stripF := by
     rw [templFrames_eq, hRsA, List.map_append]
@@ -2217,7 +2221,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact hcs2.size
   have hRk0 : (resumeM s2 k' r'').conts[k']? = some { r'' with st := .resumed } := by
     rw [resumeM_conts]; simp [hlt2]
-  have hRot0 : otherTaskFrames (resumeM s2 k' r'') = otherTaskFrames s := h2ot
+  have hRot0 : otherTaskFrames (resumeM s2 k' r'') = otherTaskFrames s :=
+    (otherTF_conts_set hk'' (by unfold freshFrO; simp [hkow2])).trans h2ot
   have hcdR0 : ∀ j h0, ClauseDone s j h0 → ClauseDone (resumeM s2 k' r'') j h0 := by
     intro j h0 hj
     refine clauseDone_resumeM (fun r0 hr0 => ?_) (hj.keep hcs2)
@@ -2327,7 +2332,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hobR : OthersHoldB s sR := othersHoldB_of_view hinv.own
     (othersKept_of_foot hfr hO hnotO hft (fun _ _ _ => ⟨by rw [hRheap], by rw [hRkept]⟩) hRlins
       hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => by rw [hRheap]))
-    (hRsv.trans _hcm1.1)
+    (hRsv.trans _hcm1.1) (heldFrames_of_otherTF (hRsv.trans _hcm1.1) hRot0)
   have hwgR := waits_keep (hob := hobR) g fs _ hwg (fun w hw => hbelow w (hgL w hw)) hcapR hksR hownR
     (fun w hw => .inl (hgR w hw)) (fun w hw => hlkR w (hgL w hw)) hctR hscR
   have hcgR := chain_keep (hob := hobR) fs g.body g.henv hcg (fun w hw => hbelow w (hfL w hw)) hcapR hksR hownR
@@ -2651,7 +2656,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [hcf, hrf]; exact hw
   have hO4 : Others s4 := by
     intro w hw y a hy
-    rw [hcpR4.conts.2.2, hRtask] at hw
+    rw [hcpR4.conts.2.2.1, hRtask] at hw
     have hsplit : w ∈ taskFrames s ∨ w ∈ (SFrame.code f0 :: (Q ++ [.handle i c o])).map stripF := by
       rw [hstask]
       simp only [List.mem_append] at hw ⊢
@@ -2747,7 +2752,8 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hBG4 : BgKeepG (TemplOut env tys B ann) s s4 :=
     ⟨hkc, Nat.le_trans hctR (Nat.le_of_eq hcpR4.conts.size.symm), Nat.le_trans hnidR hcpR4.2.2.2,
       fun j h0 hj => (hcdR0 j h0 hj).keep hcpR4.conts, hscR.trans hcpR4.scopesLe,
-      Nat.le_trans hszR hcpR4.simsLe, hT4, .inr hHM, hTF4⟩
+      Nat.le_trans hszR hcpR4.simsLe, hT4, .inr hHM, hTF4,
+      hcpR4.conts.held.trans (heldFrames_of_otherTF (hRsv.trans _hcm1.1) hRot0)⟩
   have hMF4 : MarkFrom s s4 := by
     refine markFrom_sub (fun w hw => ?_) (fun x hx => .inl ?_)
     · rw [hcf4, List.append_nil] at hw

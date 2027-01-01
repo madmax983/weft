@@ -744,7 +744,7 @@ theorem findH_some (frames : List SFrame) (eff : EffectId) (op : OpIdx) :
 from the mark up are continuation `s.conts.size`, with the flag `m` of a `multi`
 operation. -/
 def performState (s : State) (idx : Nat) (m : Bool := false) : State :=
-  { s with conts := s.conts.push { multi := m, st := .fresh, frames := s.frames.take (idx + 1) },
+  { s with conts := s.conts.push { multi := m, st := .fresh, frames := s.frames.take (idx + 1), owner := s.cur },
            frames := s.frames.drop (idx + 1) }
 
 /-- A `perform` that finds the clause `cl` of an operation with the flag `m` (`multi`),

@@ -150,9 +150,12 @@ theorem taskFrames_retask (X : State) (T : Array Weft.Sem.Task) (hsz : T.size = 
     (hf : ∀ k : Nat, (T[k]?).map (fun x : Weft.Sem.Task => x.frames) =
       (X.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)) :
     taskFrames { X with tasks := T } = taskFrames X := by
-  unfold taskFrames
-  congr 1
-  unfold otherTaskFrames
+  unfold taskFrames otherTaskFrames
+  have hh : heldFrames { X with tasks := T } = heldFrames X := rfl
+  have ht : templFrames { X with tasks := T } = templFrames X := rfl
+  rw [hh, ht]
+  congr 2
+  unfold stackFrames
   simp only [hsz]
   simp only [List.flatMap_def]
   congr 1

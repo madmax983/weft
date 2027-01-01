@@ -504,6 +504,12 @@ theorem cur_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     (dropBufs h t a).cur = t.cur := by
   rw [(freed_dropBufs h t a).1]
 
+macro_rules
+  | `(tactic| cur_eq) => `(tactic| first
+    | (simp [cur_dropBufs, cur_withTop, storeCell, allocState, freeState]; done)
+    | (simp (config := { zetaDelta := true }) [cur_dropBufs, cur_withTop, storeCell, allocState,
+        freeState]; done))
+
 theorem tasks_dropBufs (h : Array (Option Val)) (t : State) (a : Addr) :
     (dropBufs h t a).tasks = t.tasks := by
   rw [(freed_dropBufs h t a).1]

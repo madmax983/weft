@@ -565,7 +565,7 @@ theorem unwTH_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hkept, hsz]; exact hks
   have hct : s.conts.size ≤ s'.conts.size := by rw [hcs.1]; exact Nat.le_refl _
   have hob : OthersHoldB s s' := othersHoldB_of_kept (unwInvR_own hU) hRK.others
-    (fun w hw => List.mem_append_left _ (by rw [hS.otherTF]; exact hw)) hS.forkHeld
+    (fun w hw => List.mem_append_left _ (by rw [hcs.2.2.1]; exact hw)) hS.forkHeld
   refine ⟨⟨⟨m, g, fs, b, hU', waitsK_keep (hob := hob) g fs b hW hh hkc hks' hown' hsub
     (fun w hw l a ha => hlins.2 w (List.mem_append_left _ hw) l a ha) hct hS.scopesLe, hat, ?_, hks', htm, hty⟩, hS⟩, hRK.others, hRK.bg hS, hMF⟩
   exact chain_keep (hob := hob) fs g.body g.henv hC (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
@@ -795,7 +795,7 @@ theorem unwD_end (env : Env) (tys : Tys) (B : BodyId → Prop)
       rcases List.mem_append.mp hw with hw | hw
       · exact List.mem_append_left _ (by rw [hfr]; exact List.mem_cons_of_mem _ hw)
       · exact List.mem_append_right _ hw
-    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 hcm.conts.2.2
+    have hO2 : Others s2 := hFU'.ot.step' hOS.1 hOS.2.1 hcm.conts.2.2.1
     have hnf2 : NoFresh s2 := hFU'.nf.keep hcm.conts
     have hS : Steady s s2 := hcm.steady
     refine safe_bind _ _ s2 _ (fun st s' => s' = s2 ∧ st = s2) ⟨rfl, rfl⟩ ?_

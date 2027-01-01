@@ -362,6 +362,12 @@ macro_rules
     | simp_all [conts_withTop])
 
 macro_rules
+  | `(tactic| cur_eq) => `(tactic| first
+    | (simp [cur_withTop, allocState, freeState, storeCell]; done)
+    | (simp (config := { zetaDelta := true }) [cur_withTop, allocState, freeState, storeCell];
+        done))
+
+macro_rules
   | `(tactic| tasks_eq) => `(tactic| first
     | (simp (config := { zetaDelta := true }) only [taskFrames_withTop] <;> rfl)
     | (simp [taskFrames_withTop, allocState, freeState, storeCell]; done)

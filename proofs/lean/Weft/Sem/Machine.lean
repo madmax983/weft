@@ -144,6 +144,8 @@ structure ContRec where
   multi : Bool
   st : ContSt
   frames : List SFrame
+  /-- Ghost: the task that made the record (U5g.3). No rule of the machine reads it. -/
+  owner : Nat := 0
   deriving Repr, Inhabited
 
 /-- The state of a linear value (`LinState`). -/
@@ -1894,7 +1896,7 @@ def perform (env : Env) (eff : EffectId) (op : OpIdx) (args : List Val) (henv : 
     let frames := (← get).frames
     let k := (← get).conts.size
     modify fun s => { s with
-      conts := s.conts.push { multi, st := .fresh, frames := frames.take (idx + 1) }
+      conts := s.conts.push { multi, st := .fresh, frames := frames.take (idx + 1), owner := s.cur }
       frames := frames.drop (idx + 1) }
     push (.clause k)
     pushCode env (← mkFrame env cl.body args outer (binds := cl.binds) (kontVal := some (.kont k)))

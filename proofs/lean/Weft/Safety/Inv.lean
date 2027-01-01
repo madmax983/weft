@@ -173,8 +173,8 @@ macro_rules
 theorem ForkHeld.task {s : State} {b : Addr} (h : ForkHeld s b) :
     ∃ w ∈ taskFrames s, ∃ l : LocalId, w.cellOf l = some b := by
   obtain ⟨j, -, x, hj, hx, -, -, w, hw, l, hl⟩ := h
-  refine ⟨w, List.mem_append_left _ ?_, l, hl⟩
-  unfold otherTaskFrames
+  refine ⟨w, List.mem_append_left _ (List.mem_append_left _ ?_), l, hl⟩
+  unfold stackFrames
   simp only [List.mem_flatMap, List.mem_range]
   have hlt : j < s.tasks.size := by
     rcases Nat.lt_or_ge j s.tasks.size with h | h
@@ -186,8 +186,8 @@ theorem ForkHeld.task {s : State} {b : Addr} (h : ForkHeld s b) :
 theorem ForkHeld.other {s : State} {b : Addr} (h : ForkHeld s b) :
     ∃ w ∈ otherTaskFrames s, ∃ l : LocalId, w.cellOf l = some b := by
   obtain ⟨j, -, x, hj, hx, -, -, w, hw, l, hl⟩ := h
-  refine ⟨w, ?_, l, hl⟩
-  unfold otherTaskFrames
+  refine ⟨w, List.mem_append_left _ ?_, l, hl⟩
+  unfold stackFrames
   simp only [List.mem_flatMap, List.mem_range]
   have hlt : j < s.tasks.size := by
     rcases Nat.lt_or_ge j s.tasks.size with h | h
@@ -4198,7 +4198,8 @@ theorem StillD.scopesLe {s s' : State} (h : StillD s s') : ScopesKeep s s' := by
 other tasks. -/
 theorem otherTF_of_frames {s s' : State} (hc : s'.cur = s.cur)
     (hm : ∀ k : Nat, (s'.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames) =
-      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames)) :
+      (s.tasks[k]?).map (fun x : Weft.Sem.Task => x.frames))
+    (hh : heldFrames s' = heldFrames s := by held_eq) :
     otherTaskFrames s' = otherTaskFrames s := by
   have hsz : s'.tasks.size = s.tasks.size := by
     rcases Nat.lt_trichotomy s'.tasks.size s.tasks.size with h | h | h
@@ -4209,15 +4210,16 @@ theorem otherTF_of_frames {s s' : State} (hc : s'.cur = s.cur)
     · have e := hm s.tasks.size
       rw [Array.getElem?_eq_none (Nat.le_refl _), Array.getElem?_eq_getElem h] at e
       simp at e
-  unfold otherTaskFrames
-  rw [hsz, hc]
+  unfold otherTaskFrames stackFrames
+  rw [hsz, hc, hh]
   simp only [hm]
 
 /-- `StillD` keeps the frames of the other tasks. -/
-theorem StillD.otherTF {s s' : State} (h : StillD s s') : otherTaskFrames s' = otherTaskFrames s := by
+theorem StillD.otherTF {s s' : State} (h : StillD s s')
+    (hh : heldFrames s' = heldFrames s := by held_eq) : otherTaskFrames s' = otherTaskFrames s := by
   obtain ⟨ids, xs, ⟨hv, -⟩, ht, -⟩ := h
   simp only [schedView, tmDels, Prod.mk.injEq] at hv
-  refine otherTF_of_frames hv.2.1 fun k => ?_
+  refine otherTF_of_frames hv.2.1 (fun k => ?_) hh
   rcases ht k with e | ⟨-, e⟩
   · rw [e]
   · rw [e]; cases s.tasks[k]? <;> rfl
@@ -4345,6 +4347,15 @@ theorem scopes_of_view {s s' : State} (h : schedView s' = schedView s) :
 theorem cur_of_view {s s' : State} (h : schedView s' = schedView s) : s'.cur = s.cur := by
   simp only [schedView, Prod.mk.injEq] at h; exact h.2.1
 
+macro_rules
+  | `(tactic| cur_eq) => `(tactic| exact cur_of_view (by assumption))
+
+macro_rules
+  | `(tactic| held_eq) => `(tactic| first
+    | exact ContsSame.held (by assumption)
+    | exact ContsSame.held (Calm.conts (by assumption))
+    | exact ContsSame.held (CalmP.conts (by assumption)))
+
 theorem ScopesKeep.of_view {s s' : State} (h : schedView s' = schedView s) : ScopesKeep s s' := by
   have hv := h; simp only [schedView, Prod.mk.injEq] at hv
   exact ScopesKeep.of_eq (scopes_of_view h) (cur_of_view h) (.of_eq hv.1)
@@ -4369,41 +4380,44 @@ macro_rules
 
 /-- The frames of the other tasks are read from the scheduler state (M10). -/
 theorem taskFrames_of_view {s s' : State} (h : schedView s' = schedView s)
-    (ht : templFrames s' = templFrames s) : taskFrames s' = taskFrames s := by
+    (ht : templFrames s' = templFrames s) (hh : heldFrames s' = heldFrames s := by held_eq) :
+    taskFrames s' = taskFrames s := by
   simp only [schedView, Prod.mk.injEq] at h
-  unfold taskFrames otherTaskFrames; rw [h.1, h.2.1, ht]
+  unfold taskFrames otherTaskFrames stackFrames; rw [h.1, h.2.1, ht, hh]
 
 /-- A push of a continuation record keeps the frames of the other tasks in the list. -/
 theorem taskFrames_sub_push {s s' : State} {rec : ContRec} (h : schedView s' = schedView s)
     (hc : s'.conts = s.conts.push rec) : ∀ w ∈ taskFrames s, w ∈ taskFrames s' := by
   simp only [schedView, Prod.mk.injEq] at h
   intro w hw
-  unfold taskFrames otherTaskFrames templFrames at hw ⊢
-  rw [h.1, h.2.1, hc, Array.toList_push, List.flatMap_append]
+  unfold taskFrames otherTaskFrames stackFrames heldFrames templFrames at hw ⊢
+  rw [h.1, h.2.1, hc, Array.toList_push, List.flatMap_append, List.flatMap_append]
   simp only [List.mem_append] at hw ⊢
   grind
 
 /-- The end of task handles keeps the frames of the tasks that do not run. -/
-theorem HdlAb.otherTaskFrames {s s' : State} (h : HdlAb s s'.tasks) (hc : s'.cur = s.cur) :
+theorem HdlAb.otherTaskFrames {s s' : State} (h : HdlAb s s'.tasks) (hc : s'.cur = s.cur)
+    (hh : heldFrames s' = heldFrames s := by held_eq) :
     otherTaskFrames s' = otherTaskFrames s := by
-  unfold Weft.Safety.otherTaskFrames
-  rw [h.size, hc]
-  congr 1
+  unfold Weft.Safety.otherTaskFrames stackFrames
+  rw [h.size, hc, hh]
+  congr 2
   funext i
   rw [h.map (fun x => x.frames) fun _ => rfl]
 
 /-- The end of task handles keeps the frames of the other tasks. -/
 theorem HdlAb.taskFrames {s s' : State} (h : HdlAb s s'.tasks) (hc : s'.cur = s.cur)
-    (ht : templFrames s' = templFrames s := by first | rfl | exact templFrames_of_conts rfl) :
+    (ht : templFrames s' = templFrames s := by first | rfl | exact templFrames_of_conts rfl)
+    (hh : heldFrames s' = heldFrames s := by held_eq) :
     taskFrames s' = taskFrames s := by
   unfold Weft.Safety.taskFrames
-  rw [h.otherTaskFrames hc, ht]
+  rw [h.otherTaskFrames hc hh, ht]
 
 /-- A `Steady` step that keeps the templates keeps the frames of the other tasks. -/
-theorem Steady.taskFrames {s s' : State} (h : Steady s s') (ht : templFrames s' = templFrames s) :
-    taskFrames s' = taskFrames s := by
+theorem Steady.taskFrames {s s' : State} (h : Steady s s') (ht : templFrames s' = templFrames s)
+    (hh : heldFrames s' = heldFrames s := by held_eq) : taskFrames s' = taskFrames s := by
   obtain ⟨h1, h2, -⟩ := h.view
-  rw [h1.taskFrames h2 ht]
+  rw [h1.taskFrames h2 ht hh]
 
 /-- A state change that keeps the scheduler state and the flow. -/
 theorem calm_same {s s' : State} (h : schedView s' = schedView s) (hf : s'.flow = s.flow)

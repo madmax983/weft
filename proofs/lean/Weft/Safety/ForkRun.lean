@@ -213,7 +213,7 @@ theorem runBase_forkSpawns {env : Env} {tys : Tys} {B : BodyId → Prop}
     · rcases List.mem_append.mp hw with hw | hw
       · rw [eh, hAh]
         refine Nat.lt_succ_of_lt (hlt a (.inr ⟨w, List.mem_append_left _ ?_, l, hl⟩))
-        unfold contFrames at hw ⊢; rw [ect] at hw; exact hw
+        unfold contFrames at hw ⊢; rw [ect, ecur] at hw; exact hw
       · exact (hR'.oth w hw l a hl).1
 
 end Weft.Safety

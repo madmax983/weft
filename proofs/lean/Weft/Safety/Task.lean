@@ -500,8 +500,9 @@ def EndKeep (s s' : State) : Prop :=
 
 /-- `taskFrames` reads only the task records and the running task. -/
 theorem taskFrames_congr {s s' : State} (ht : s'.tasks = s.tasks) (hc : s'.cur = s.cur)
-    (hm : templFrames s' = templFrames s) : taskFrames s' = taskFrames s := by
-  unfold taskFrames otherTaskFrames; rw [ht, hc, hm]
+    (hm : templFrames s' = templFrames s) (hh : heldFrames s' = heldFrames s) :
+    taskFrames s' = taskFrames s := by
+  unfold taskFrames otherTaskFrames stackFrames; rw [ht, hc, hm, hh]
 
 /-- The facts of a task end that the stack proof reads. -/
 theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -521,14 +522,17 @@ theorem Ended.facts {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
   have h1 : taskFrames { s3 with flow := .done } = taskFrames D := by
     show taskFrames s3 = _
     unfold taskFrames otherTaskFrames
-    rw [e.size, e.cur, templFrames_of_conts e.conts]
-    congr 2
+    rw [templFrames_of_conts e.conts, heldFrames_of e.conts e.cur]
+    unfold stackFrames
+    rw [e.size, e.cur]
+    congr 3
     funext i
     split
     · rfl
     · rw [e.tf i]
   rw [h1, taskFrames_congr (s := { s with tasks := s.tasks.modify s.cur (doneTask r) }) hDt hDv.1
-    (templFrames_of_conts hDv.2.2.2.2.2.2.2.2), taskFrames_modify_cur]
+    (templFrames_of_conts hDv.2.2.2.2.2.2.2.2) (heldFrames_of hDv.2.2.2.2.2.2.2.2 hDv.1),
+    taskFrames_modify_cur]
 
 /-- The end of the task does not change the number of simulations (stage S). -/
 theorem Ended.simsz {Q : TaskRes → Prop} {s s' : State} (h : Ended Q s s') :
@@ -588,9 +592,7 @@ theorem endKeep_of_eq {Q : TaskRes → Prop} {s s2 s' : State} (hE : Ended Q s2 
     · rw [hfr] at hw; cases hw
     · refine .inr ⟨w, ?_, l, hl⟩
       have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
-      rw [hT] at hw'
-      unfold contFrames at hw'
-      rw [hct] at hw'
+      rw [hT, contFrames_of_conts hct hcur] at hw'
       exact hw'
   · rw [hk, hh]; exact hks
 
@@ -831,7 +833,7 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).sims = _
     rw [endState_eq]; rfl
   have hncP : contFrames s2 = [] := by
-    unfold contFrames at hnc ⊢; rw [hPct]; exact hnc
+    rw [contFrames_of_conts hPct hPcur]; exact hnc
   have htP : taskFrames s2 = taskFrames s := by
     show taskFrames (popState (storeCell s a .moved) bd f []) = _
     rw [taskFrames_popState, taskFrames_storeCell]

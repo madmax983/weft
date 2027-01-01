@@ -349,7 +349,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcs : ContsSame s s1 := hft.2.2.2.1.conts
   refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (linsUp_of_eq rfl), ?_, ?_,
     hnf.keep hcs, (show Others (virt s s.frames) from hOt).virt (fun w hw l a ha => ?_)
-      hcs.frames hcs.2.2 hft.1,
+      hcs.frames hcs.2.2.1 hft.1,
     lentIn_code (fun l hl => by rw [hgl] at hl; rw [hgc]; exact lentIn_head hinv1 hs1f l hl)
       (chain_lentIn _ ws _ _ (Nat.le_refl _) hc)⟩
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
@@ -420,13 +420,13 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hsz : MarksLe s s' := by marks_le) : FramesU env s' W := by
   have hnf' := h.nf.keep hct
   refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf',
-    h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2
+    h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2.1
       (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _)),
     h.lentIn⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
     · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
-      rw [hnf'.frames, List.nil_append, hct.2.2] at hw'
+      rw [hnf'.frames, List.nil_append, hct.2.2.1] at hw'
       exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
