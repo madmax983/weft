@@ -657,7 +657,12 @@ theorem stack_last (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnb : NoBlocked s) (hO : Others s) :
     Safe (step env) s fun _ s' => Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s' := by
   rcases hs with ⟨⟨f, ws, bd, hfr, hB, hb, hat, -, hch, -⟩, hnf⟩ | hf | ⟨⟨r, ⟨fs, hu⟩, -⟩, -⟩ | hD |
-    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF | ⟨hFK, -⟩
+    ⟨_, _, _, ⟨_, hT⟩, -⟩ | ⟨_, _, _, _, ⟨_, hTH⟩, -⟩ | hTF | ⟨hFK, -⟩ | hFC
+  rotate_right
+  · exfalso
+    obtain ⟨_, _, _, hfr', -⟩ := hl
+    obtain ⟨_, _, _, _, _, hfr⟩ := freshCall_frames hFC
+    rw [hfr] at hfr'; simp at hfr'
   rotate_right
   · exfalso
     obtain ⟨_, _, _, hfr', -⟩ := hl
@@ -926,7 +931,11 @@ theorem unwEnd_facts {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId
     ∃ r, after = .finish r ∧ EndR r ∧ AllAbort env tys B ∧ NoFresh s := by
   have he : UnwEnd s := ⟨after, pre, hfr⟩
   rcases hs with ⟨⟨f, ws, _, hfr', -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr', -⟩ |
-    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h | ⟨hF, -⟩
+    ⟨⟨r, ⟨_, hA, hU⟩, -, her⟩, haa⟩ | ⟨_, _, _, _, _, _, _, _, ⟨_, hA, -⟩, -⟩ | h | h | h | ⟨hF, -⟩ |
+    hFC
+  rotate_right
+  · obtain ⟨_, _, _, _, _, hfr2⟩ := freshCall_frames hFC
+    rw [hfr] at hfr2; cases hfr2
   rotate_right
   · obtain ⟨_, _, _, _, hfr2, -⟩ := hF
     rw [hfr] at hfr2; cases hfr2

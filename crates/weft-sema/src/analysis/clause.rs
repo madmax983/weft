@@ -811,6 +811,13 @@ pub struct Handlers {
     /// The pairs of a change through the result of an operation of a caller
     /// that a callee of the body gives on (hole hunt round 82).
     pub inner_caller: BTreeSet<super::apply::Pair>,
+    /// The function body whose own nodes the fact generation makes now, if
+    /// it makes them (`apply::Passed`). A call there can give a pair of
+    /// `Summary::self_kept` of one parameter to the caller of the body.
+    pub pass_entry: Option<BodyId>,
+    /// The pairs of `Summary::self_kept` that a call gives to the caller of
+    /// the body (`apply::Passed`).
+    pub passed_kept: BTreeSet<super::apply::Passed>,
     /// The places that the body gives to operations of handlers of a caller.
     pub op_places: OpNodes,
     /// What the values that the clauses of the local handlers of a call give

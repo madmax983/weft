@@ -70,6 +70,60 @@ theorem freshInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       obtain ⟨⟨kl, t, a, h1, h2, h3⟩, h4⟩ := hnb hne
       exact ⟨⟨kl, t, a, h1, h2, by rw [hh]; exact h3⟩, h4⟩⟩
 
+/-- `FreshCall` does not depend on the parts of the state that the scheduler changes
+(U5g.2). -/
+theorem freshCall_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : FreshCall env tys B ann s)
+    (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
+    (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
+    (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
+    (hrt : RootOf s' = RootOf s) (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
+    FreshCall env tys B ann s' := by
+  obtain ⟨c, cbd, f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, hfr, hws, hBc, hcb, hatc, hcch,
+    hcow, hcvw, hcpm, hpl, hche, hcid, hBf, hbf, hwf, hfch, hpre, hd, hwg, hfg, hcg, hkk, hrst,
+    hrm, hrf, hcf, hoth, hpk, hf0id, hcF, hcl0, hQu, hQk, hnm, hflt, hnT⟩ := h
+  subst hws
+  obtain ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle, hinv⟩, htys, hgd⟩ := hatc
+  have hown' := own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli])
+  have hcfe := hct.frames
+  have hob := othersHoldB_of_eq hfh hh
+  have hsub : ∀ w ∈ (SFrame.code f :: .clause k :: .code g :: fs) ++ contFrames s,
+      w ∈ s'.frames ∨ w ∈ contFrames s' := fun w hw =>
+    (List.mem_append.mp hw).elim (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
+      (fun h => .inr (by rw [hcfe]; exact h))
+  have hLW : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i cl o :: .code g :: fs),
+      w ∈ (SFrame.code f :: .clause k :: .code g :: fs) ++ contFrames s := fun w hw =>
+    List.mem_append.mpr ((List.mem_append.mp (fresh_mem (f0 := f0) (Q := Q) (i := i) (c := cl)
+      (o := o) rfl (hcf.trans hrf) w hw)).imp (List.mem_cons_of_mem _) id)
+  obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
+    fresh_below (ids := []) (X := False) (hob := hob) hwg hcg hkk hrst
+      (fun j r2 h1 _ h2 => hoth j r2 h1 h2) (.inl ⟨hpk, hf0id⟩) hcF
+      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+      (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
+      (by rw [hh, hk]; exact hinv.ksz) hown'
+      (fun w hw => hsub w (hLW w hw))
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (.inl hrt)
+  obtain ⟨hpk2, hf0id'⟩ := hpk'.resolve_right (fun h => h.2)
+  refine ⟨c, cbd, f, _, bd, k, r', f0, Q, i, cl, o, g, fs, vk, hf.trans hfr, rfl, hBc, hcb,
+    ⟨hb', hr, ⟨blk, c0, i0, hblk, hc0, hi0, hcl, hle,
+      inv_move hinv ⟨_, hf.trans hfr⟩ rfl rfl rfl hh hk hcp (by rw [hf]) hli (hsc := hsc)
+        (hfh := fun _ => hfh)⟩, htys,
+    fun blk' h' g hg => by rw [hh]; exact hgd blk' h' g hg⟩, hcch, hcow,
+    views_keep (hot := fun _ => hob) hcvw rfl (fun l a h => .inl ⟨l, h⟩)
+      (fun _ _ _ _ _ => keeps_of_eq (by rw [hh]))
+      fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩,
+    hcpm.imp id (fun h l c hl j hj e he => vecLoose_congr (h l c hl j hj e he) hh hk hcp hf),
+    hpl, hche, fun p hp => Nat.lt_of_lt_of_le (hcid p hp) hn, hBf, hbf,
+    waitsN_keep (hob := hob) (hsc := hsc) (hct := Nat.le_of_eq hct.size.symm) f _ c.body hwf
+      (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+      (fun _ hc => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hc⟩)
+      (by rw [hh, hk]; exact hinv.ksz) hown'
+      (fun w hw => hsub w (List.mem_append_left _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hli),
+    hfch, hpre, by rw [hcfe]; exact hd, hwg', hfg, hcg', hk', hrst', hrm'.trans hrm,
+    hrf'.trans hrf, by rw [hcfe, hcf, hrf'], fun j r2 h1 h2 => hoth' j r2 h1 (by simp) h2,
+    hpk2, hf0id', hcq', hcl0, hQu, hQk, hnm, hflt, hnT⟩
+
 /-- `StackInv0` does not depend on the parts of the state that the scheduler changes. -/
 theorem stackInv0_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s s' : State} (h : StackInv0 env tys B ann s)
@@ -129,7 +183,9 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsp : ScopesKeepP s s' := by intro _ sc h _; exact ⟨sc, h, rfl, rfl, rfl, rfl, rfl⟩)
     (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     StackInv env tys B ann s' := by
-  rcases h with ⟨h0, hnc⟩ | h | h | h | h | h | h | ⟨h, hnf⟩
+  rcases h with ⟨h0, hnc⟩ | h | h | h | h | h | h | ⟨h, hnf⟩ | h
+  rotate_right
+  · exact .ofCall (freshCall_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh))
   · exact .inl ⟨stackInv0_congr h0 hh hk hcp hf hli hct hn hsc (.inl hrt) (hfh := hfh), hnc.keep hct⟩
   · exact .inr (.inl (freshInv_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))
   · exact .inr (.inr (.inl ⟨unwF_congr h.1 hh hk hcp hf hli hct (.of hsc hsz), h.2⟩))
@@ -273,6 +329,23 @@ theorem stack_flat {env : Env} {tys : Tys} {B : BodyId → Prop}
     UnwFlat s.frames :=
   (stack_code h).elim AllCode.flat OnAbShape.flat
 
+/-- The frames of a state under `FreshCall` are code frames and marks (U5g.2). -/
+theorem freshCall_code {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} (h : FreshCall env tys B ann s) :
+    AllCode s.frames := by
+  obtain ⟨c, cbd, f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, hfr, hws, hBc, hcb, hatc, hcch,
+    hcow, hcvw, hcpm, hpl, hche, hcid, hBf, hbf, hwf, hfch, hpre, hd, hwg, hfg, hcg, hk, hrst,
+    hrm, hrf, hcf, hoth, hpk, hf0id, hcF, hcl0, hQu, hQk, hnm, hflt, hnT⟩ := h
+  rw [hfr, hws]
+  intro w hw
+  simp only [List.mem_cons] at hw
+  rcases hw with rfl | rfl | rfl | rfl | hw
+  · exact .inl ⟨c, rfl⟩
+  · exact .inl ⟨f, rfl⟩
+  · exact .inr (.inr (.inl ⟨k, rfl⟩))
+  · exact .inl ⟨g, rfl⟩
+  · exact chain_code_nl hcg (fun hl => hwg.not_leaf hl) w hw
+
 /-- A stack whose unwindings are flat (their frames are code frames and marks), with no
 `sim` frame in it or in an unwinding in it, has no simulation frame. -/
 theorem simIn_flat (n : Nat) (fs : List SFrame) (hf : UnwFlat fs)
@@ -316,15 +389,18 @@ def StackInvU (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
   (StackInv0 env tys B ann s ∧ NoFresh s) ∨ FreshInv env tys B ann s ∨
     (UnwF env s ∧ AllAbort env tys B) ∨ UnwD env tys B ann s ∨
     (∃ (m : String) (h : HEnv) (rest : List SFrame), UnwInvR env (.fail m h) rest s ∧
-      s.kept.size ≤ s.heap.size) ∨ UnwTF env tys B ann s ∨ ForkTop env tys B ann s
+      s.kept.size ≤ s.heap.size) ∨ UnwTF env tys B ann s ∨ ForkTop env tys B ann s ∨
+    FreshCall env tys B ann s
 
 theorem StackInv.u {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     StackInvU env tys B ann s := by
   rcases h with h | h | h | h | ⟨m, hh, rest, hU, hks, -⟩ | ⟨m, g, fs, -, hU, -, -, -, hks, -⟩ | h |
-    ⟨h, -⟩
+    ⟨h, -⟩ | h
   rotate_right
-  · exact .inr (.inr (.inr (.inr (.inr (.inr h)))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr h))))))
+  rotate_right
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
   · exact .inl h
   · exact .inr (.inl h)
   · exact .inr (.inr (.inl h))
@@ -363,7 +439,10 @@ theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s) :
     OwnInvF s := by
-  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h | h
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h | h |
+    h
+  rotate_right
+  · exact OwnInvF.of_own' (freshCall_own h).1 (freshCall_code h).flat
   rotate_right
   · exact OwnInvF.of_own' (forkTop_own h).1 (forkTop_allCode h).flat
   · exact OwnInvF.of_own' (stackInv_own (.inl h)).1 (stack_flat (.inl h))
@@ -377,7 +456,10 @@ theorem stackInv_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
 theorem stackInv_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
     (hO : Others s) : OthersF s := by
-  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h | h
+  rcases h.u with h | h | ⟨⟨r, hu, -⟩, -⟩ | ⟨_, _, _, _, _, _, _, _, hU, -⟩ | ⟨_, _, _, hU, -⟩ | h | h |
+    h
+  rotate_right
+  · exact hO.toF' (freshCall_code h).flat
   rotate_right
   · exact hO.toF' (forkTop_allCode h).flat
   · exact hO.toF' (stack_flat (.inl h))

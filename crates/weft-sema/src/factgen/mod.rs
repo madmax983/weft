@@ -1251,6 +1251,9 @@ pub fn emit_parts(
     let mut task_end_list: Vec<(weft_facts::TaskId, weft_facts::NodeId)>;
     let mut task_frames: Vec<(weft_facts::TaskId, weft_facts::VarId)>;
     let code_opaque: Vec<weft_facts::TaskId>;
+    // The calls of the nodes of the body itself can give pairs to the caller
+    // (`apply::Passed`); the calls of its closures and clauses cannot.
+    hx.pass_entry = Some(entry);
     let stored = {
         let mut em = templates::Em {
             p,
@@ -1396,6 +1399,7 @@ pub fn emit_parts(
         last,
         (code_multi, code_unknown, own_lends, value_lends),
     ) = stored;
+    hx.pass_entry = None;
     runs_after(&mut runs, &cycles);
     let closure_sums: Vec<(weft_ir::ClosureId, crate::analysis::Summary)> = closures
         .iter()
@@ -1941,10 +1945,14 @@ pub fn emit_parts(
         &slot_changes(facts),
     );
     let self_read = slot_holds.self_read(facts, entry_node, &facts.mutates_at, &hx.self_reads);
+    // Before `call_pairs`: a call whose pair cannot go to the caller gets
+    // its rows of W0312 here.
+    let passed = crate::analysis::apply::passed_pairs(facts, &hx.passed_kept);
     let mut fn_kept = self_kept(facts, &fn_run_lends);
     fn_kept.extend(task_pairs(facts));
     fn_kept.extend(call_pairs(facts));
     fn_kept.extend(hx.inner_kept.iter().copied());
+    fn_kept.extend(passed);
     let caller_kept = caller_pairs(facts, (p, &table), &mut roots, &hx);
     let fn_during =
         crate::analysis::tasks::add_over(fn_during, caller_over(facts, &roots, &caller_kept));
