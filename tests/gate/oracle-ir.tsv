@@ -8415,6 +8415,7 @@ c95f56af2e58a1b1ac422204b6fe1744af5c52946b1a5866d3b16320567f9b3c	clean		tests/pr
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
 797f8a24724f0b0f866d5c74412804877316329f1bc3d94606922d77c9a19f2e	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/510_results_that_free_results.wf:69:27	tests/programs/510_results_that_free_results.wf
 beba05ec4b6112ae7084f289b85b235b99d195152b9ae833473db1c997bfd6dc	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/511_closures_in_holders.wf:13:8	tests/programs/511_closures_in_holders.wf
+122d5c3e4505b8ed7ef129fe35f6ea5e9c136f022bfb541fe258d0ba33d4ff45	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/512_references_to_holders.wf:12:8	tests/programs/512_references_to_holders.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf
 0562f37c47f56e024c66b183f2c0cb6fff95966b90906e9d30b6d5faaa540ef7	not-runnable	the program has no IR: `no_field` has no IR: a type error	tests/programs/52_raw_pointers.wf
 ec6dec9a95ceab0b2e1fab1e798212e58a552693d9b5c193892f716db0eb938f	clean		tests/programs/530_pairs_given_on.wf

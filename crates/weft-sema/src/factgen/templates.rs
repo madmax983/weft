@@ -2958,6 +2958,10 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
 /// a reference: a reference whose pointee holds references, also in a
 /// tuple, an array, a slice, a type argument, or a field or a payload of a
 /// struct or an enum (class C-RR: `enum E { A(&Vec<&i64>) }`).
+/// A function value behind a reference counts too (`&Vec<fn()>`): the closure
+/// can hold a reference in its environment, and the type does not name it. So
+/// does a type parameter (`&T`): the value can be a result of a callback that
+/// holds a reference (hole hunt round 88).
 ///
 /// The walk does each type one time: types can share parts. A declaration can
 /// have larger types of itself as parts (`enum E<T> { End, L(E<(T, bool)>),
@@ -2975,7 +2979,10 @@ pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
         for t in level {
             match tys.try_get(t).cloned() {
                 Some(Ty::Ref(p)) => {
-                    if ir_props(tys, p).holds_refs {
+                    if ir_props(tys, p).holds_refs
+                        || crate::props::ir_has_fns(tys, p)
+                        || tys.mentions_param(p)
+                    {
                         return true;
                     }
                     next.push(p);

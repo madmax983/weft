@@ -20576,6 +20576,26 @@ that is a reference. No rule of the spec changes.
 Tests: program 511, new markers in the programs 143 and 510, and `held_closures.rs` (4,480
 programs). Before the fix, 603 of them had no error and a run-time fault.
 
+### A reference to a holder of a closure as built (hole hunt round 88)
+
+`let j = Job { f: first(&v) }; let c = &j; v.push(4); start(c)` had no error. A read through a
+reference to a value that holds references uses the variables of these references
+(`templates::deep_uses`, class C-RR). The type test for it (`refs_to_refs`) looked only for
+references behind the reference. `Job` has only a function value, but its closure keeps a
+reference in its environment. So a function value behind a reference counts now.
+
+A type parameter behind a reference counts too (`let b = f(); let c = &b; g(); h(c)` with `f: fn()
+-> T`): without the use, `held_results` did not see that the body holds the result of `f` while
+`g` runs. The call gets W0312 with the right `T`, a plain reference included.
+
+A closure that reads a captured variable again stays good: what it keeps is the variable itself,
+and a push does not make this invalid. For a body with the concrete type (`f: fn() -> Job`),
+`h(c)` has the W0301 that `h(&b)` has: after `g`, code of the caller can have changed what the
+result keeps.
+
+Tests: program 512 and `referenced_holders.rs` (2,528 programs). Before the fix, 318 of them had
+no error and a run-time fault.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
