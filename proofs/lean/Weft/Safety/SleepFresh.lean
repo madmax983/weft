@@ -272,10 +272,10 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hf : FreshInv env tys B ann s) (hsl : AtSleepT env s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : NoSpawnE env → t.cancel = false)
-    (hso : ScopesOk env tys B s) (hO : Others s) :
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hO : Others s) :
     Safe (step env) s fun _ s' => ∃ W, SleepF env tys B ann W ∧ Still s W ∧
-      OthersStep s W ∧ ((∃ ms, s' = sleptState W t.waitSeq ms) ∨ LateFire W s') := by
+      OthersStep s W ∧ ((∃ ms, s' = sleptState W t.waitSeq ms) ∨ IntFire W s' ∨
+        (t.cancel = true ∧ s' = abortedState W .cancelled)) := by
   obtain ⟨f, ws, bd, vk, hfr, hB, hb, hat, hch, hvw, _hpm, hid, hfo, hra, hkf, hmr, hT⟩ := fresh_tail hf hsl
   obtain ⟨f', ws', bd', blk, hfr', hb', hblk, hsT⟩ := hsl
   rw [hfr] at hfr'
@@ -470,10 +470,10 @@ theorem sleep_fresh_pre (env : Env) (tys : Tys) (B : BodyId → Prop)
       hmrW, hnsp, hTW, hP.erefAt hB hb hblk hc0 hi0 hcl (by rw [hkd]; rfl) (by rw [hkd]; rfl) (by
         rw [hkd]; exact itemTerm_fn fun t px hargs => .inr (opsKindM_noSref1 (hargs ▸ hks)))⟩
   refine ⟨W, hSF, hcmW.still, hOS, ?_⟩
-  rcases hres with ⟨ms, hms⟩ | ⟨⟨hc, -⟩ | ⟨-, hL⟩, -⟩
+  rcases hres with ⟨ms, hms⟩ | ⟨⟨hc, hs'⟩ | ⟨-, hL⟩, -⟩
   · exact .inl ⟨ms, hms⟩
-  · rw [hcn hnsp.1] at hc; cases hc
-  · exact .inr (hL.late_noSpawn (hso.of_view hsvW) hnsp.1)
+  · exact .inr (.inr ⟨hc, hs'⟩)
+  · exact .inr (.inl hL)
 
 /-- The wake of a task that sleeps in a clause whose continuation is fresh (U5g.7 part 2):
 the unit goes to the clause frame, which goes on at its next block. The stack has
@@ -1367,23 +1367,66 @@ theorem othersStep_late {s W S' : State} (h1 : OthersStep s W) (hL : LateFire W 
     · exact h1.2.1 w (List.mem_append_right _ hw) l a ha
   · rw [hS']; exact h1.2.2.1
 
+/-- A change of the frames into an unwinding of their top part, of the expired ids and of
+the scopes after a step keeps `OthersStep` of the step: the cells of the new unwinding are
+cells of the frames before it (U5g.3, P6). -/
+theorem othersStep_wrap {s W S' : State} (h1 : OthersStep s W) {A rest : List SFrame}
+    {af : After} (hWf : W.frames = A ++ rest)
+    (hS' : ∃ E SC, S' = { W with expired := E, scopes := SC, frames := .unwind A [] af false [] :: rest })
+    (hmL : MarkFrom W S') (hLn : S'.nextId = W.nextId) (hsk : ScopesKeep W S') :
+    OthersStep s S' := by
+  obtain ⟨E, SC, hS'⟩ := hS'
+  refine ⟨?_, ?_, ?_, MarkFrom.trans h1.2.2.2 hmL h1.2.2.1.2.2.1 (Nat.le_of_eq hLn.symm)⟩
+  · rw [hS']; exact h1.1
+  · intro w hw l a ha
+    have hcS : contFrames S' = contFrames W := by rw [hS']; rfl
+    have hSf : S'.frames = .unwind A [] af false [] :: rest := by rw [hS']
+    rw [hSf, hcS] at hw
+    rcases List.mem_append.mp hw with hw | hw
+    · rcases List.mem_cons.mp hw with rfl | hw
+      · obtain ⟨w', hw', l', hl'⟩ := cellOf_unwind_mem ha
+        exact h1.2.1 w' (List.mem_append_left _ (by rw [hWf]; exact List.mem_append_left _ hw')) l' a hl'
+      · exact h1.2.1 w (List.mem_append_left _ (by rw [hWf]; exact List.mem_append_right _ hw)) l a ha
+    · exact h1.2.1 w (List.mem_append_right _ hw) l a ha
+  · obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := h1.2.2.1
+    refine ⟨?_, ?_, ?_, ?_, b5.trans hsk, ?_, ?_, ?_⟩ <;> rw [hS'] <;> assumption
+
+/-- A fire at an interrupt point after a step keeps `OthersStep` of the step. -/
+theorem othersStep_int {s W S' : State} (h1 : OthersStep s W) (hL : IntFire W S')
+    (hsk : ScopesKeep W S') : OthersStep s S' := by
+  have hmL := markFrom_int hL
+  have hLn := hL.nextId
+  obtain ⟨mk, m, th, xs, sc', pre, rest, hWf, -, -, hS'⟩ := hL
+  exact othersStep_wrap h1 (A := pre ++ [mk]) (rest := rest) (by rw [hWf]; simp) ⟨_, _, hS'⟩ hmL hLn hsk
+
+/-- An abort after a step keeps `OthersStep` of the step. -/
+theorem othersStep_aborted {s W : State} (h1 : OthersStep s W) (r : TaskRes)
+    (hmL : MarkFrom W (abortedState W r)) : OthersStep s (abortedState W r) :=
+  othersStep_wrap h1 (A := W.frames) (rest := []) (List.append_nil _).symm
+    ⟨W.expired, W.scopes, rfl⟩ hmL rfl (ScopesKeep.refl _)
+
 /-- The step at a call of `sleep` in a clause whose continuation is fresh (U5g.7 part 2):
-the task blocks with `SleepF`, or an expired timeout fires and the stack has `UnwTF`. -/
+the task blocks with `SleepF`, or a mark fires or a cancel aborts the task, and the stack
+has `UnwTF`. -/
 theorem sleep_fresh_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hf : FreshInv env tys B ann s) (hsl : AtSleepT env s)
     (hk0 : ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
       bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size)
-    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t) (hcn : NoSpawnE env → t.cancel = false)
+    (t : Weft.Sem.Task) (ht : s.tasks[s.cur]? = some t)
+    (hca : t.cancel = true → AllAbort env tys B)
     (hso : ScopesOk env tys B s) (hO : Others s) :
     Safe (step env) s fun _ s' => (∃ W ms, SleepF env tys B ann W ∧
       s' = sleptState W t.waitSeq ms ∧ schedView W = schedView s ∧ OthersStep s W) ∨
       ((UnwTF env tys B ann s' ∧ StillD s s') ∧ OthersStep s s') := by
-  refine safe_mono _ _ _ _ (sleep_fresh_pre env tys B ann hP s hf hsl hk0 t ht hcn hso hO) ?_
-  rintro _ s' ⟨W, hSF, hst, hOS, ⟨ms, rfl⟩ | hL⟩
+  refine safe_mono _ _ _ _ (sleep_fresh_pre env tys B ann hP s hf hsl hk0 t ht hO) ?_
+  rintro _ s' ⟨W, hSF, hst, hOS, ⟨ms, rfl⟩ | hL | ⟨hc, rfl⟩⟩
   · exact .inl ⟨W, ms, hSF, rfl, hst.1, hOS⟩
   · have hOW := (others_ok hO hOS hst.steady).2.1
-    obtain ⟨⟨hU, hSd⟩, -⟩ := late_sleepF hP hSF hOW (hso.of_view hst.1) hL
-    exact .inr ⟨⟨hU, StillD.of_still hst hSd⟩, othersStep_late hOS hL⟩
+    obtain ⟨⟨hU, hSd⟩, -⟩ := int_sleepF hP hSF hOW (hso.of_view hst.1) hL
+    exact .inr ⟨⟨hU, StillD.of_still hst hSd⟩, othersStep_int hOS hL hSd.scopesLe⟩
+  · have hOW := (others_ok hO hOS hst.steady).2.1
+    obtain ⟨⟨hU, hSt⟩, hOS2⟩ := abort_sleepF hP (hca hc) hSF hOW .cancelled
+    exact .inr ⟨⟨hU, StillD.of_still hst hSt.d⟩, othersStep_aborted hOS .cancelled hOS2.2.2.2⟩
 
 end Weft.Safety

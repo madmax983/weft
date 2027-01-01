@@ -1016,11 +1016,7 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
   · obtain ⟨hf, hat, hk0⟩ := hfz
-    refine safe_mono _ s _ _ (sleep_fresh_step env tys B ann hP s hf hat hk0 t ht
-      (fun hn => by
-        cases hcn : t.cancel
-        · rfl
-        · exact ((hcs hcn).2 (hsc.resolve_right fun h => h.2 hn)).elim) hso hO) ?_
+    refine safe_mono _ s _ _ (sleep_fresh_step env tys B ann hP s hf hat hk0 t ht hca hso hO) ?_
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inr hW, ht, rfl, hv⟩))
     · exact .inl ⟨⟨.ofTF h.1.1, h.1.2.steady⟩,
