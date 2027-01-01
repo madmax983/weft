@@ -401,16 +401,33 @@ theorem unwFA_step (env : Env) (tys : Tys) (B : BodyId → Prop) (s : State)
 /-- An unwinding after a timeout that holds the clause mark of a fresh continuation `k`
 (U5f.6c): above the mark is nothing, or the frame `G` of the clause at its entry. The
 virtual state (`vOf`) has the invariant `UnwT` or `UnwTH`. -/
-def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
-    (s : State) : Prop :=
+def UnwTF0G (Q : State → List SFrame → List SFrame → Nat → Bool → Prop) (env : Env) (tys : Tys)
+    (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn) (s : State) : Prop :=
   ∃ (X W1 rest : List SFrame) (h : After) (pre : Bool) (k : Nat) (r : ContRec),
     s.frames = .unwind (X ++ .clause k :: W1) [] h pre [] :: rest ∧ (∀ v, h ≠ .deliver v) ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧
     SFrame.clause k ∉ r.frames ∧ SFrame.clause k ∉ W1 ∧
-    (∀ w ∈ r.frames, NoScopeW w) ∧
-    (pre = false → (∀ w ∈ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)) ∧
+    (∀ w ∈ r.frames, NoScopeW w) ∧ Q s X W1 k pre ∧
     ((X = [] ∧ pre = true) ∨ ∃ G, X = [.code G] ∧ (DropG env s G ∨ PadG env s G k r)) ∧
     UnwV env tys B ann (vOf s X W1 rest h true k r)
+
+/-- The fact of `UnwTF0` about the children of the scopes of the unwinding. -/
+def KidsQ (s : State) (X W1 : List SFrame) (k : Nat) (pre : Bool) : Prop :=
+  pre = false → (∀ w ∈ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)
+
+@[inherit_doc UnwTF0G]
+def UnwTF0 (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) : Prop :=
+  UnwTF0G KidsQ env tys B ann s
+
+/-- A weaker fact about the children gives `UnwTF0G` again. -/
+theorem UnwTF0G.mono {Q Q' : State → List SFrame → List SFrame → Nat → Bool → Prop} {env : Env}
+    {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : UnwTF0G Q env tys B ann s)
+    (hq : ∀ X W1 k pre h rest, s.frames = .unwind (X ++ .clause k :: W1) [] h pre [] :: rest →
+      Q s X W1 k pre → Q' s X W1 k pre) : UnwTF0G Q' env tys B ann s := by
+  obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, ho, hnk, hnw, hncR, hq0, hX, hv⟩ := h
+  exact ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, ho, hnk, hnw, hncR, hq _ _ _ _ _ _ hfr hq0, hX, hv⟩
 
 /-- The frames of the unwinding on top of a state of `UnwInvR` whose unwinding is not at
 the end of a clause, with the frames below it, have `FramesU`. -/
@@ -544,6 +561,132 @@ theorem childrenIn_fresh {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W1 
   rcases List.mem_cons.mp hw with rfl | hw
   · exact .inr rfl
   exact .inl (noKids_of_v hU hTd (by simp [hw]) (fun e => hnw (e ▸ hw)) (hnc w (List.mem_append_right _ hw)))
+
+/-- A frame in which `childrenIn` finds only children of scopes of the running task: a frame
+of `NoKids`, or the mark of a scope or of a `fork` of the running task (P6). -/
+def KidsIn (s : State) (w : SFrame) : Prop :=
+  NoKids s w ∨ (∃ sid sc, w = .scope sid ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur) ∨
+    ∃ sid ts h sc, w = .fork sid ts h ∧ s.scopes[sid]? = some sc ∧ sc.owner = s.cur
+
+/-- A loop that does not change the state and whose accumulator keeps a property. -/
+theorem run_forIn_kids {α} (xs : List α) (F : α → List Nat → M (ForInStep (List Nat)))
+    (s : State) (I : List Nat → Prop)
+    (hF : ∀ a ∈ xs, ∀ b, I b → ∃ b', StateT.run (ExceptT.run (F a b)) s = (.ok (.yield b'), s) ∧ I b') :
+    ∀ acc, I acc → ∃ out, StateT.run (ExceptT.run (forIn xs acc F)) s = (.ok out, s) ∧ I out := by
+  induction xs with
+  | nil => intro acc h; exact ⟨acc, rfl, h⟩
+  | cons a xs ih =>
+    intro acc h
+    obtain ⟨b', e, hb'⟩ := hF a (List.mem_cons_self ..) acc h
+    obtain ⟨out, e2, h2⟩ := ih (fun a' ha' => hF a' (List.mem_cons_of_mem _ ha')) b' hb'
+    refine ⟨out, ?_, h2⟩
+    rw [List.forIn_cons]
+    simp only [run_bind, e]
+    exact e2
+
+/-- `run_forIn_kids` for a loop whose result is the value of the block. -/
+theorem run_forIn_kidsP {α} (xs : List α) (F : α → List Nat → M (ForInStep (List Nat)))
+    (s : State) (I : List Nat → Prop)
+    (hF : ∀ a ∈ xs, ∀ b, I b → ∃ b', StateT.run (ExceptT.run (F a b)) s = (.ok (.yield b'), s) ∧ I b')
+    (acc : List Nat) (hI : I acc) :
+    ∃ out, StateT.run (ExceptT.run (forIn xs acc F >>= fun r => pure r)) s = (.ok out, s) ∧ I out := by
+  obtain ⟨out, h1, h2⟩ := run_forIn_kids xs F s I hF acc hI
+  exact ⟨out, by simp only [run_bind, h1, run_pure], h2⟩
+
+/-- `childrenIn` of frames of `KidsIn` finds children of scopes of the running task. -/
+theorem run_childrenIn_kidsIn (n : Nat) (fs : List SFrame) (s : State)
+    (hfs : ∀ w ∈ fs, KidsIn s w) :
+    ∃ out, StateT.run (ExceptT.run (childrenIn.go (n + 1 + 1) fs)) s = (.ok out, s) ∧
+      ∀ c ∈ out, ScopeKid s c := by
+  unfold childrenIn.go
+  refine run_forIn_kidsP fs _ s (fun b => ∀ c ∈ b, ScopeKid s c) (fun a ha b hb => ?_) []
+    (fun _ h => by cases h)
+  rcases hfs a ha with (⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r, rfl, hj, hr⟩ | ⟨id, h, rfl⟩ |
+    ⟨si, o, rfl⟩) | ⟨sid, sc, rfl, hsc, how⟩ | ⟨sid, ts, h, sc, rfl, hsc, how⟩
+  · exact ⟨b, rfl, hb⟩
+  · exact ⟨b, rfl, hb⟩
+  · refine ⟨b, ?_, hb⟩
+    simp only [run_bind, run_get, hj, Option.map_some, Option.getD_some]
+    rw [run_childrenIn_ch _ r.frames _ hr]
+    simp only [List.append_nil, run_pure]
+  · exact ⟨b, rfl, hb⟩
+  · exact ⟨b, rfl, hb⟩
+  · refine ⟨b ++ sc.children, ?_, fun c hc =>
+      (List.mem_append.mp hc).elim (hb c) fun hc => ⟨sid, sc, hsc, how, hc⟩⟩
+    simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
+  · refine ⟨b ++ sc.children, ?_, fun c hc =>
+      (List.mem_append.mp hc).elim (hb c) fun hc => ⟨sid, sc, hsc, how, hc⟩⟩
+    simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
+
+/-- `childrenIn` of frames of `KidsIn` and the clause mark of a record `k` whose frames are
+of `KidsIn` finds children of scopes of the running task. -/
+theorem run_childrenIn_kidsK (n : Nat) (fs : List SFrame) (s : State) (k : Nat) (r : ContRec)
+    (hk : s.conts[k]? = some r) (hr : ∀ w ∈ r.frames, KidsIn s w)
+    (hfs : ∀ w ∈ fs, KidsIn s w ∨ w = .clause k) :
+    ∃ out, StateT.run (ExceptT.run (childrenIn.go (n + 1 + 1 + 1) fs)) s = (.ok out, s) ∧
+      ∀ c ∈ out, ScopeKid s c := by
+  unfold childrenIn.go
+  refine run_forIn_kidsP fs _ s (fun b => ∀ c ∈ b, ScopeKid s c) (fun a ha b hb => ?_) []
+    (fun _ h => by cases h)
+  rcases hfs a ha with ((⟨f, rfl⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj, hr'⟩ | ⟨id, h, rfl⟩ |
+    ⟨si, o, rfl⟩) | ⟨sid, sc, rfl, hsc, how⟩ | ⟨sid, ts, h, sc, rfl, hsc, how⟩) | rfl
+  · exact ⟨b, rfl, hb⟩
+  · exact ⟨b, rfl, hb⟩
+  · refine ⟨b, ?_, hb⟩
+    simp only [run_bind, run_get, hj, Option.map_some, Option.getD_some]
+    rw [run_childrenIn_ch _ r'.frames _ hr']
+    simp only [List.append_nil, run_pure]
+  · exact ⟨b, rfl, hb⟩
+  · exact ⟨b, rfl, hb⟩
+  · refine ⟨b ++ sc.children, ?_, fun c hc =>
+      (List.mem_append.mp hc).elim (hb c) fun hc => ⟨sid, sc, hsc, how, hc⟩⟩
+    simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
+  · refine ⟨b ++ sc.children, ?_, fun c hc =>
+      (List.mem_append.mp hc).elim (hb c) fun hc => ⟨sid, sc, hsc, how, hc⟩⟩
+    simp only [run_bind, run_get, hsc, Option.map_some, Option.getD_some, run_pure]
+  · obtain ⟨o2, e2, h3⟩ := run_childrenIn_kidsIn n r.frames s hr
+    refine ⟨b ++ o2, ?_, fun c hc => (List.mem_append.mp hc).elim (hb c) (h3 c)⟩
+    simp only [run_bind, run_get, hk, Option.map_some, Option.getD_some, e2, run_pure]
+
+/-- A frame of the virtual state of `UnwTF` is of `KidsIn` in the real state, but the
+clause mark of `k`. -/
+theorem kidsIn_of_v {env : Env} {s : State} {k : Nat} {r : ContRec} {fr W : List SFrame}
+    (hU : FramesU env (inlK s k r fr) W) (hTd : TemplDrop env s) {w : SFrame} (hw : w ∈ W)
+    (hne : w ≠ .clause k) : KidsIn s w := by
+  rcases hU.each w hw with ⟨f, rfl, -⟩ | ⟨i, c, o, rfl⟩ | ⟨j, r', rfl, hj, hjk⟩ | ⟨id, th, rfl⟩ |
+    ⟨si, rfl, -⟩ | ⟨sid, sc, rfl, hsc, how⟩ | ⟨sid, ts, h, sc, rfl, hsc, how⟩
+  · exact .inl (.inl ⟨f, rfl⟩)
+  · exact .inl (.inr (.inl ⟨i, c, o, rfl⟩))
+  · have e : j ≠ k := fun e => hne (by rw [e])
+    have hj' : s.conts[j]? = some r' := by rw [← inlK_ne (fr := fr) (r := r) e]; exact hj
+    exact .inl (.inr (.inr (.inl ⟨j, r', rfl, hj', (hTd.rec_of hj' (hU.nf j r' hj (hjk.rel hj)).1).1.ch⟩)))
+  · exact .inl (.inr (.inr (.inr (.inl ⟨id, th, rfl⟩))))
+  · exact .inl (.inr (.inr (.inr (.inr ⟨si, 0, rfl⟩))))
+  · exact .inr (.inl ⟨sid, sc, rfl, hsc, how⟩)
+  · exact .inr (.inr ⟨sid, ts, h, sc, rfl, hsc, how⟩)
+
+/-- The unwinding of `UnwTF0G` finds only children of scopes of the running task (P6). -/
+theorem unwTF0G_kids {Q : State → List SFrame → List SFrame → Nat → Bool → Prop} {env : Env}
+    {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn} {s : State}
+    (h : UnwTF0G Q env tys B ann s) (hTd : TemplDrop env s) {A Y : List SFrame} {ab : List Val}
+    {af : After} {p : Bool} (hfr : s.frames = .unwind A ab af p [] :: Y) :
+    ∃ out, StateT.run (ExceptT.run (childrenIn A)) s = (.ok out, s) ∧ ∀ c ∈ out, ScopeKid s c := by
+  obtain ⟨X, W1, rest, h0, pre, k, r, hf, hnd, hk, -, -, hnk, hnw, -, -, hX, hv⟩ := h
+  rw [hf] at hfr
+  simp only [List.cons.injEq, SFrame.unwind.injEq] at hfr
+  obtain ⟨⟨rfl, -, -, -, -⟩, -⟩ := hfr
+  have hU := vOf_framesU hnd hv
+  unfold childrenIn
+  rw [show deepFuel = 99997 + 1 + 1 + 1 from rfl]
+  refine run_childrenIn_kidsK _ _ s k r hk (fun w hw => kidsIn_of_v hU hTd (by simp [hw])
+    (fun e => hnk (e ▸ hw))) fun w hw => ?_
+  rcases List.mem_append.mp hw with hw | hw
+  · rcases hX with ⟨rfl, -⟩ | ⟨G, rfl, -⟩
+    · cases hw
+    · rw [List.mem_singleton.mp hw]; exact .inl (.inl (.inl ⟨G, rfl⟩))
+  rcases List.mem_cons.mp hw with rfl | hw
+  · exact .inr rfl
+  exact .inl (kidsIn_of_v hU hTd (by simp [hw]) fun e => hnw (e ▸ hw))
 
 /-- The first step of the unwinding of `UnwTF0` with the frame `G`: there is no child to
 wait for when no frame below the clause mark is the mark of a scope. -/
