@@ -3497,6 +3497,30 @@ unwinding of the continuation, and an outer timeout can interrupt that unwinding
 B2, a local trial gives +9 bodies). In `child_fail_dropped.wf` the continuation holds a
 scope with a child task (U5g.4), and its clause installs a handler.
 
+**As built (U5g.3 part A4, 2027-01-01).** The interrupts of a task that sleeps in a clause
+of `SleepF` are one lemma, and the first step of their unwinding can wait.
+
+- The end of the unwinding is any `after` but a delivery (`UnwTF0`, `UnwTP`, `vOf`). The
+  virtual state of `UnwTF0` holds `UnwV`: `UnwT`, `UnwTH`, or `UnwF` (the cancel) with
+  `AllAbort` (`unwFA_step`, `StackInv.ofV`).
+- `sleepF_unw` is the common part of an interrupt: the fire unwinds the clause frame, the
+  clause mark and the frames down to a mark. `sleepF_fire` gives `UnwTF0` for the fire of a
+  timeout mark or of a scope mark (`int_sleepF`, with `ScopesOk`); `abort_sleepF` gives it
+  for a cancel at the start of a quantum.
+- `FreshW` is the state before the first step of that unwinding. The step can wait for the
+  children of the scopes of the unwinding, and the task can then stop. `FreshW` keeps
+  `SleepF` of the stack before the unwinding, so the frame rule of `SleepF` keeps it while
+  other tasks run (`freshW_sw`, `FreshW.seq`, `FreshW.exp`). `FreshW.unw` gives back
+  `UnwTF0`. The task states 6 and 7 (ready or blocked in an unwinding) hold `UnwS` or
+  `FreshW` (`UnwSW`), and the task invariant holds `SleepF` or `FreshW` (`SleepFW`,
+  `FreshSl`). A task record whose stack is one unwinding has no bottom body, so
+  `sleepF_congr` and `fresh_below` take a root fact with a third case (`rootFits_re3`).
+- Mutations `mu5h` to `mu5j`. No change of the checker, so the counts stay.
+
+Next (P6): drop `NoKidsE`. `UnwTF0` will hold `NoPend` for its first step in place of the
+`NoScopeW` facts, and a state of `FreshW` whose scopes have live children is a new case
+of `QState`: its step waits for the children (`waitChildren`).
+
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
 `clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and
