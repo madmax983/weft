@@ -1062,45 +1062,61 @@ theorem sleepF_unw {env : Env} {tys : Tys} {B : BodyId → Prop}
 (U5g.7 part 2): the outer mark is below the frame `g` of the handler. The fire unwinds the
 clause frame `F`, which has no pad and no linear value (`DropG`), the clause mark and the
 frames below it: the stack has `UnwTF`. -/
-theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
+theorem int_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) {W S' : State}
-    (hS : SleepF env tys B ann W) (hO : Others W) (hL : LateFire W S') :
+    (hS : SleepF env tys B ann W) (hO : Others W) (hso : ScopesOk env tys B W)
+    (hL : IntFire W S') :
     (UnwTF env tys B ann S' ∧ StillD W S') ∧ OthersStep W S' := by
-  have hmL := markFrom_late hL
+  have hmL := markFrom_int hL
   have hLn := hL.nextId
   have hS0 := hS
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P0, hfr, hB, hb, hr, htys, hblk,
     hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, -, -, -, hpad, -, hnkE, hT, -⟩ := hS0
   obtain ⟨k, r, f0, Q, i, c, o, g, fs, hws, hd, hwg, hhe, hcg, hk, hrst, hrm, hrf, hcf, hoth, hpk,
     hcq, hcl0, hQ⟩ := hT
-  obtain ⟨id, h, pre, rest, hWf, hpre, -, hS'⟩ := hL
+  have hfsC : AllCode fs := chain_code_nl hcg fun hl => hwg.not_leaf hl
+  obtain ⟨mk, m, h, xs, sc', pre, rest, hWf, hpre, hi, hS'⟩ := hL
   have hsplit : ∃ P, pre = .code F :: .clause k :: .code g :: P ∧
-      fs = P ++ .timeout id h :: rest := by
+      fs = P ++ mk :: rest := by
     rw [hfr, hws] at hWf
     rcases pre with _ | ⟨x1, _ | ⟨x2, _ | ⟨x3, P⟩⟩⟩
-    · simp at hWf
-    · simp at hWf
-    · simp at hWf
+    · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl | ⟨_, _, rfl⟩, -⟩ <;> simp at hWf
+    · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl | ⟨_, _, rfl⟩, -⟩ <;> simp at hWf
+    · rcases hi with ⟨_, rfl, -⟩ | ⟨_, _, rfl | ⟨_, _, rfl⟩, -⟩ <;> simp at hWf
     · simp only [List.cons_append, List.cons.injEq] at hWf
       obtain ⟨rfl, rfl, rfl, e⟩ := hWf
       exact ⟨P, rfl, e⟩
   obtain ⟨P, rfl, rfl⟩ := hsplit
   have hpreP : ∀ x ∈ P, isUnwind x = false := fun x hx => hpre x (by simp [hx])
-  obtain ⟨g2, fs2, hrest, hhg, htm, hcf2, ⟨b', hwg2⟩, hat2⟩ :=
-    chain_markT hcg rfl hpreP
+  obtain ⟨g2, fs2, hrest, hcf2, ⟨b', hwg2⟩, hmk2⟩ :=
+    chain_mark (P ++ mk :: rest).length (P ++ mk :: rest) g.body g.henv (Nat.le_refl _) hcg P mk rest
+      (hi.mark fun sid ts h' e => chain_noFork (P ++ mk :: rest) g.body g.henv hcg hfsC.noU mk
+        (List.mem_append_right _ (List.mem_cons_self ..)) sid ts h' e) rfl hpreP
+  obtain ⟨hhg, htm, hat2⟩ : h = g2.henv ∧ TmOk env tys B ∧ AtMark env g2 := by
+    rcases hmk2 with ⟨id, rfl, h1, h2⟩ | ⟨sid, rfl, h1, sc0, h2, -, h3⟩
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, _, e | ⟨_, _, e⟩, -⟩
+      · cases e; exact ⟨rfl, h2, .inl h1⟩
+      · cases e
+      · cases e
+    · rcases hi with ⟨_, e, -⟩ | ⟨_, sc, e | ⟨_, _, e⟩, h4, h5, -, -, h6, -⟩
+      · cases e
+      · cases e
+        rw [h2] at h4; cases h4
+        obtain ⟨h7, h8, -⟩ := (hso sid _ h2).1 (by rw [h5]; simp)
+        exact ⟨h6.symm.trans h3, h7.tmOk h8, .inr (.inl h1)⟩
+      · cases e
   have hab : AllAbort env tys B := htm.1
   have hStill : StillD W S' := by
     subst hS'
-    refine Still.dels (ids := []) (xs := [id]) ⟨?_, rfl⟩
-    simp only [schedView, tmDels, tmKeep_nil, filter_all_true, Prod.mk.injEq, true_and]
-    rw [filter_bne_eq]
+    refine ⟨[], xs, ⟨?_, rfl⟩, .of_eq rfl, hi.up⟩
+    simp [schedView, tmDels, tmKeep_nil, filter_all_true]
   obtain ⟨F', k', r', W1, hA, hk', -, hU, hks', hkmV, hmk, hOK, hCF, hBG⟩ :=
-    sleepF_unw hP hab hS hO (A := .code F :: .clause k :: .code g :: (P ++ [.timeout id h]))
+    sleepF_unw hP hab hS hO (A := .code F :: .clause k :: .code g :: (P ++ [mk]))
       (fun _ e => by cases e) (by rw [hWf]; simp) (by simp) ⟨_, _, hS'⟩ hStill.scopesLe
   simp only [List.cons.injEq, SFrame.code.injEq, SFrame.clause.injEq] at hA
   obtain ⟨rfl, rfl, rfl⟩ := hA
   rw [hk] at hk'; cases hk'
-  let V0 := vOf S' [.code F] (.code g :: (P ++ [.timeout id h])) rest (.fail "timeout" h) false k r
+  let V0 := vOf S' [.code F] (.code g :: (P ++ [mk])) rest (.fail m h) false k r
   have hV0h : V0.heap = W.heap := by show S'.heap = _; rw [hS']
   have hV0k : V0.kept = W.kept := by show S'.kept = _; rw [hS']
   have hV0cp : V0.capture = W.capture := by show S'.capture = _; rw [hS']
@@ -1115,7 +1131,7 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
     by_cases hno : ∀ e, failEff env = some e → findH rest e (failOp env e) h = none
     · exact .inl ⟨_, h, rest, hU, hks', htm, hno, by rw [hrest]; simp,
         by rw [hrest]; exact botFits_code hcf2⟩
-    have hU2 : UnwInvR env (.fail "timeout" g2.henv) (.code g2 :: fs2) V0 := hhg ▸ hrest ▸ hU
+    have hU2 : UnwInvR env (.fail m g2.henv) (.code g2 :: fs2) V0 := hhg ▸ hrest ▸ hU
     have hown' := unwInvR_own hU2
     have hh : ∀ w ∈ (SFrame.code g2 :: fs2), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
         Keeps W V0 a ∧ V0.kept.getD a false = W.kept.getD a false := fun _ _ _ a _ =>
@@ -1140,12 +1156,21 @@ theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
       othersHoldB_of_eq (fun b hb => (hStill.forkHeld b hb).congr rfl rfl (.of_eq rfl)) hV0h
     exact .inr ⟨_, g2, fs2, b', hU2,
       .inl (waits_keep (hob := hobV) (hkm := hkmV) g2 fs2 b' hwg2 hh hkc hks' hown' hsub
-        (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc), .inl hat2,
+        (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hsc), hat2,
       chain_keep (hob := hobV) (hkm := hkmV) fs2 g2.body g2.henv hcf2 (fun w hw => hh w (List.mem_cons_of_mem _ hw)) hkc hks'
         hown' (fun w hw => hsub w (List.mem_cons_of_mem _ hw))
         (fun _ _ _ _ _ => linKeepAt_of_eq hV0l) hct hnid hcs hsc
         (fun h => h.of_eq hrt), hks', htm, htys⟩
   exact ⟨⟨.inl (hmk (.ofTX hV)), hStill⟩, hOK, hCF, hBG, hmL⟩
+
+/-- A timeout that fires while a task sleeps in a clause whose continuation is fresh
+(U5g.7 part 2): `int_sleepF` for a fire of a timeout. -/
+theorem late_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} (hP : ProgFrag env tys B ann) {W S' : State}
+    (hS : SleepF env tys B ann W) (hO : Others W) (hso : ScopesOk env tys B W)
+    (hL : LateFire W S') :
+    (UnwTF env tys B ann S' ∧ StillD W S') ∧ OthersStep W S' :=
+  int_sleepF hP hS hO hso hL.int
 
 /-- A cancel aborts a task that sleeps in a clause whose continuation is fresh, at the
 start of its quantum (U5g.3 part A4): the unwinding to the end of the task holds the clause
@@ -1219,7 +1244,7 @@ theorem sleep_fresh_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   rintro _ s' ⟨W, hSF, hst, hOS, ⟨ms, rfl⟩ | hL⟩
   · exact .inl ⟨W, ms, hSF, rfl, hst.1, hOS⟩
   · have hOW := (others_ok hO hOS hst.steady).2.1
-    obtain ⟨⟨hU, hSd⟩, -⟩ := late_sleepF hP hSF hOW hL
+    obtain ⟨⟨hU, hSd⟩, -⟩ := late_sleepF hP hSF hOW (hso.of_view hst.1) hL
     exact .inr ⟨⟨hU, StillD.of_still hst hSd⟩, othersStep_late hOS hL⟩
 
 end Weft.Safety

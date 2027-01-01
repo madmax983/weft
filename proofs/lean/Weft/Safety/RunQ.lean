@@ -1015,8 +1015,9 @@ theorem startQuantumN (env : Env) (tys : Tys) (B : BodyId → Prop)
       -- does not go to the stack.
       have hab := late_sleep hP hS3 hnf hB.oth hB.scopes hL
       exact hunw hB hfl hcur ⟨⟨.ofT hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
-    · -- The timeout fires in a clause whose continuation is fresh: the clause frame unwinds.
-      have hab := late_sleepF hP hS3 hB.oth (hL.late_noSpawn hB.scopes hS3.noSpawn)
+    · -- A timeout or the failure of a child fires in a clause whose continuation is fresh:
+      -- the clause frame unwinds (U5g.3 part A4).
+      have hab := int_sleepF hP hS3 hB.oth hB.scopes hL
       exact hunw hB hfl hcur ⟨⟨.ofTF hab.1.1, hab.1.2⟩, hab.2⟩ (parKeepAll_intFire hL)
     · -- The task is cancelled (stage X).
       have hab := abort_sleep hP (hok.2.1 (htc ▸ hcn)).1 hS3 hnf hB.oth .cancelled hnu
