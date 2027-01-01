@@ -663,7 +663,7 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
     · refine .inl fun k r hk _ => ?_
       have hk' : S.conts[k]? = some r := by
         rw [← hp.seq.conts, ← tv_conts P c, ← e.conts]; exact hk
-      exact hnf k r hk' ((hS.ofr k).rel hk')
+      exact hnf k r hk' ((hS.ofr.1 k).rel hk')
     · have hc0 : c = P.cur := by
         have h1 : c < 1 := by rw [← hfs.1, ← hsz]; exact lt_of_getElem? ht
         have h2 : P.cur < 1 := by rw [← hfs.1, ← hp.tasks]; exact hPc
@@ -684,9 +684,9 @@ theorem runBase_start {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hofX : OthFree X := by
     have ec : X.conts = S.conts := e.conts.trans ((tv_conts P c).trans hp.seq.conts)
     rcases hS.nf with hnf | hfs
-    · intro k r hr hst
+    · refine ⟨fun k r hr hst => ?_, fun k r hr => hS.ofr.2 k r (by rw [← ec]; exact hr)⟩
       rw [ec] at hr
-      exact absurd hst (hnf k r hr ((hS.ofr k).rel hr)).1
+      exact absurd hst (hnf k r hr ((hS.ofr.1 k).rel hr)).1
     · have h1 : c < 1 := by rw [← hfs.1, ← hsz]; exact lt_of_getElem? ht
       have h2 : S.cur < 1 := by rw [← hfs.1]; exact hS.cur
       exact hS.ofr.congr ec (by rw [hcX]; omega)
@@ -1383,7 +1383,8 @@ theorem mainProg_safe (env : Env) (tys : Tys) (B : BodyId → Prop)
     · rw [hSf]; exact List.pairwise_singleton _ _
   have hofS : OthFree S := by
     have hc := (calm_argCells cb [] (startState env)).conts.eq_right (s' := S) rfl
-    exact OthFree.keep (s := startState env) (fun k r h => by simp [startState] at h) hc.kmineA hc.2.2.2
+    exact OthFree.keep (s := startState env) ⟨fun k r h => by simp [startState] at h,
+      fun k r h => by simp [startState] at h⟩ hc.kmineA hc.2.2.2
   have hpm : PreMoveS env tys S := preMoveS_top hSf he.body
     (.inr fun j e h => by have := envFieldB_lt h; omega)
   refine safe_bind _ _ _ _ (fun _ s3 => SchedN env tys B ann s3) (sched_start env tys B ann S

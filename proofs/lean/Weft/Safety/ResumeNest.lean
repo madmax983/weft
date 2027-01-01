@@ -1120,7 +1120,7 @@ theorem stack_resume_nest (env : Env) (tys : Tys) (B : BodyId → Prop)
       (_hcm1.conts.templEq.trans (by rw [← hS3]; exact templEq_resumeState hk'' hst'' hkow1)).trans
         hcm.conts.templEq,
       KMineAll.trans (s2 := s3) (KMineAll.trans (s2 := s1) _hcm1.conts.kmineA
-        (by rw [← hS3]; exact kmineA_resume _ _ _) (Nat.le_of_eq _hcm1.conts.size.symm)
+        (by rw [← hS3]; exact kmineA_resume _ _ _ hk'' hkow1 (hr2.trans hrm)) (Nat.le_of_eq _hcm1.conts.size.symm)
         _hcm1.conts.2.2.2)
         hcm.conts.kmineA hct3 (by rw [← hS3]; exact _hcm1.conts.2.2.2)⟩, hmf⟩
     · have hba : b ≠ a := fun e => (hO w hw y a hy).2 (.code f0)

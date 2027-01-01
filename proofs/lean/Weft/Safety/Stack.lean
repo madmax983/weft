@@ -9167,9 +9167,15 @@ theorem kmineUp_resume (s : State) (k : Nat) (r : ContRec) : KMineUp s (resumeSt
 
 /-- A `resume` makes no record fresh, for each task (U5g.3). -/
 theorem kmineA_resume (s : State) (k : Nat) (r : ContRec)
-    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption) :
+    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption)
+    (hm : r.multi = false) :
     KMineAll s (resumeState s k r) := by
-  refine ⟨?_, fun j r0 hr0 _ hne => ?_⟩
+  refine ⟨?_, fun j r0 hr0 _ hne => ?_, fun hN j r0 hr0 hst => ?_⟩
+  rotate_right
+  · rw [resumeState_conts] at hr0
+    split at hr0
+    · cases hr0; exact settled_of_nil (by simp) rfl hm
+    · exact hN j r0 hr0 hst
   · intro t j hm _ r' hr' hs'
     rw [resumeState_conts] at hr'
     split at hr'
@@ -9782,7 +9788,7 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact templEq_resumeState hk'' hst'' (by rw [hr4, hkow]; exact (hcs2.2.2.2).symm))).trans
         hcm.conts.templEq,
       ((_hcm1.conts.kmineA.trans (s2 := { s1 with frames := .code f1 :: ws })
-        (by rw [← hS3]; exact kmineA_resume _ _ _ hk'' (by rw [hr4, hkow]; exact (hcs2.2.2.2).symm))
+        (by rw [← hS3]; exact kmineA_resume _ _ _ hk'' (by rw [hr4, hkow]; exact (hcs2.2.2.2).symm) (hr2.trans hrm))
         (Nat.le_of_eq _hcm1.conts.size.symm) _hcm1.conts.2.2.2).trans
         hcm.conts.kmineA hct3 (by rw [← hS3]; exact _hcm1.conts.2.2.2))⟩,
       hmf⟩

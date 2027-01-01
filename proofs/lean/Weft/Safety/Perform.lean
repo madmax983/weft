@@ -906,10 +906,10 @@ theorem stack_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRS.1, ← hSd, ← hs2]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Q.length)]
     have hRcur : R.cur = s1.cur := cur_of_view (hRS.2.2.1.trans hSn.2.1)
-    have hkmR1 : KMineUp s1 R := (kmineA_push hRc fun _ => rfl).up hRcur
+    have hkmR1 : KMineUp s1 R := (kmineA_push hRc (fun _ => rfl) fun h => absurd rfl h).up hRcur
     have hkmR : KMineUp s R := KMineUp.trans _hcm1.conts.kmine hkmR1 (Nat.le_of_eq _hcm1.conts.size.symm)
     have hkmAR : KMineAll s R :=
-      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc fun _ => rfl) (Nat.le_of_eq _hcm1.conts.size.symm)
+      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc (fun _ => rfl) fun h => absurd rfl h) (Nat.le_of_eq _hcm1.conts.size.symm)
         _hcm1.conts.2.2.2
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
     have hscR1 : ScopesKeep s1 R :=
@@ -1422,7 +1422,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
     · exact .inl (.inr (.inr (.inl h)))
     · exact .inl (.inr (.inr (.inr h)))
   have hctR : s.conts.size ≤ R.conts.size := by rw [hRc']; simp
-  have hkmR : KMineUp s R := (kmineA_push hRc' fun _ => rfl).up (cur_of_view hRv)
+  have hkmR : KMineUp s R := (kmineA_push hRc' (fun _ => rfl) fun h => absurd rfl h).up (cur_of_view hRv)
   have hcdR : ∀ j h, ClauseDone s j h → ClauseDone R j h := by
     rintro j h0 ⟨r0, hr0, h1, h2⟩
     refine ⟨r0, ?_, h1, h2⟩
@@ -1442,7 +1442,7 @@ theorem failWith_clause {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hOS : OthersStep s R := by
     refine ⟨fun w hw _ l a ha => ?_, fun w hw y a hy => ?_, ⟨hcapk, hctR, Nat.le_of_eq hRn.symm,
       hcdR, hscR, hszR, templEq_push hRc' rfl (cur_of_view hRv).symm (cur_of_view hRv),
-      kmineA_push hRc' fun _ => rfl⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
+      kmineA_push hRc' (fun _ => rfl) fun h => absurd rfl h⟩, markFrom_sub (fun w hw => ?_) (fun x hx => .inl (by rw [hRx]; exact hx))⟩
     · have hl := (hO w hw l a ha).1
       exact ⟨keeps_of_eq (hold a hl).1, (hold a hl).2.1, linKeepAt_of_eq hRl, fun b hb =>
         keeps_of_eq (hold b (hown.out a b (.inr ⟨w, List.mem_append_right _ hw, l, ha⟩) hb).2.1).1⟩
@@ -2027,10 +2027,10 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [hRS.1, ← hSd, ← hs2, hwsQ]
       simp [performState, List.take_append, List.take_of_length_le (Nat.le_succ Qf.length)]
     have hRcur : R.cur = s1.cur := cur_of_view (hRS.2.2.1.trans hSn.2.1)
-    have hkmR1 : KMineUp s1 R := (kmineA_push hRc fun _ => rfl).up hRcur
+    have hkmR1 : KMineUp s1 R := (kmineA_push hRc (fun _ => rfl) fun h => absurd rfl h).up hRcur
     have hkmR : KMineUp s R := KMineUp.trans _hcm1.conts.kmine hkmR1 (Nat.le_of_eq _hcm1.conts.size.symm)
     have hkmAR : KMineAll s R :=
-      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc fun _ => rfl) (Nat.le_of_eq _hcm1.conts.size.symm)
+      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc (fun _ => rfl) fun h => absurd rfl h) (Nat.le_of_eq _hcm1.conts.size.symm)
         _hcm1.conts.2.2.2
     have hRn : s.nextId ≤ R.nextId := by rw [hRS.2.1, hSn.1]; exact _hcm1.2.2.2
     have hscR1 : ScopesKeep s1 R :=
@@ -2109,7 +2109,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
       refine ⟨r1, ?_, hs1'⟩
       rw [hRc, Array.getElem?_push]; simp [Nat.ne_of_lt hlt', hr1]
     have hkmAR : KMineAll s R :=
-      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc fun _ => rfl) (Nat.le_of_eq _hcm1.conts.size.symm)
+      KMineAll.trans _hcm1.conts.kmineA (kmineA_push hRc (fun _ => rfl) fun h => absurd rfl h) (Nat.le_of_eq _hcm1.conts.size.symm)
         _hcm1.conts.2.2.2
     have hkmR : KMineUp s R := hkmAR.up hgrow.2.2
     have hcdR : ∀ j h, ClauseDone s j h → ClauseDone R j h := fun j h hj => hj.keepG hgrow
@@ -2131,7 +2131,7 @@ theorem stack_fresh_perform (env : Env) (tys : Tys) (B : BodyId → Prop)
             · exact .inl ⟨w, h, y, hy⟩
             · exact .inr ⟨w, park_of_cont h, y, hy⟩
         · exact .inr ⟨w, hw, y, hy⟩
-      have h1 := inv_keep (s' := { R with frames := .code f :: ws }) (hkm := (kmineA_push hRc fun _ => rfl).up hRcur)
+      have h1 := inv_keep (s' := { R with frames := .code f :: ws }) (hkm := (kmineA_push hRc (fun _ => rfl) fun h => absurd rfl h).up hRcur)
         (hbs := fun _ a y ha hy => (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨_, rfl⟩
         (fun l' a ha => ⟨keeps_of_eq (hold a (hfle l' a ha)).1, (hold a (hfle l' a ha)).2.1⟩) hksR
         (by rw [hs1f])

@@ -167,12 +167,18 @@ theorem kmineA0_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
 theorem kmineA_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
     (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption) :
     KMineAll s (inlK s k r fr) := by
-  refine ⟨kmineA0_inlK, fun j r0 hr0 _ hne => ?_⟩
-  have hjk : j ≠ k := fun e => by
-    subst e; rw [hk] at hr0; cases hr0; exact hne ho
-  rw [inlK_conts]
-  simp only [hjk, ↓reduceIte]
-  exact hr0
+  refine ⟨kmineA0_inlK, fun j r0 hr0 _ hne => ?_, fun hN j r0 hr0 hst => ?_⟩
+  · have hjk : j ≠ k := fun e => by
+      subst e; rw [hk] at hr0; cases hr0; exact hne ho
+    rw [inlK_conts]
+    simp only [hjk, ↓reduceIte]
+    exact hr0
+  · rw [inlK_conts] at hr0
+    split at hr0
+    · cases e : s.conts[j]? with
+      | none => rw [e] at hr0; cases hr0
+      | some x => rw [e] at hr0; cases hr0; exact settled_dropped rfl rfl
+    · exact hN j r0 hr0 hst
 
 theorem kmineUp_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
     KMineUp s (inlK s k r fr) :=
@@ -733,7 +739,7 @@ theorem late_fresh {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hSu : S'.cur = s.cur := hSo.symm.trans hro
   have hV0u : V0.cur = s.cur := hSu
   have hkmR : KMineUp R S' := KMineUp.of_eq hSc (hSu.trans hRcur.symm)
-  have hkmS : KMineUp s S' := (kmineA_push (R := S') (by rw [hSc, hRc]) fun _ => hro).up hSu
+  have hkmS : KMineUp s S' := (kmineA_push (R := S') (by rw [hSc, hRc]) (fun _ => hro) fun h => absurd hrs h).up hSu
   have hcS : s.conts.size ≤ S'.conts.size := by rw [hSc, hRc]; simp
   have hkmRV : KMineUp R V0 := KMineUp.trans hkmR kmineUp_inlK (Nat.le_of_eq (by rw [hSc]))
   have hkmSV : KMineUp s V0 := KMineUp.trans hkmS kmineUp_inlK hcS

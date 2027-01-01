@@ -253,12 +253,19 @@ theorem ContsGrow.kmine {s s' : State} (h : ContsGrow s s') : KMineUp s s' := by
   exact hm _ (Array.getElem?_eq_getElem hk) (hs.fresh_back hst)
 
 theorem ContsGrow.kmineA {s s' : State} (h : ContsGrow s s')
-    (hn : ∀ k r, s.conts.size ≤ k → s'.conts[k]? = some r → r.st = .fresh → r.owner = s.cur) :
+    (hn : ∀ k r, s.conts.size ≤ k → s'.conts[k]? = some r → r.st = .fresh → r.owner = s.cur)
+    (hnS : ∀ k r, s.conts.size ≤ k → s'.conts[k]? = some r → r.st ≠ .fresh → Settled r) :
     KMineAll s s' := by
-  refine ⟨?_, fun k r hr hst _ => ?_⟩
+  refine ⟨?_, fun k r hr hst _ => ?_, fun hN k r' hr' hst' => ?_⟩
   rotate_left
   · obtain ⟨r', hr', hs⟩ := h.2.1 k r hr
     rw [hr', hs.eq_fresh hst]
+  · by_cases hk : k < s.conts.size
+    · obtain ⟨r, hr, hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
+      rw [hr'] at hr; cases hr
+      have hsr : s.conts[k].st ≠ .fresh := fun e => hst' (by rw [hs.eq_fresh e]; exact e)
+      exact (hN k _ (Array.getElem?_eq_getElem hk) hsr).of_same hs
+    · exact hnS k r' (Nat.not_lt.mp hk) hr' hst'
   intro t k hm0 hn0 r' hr' hst
   by_cases hk : k < s.conts.size
   · have hm := hm0 hk

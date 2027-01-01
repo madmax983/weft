@@ -1831,8 +1831,26 @@ def HeldSame (s s' : State) : Prop :=
   ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st = .fresh → r.owner ≠ s.cur →
     s'.conts[k]? = some r
 
-/-- `KMineAll0` and `HeldSame` (U5g.3). -/
-def KMineAll (s s' : State) : Prop := KMineAll0 s s' ∧ HeldSame s s'
+/-- Each record that is not fresh is settled (U5g.3). -/
+def NFSettled (s : State) : Prop :=
+  ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → r.st ≠ .fresh → Settled r
+
+/-- A step keeps `NFSettled` (U5g.3). -/
+def SettledUp (s s' : State) : Prop := NFSettled s → NFSettled s'
+
+/-- A `ContSame` step keeps a settled record settled. -/
+theorem Settled.of_same {r r' : ContRec} (h : Settled r) (hs : ContSame r r') : Settled r' := by
+  obtain ⟨hf, hm, hst, -⟩ := hs
+  obtain ⟨hn, hc⟩ := h
+  rcases hst with e | ⟨-, e⟩
+  · refine ⟨by rw [e]; exact hn, ?_⟩
+    rw [hf, hm, e]; exact hc
+  · rcases hc with ⟨hm0, hf0⟩ | ⟨hm1, -⟩
+    · exact ⟨by rw [e]; simp, .inl ⟨by rw [hm]; exact hm0, by rw [hf]; exact hf0⟩⟩
+    · exact ⟨by rw [e]; simp, .inr ⟨by rw [hm]; exact hm1, .inl e⟩⟩
+
+/-- `KMineAll0`, `HeldSame` and `SettledUp` (U5g.3). -/
+def KMineAll (s s' : State) : Prop := KMineAll0 s s' ∧ HeldSame s s' ∧ SettledUp s s'
 
 /-- `KMineAll0` gives `KMineUpC` for each task. -/
 theorem KMineAll0.at {s s' : State} (h : KMineAll0 s s') (t : Nat) :
@@ -1852,8 +1870,14 @@ theorem KMineAll.up {s s' : State} (h : KMineAll s s') (hcur : s'.cur = s.cur) :
 
 /-- A push of a record keeps `KMine` of the records before it. -/
 theorem kmineA_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push rec)
-    (ho : rec.st = .fresh → rec.owner = s.cur) : KMineAll s R := by
-  refine ⟨?_, ?_⟩
+    (ho : rec.st = .fresh → rec.owner = s.cur) (hsr : rec.st ≠ .fresh → Settled rec) :
+    KMineAll s R := by
+  refine ⟨?_, ?_, fun hN j r hr hst => ?_⟩
+  rotate_right
+  · rw [hRc, Array.getElem?_push] at hr
+    split at hr
+    · cases hr; exact hsr hst
+    · exact hN j r hr hst
   · intro t j hm hn r' hr' hst
     rw [hRc, Array.getElem?_push] at hr'
     split at hr'
@@ -1868,7 +1892,7 @@ theorem kmineA_push {s R : State} {rec : ContRec} (hRc : R.conts = s.conts.push 
     exact hr
 
 theorem KMineAll.of_eq {s s' : State} (hc : s'.conts = s.conts) : KMineAll s s' := by
-  refine ⟨?_, fun k r hr _ _ => by rw [hc]; exact hr⟩
+  refine ⟨?_, fun k r hr _ _ => by rw [hc]; exact hr, fun hN k r hr => hN k r (by rw [← hc]; exact hr)⟩
   intro t k h _ r hr hst
   rw [hc] at hr; exact h (Array.getElem?_eq_some_iff.mp hr).1 r hr hst
 
@@ -1876,10 +1900,20 @@ theorem KMineAll.trans {s1 s2 s3 : State} (h1 : KMineAll s1 s2) (h2 : KMineAll s
     (hsz : s1.conts.size ≤ s2.conts.size) (hcur : s2.cur = s1.cur) : KMineAll s1 s3 :=
   ⟨fun t k hm hn => h2.1 t k (fun _ => h1.1 t k hm hn) fun hle => by
     rw [hcur]; exact hn (Nat.le_trans hsz hle),
-    fun k r hr hst ho => h2.2 k r (h1.2 k r hr hst ho) hst (by rw [hcur]; exact ho)⟩
+    fun k r hr hst ho => h2.2.1 k r (h1.2.1 k r hr hst ho) hst (by rw [hcur]; exact ho),
+    fun hN => h2.2.2 (h1.2.2 hN)⟩
+
+/-- `ContsSame` keeps `NFSettled`. -/
+theorem ContsSame.setUp {s s' : State} (h : ContsSame s s') : SettledUp s s' := by
+  intro hN k r' hr' hst'
+  have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
+  obtain ⟨r'', hr'', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+  rw [hr'] at hr''; cases hr''
+  have hsr : s.conts[k].st ≠ .fresh := fun e => hst' (by rw [hs.eq_fresh e]; exact e)
+  exact (hN k _ (Array.getElem?_eq_getElem hlt) hsr).of_same hs
 
 theorem ContsSame.kmineA {s s' : State} (h : ContsSame s s') : KMineAll s s' := by
-  refine ⟨?_, fun k r hr hst _ => ?_⟩
+  refine ⟨?_, fun k r hr hst _ => ?_, h.setUp⟩
   · intro t k hm0 _ r' hr' hst
     have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
     have hm := hm0 hlt
@@ -1891,17 +1925,18 @@ theorem ContsSame.kmineA {s s' : State} (h : ContsSame s s') : KMineAll s s' := 
     rw [hr', hs.eq_fresh hst]
 
 /-- Each fresh record is of the running task (U5g.3): no other task holds a fresh record. -/
-def OthFree (s : State) : Prop := ∀ k, KMine s k
+def OthFree (s : State) : Prop := (∀ k, KMine s k) ∧ NFSettled s
 
 /-- A step of the running task keeps `OthFree`. -/
 theorem OthFree.keep {s s' : State} (h : OthFree s) (hk : KMineAll s s')
-    (hcur : s'.cur = s.cur := by cur_eq) : OthFree s' := fun k => by
+    (hcur : s'.cur = s.cur := by cur_eq) : OthFree s' := ⟨fun k => by
   show KMineC s'.conts s'.cur k
-  rw [hcur]; exact hk.1 s.cur k (fun _ => h k) fun _ => rfl
+  rw [hcur]; exact hk.1 s.cur k (fun _ => h.1 k) fun _ => rfl, hk.2.2 h.2⟩
 
 theorem OthFree.congr {s s' : State} (h : OthFree s) (hc : s'.conts = s.conts)
-    (hcur : s'.cur = s.cur) : OthFree s' := fun k r hr hst => by
-  rw [hcur]; rw [hc] at hr; exact h k r hr hst
+    (hcur : s'.cur = s.cur) : OthFree s' :=
+  ⟨fun k r hr hst => by rw [hcur]; rw [hc] at hr; exact h.1 k r hr hst,
+    fun k r hr => h.2 k r (by rw [← hc]; exact hr)⟩
 
 /-- With `OthFree`, no task that does not run holds fresh frames. -/
 theorem OthFree.held {s : State} (h : OthFree s) : heldFrames s = [] := by
@@ -1909,7 +1944,7 @@ theorem OthFree.held {s : State} (h : OthFree s) : heldFrames s = [] := by
   refine List.flatMap_eq_nil_iff.mpr fun r hr => ?_
   obtain ⟨k, hk, e⟩ := List.getElem_of_mem hr
   rw [Array.getElem_toList] at e
-  have h1 := h k r (by rw [← e]; exact Array.getElem?_eq_getElem _)
+  have h1 := h.1 k r (by rw [← e]; exact Array.getElem?_eq_getElem _)
   unfold freshFrO freshFr
   split
   · rfl
@@ -1919,7 +1954,15 @@ theorem OthFree.held {s : State} (h : OthFree s) : heldFrames s = [] := by
     | _ => rfl
 
 theorem ContsSameD.kmineA {s s' : State} (h : ContsSameD s s') : KMineAll s s' := by
-  refine ⟨?_, fun k r hr hst _ => ?_⟩
+  refine ⟨?_, fun k r hr hst _ => ?_, fun hN k r' hr' hst' => ?_⟩
+  rotate_right
+  · have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
+    obtain ⟨r'', hr'', hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hlt)
+    rw [hr'] at hr''; cases hr''
+    rcases hs with hs | ⟨-, hd, -, hf⟩
+    · have hsr : s.conts[k].st ≠ .fresh := fun e => hst' (by rw [hs.eq_fresh e]; exact e)
+      exact (hN k _ (Array.getElem?_eq_getElem hlt) hsr).of_same hs
+    · exact settled_dropped hd hf
   · intro t k hm0 _ r' hr' hst
     have hlt : k < s.conts.size := by rw [← h.1]; exact (Array.getElem?_eq_some_iff.mp hr').1
     have hm := hm0 hlt

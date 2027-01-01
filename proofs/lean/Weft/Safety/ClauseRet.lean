@@ -165,12 +165,16 @@ theorem kmineA0_dropConts {s s' : State} {k : Nat} {r : ContRec}
 theorem kmineA_dropConts {s s' : State} {k : Nat} {r : ContRec}
     (hc : s'.conts = dropConts s.conts k r) (hk : s.conts[k]? = some r := by assumption)
     (ho : r.owner = s.cur := by assumption) : KMineAll s s' := by
-  refine ⟨kmineA0_dropConts hc, fun j r0 hr0 _ hne => ?_⟩
-  have hjk : ¬ (k = j ∧ k < s.conts.size) := fun ⟨e, _⟩ => by
-    subst e; rw [hk] at hr0; cases hr0; exact hne ho
-  rw [hc, dropConts_get]
-  simp only [hjk, ↓reduceIte]
-  exact hr0
+  refine ⟨kmineA0_dropConts hc, fun j r0 hr0 _ hne => ?_, fun hN j r0 hr0 hst => ?_⟩
+  · have hjk : ¬ (k = j ∧ k < s.conts.size) := fun ⟨e, _⟩ => by
+      subst e; rw [hk] at hr0; cases hr0; exact hne ho
+    rw [hc, dropConts_get]
+    simp only [hjk, ↓reduceIte]
+    exact hr0
+  · rw [hc, dropConts_get] at hr0
+    split at hr0
+    · cases hr0; exact settled_dropped rfl rfl
+    · exact hN j r0 hr0 hst
 
 theorem kmineUp_dropConts {s s' : State} {k : Nat} {r : ContRec}
     (hc : s'.conts = dropConts s.conts k r) (hcur : s'.cur = s.cur := by cur_eq) : KMineUp s s' :=

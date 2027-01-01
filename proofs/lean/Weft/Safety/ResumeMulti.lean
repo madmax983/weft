@@ -1077,9 +1077,17 @@ theorem kmineA0_resumeM (s : State) (k : Nat) (r : ContRec) : KMineAll0 s (resum
   · exact hm0 (Array.getElem?_eq_some_iff.mp hr').1 r' hr' hst
 
 theorem kmineA_resumeM (s : State) (k : Nat) (r : ContRec)
-    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption) :
+    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption)
+    (hm : r.multi = true) (hf : r.frames ≠ []) :
     KMineAll s (resumeM s k r) := by
-  refine ⟨kmineA0_resumeM s k r, fun j r0 hr0 _ hne => ?_⟩
+  refine ⟨kmineA0_resumeM s k r, fun j r0 hr0 _ hne => ?_, fun hN j r0 hr0 hst => ?_⟩
+  rotate_right
+  · simp only [resumeM, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hr0
+    split at hr0
+    · split at hr0
+      · cases hr0; exact ⟨by simp, .inr ⟨hm, .inr hf⟩⟩
+      · cases hr0
+    · exact hN j r0 hr0 hst
   · have hkj : k ≠ j := fun e => by
       subst e; rw [hk] at hr0; cases hr0; exact hne ho
     simp only [resumeM, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hkj, ↓reduceIte]
@@ -2260,7 +2268,7 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       · subst hj; exact absurd ⟨rfl, hlt2⟩ hn
       · exact hcs2.settled_back h ho fun r1 hr1' => hoth j r1 hj hr1'
   have hkmAR : KMineAll s (resumeM s2 k' r'') :=
-    hcs2.kmineA.trans (kmineA_resumeM s2 k' r'' hk'' hkow2) (Nat.le_of_eq hcs2.1.symm) hcs2.2.2.2
+    hcs2.kmineA.trans (kmineA_resumeM s2 k' r'' hk'' hkow2 hRm (by rw [hr''f]; simp)) (Nat.le_of_eq hcs2.1.symm) hcs2.2.2.2
   have hkmR : KMineUp s (resumeM s2 k' r'') := hkmAR.up hcs2.2.2.2
   have hkm1R : KMineUp s1 (resumeM s2 k' r'') := by
     rw [← hs2]; exact (kmineA0_resumeM _ k' r'').up rfl
