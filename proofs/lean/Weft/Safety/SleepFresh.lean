@@ -260,7 +260,7 @@ def SleepF (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     (PreRes env tys bd (ann f.body).2 vk P ∨ RetAbort env tys B (ann f.body).2 bd) ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ PadS bd s f blk) ∧
     (HasMulti env → RetT env bd ∨ (KontFresh bd s f ∧ ∀ t, bd.kont ≠ some (l, t))) ∧
-    NoKidsE env ∧ FreshTail env tys B ann vk bd s f ws ∧
+    NoUpE env ∧ FreshTail env tys B ann vk bd s f ws ∧
     /- No element reference has a value at the call (stage EL, `BlockFrag`). -/
     erefFree tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true
 

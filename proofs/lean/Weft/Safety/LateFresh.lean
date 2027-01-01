@@ -350,7 +350,7 @@ def PadG (env : Env) (s : State) (G : Frame) (k : Nat) (r : ContRec) : Prop :=
     env.prog.bodies[G.body]? = some bd ∧ G.chain = false ∧ bd.blocks[G.block]? = some blk ∧
     blk.stmts.size ≤ G.stmt ∧ blk.term.kind.unwindSucc = some p ∧ bd.blocks[p]? = some pblk ∧
     pblk.stmts[0]? = some st ∧ st.kind = .UnwindKont kl ∧ G.cells[kl]? = some (some a) ∧
-    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ NoKidsE env
+    s.heap[a]? = some (some (.kont k)) ∧ r.frames ≠ [] ∧ NoUpE env
 
 /-- The `UnwInvR` part of `UnwT` or `UnwTH`. -/
 theorem unwTX_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
