@@ -3445,6 +3445,24 @@ the run is the run of `root_step` (`root_frame`, now shared by both). Checks: `r
 `m9x`, `mue` follow the new check. Yield: 816 scalar, 562 program (203 with a call). The
 full plan steps above (a fresh clause in a chain, suspension) stay open.
 
+**As built (U5g.2, 2027-01-01).** The full `Chain` case of step 2 is not built. A smaller
+case covers the calls that a clause makes before its `resume`: a callee frame `c` of a
+plain body (`PlainB`: only forward `Goto` and `Switch`, `Return` and `Unreachable` in its
+blocks that are not cleanup blocks, so no call and no `perform`) is on top of the clause
+frame `f`, `f` waits at the call in its pre region, and the mark of the fresh record is
+below `f` (`FreshCall`, the 9th case of `StackInv`). A clause frame in its pre region is
+not in its after region, so `f` has the facts of `Waits` with no `kont` field (`WaitsN`).
+The steps: a call of a plain body under `FreshInv` gives `FreshCall` (`fresh_call_entry`);
+the statements and jumps of `c` keep it (`stack_freshCall_stmt`, `stack_freshCall_jump`);
+the `Return` of `c` gives `FreshInv` again, with the frames of the continuation below
+(`stack_returnC`, `fresh_call_return`). `PreRes` gets the case `CallFwd` (the next block
+comes after the block, the destination is no task handle, the program has no `multi`
+operation), and the check is `callFwdB` with `plainBB`. Mutations `mu5a` to `mu5d`. The
+acc4 corpus has no clause that calls a user body before its `resume` (the 18 calls are
+calls of the native `sleep`), so its yield does not change; the new program
+`clause_call_pre.wf` adds 5 bodies. Yield: 1301 scalar, 999 program (378 with a call), on
+201 programs.
+
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
 `clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and
