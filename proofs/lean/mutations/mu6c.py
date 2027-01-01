@@ -1,8 +1,8 @@
-# DESC: `NoUpE` holds in a program with upvar locals (`True` for the `upvarL` fact, P6 part 2): a sleeping fresh clause can have frames with lent cells, so `FrameU.lent_nil` fails.
+# DESC: `LentBelow G Y` lets a lent cell of `G` be a cell of `G` itself (`.code G :: Y` for `Y`, D5): the pad step can move `G` below a frame that owns the cell, and the frames are not disjoint (`framesU_padMove`).
 # EXPECT: error: build failed
 import sys, pathlib
-p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Stack.lean"
+p = pathlib.Path(sys.argv[1]) / "Weft/Safety/LateFresh.lean"
 s = p.read_text()
-old = "  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → ∀ l, upvarL bd l = false\n"
+old = "  ∀ l ∈ G.lent, ∃ a, G.cells[l]? = some (some a) ∧ ∃ w ∈ Y, ∃ l', w.cellOf l' = some a\n"
 assert s.count(old) == 1
-p.write_text(s.replace(old, "  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → ∀ l, True\n"))
+p.write_text(s.replace(old, "  ∀ l ∈ G.lent, ∃ a, G.cells[l]? = some (some a) ∧ ∃ w ∈ SFrame.code G :: Y, ∃ l', w.cellOf l' = some a\n"))

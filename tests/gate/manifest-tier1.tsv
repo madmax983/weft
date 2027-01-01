@@ -410,6 +410,7 @@ c70237fd3df325ef89f938d4a717869fa478ccb50cc92e4e1fad9bbf2bdcde98	crates/weft-int
 acfef57116912d12f1c398b2b32d6371fd9041688f5a4984739ce184021fd6fc	crates/weft-interp/tests/programs/clause_return_unwind.wf	interp	file	1	0	
 242d1d19b3e26c8ee0459cc2db3177a729ab615747b97462cb0671b721e64668	crates/weft-interp/tests/programs/clause_sleep_abort.wf	interp	file	1	0	
 3f153dd482b0693962b33d8edc73ae5a6deadfc5db0f255395df93563fccef10	crates/weft-interp/tests/programs/clause_sleep_spawn.wf	interp	file	1	0	
+d5c7707651f00bfe76e0400a63699c323cd19b0c51ea6495da015214d1ce9834	crates/weft-interp/tests/programs/clause_sleep_upvar.wf	interp	file	1	0	
 77ca2111c9334df3e5f1834110512231e993340c63f3d1711cb3d179e4fde756	crates/weft-interp/tests/programs/closure_return.wf	interp	file	1	0	
 6e21fba9ef38348a7100cb5c1e1a0ccaeb92c17d4eee5261953a67cc380d1cf6	crates/weft-interp/tests/programs/control.wf	interp	file	1	0	
 3a11be2ead8312a439c29b6063c0c7576b06e827bbf177c8d4de68f39f7f6603	crates/weft-interp/tests/programs/display.wf	interp	file	1	0	
