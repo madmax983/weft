@@ -158,7 +158,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hk : keptL bd x = true) : FrameInv tys bd (keptSet s a) f c i := by
   refine ⟨h.top, h.noEnv, fun l b hb => ?_, h.distinct, h.cell, h.init, h.refs,
     by simpa [keptSet] using h.ksz, h.fsz, h.csz, own_keptSet h.own (isCell_top h.top hx),
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs, h.kmall⟩
   obtain ⟨hk', hv⟩ := h.live l b hb
   refine ⟨?_, hv⟩
   by_cases e : b = a
@@ -1175,7 +1175,8 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     flatv_storeCell h ha (addr_lt h ha) (fun k' hk' _ => by rw [kindOf_of_fn hfn] at hk'; cases hk'),
     itrs_set h ha (addr_lt h ha) hsz (itrOf_of_fn hfn)
       fun _ _ _ _ => not_heavyL (vecOf_of_fn hfn) (ownOf_of_fn hfn),
-    srefs_set h ha (addr_lt h ha) hsz (srefOf_of_fn hfn)⟩
+    srefs_set h ha (addr_lt h ha) hsz (srefOf_of_fn hfn),
+    kmall_storeCell h.kmall hasz ha h.distinct (by rcases hr with ⟨fn, rfl, -⟩ | ⟨c', cs, os, e, rfl, -⟩ <;> kont_no)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩

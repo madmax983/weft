@@ -53,7 +53,7 @@ open Weft.Sem Weft.IR
 theorem inv_noCaps {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys { cb with caps := #[] } s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs, h.kmall⟩
 
 theorem envViews_plain {cb : Body} (h : ∀ l, isEnvL cb l = false) (caps : Array Addr) :
     envViews cb caps = [] := by
@@ -420,7 +420,7 @@ theorem push_set_last {α} (a : Array α) (x y : α) : (a.push x).set! a.size y 
 theorem inv_nextId {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells} (n : Nat)
     (h : FrameInv tys bd s f c i) : FrameInv tys bd { s with nextId := n } f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz,
-    own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs⟩
+    own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl), h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs, h.kmall⟩
 
 /-- The cells at the entry of a handled body with no lent cell: the cells of the analysis
 with the capability local. -/

@@ -3463,6 +3463,78 @@ calls of the native `sleep`), so its yield does not change; the new program
 `clause_call_pre.wf` adds 5 bodies. Yield: 1301 scalar, 999 program (378 with a call), on
 201 programs.
 
+**As built (U5g.3 parts A and B1, 2027-01-01).** A survey of the 18 acc4 bodies that
+U5g.2 left out shows that each one is a clause that calls `sleep` and then returns
+without a `resume`, so it drops its continuation. Part A gives the facts for more than one
+task, part B1 gives the sleep in such a clause.
+
+- Part A, the records of a task that is not running. Each record has a ghost owner, the
+  task that made it (`ContRec.owner`; `perform` sets `s.cur`). `NoFresh` is relative to
+  the running task: a record that is not fresh, or whose owner is the running task, is
+  `Settled`. The last conjunct of `BgKeepG` is `KMineAll`: a step makes fresh records only
+  for the running task, it does not change a fresh record of another task (`HeldSame`),
+  and it keeps `Settled` records (`SettledUp`). The fresh records of task `j` are
+  `recsOf s j`, and its frames are `TaskFr s j = flatU (StackOf s j) ++ recsOf s j`: the
+  separation facts (`Sep`, `MarkSep`, `SepT`) read these frames, so they stay at a switch
+  (`Sep.sw`, `Sep.step`). The task invariant has one more conjunct: a task that holds a
+  fresh record sleeps in a clause of `SleepF` (`HasFresh`, `TaskInv`, `sleepF_sw`,
+  `sleepF_keep`). `OthFree` (the last field of `RunBase`, `SchedN` and `SchedN0`) says that
+  the owner of each fresh record is a task and that each other record is `Settled`.
+  `FreshSl` no longer needs one task.
+- Part B1, a clause of `RetAbort` can call `sleep`. `RetTS` is `RetT` with one more case:
+  in a program with no `multi` operation, a block can end with a call of `sleep` of
+  `SleepPre` whose next block comes after the block. `RetAbort` takes the annotation of
+  the init cells and holds `RetTS` (a clause of the `fail` of a timeout uses the empty
+  annotation, so it has no such call: `RetAbort.anyIa`). `SleepF` holds `PreRes` or
+  `RetAbort`, so `sleep_fresh_pre` and `sleep_wakeF` cover the sleep of such a clause. The
+  checks are `retTermSB` and `retTSB`. Mutations `mu5e` to `mu5g`. The new program
+  `clause_sleep_abort.wf` adds 4 bodies. Yield: 1305 scalar, 1003 program (381 with a call), on 202 programs.
+
+The 18 bodies are still out. `SleepPre` still asks for a program with no `spawn` and no
+scope (`NoKidsE`). In `interrupt_clause_value.wf` and `interrupt_wait_clause_value.wf` the
+clause returns a linear value (`plainL` fails): the value must stay live through the
+unwinding of the continuation, and an outer timeout can interrupt that unwinding (part
+B2, a local trial gives +9 bodies). In `child_fail_dropped.wf` the continuation holds a
+scope with a child task (U5g.4), and its clause installs a handler.
+
+**As built (U5g.3 part A4, 2027-01-01).** The interrupts of a task that sleeps in a clause
+of `SleepF` are one lemma, and the first step of their unwinding can wait.
+
+- The end of the unwinding is any `after` but a delivery (`UnwTF0`, `UnwTP`, `vOf`). The
+  virtual state of `UnwTF0` holds `UnwV`: `UnwT`, `UnwTH`, or `UnwF` (the cancel) with
+  `AllAbort` (`unwFA_step`, `StackInv.ofV`).
+- `sleepF_unw` is the common part of an interrupt: the fire unwinds the clause frame, the
+  clause mark and the frames down to a mark. `sleepF_fire` gives `UnwTF0` for the fire of a
+  timeout mark or of a scope mark (`int_sleepF`, with `ScopesOk`); `abort_sleepF` gives it
+  for a cancel at the start of a quantum.
+- `FreshW` is the state before the first step of that unwinding. The step can wait for the
+  children of the scopes of the unwinding, and the task can then stop. `FreshW` keeps
+  `SleepF` of the stack before the unwinding, so the frame rule of `SleepF` keeps it while
+  other tasks run (`freshW_sw`, `FreshW.seq`, `FreshW.exp`). `FreshW.unw` gives back
+  `UnwTF0`. The task states 6 and 7 (ready or blocked in an unwinding) hold `UnwS` or
+  `FreshW` (`UnwSW`), and the task invariant holds `SleepF` or `FreshW` (`SleepFW`,
+  `FreshSl`). A task record whose stack is one unwinding has no bottom body, so
+  `sleepF_congr` and `fresh_below` take a root fact with a third case (`rootFits_re3`).
+- Mutations `mu5h` to `mu5j`. No change of the checker, so the counts stay.
+
+- P6, part 1: the first step of the unwinding of `FreshW` can wait for children.
+  `UnwTF0` is `UnwTF0G KidsQ`: before its first step, no frame below the clause mark is a
+  scope mark, or the children of the scopes are done (`NoPend`; `noPend_congr`: `childrenIn`
+  reads only the scopes and the records). `childrenIn` of the unwinding finds only children
+  of scopes of the running task (`KidsIn`, `unwTF0G_kids`). The third case of `QState` is a
+  task at the start of such an unwinding (`RunBase`, `FreshW`); if a child is not done, the
+  step cancels the children and blocks the task (`quantumRoundW`, `wait_childrenF`;
+  `sched_blk` takes `NoFresh` or `FreshW`). The sleep in a fresh clause no longer needs a
+  program with no `spawn`: a cancel or the failure of a child at the call gives `FreshW`
+  (`sleep_fresh_step`, `FreshSt` in `task_step`; `othersStep_int`, `othersStep_aborted`).
+  Mutations `mu6a` and `mu6b`.
+
+Next (P6, part 2): drop `NoKidsE` from `SleepF`, `SleepPre`, `PadG` and `UnwTP`. Open: the
+frames of the fresh record can hold a scope mark if the handled body makes a scope, and a
+pad that runs `UnwindKont` unwinds them with a new first step (`pre = false`) that can
+wait too. So part 2 needs a fact that these frames hold no scope mark, or the wait of
+that inner unwinding (U5g.4).
+
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
 `clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and

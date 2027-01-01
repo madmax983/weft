@@ -1,0 +1,18 @@
+// A clause sleeps and then returns without a `resume` (Track M, U5g.3 part B1).
+// The continuation stays fresh while the task sleeps. The return of the clause
+// drops the continuation, so the vector of `body` is dropped and `body` does
+// not print.
+effect Ask { fn ask() -> u64 }
+
+fn body() -> u64 / Ask {
+    let v: Vec<u64> = Vec.new()
+    v.push(3)
+    let n = Ask.ask()
+    print("not printed {v.len()}")
+    n + 1
+}
+
+fn main() / io {
+    let r = handle Ask { fn ask() { sleep(10.ms); 7 } } in body()
+    print("r = {r}")
+}

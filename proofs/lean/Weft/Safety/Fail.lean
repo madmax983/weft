@@ -24,7 +24,8 @@ theorem frameInv_U {env : Env} {tys : Tys} {bd : Body} {s : State} {f : Frame} {
     (hinv : FrameInv tys bd s f c i) (hb : env.prog.bodies[f.body]? = some bd)
     (hab : Abortable env tys bd) (hr : NoRegion env f.body) (ho : f.owned = []) : FrameU env s f := by
   refine ⟨⟨bd, hb, hab.1, hinv.noEnv⟩, hr, ho, fun l a ha => ?_, hinv.distinct,
-    fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1⟩
+    fun bd' hb' l hl => by rw [hb] at hb'; cases hb'; exact (hinv.lent l hl).1,
+    fun l a k ha hv => ⟨hinv.own.kont a k (isCell_top hinv.top ha) hv, (hinv.kmall l a k ha hv).2⟩⟩
   obtain ⟨-, v, hv, hcv⟩ := hinv.live l a ha
   have hnl : upvarL bd l = false → l ∉ f.lent := fun hnu hl => by
     have := (hinv.lent l hl).1
@@ -68,7 +69,7 @@ theorem waits_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     (h : Waits env tys B ann s g fs b) : FrameU env s g := by
   obtain ⟨bd, _, _, _, _, _, _, _, hbd, -, -, -, -, -, -, -, -, -, -, hinv⟩ := h.pos
   have hU := frameInv_U hinv hbd (hab.1 _ _ h.inB hbd) (hP.body _ h.inB).choose_spec.2.2 h.owned
-  exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct, hU.lent⟩
+  exact ⟨hU.body, hU.noRegion, hU.owned, hU.cells, hU.distinct, hU.lent, hU.kmine⟩
 
 theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
     {s : State} (hP : ProgFrag env tys B ann)
@@ -89,8 +90,8 @@ theorem chain_U {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → 
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
   | .clause k :: .code g :: ws, b, _, ⟨hw0, hcd, _, hc, _⟩, hac, w, hw => by
     rcases List.mem_cons.mp hw with rfl | hw
-    · obtain ⟨r, hr, -⟩ := hcd
-      exact .inr (.inr (.inl ⟨k, r, rfl, hr⟩))
+    · obtain ⟨r, hr, hst, -⟩ := hcd
+      exact .inr (.inr (.inl ⟨k, r, rfl, hr, KMine.of_st hr hst⟩))
     rcases List.mem_cons.mp hw with rfl | hw
     · exact .inl ⟨g, rfl, waits_U hP hab hw0⟩
     · exact chain_U hP hab ws g.body g.henv hc (fun w hw => hac w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw))) w hw
@@ -349,7 +350,7 @@ theorem fail_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcs : ContsSame s s1 := hft.2.2.2.1.conts
   refine ⟨own_cells hinv1.own rfl rfl rfl (fun a h => .inl ?_) (linsUp_of_eq rfl), ?_, ?_,
     hnf.keep hcs, (show Others (virt s s.frames) from hOt).virt (fun w hw l a ha => ?_)
-      hcs.frames hcs.2.2 hft.1,
+      hcs.frames hcs.2.2.1 hft.1,
     lentIn_code (fun l hl => by rw [hgl] at hl; rw [hgc]; exact lentIn_head hinv1 hs1f l hl)
       (chain_lentIn _ ws _ _ (Nat.le_refl _) hc)⟩
   · exact isCell_same_top (s := s1) (f := f) (g := g) ⟨_, hs1f⟩ ⟨ws, rfl⟩ hgc
@@ -420,17 +421,19 @@ theorem framesU_keepC {env : Env} {s s' : State} {W : List SFrame} (h : FramesU 
     (hsz : MarksLe s s' := by marks_le) : FramesU env s' W := by
   have hnf' := h.nf.keep hct
   refine ⟨own_cells h.own hh hk hcp (fun a ha => .inl ?_) (linsUp_of_eq hl), h.disj, ?_, hnf',
-    h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2
+    h.ot.virt (fun w hw l a ha => ⟨w, hw, l, ha⟩) (by rw [hnf'.frames, h.nc]) hct.2.2.1
       (by first | (apply linsUp_of_eq; rw [hh]; done) | (apply linsUp_of_eq; rw [hh]; rfl) | (rw [hh]; exact Nat.le_refl _)),
     h.lentIn⟩
   · rcases ha with ⟨w, hw, l, hl'⟩ | ⟨w, hw, l, hl'⟩
     · exact .inl ⟨w, hw, l, hl'⟩
     · have hw' : w ∈ contFrames s' ++ taskFrames s' := hw
-      rw [hnf'.frames, List.nil_append, hct.2.2] at hw'
+      rw [hnf'.frames, List.nil_append, hct.2.2.1] at hw'
       exact .inr ⟨w, List.mem_append_right _ hw', l, hl'⟩
   · intro w hw
     rcases h.each w hw with ⟨f, rfl, hf⟩ | hm
-    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent⟩
+    · refine .inl ⟨f, rfl, hf.body, hf.noRegion, hf.owned, fun l a ha => ?_, hf.distinct, hf.lent,
+        hf.kmine_of (fun _ _ h => h) (fun _ _ _ => by rw [hh]) hsz.km
+          (Nat.le_of_eq hct.size.symm)⟩
       rw [hh]
       obtain ⟨v, hv, hn, hln⟩ := hf.cells l a ha
       exact ⟨v, hv, cellU_of_eq hn hl hsz.tsk, hln⟩
@@ -539,7 +542,7 @@ theorem abort_ok {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [hc1] at hw'; cases hw'
   have hfU := frameInv_U hinv1 hb (hab.1 _ _ hB hb) hr hfo
   have hgU : FrameU env s1 { f with pending := p } :=
-    ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent⟩
+    ⟨hfU.body, hfU.noRegion, hfU.owned, hfU.cells, hfU.distinct, hfU.lent, hfU.kmine⟩
   rw [List.append_nil]
   unfold abortedState
   exact framesU_congr (fail_framesU hP hab hfr hs1f hc hd hnf hO hinv1 hft

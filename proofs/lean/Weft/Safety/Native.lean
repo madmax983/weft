@@ -223,14 +223,14 @@ def ClauseDone (s : State) (k : Nat) (P : List SFrame → Prop) : Prop :=
 /-- Continuation `k` of `s` is fresh (stage N): the clause mark of a fresh record can be
 in the frames of another fresh record. -/
 def FreshK (s : State) (k : Nat) : Prop :=
-  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st = .fresh
+  ∃ r : ContRec, s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur
 
 /-- `FreshK` holds in a state with the same continuations up to `ContsSame`. -/
 theorem FreshK.keep {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsSame s s') :
     FreshK s' k := by
-  obtain ⟨r, hr, hst⟩ := hd
-  obtain ⟨r', hr', -, -, hs'⟩ := hc.2.1 k r hr
-  refine ⟨r', hr', ?_⟩
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', -, -, hs', ho'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_, by rw [ho', ho, hc.2.2.2]⟩
   rcases hs' with e | ⟨hne, -⟩
   · rw [e, hst]
   · exact absurd hst hne
@@ -239,17 +239,49 @@ theorem FreshK.keep {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsSame s
 `perform` pushes a record, stage N). -/
 def ContsGrow (s s' : State) : Prop :=
   s.conts.size ≤ s'.conts.size ∧
-    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+    (∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → ∃ r', s'.conts[k]? = some r' ∧ ContSame r r') ∧
+    s'.cur = s.cur
 
 theorem ContsSame.grow {s s' : State} (h : ContsSame s s') : ContsGrow s s' :=
-  ⟨Nat.le_of_eq h.1.symm, h.2.1⟩
+  ⟨Nat.le_of_eq h.1.symm, h.2.1, h.2.2.2⟩
+
+theorem ContsGrow.kmine {s s' : State} (h : ContsGrow s s') : KMineUp s s' := by
+  intro k hk hm r' hr' hst
+  obtain ⟨r, hr, hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
+  rw [hr'] at hr; cases hr
+  rw [hs.2.2.2, h.2.2]
+  exact hm _ (Array.getElem?_eq_getElem hk) (hs.fresh_back hst)
+
+theorem ContsGrow.kmineA {s s' : State} (h : ContsGrow s s')
+    (hn : ∀ k r, s.conts.size ≤ k → s'.conts[k]? = some r → r.st = .fresh → r.owner = s.cur)
+    (hnS : ∀ k r, s.conts.size ≤ k → s'.conts[k]? = some r → r.st ≠ .fresh → Settled r) :
+    KMineAll s s' := by
+  refine ⟨?_, fun k r hr hst _ => ?_, fun hN k r' hr' hst' => ?_⟩
+  rotate_left
+  · obtain ⟨r', hr', hs⟩ := h.2.1 k r hr
+    rw [hr', hs.eq_fresh hst]
+  · by_cases hk : k < s.conts.size
+    · obtain ⟨r, hr, hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
+      rw [hr'] at hr; cases hr
+      have hsr : s.conts[k].st ≠ .fresh := fun e => hst' (by rw [hs.eq_fresh e]; exact e)
+      exact (hN k _ (Array.getElem?_eq_getElem hk) hsr).of_same hs
+    · exact hnS k r' (Nat.not_lt.mp hk) hr' hst'
+  intro t k hm0 hn0 r' hr' hst
+  by_cases hk : k < s.conts.size
+  · have hm := hm0 hk
+    obtain ⟨r, hr, hs⟩ := h.2.1 k s.conts[k] (Array.getElem?_eq_getElem hk)
+    rw [hr'] at hr; cases hr
+    rw [hs.2.2.2]
+    exact hm _ (Array.getElem?_eq_getElem hk) (hs.fresh_back hst)
+  · have hle := Nat.not_lt.mp hk
+    rw [hn k r' hle hr' hst, hn0 hle]
 
 /-- `FreshK` holds in a state with more continuations (`ContsGrow`). -/
 theorem FreshK.keepG {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsGrow s s') :
     FreshK s' k := by
-  obtain ⟨r, hr, hst⟩ := hd
-  obtain ⟨r', hr', -, -, hs'⟩ := hc.2 k r hr
-  refine ⟨r', hr', ?_⟩
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', -, -, hs', ho'⟩ := hc.2.1 k r hr
+  refine ⟨r', hr', ?_, by rw [ho', ho, hc.2.2]⟩
   rcases hs' with e | ⟨hne, -⟩
   · rw [e, hst]
   · exact absurd hst hne
@@ -258,22 +290,23 @@ theorem FreshK.keepG {s s' : State} {k : Nat} (hd : FreshK s k) (hc : ContsGrow 
 `ContSame` (stage N: a `resume` of another fresh record changes only that record). -/
 def ContsGrowOn (s s' : State) (ids : List Nat) : Prop :=
   s.conts.size ≤ s'.conts.size ∧
-    ∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → (r.st ≠ .fresh ∨ k ∈ ids) →
-      ∃ r', s'.conts[k]? = some r' ∧ ContSame r r'
+    (∀ (k : Nat) (r : ContRec), s.conts[k]? = some r → (r.st ≠ .fresh ∨ k ∈ ids) →
+      ∃ r', s'.conts[k]? = some r' ∧ ContSame r r') ∧
+    s'.cur = s.cur
 
 theorem ContsGrow.on {s s' : State} (h : ContsGrow s s') (ids : List Nat) : ContsGrowOn s s' ids :=
-  ⟨h.1, fun k r hr _ => h.2 k r hr⟩
+  ⟨h.1, fun k r hr _ => h.2.1 k r hr, h.2.2⟩
 
 theorem ContsGrowOn.mono {s s' : State} {ids ids' : List Nat} (h : ContsGrowOn s s' ids)
     (hs : ∀ x ∈ ids', x ∈ ids) : ContsGrowOn s s' ids' :=
-  ⟨h.1, fun k r hr hk => h.2 k r hr (hk.imp id (hs k))⟩
+  ⟨h.1, fun k r hr hk => h.2.1 k r hr (hk.imp id (hs k)), h.2.2⟩
 
 /-- `FreshK` of a record of `ids` holds in a state with `ContsGrowOn`. -/
 theorem FreshK.keepOn {s s' : State} {k : Nat} {ids : List Nat} (hd : FreshK s k) (hk : k ∈ ids)
     (hc : ContsGrowOn s s' ids) : FreshK s' k := by
-  obtain ⟨r, hr, hst⟩ := hd
-  obtain ⟨r', hr', -, -, hs'⟩ := hc.2 k r hr (.inr hk)
-  refine ⟨r', hr', ?_⟩
+  obtain ⟨r, hr, hst, ho⟩ := hd
+  obtain ⟨r', hr', -, -, hs', ho'⟩ := hc.2.1 k r hr (.inr hk)
+  refine ⟨r', hr', ?_, by rw [ho', ho, hc.2.2]⟩
   rcases hs' with e | ⟨hne, -⟩
   · rw [e, hst]
   · exact absurd hst hne
@@ -281,7 +314,7 @@ theorem FreshK.keepOn {s s' : State} {k : Nat} {ids : List Nat} (hd : FreshK s k
 /-- A fresh record is not `ClauseDone`. -/
 theorem FreshK.not_done {s : State} {k : Nat} {h : List SFrame → Prop} (hf : FreshK s k)
     (hd : ClauseDone s k h) : False := by
-  obtain ⟨r, hr, hst⟩ := hf
+  obtain ⟨r, hr, hst, -⟩ := hf
   obtain ⟨r', hr', hst', -⟩ := hd
   rw [hr] at hr'; cases hr'
   exact hst' hst
@@ -305,7 +338,7 @@ theorem ClauseDone.keep {s s' : State} {k : Nat} {h : List SFrame → Prop} (hd 
 theorem ClauseDone.keepG {s s' : State} {k : Nat} {h : List SFrame → Prop}
     (hd : ClauseDone s k h) (hc : ContsGrow s s') : ClauseDone s' k h := by
   obtain ⟨r, hr, hst, ho⟩ := hd
-  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2 k r hr
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2.1 k r hr
   refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
@@ -315,7 +348,7 @@ theorem ClauseDone.keepG {s s' : State} {k : Nat} {h : List SFrame → Prop}
 theorem ClauseDone.keepOn {s s' : State} {k : Nat} {h : List SFrame → Prop} {ids : List Nat}
     (hd : ClauseDone s k h) (hc : ContsGrowOn s s' ids) : ClauseDone s' k h := by
   obtain ⟨r, hr, hst, ho⟩ := hd
-  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2 k r hr (.inl hst)
+  obtain ⟨r', hr', ef, -, hs'⟩ := hc.2.1 k r hr (.inl hst)
   refine ⟨r', hr', ?_, by unfold TemplO; rw [ef]; exact ho⟩
   rcases hs' with e | ⟨-, e⟩ <;> rw [e]
   · exact hst
@@ -344,11 +377,11 @@ theorem contsSame_dropCont {s : State} {k : Nat} {r : ContRec} (hr : s.conts[k]?
   refine ⟨by simp [dropCont], fun j q hq => ?_, taskFrames_conts_set hr (by
     unfold templFr; cases e : r.st with
     | fresh => exact absurd e hst
-    | _ => rfl)⟩
+    | _ => rfl) (freshFrO_of_not hst (by simp)), rfl⟩
   by_cases e : j = k
   · subst e
     rw [hr] at hq; cases hq
-    refine ⟨{ r with st := .dropped }, ?_, rfl, rfl, .inr ⟨hst, rfl⟩⟩
+    refine ⟨{ r with st := .dropped }, ?_, rfl, rfl, .inr ⟨hst, rfl⟩, rfl⟩
     simp only [dropCont, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self_of_lt
       (lt_of_getElem? hr)]
   · refine ⟨q, ?_, contSame_refl q⟩

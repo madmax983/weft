@@ -335,7 +335,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       (by rw [hTl, hlS]) hinv.own (fun _ _ h => h) (fun b h _ => by rw [hTh]; exact (hold b h).1),
       ?_, ⟨hcapk, Nat.le_of_eq hcT.1.symm,
         Nat.le_trans hcm1.nextId (by rw [hTn]; exact Nat.le_succ _), fun _ _ h => h.keep hcT,
-        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz, hcT.templEq⟩,
+        hcs.scopesLe.trans hTsc, Nat.le_trans hcs.simsLe hTz, hcT.templEq, hcT.kmineA⟩,
       markFrom_mark hfr hTfr hcm1.nextId (by rw [hTn]; exact Nat.lt_succ_self _) (hcT.frames) (by rw [← hT]; exact hcs.expired)⟩
     intro w hw l' a ha
     rw [hTfr, hcT.frames] at hw
@@ -372,6 +372,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((i0.run (stmtsInit blk blk.stmts.size)).run
         (#[dv, Operand.Move ⟨x, #[]⟩].toList.flatMap Operand.initOps)) := by
     have h1 := inv_keep (s' := { T with frames := .code f :: ws })
+      (hkm := (hcS.conts.trans hTeq).kmine)
       (hsc := hcS.scopesLe.trans hTsc)
       (hbs := fun _ a y ha hy => by
         show T.heap[y]? = _; rw [hTh]; exact (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨ws, rfl⟩

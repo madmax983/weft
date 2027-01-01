@@ -130,9 +130,12 @@ def vRec (sid : Nat) (sh : Option VTy) : Weft.Sem.Task := { frames := [], scope 
 
 theorem taskFrames_pushT (X : State) (r : Weft.Sem.Task) (hr : r.frames = []) :
     taskFrames (pushT X r) = taskFrames X := by
-  unfold taskFrames
-  congr 1
-  unfold otherTaskFrames pushT
+  unfold taskFrames otherTaskFrames
+  have hh : heldFrames (pushT X r) = heldFrames X := rfl
+  have ht : templFrames (pushT X r) = templFrames X := rfl
+  rw [hh, ht]
+  congr 2
+  unfold stackFrames pushT
   simp only [Array.size_push, List.range_succ, List.flatMap_append]
   have e : ((List.range X.tasks.size).flatMap fun i =>
       if i = X.cur then [] else flatU ((((X.tasks.push r)[i]?).map (·.frames)).getD [])) =
@@ -244,10 +247,11 @@ theorem calmP_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = [])
 
 theorem othersStep_of_pushT {s s' : State} {r : Weft.Sem.Task} (hr : r.frames = [])
     (h : OthersStep (pushT s r) (pushT s' r)) (ht : s'.tasks = s.tasks) : OthersStep s s' := by
-  obtain ⟨h1, h2, ⟨b1, b2, b3, b4, b5, b6⟩, h6⟩ := h
+  obtain ⟨h1, h2, ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩, h6⟩ := h
   exact ⟨fun w hw hw' => h1 w (by rw [taskFrames_pushT _ _ hr]; exact hw)
     (by rw [taskFrames_pushT _ _ hr]; exact hw'), h2,
-    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩, ⟨b6.1, by simpa [pushT, templRs] using b6.2.1, b6.2.2⟩⟩,
+    ⟨b1, b2, b3, b4, ⟨b5.1, b5.2.1, b5.2.2.1, (TasksKeep.of_eq ht).old⟩, b6,
+      ⟨by simpa [pushT, templRs] using b7.1, b7.2⟩, b8⟩,
     h6⟩
 
 /-- The first frame of the body of a closure with the capture cells `caps`, from state `s`
@@ -576,11 +580,12 @@ theorem spawn_childG (env : Env) (tys : Tys) (B : BodyId → Prop)
     rintro a (⟨w, hw, -⟩ | ⟨w, hw, l, hl⟩)
     · cases hw
     rcases List.mem_append.mp hw with hw | hw
-    · exact .inr ⟨w, park_of_cont (by unfold contFrames at hw ⊢; rw [← hPconts]; exact hw), l, hl⟩
-    rcases mem_taskFrames.mp hw with ⟨j, hj, x, hx, hwx⟩ | hwt
+    · exact isCell_of_cont_held (mem_cont_held_of (show S0.conts = Q0.conts from hPconts) (.inl hw)) hl
+    rcases mem_taskFrames.mp hw with ⟨j, hj, x, hx, hwx⟩ | hwt | hwt
     rotate_left
-    · refine .inr ⟨w, List.mem_append_right _ (mem_taskFrames.mpr (.inr ?_)), l, hl⟩
+    · refine .inr ⟨w, List.mem_append_right _ (mem_taskFrames.mpr (.inr (.inl ?_))), l, hl⟩
       rw [← templFrames_of_conts (show S0.conts = Q0.conts from hPconts)]; exact hwt
+    · exact isCell_of_cont_held (mem_cont_held_of (show S0.conts = Q0.conts from hPconts) (.inr hwt)) hl
     rw [show S0.tasks = V.tasks from rfl, hVt] at hx
     by_cases ej : P.cur = j
     · subst ej
@@ -623,10 +628,12 @@ theorem spawn_childG (env : Env) (tys : Tys) (B : BodyId → Prop)
       rw [argCells_nil, hPc]; rfl
     · show V.lins = (allocState (argCells cb [] S0).2 .moved).lins
       rw [argCells_nil]; rfl
-    · refine contsSame_of_eq ?_ ?_
+    · refine contsSame_of_eq ?_ ?_ ?_
       · show V.conts = (allocState (argCells cb [] S0).2 .moved).conts
         rw [argCells_nil]; rfl
       · show taskFrames V = taskFrames (allocState (argCells cb [] S0).2 .moved)
+        rw [argCells_nil]; rfl
+      · show V.cur = (allocState (argCells cb [] S0).2 .moved).cur
         rw [argCells_nil]; rfl
     · refine ScopesKeep.of_eqT ?_ ?_ (.of_eq ?_)
       · show V.scopes = (allocState (argCells cb [] S0).2 .moved).scopes
@@ -990,7 +997,8 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The allocation of the result cell of the new frame.
   have hcell1 : ∀ a, IsCell Q1 a → IsCell s a := by
     intro a ha
-    unfold IsCell parkFrames contFrames taskFrames otherTaskFrames templFrames at *
+    unfold IsCell parkFrames contFrames taskFrames otherTaskFrames stackFrames heldFrames
+      templFrames at *
     rw [hQ1fr, hQ1co, hQ1t, hQ1cur] at ha; exact ha
   let Q := allocState Q1 .moved
   have hinvQ := inv_alloc .moved hinvK1 fun a ha => by
@@ -1098,15 +1106,19 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact hlt0 a (.inr ⟨w, by
         rcases List.mem_append.mp hw with hw | hw
         · exact List.mem_append_left _ (by
-            unfold contFrames at hw ⊢; rw [ePconts, show Q.conts = s.conts from hQ1co] at hw; exact hw)
+            rw [contFrames_of_conts (s := s) (ePconts.trans hQ1co) (ePcur.trans hQ1cur)] at hw
+            exact hw)
         · exact List.mem_append_right _ (by
-            rcases mem_taskFrames.mp hw with ⟨j, hj, x, hx, hwx⟩ | hwt
+            rcases mem_taskFrames.mp hw with ⟨j, hj, x, hx, hwx⟩ | hwt | hwt
             · rw [ePt, show Q.tasks = s.tasks from hQ1t] at hx
               rw [ePcur, show Q.cur = s.cur from hQ1cur] at hj
               exact mem_taskFrames.mpr (.inl ⟨j, hj, x, hx, hwx⟩)
-            · refine mem_taskFrames.mpr (.inr ?_)
+            · refine mem_taskFrames.mpr (.inr (.inl ?_))
               unfold templFrames at hwt ⊢
-              rw [ePconts, show Q.conts = s.conts from hQ1co] at hwt; exact hwt), l, hl⟩)
+              rw [ePconts, show Q.conts = s.conts from hQ1co] at hwt; exact hwt
+            · refine mem_taskFrames_held ?_
+              rw [heldFrames_of (s := s) (ePconts.trans hQ1co) (ePcur.trans hQ1cur)] at hwt
+              exact hwt), l, hl⟩)
   · intro haa
     exact (haa f.body bd hB hb).2.1 f.block blk _ _ _ _ _ hblk hkd
 
