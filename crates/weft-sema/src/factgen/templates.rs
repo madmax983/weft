@@ -315,6 +315,9 @@ pub struct WaitTask {
     /// callee after the run can make wait: `task` gets their changes, and
     /// `reads_at` their reads.
     pub writes_of: Vec<weft_facts::TaskId>,
+    /// The tasks that start at `main` and run at the task nodes already: the
+    /// last task node reads what they read (hole hunt round 71).
+    pub reads_of: Vec<weft_facts::TaskId>,
 }
 
 /// References that a node puts into a place that a caller keeps: behind a
@@ -4302,7 +4305,11 @@ fn held_results_at(
         // A run as a task counts too: a `join` can give its result to the
         // callee (hole hunt round 26).
         for app in direct.iter().filter(|a| a.run.is_none()) {
-            let v = crate::analysis::apply::ret_value(&mut em.cx(), &app.summary, &app.sigma, rt)?;
+            let (sum, sigma) = (&app.summary, &app.sigma);
+            let mut v = crate::analysis::apply::ret_value(&mut em.cx(), sum, sigma, rt)?;
+            // What the values that it runs give back: `y(|| z(), ..)` gives
+            // what `z` gives (hole hunt round 71).
+            crate::analysis::apply::add_gives(&mut em.cx(), sum, sigma, &mut v);
             given.extend(v.flat().refs);
         }
         given.sort();
@@ -5293,6 +5300,18 @@ pub fn wait_tasks(em: &mut Em<'_>, main: NodeId, origin: weft_ir::Span) {
         .collect();
     writes_of.sort_unstable();
     writes_of.dedup();
+    // The writes of a task that starts at `Main` conflict with the code of the
+    // clause at the second task node. No rule compares its reads with the
+    // changes of the clause, which are the changes of the task `back`.
+    let mut reads_of: Vec<weft_facts::TaskId> = em
+        .waits
+        .starts
+        .iter()
+        .filter(|&&(m, t, callee)| m == main && callee && !writes_of.contains(&t))
+        .map(|&(_, t, _)| t)
+        .collect();
+    reads_of.sort_unstable();
+    reads_of.dedup();
     for (h, [s, c, s2, c2]) in hs {
         let Some(effect) =
             em.p.handlers
@@ -5334,6 +5353,7 @@ pub fn wait_tasks(em: &mut Em<'_>, main: NodeId, origin: weft_ir::Span) {
             handler: h,
             stands: stands.clone(),
             writes_of: writes_of.clone(),
+            reads_of: reads_of.clone(),
         });
     }
 }
@@ -5360,6 +5380,21 @@ pub fn wait_task_places(facts: &mut weft_facts::FnFacts, waits: &[WaitTask]) {
                     .iter()
                     .filter(|(x, _)| *x == u)
                     .map(|&(_, q)| (w.reads_at, q)),
+            );
+        }
+        // Such a task is active at the node: a read of a place that it changes
+        // is no conflict of the task with itself.
+        for &u in &w.reads_of {
+            let own = |rows: &[(weft_facts::TaskId, PlaceId)]| -> Vec<PlaceId> {
+                let of = rows.iter().filter(|(x, _)| *x == u);
+                of.map(|&(_, q)| q).collect()
+            };
+            let changed = own(&facts.task_writes);
+            let read = own(&facts.task_reads);
+            reads.extend(
+                read.into_iter()
+                    .filter(|&q| !changed.iter().any(|&m| overlap(facts, q, m)))
+                    .map(|q| (w.reads_at, q)),
             );
         }
     }
