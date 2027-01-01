@@ -153,17 +153,28 @@ theorem dropConts_get (c : Array ContRec) (k : Nat) (r : ContRec) (j : Nat) :
   · simp [e]
 
 /-- `dropConts` keeps `KMine` of each task: the record `k` becomes dropped. -/
-theorem kmineA_dropConts {s s' : State} {k : Nat} {r : ContRec}
-    (hc : s'.conts = dropConts s.conts k r) : KMineAll s s' := by
+theorem kmineA0_dropConts {s s' : State} {k : Nat} {r : ContRec}
+    (hc : s'.conts = dropConts s.conts k r) : KMineAll0 s s' := by
   intro t j hm _ r' hr' he
   rw [hc, dropConts_get] at hr'
   split at hr'
   · cases hr'; cases he
   · exact hm (Array.getElem?_eq_some_iff.mp hr').1 r' hr' he
 
+/-- The drop of a record of the running task keeps the records of the other tasks. -/
+theorem kmineA_dropConts {s s' : State} {k : Nat} {r : ContRec}
+    (hc : s'.conts = dropConts s.conts k r) (hk : s.conts[k]? = some r := by assumption)
+    (ho : r.owner = s.cur := by assumption) : KMineAll s s' := by
+  refine ⟨kmineA0_dropConts hc, fun j r0 hr0 _ hne => ?_⟩
+  have hjk : ¬ (k = j ∧ k < s.conts.size) := fun ⟨e, _⟩ => by
+    subst e; rw [hk] at hr0; cases hr0; exact hne ho
+  rw [hc, dropConts_get]
+  simp only [hjk, ↓reduceIte]
+  exact hr0
+
 theorem kmineUp_dropConts {s s' : State} {k : Nat} {r : ContRec}
     (hc : s'.conts = dropConts s.conts k r) (hcur : s'.cur = s.cur := by cur_eq) : KMineUp s s' :=
-  (kmineA_dropConts hc).up hcur
+  (kmineA0_dropConts hc).up hcur
 
 /-- The drop of the fresh continuation `k` keeps the templates and the frames of the
 other tasks. -/

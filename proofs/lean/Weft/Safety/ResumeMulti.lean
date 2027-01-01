@@ -1067,7 +1067,7 @@ def resumeM (s : State) (k : Nat) (r : ContRec) : State :=
   { s with conts := s.conts.set! k { r with st := .resumed } }
 
 /-- A `resume` of a fresh `multi` continuation makes no record fresh (U5g.3). -/
-theorem kmineA_resumeM (s : State) (k : Nat) (r : ContRec) : KMineAll s (resumeM s k r) := by
+theorem kmineA0_resumeM (s : State) (k : Nat) (r : ContRec) : KMineAll0 s (resumeM s k r) := by
   intro t j hm0 _ r' hr' hst
   simp only [resumeM, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hr'
   split at hr'
@@ -1075,6 +1075,15 @@ theorem kmineA_resumeM (s : State) (k : Nat) (r : ContRec) : KMineAll s (resumeM
     · cases hr'; cases hst
     · cases hr'
   · exact hm0 (Array.getElem?_eq_some_iff.mp hr').1 r' hr' hst
+
+theorem kmineA_resumeM (s : State) (k : Nat) (r : ContRec)
+    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption) :
+    KMineAll s (resumeM s k r) := by
+  refine ⟨kmineA0_resumeM s k r, fun j r0 hr0 _ hne => ?_⟩
+  · have hkj : k ≠ j := fun e => by
+      subst e; rw [hk] at hr0; cases hr0; exact hne ho
+    simp only [resumeM, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, hkj, ↓reduceIte]
+    exact hr0
 
 /-- A `resume` of a fresh `multi` continuation: the record keeps its frames, and a copy of
 them goes on top of the stack. -/
@@ -2251,10 +2260,10 @@ theorem stack_resume_multi (env : Env) (tys : Tys) (B : BodyId → Prop)
       · subst hj; exact absurd ⟨rfl, hlt2⟩ hn
       · exact hcs2.settled_back h ho fun r1 hr1' => hoth j r1 hj hr1'
   have hkmAR : KMineAll s (resumeM s2 k' r'') :=
-    hcs2.kmineA.trans (kmineA_resumeM s2 k' r'') (Nat.le_of_eq hcs2.1.symm) hcs2.2.2.2
+    hcs2.kmineA.trans (kmineA_resumeM s2 k' r'' hk'' hkow2) (Nat.le_of_eq hcs2.1.symm) hcs2.2.2.2
   have hkmR : KMineUp s (resumeM s2 k' r'') := hkmAR.up hcs2.2.2.2
   have hkm1R : KMineUp s1 (resumeM s2 k' r'') := by
-    rw [← hs2]; exact (kmineA_resumeM _ k' r'').up rfl
+    rw [← hs2]; exact (kmineA0_resumeM _ k' r'').up rfl
   generalize hSR : resumeM s2 k' r'' = sR at hTR hRR hCR hRsz0 hRk0 hRot0 hcdR0 hNFR0 hkmR hkm1R hkmAR
   have hRheap : sR.heap = s1.heap := by rw [← hSR]; exact h2heap
   have hRkept : sR.kept = s1.kept := by rw [← hSR]; exact h2kept

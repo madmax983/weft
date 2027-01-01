@@ -255,6 +255,10 @@ theorem ContsGrow.kmine {s s' : State} (h : ContsGrow s s') : KMineUp s s' := by
 theorem ContsGrow.kmineA {s s' : State} (h : ContsGrow s s')
     (hn : ∀ k r, s.conts.size ≤ k → s'.conts[k]? = some r → r.st = .fresh → r.owner = s.cur) :
     KMineAll s s' := by
+  refine ⟨?_, fun k r hr hst _ => ?_⟩
+  rotate_left
+  · obtain ⟨r', hr', hs⟩ := h.2.1 k r hr
+    rw [hr', hs.eq_fresh hst]
   intro t k hm0 hn0 r' hr' hst
   by_cases hk : k < s.conts.size
   · have hm := hm0 hk

@@ -9166,12 +9166,20 @@ theorem kmineUp_resume (s : State) (k : Nat) (r : ContRec) : KMineUp s (resumeSt
   · exact hm r' hr' hst
 
 /-- A `resume` makes no record fresh, for each task (U5g.3). -/
-theorem kmineA_resume (s : State) (k : Nat) (r : ContRec) : KMineAll s (resumeState s k r) := by
-  intro t j hm _ r' hr' hs'
-  rw [resumeState_conts] at hr'
-  split at hr'
-  · cases hr'; cases hs'
-  · exact hm (Array.getElem?_eq_some_iff.mp hr').1 r' hr' hs'
+theorem kmineA_resume (s : State) (k : Nat) (r : ContRec)
+    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption) :
+    KMineAll s (resumeState s k r) := by
+  refine ⟨?_, fun j r0 hr0 _ hne => ?_⟩
+  · intro t j hm _ r' hr' hs'
+    rw [resumeState_conts] at hr'
+    split at hr'
+    · cases hr'; cases hs'
+    · exact hm (Array.getElem?_eq_some_iff.mp hr').1 r' hr' hs'
+  · have hjk : ¬ (j = k ∧ k < s.conts.size) := fun ⟨e, _⟩ => by
+      subst e; rw [hk] at hr0; cases hr0; exact hne ho
+    rw [resumeState_conts]
+    simp only [hjk, ↓reduceIte]
+    exact hr0
 
 /-- After a `resume` of a fresh `once` continuation, no continuation is fresh. -/
 theorem noFresh_resume {s : State} {k : Nat} {r : ContRec} (hm : r.multi = false)
@@ -9774,8 +9782,8 @@ theorem stack_resume (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact templEq_resumeState hk'' hst'' (by rw [hr4, hkow]; exact (hcs2.2.2.2).symm))).trans
         hcm.conts.templEq,
       ((_hcm1.conts.kmineA.trans (s2 := { s1 with frames := .code f1 :: ws })
-        (by rw [← hS3]; exact kmineA_resume _ _ _) (Nat.le_of_eq _hcm1.conts.size.symm)
-        _hcm1.conts.2.2.2).trans
+        (by rw [← hS3]; exact kmineA_resume _ _ _ hk'' (by rw [hr4, hkow]; exact (hcs2.2.2.2).symm))
+        (Nat.le_of_eq _hcm1.conts.size.symm) _hcm1.conts.2.2.2).trans
         hcm.conts.kmineA hct3 (by rw [← hS3]; exact _hcm1.conts.2.2.2))⟩,
       hmf⟩
 

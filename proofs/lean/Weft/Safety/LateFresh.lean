@@ -153,8 +153,8 @@ theorem inlK_size {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
   simp [inlK]
 
 /-- `inlK` keeps `KMine` of each task: record `k` becomes dropped. -/
-theorem kmineA_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
-    KMineAll s (inlK s k r fr) := by
+theorem kmineA0_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
+    KMineAll0 s (inlK s k r fr) := by
   intro t j hm0 _ r' hr' he
   rw [inlK_conts] at hr'
   split at hr'
@@ -163,9 +163,20 @@ theorem kmineA_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
     | some x => rw [e] at hr'; cases hr'; cases he
   · exact hm0 (Array.getElem?_eq_some_iff.mp hr').1 r' hr' he
 
+/-- `inlK` of a record of the running task keeps the records of the other tasks. -/
+theorem kmineA_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame}
+    (hk : s.conts[k]? = some r := by assumption) (ho : r.owner = s.cur := by assumption) :
+    KMineAll s (inlK s k r fr) := by
+  refine ⟨kmineA0_inlK, fun j r0 hr0 _ hne => ?_⟩
+  have hjk : j ≠ k := fun e => by
+    subst e; rw [hk] at hr0; cases hr0; exact hne ho
+  rw [inlK_conts]
+  simp only [hjk, ↓reduceIte]
+  exact hr0
+
 theorem kmineUp_inlK {s : State} {k : Nat} {r : ContRec} {fr : List SFrame} :
     KMineUp s (inlK s k r fr) :=
-  kmineA_inlK.up rfl
+  kmineA0_inlK.up rfl
 
 /-- The frames of the continuations of `s` are the frames of record `k` and the frames of
 the continuations of `inlK`. -/
