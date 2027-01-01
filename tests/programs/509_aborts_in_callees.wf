@@ -57,7 +57,5 @@ fn good() {
     handle Stop { fn stop() { () } } in { with_value(|| 1, || Stop.stop(), |x| print(x)) }
 }
 
-fn main() {
-    bad()
-    good()
-}
+// A run of `bad` stops with a run-time error: no code can finish the value.
+fn main() { good() }

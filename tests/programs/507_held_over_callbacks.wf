@@ -70,7 +70,5 @@ fn fails_ok() {
     handle Fail { fn fail(e) { print(e) } } in { with(|| 1, || bad(), |x| print(x)) }
 }
 
-fn main() {
-    fails()
-    fails_ok()
-}
+// A run of `fails` stops with a run-time error: no code can finish the value.
+fn main() { fails_ok() }

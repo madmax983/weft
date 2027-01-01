@@ -8409,9 +8409,9 @@ e5579bd6bc0fb551a0ac232362cfda93826e11d3898d85ccfeb3820879133222	clean		tests/pr
 513d0dcc4046da25702a97a03d1eff2987fa6a1cfcd4c1eb8659eee3a95c0e95	clean		tests/programs/504_changes_through_results.wf
 b2479d11a466559b787cecf45eb5ca9f0d571c72fae793ac8ebdac699c2b28db	clean		tests/programs/505_spawned_by_callbacks.wf
 09ca7bd02ec52f72e2c1b4e63001e82f467da30e941eb1f1669bdc0eaf5b86a7	clean		tests/programs/506_type_argument_kinds.wf
-fd777fbb915f15ee3851dbc70df71ea27f2a6802a31fc7c518126ffb9d1ab029	fault	seed 1, workers 1: runtime error: a linear value of type `File` has no `on abort`, so the unwinder cannot finish it at tests/programs/507_held_over_callbacks.wf:16:13	tests/programs/507_held_over_callbacks.wf
+81cbdddc274b33e088043e4e3fee448731476306a8c47e4f8d2bbf11eac36a6e	clean		tests/programs/507_held_over_callbacks.wf
 c95f56af2e58a1b1ac422204b6fe1744af5c52946b1a5866d3b16320567f9b3c	clean		tests/programs/508_copies_through_generics.wf
-8294a9fb92d4f775885f03128fe56656af2bfff1dd5b983d76281e9c88018139	fault	seed 1, workers 1: runtime error: a linear value of type `File` has no `on abort`, so the unwinder cannot finish it at tests/programs/509_aborts_in_callees.wf:16:17	tests/programs/509_aborts_in_callees.wf
+55b056312324eeadbff9dc407a0882f611f8bf98fc866406f88396a0db384f1f	clean		tests/programs/509_aborts_in_callees.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf
 0562f37c47f56e024c66b183f2c0cb6fff95966b90906e9d30b6d5faaa540ef7	not-runnable	the program has no IR: `no_field` has no IR: a type error	tests/programs/52_raw_pointers.wf

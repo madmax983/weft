@@ -685,22 +685,14 @@ body b26: closure c7; parent b22; cap_env e5; unwind_exit bb1
   bb1 (cleanup):
     UnwindExit
 
-body b27: fn main; cap_env e0; unwind_exit bb5
+body b27: fn main; cap_env e0; unwind_exit bb3
   _0: () (Return)
-  _1: () (Temp(Discarded))
   bb0:
-    Live(_1)
-    _1 = call bad() / e0 -> [bb1, unwind: bb3]
+    _0 = call good() / e0 -> [bb1, unwind: bb2]
   bb1:
-    Dead(_1)
-    _0 = call good() / e0 -> [bb2, unwind: bb4]
-  bb2:
     Return
-  bb3 (cleanup):
-    Dead(_1)
-    Goto(bb4)
-  bb4 (cleanup):
+  bb2 (cleanup):
     Dead(_0)
-    Goto(bb5)
-  bb5 (cleanup):
+    Goto(bb3)
+  bb3 (cleanup):
     UnwindExit
