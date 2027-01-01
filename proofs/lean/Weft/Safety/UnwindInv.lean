@@ -843,6 +843,30 @@ def DoneB (s : State) (c : Nat) : Bool := ((s.tasks[c]?).map (·.st == .done)).g
 theorem run_notDone (ts : List Nat) (s : State) :
     StateT.run (ExceptT.run (notDone ts)) s = (.ok (ts.filter fun c => !DoneB s c), s) := rfl
 
+/-- `NoPend` reads only the scopes, the records and the tasks of the state. -/
+theorem noPend_congr {s s' : State} {fs : List SFrame} (h : NoPend s fs)
+    (hsc : s'.scopes = s.scopes) (hc : s'.conts = s.conts) (ht : s'.tasks = s.tasks) :
+    NoPend s' fs := by
+  obtain ⟨out, h1, h2⟩ := h
+  obtain ⟨e, he⟩ := readSC_childrenIn_go deepFuel fs s
+  have e1 := he s rfl rfl
+  have h1' : StateT.run (ExceptT.run (childrenIn.go deepFuel fs)) s = (.ok out, s) := h1
+  have : e = .ok out := by rw [e1] at h1'; exact (Prod.mk.inj h1').1
+  subst this
+  refine ⟨out, he s' hsc hc, ?_⟩
+  rw [run_notDone] at h2 ⊢
+  have hd : ∀ c, DoneB s' c = DoneB s c := fun c => by unfold DoneB; rw [ht]
+  simp only [hd]
+  rw [(Prod.mk.inj h2).1]
+
+/-- The default proof that a change keeps `NoPend`: it keeps the scopes, the records and
+the tasks. -/
+syntax "pend_keep" : tactic
+macro_rules
+  | `(tactic| pend_keep) => `(tactic| exact fun _ h => h)
+macro_rules
+  | `(tactic| pend_keep) => `(tactic| exact fun _ h => noPend_congr h rfl rfl rfl)
+
 /-- A step of an unwinding with no value to abort and no child to wait for: the first
 frame leaves the unwinding, and it unwinds. -/
 theorem run_unwindStep_frame (env : Env) (s : State) (w : SFrame) (more : List SFrame)

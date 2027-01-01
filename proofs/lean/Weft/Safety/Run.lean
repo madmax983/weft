@@ -181,7 +181,8 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsc : ScopesKeep s s' := by scopes_le) (hrt : RootOf s' = RootOf s := by root_eq)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hsp : ScopesKeepP s s' := by intro _ sc h _; exact ⟨sc, h, rfl, rfl, rfl, rfl, rfl⟩)
-    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held)
+    (hpd : ∀ fs, NoPend s fs → NoPend s' fs := by pend_keep) :
     StackInv env tys B ann s' := by
   rcases h with ⟨h0, hnc⟩ | h | h | h | h | h | h | ⟨h, hnf⟩ | h
   rotate_right
@@ -192,7 +193,7 @@ theorem stackInv_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
   · exact .inr (.inr (.inr (.inl (unwD_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))))
   · exact .inr (.inr (.inr (.inr (.inl (unwT_congr h hh hk hcp hf hli hct (.of hsc hsz))))))
   · exact .ofT (.inr (unwTH_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh)))
-  · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh))
+  · exact .ofTF (unwTF_congr h hh hk hcp hf hli hct hn hsc hrt (hfh := hfh) (hpd := hpd))
   · exact .ofFork (forkTop_congr h hh hk hcp hf hli hct hn hsc (.inl hrt) hsz hsp hfh) (hnf.keep hct)
 
 /-- A loop: each round from a state of `I` has no UB; a round that goes on gives a
@@ -418,13 +419,13 @@ theorem unwTF_ownF {env : Env} {tys : Tys} {B : BodyId → Prop}
       (Nat.le_of_eq (by simp [vP, inlK]))
     rcases isCell_clW.mp ha with hc | hc
     · exact isCell_clW.mpr (.inl (((clW_vP hfr hk hst hac hr a).2).mp hc))
-    · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .code G1 :: .unwind (r.frames ++ W1) [] (.fail "timeout" hh) true [] :: rest) hk hst)).mpr hc))
+    · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .code G1 :: .unwind (r.frames ++ W1) [] hh true [] :: rest) hk hst)).mpr hc))
   obtain ⟨X, W1, rest, hh, pre, k, r, hfr, hk, hst, hkow, hac, hr, -, ⟨_, _, hU⟩, -⟩ := unwTF0_parts h
   refine own_cells (unwInvR_ownF hU) rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl)
     (Nat.le_of_eq (by simp [vOf, inlK]))
   rcases isCell_clW.mp ha with hc | hc
   · exact isCell_clW.mpr (.inl (((clW_vOf hfr hk hst hac hr a).2).mp hc))
-  · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .unwind (X ++ r.frames ++ W1) [] (.fail "timeout" hh) pre [] :: rest) hk hst)).mpr hc))
+  · exact isCell_clW.mpr (.inr ((congrArg (fun L => ClW L a) (taskFrames_inlK (fr := .unwind (X ++ r.frames ++ W1) [] hh pre [] :: rest) hk hst)).mpr hc))
 
 theorem unwTF_othersF {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) : OthersF s := by

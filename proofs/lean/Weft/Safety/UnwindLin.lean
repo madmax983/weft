@@ -722,6 +722,64 @@ theorem noPend_of_nil {s : State} {fs : List SFrame}
 theorem noPend_nil (s : State) : NoPend s [] :=
   noPend_of_nil (by rw [show childrenIn [] = childrenIn.go (99999 + 1) [] from rfl]; rfl)
 
+/-- A run of `m` reads only the scopes and the records of the state, and does not change
+the state: each state with the scopes and the records of `s` gives the same result. -/
+def ReadSC {α} (m : M α) (s : State) : Prop :=
+  ∃ e, ∀ t : State, t.scopes = s.scopes → t.conts = s.conts →
+    StateT.run (ExceptT.run m) t = (e, t)
+
+theorem ReadSC.bind {α β} {m : M α} {f : α → M β} {s : State} (h : ReadSC m s)
+    (hf : ∀ a, ReadSC (f a) s) : ReadSC (m >>= f) s := by
+  obtain ⟨e, he⟩ := h
+  rcases e with e | a
+  · exact ⟨.error e, fun t h1 h2 => by simp only [run_bind, he t h1 h2]⟩
+  · obtain ⟨e', he'⟩ := hf a
+    exact ⟨e', fun t h1 h2 => by simp only [run_bind, he t h1 h2]; exact he' t h1 h2⟩
+
+theorem readSC_forIn {α β} (xs : List α) (F : α → β → M (ForInStep β)) (s : State)
+    (hF : ∀ a ∈ xs, ∀ b, ReadSC (F a b) s) : ∀ b, ReadSC (forIn xs b F) s := by
+  induction xs with
+  | nil => intro b; exact ⟨.ok b, fun _ _ _ => rfl⟩
+  | cons a xs ih =>
+    intro b
+    rw [List.forIn_cons]
+    refine (hF a (List.mem_cons_self ..) b).bind fun st => ?_
+    cases st with
+    | done b' => exact ⟨.ok b', fun _ _ _ => rfl⟩
+    | yield b' => exact ih (fun a' ha' => hF a' (List.mem_cons_of_mem _ ha')) b'
+
+/-- `childrenIn` reads only the scopes and the records of the state. -/
+theorem readSC_childrenIn_go (n : Nat) : ∀ (fs : List SFrame) (s : State),
+    ReadSC (childrenIn.go n fs) s := by
+  induction n with
+  | zero => intro fs s; exact ⟨.error .fuel, fun _ _ _ => rfl⟩
+  | succ n ih =>
+    intro fs s
+    unfold childrenIn.go
+    refine (readSC_forIn fs _ s (fun a _ b => ?_) []).bind fun out => ⟨.ok out, fun _ _ _ => rfl⟩
+    cases a with
+    | scope sid =>
+      exact ⟨.ok (.yield (b ++ ((s.scopes[sid]?).map (·.children)).getD [])), fun t h1 _ => by
+        simp only [run_bind, run_get, run_pure, h1]⟩
+    | fork sid ts h =>
+      exact ⟨.ok (.yield (b ++ ((s.scopes[sid]?).map (·.children)).getD [])), fun t h1 _ => by
+        simp only [run_bind, run_get, run_pure, h1]⟩
+    | clause k =>
+      obtain ⟨e, he⟩ := ih ((((s.conts[k]?).map (·.frames)).getD [])) s
+      rcases e with e | out
+      · exact ⟨.error e, fun t h1 h2 => by
+          simp only [run_bind, run_get, h2, he t h1 h2]⟩
+      · exact ⟨.ok (.yield (b ++ out)), fun t h1 h2 => by
+          simp only [run_bind, run_get, h2, he t h1 h2, run_pure]⟩
+    | unwind inner ab af p ys =>
+      obtain ⟨e, he⟩ := ih inner s
+      rcases e with e | out
+      · exact ⟨.error e, fun t h1 h2 => by simp only [run_bind, he t h1 h2]⟩
+      · exact ⟨.ok (.yield (b ++ out)), fun t h1 h2 => by
+          simp only [run_bind, he t h1 h2, run_pure]⟩
+    | _ => exact ⟨.ok (.yield b), fun _ _ _ => rfl⟩
+
+
 /-- An unwinding that has no child to wait for makes the step of an unwinding that looked
 at its scopes before. -/
 theorem run_step_pre (env : Env) (s : State) (fs : List SFrame) (ab : List Val) (af : After)
