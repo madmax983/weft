@@ -553,7 +553,13 @@ theorem store_own_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         show (dropBufs s.heap s b).capture.getD x false = true
         rw [hfr.1]; exact hx)
       (fun _ b' hb' hnf _ => bufKeep_drop h.own hcb hb'.isCell (fun e' => hnf l (e' ▸ hb)) hSo)
-      (fun _ b' hb' => by simpa only [forkHeld_storeCell, forkHeld_dropBufs] using hb')⟩
+      (fun _ b' hb' => by simpa only [forkHeld_storeCell, forkHeld_dropBufs] using hb'),
+    kmall_of h.kmall (by simp [storeCell, conts_dropBufs]) (by simp [storeCell, cur_dropBufs])
+      fun x a k' hx hv => by
+        by_cases ne : x = l
+        · subst ne; rw [hb] at hx; cases hx; rw [hSb] at hv; cases hv
+          exact absurd rfl (noKont_of_own hk hw k')
+        · exact ⟨hx, by rw [← hcell x a hx ne]; exact hv⟩⟩
   · obtain ⟨fs, hfs⟩ := h.top; exact ⟨fs, by rw [hSf]; exact hfs⟩
   · intro x a hx
     rw [hSk]

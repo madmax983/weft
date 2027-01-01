@@ -255,7 +255,7 @@ theorem fork_parent {env : Env} {tys : Tys} {B : BodyId → Prop}
         exact ⟨w0, List.mem_append_left _ hw0, y0, hy0⟩)
     · exact .inl ⟨w, List.mem_append_right _ hw, y, hb⟩
   · exact ⟨hkc, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h.keep hcs, hsco, Nat.le_refl _,
-      templEq_of_conts rfl⟩
+      templEq_of_conts rfl, KMineAll.of_eq rfl⟩
   · exact markFrom_codes (pre := [.fork s.scopes.size ts f.henv,
       .code { f with pending := some ⟨⟨l, #[]⟩, some n⟩ }]) hfr rfl
       (by intro w hw; simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
@@ -331,8 +331,9 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hcd : ∀ j h, ClauseDone Pf j h → ClauseDone F j h := fun _ _ h => by
     obtain ⟨r, hr, h2⟩ := h; exact ⟨r, by rw [hG.conts]; exact hr, h2⟩
   have hroot : RootOf F = RootOf Pf := by unfold RootOf; rw [hG.cur, hG.tasks _ hcur]
+  have hkmF : KMineUp Pf F := KMineUp.of_eq hG.conts hG.cur
   have hf1F := inv_keep (s' := { F with frames := (.code ({ f with pending := some ⟨⟨l, #[]⟩, some n⟩ }) :: ws) })
-    hf1 ⟨ws, rfl⟩ (fun y a ha => ⟨hkeep a (hf1l y a ha), hG.kept a⟩) hks rfl
+    (hkm := hkmF) hf1 ⟨ws, rfl⟩ (fun y a ha => ⟨hkeep a (hf1l y a ha), hG.kept a⟩) hks rfl
     (fun w hw y b hb => hkeep b (hwsl w hw y b hb))
     (own_sub hown rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => ⟨w, by
         rw [hfrF]; exact List.mem_cons_of_mem _ hw, y, hy⟩) (linsUp_of_eq rfl)
@@ -362,7 +363,7 @@ theorem fork_top {env : Env} {tys : Tys} {B : BodyId → Prop}
   · obtain ⟨sc, h1, h2, h3, h4, h5⟩ := hsc
     obtain ⟨sc', h1', h2', h3', h4', h5', -⟩ := hG.scopes sid sc h1
     exact ⟨sc', h1', by rw [h2', h2, hG.cur], by rw [h3', h3], by rw [h4', h4], by rw [h5', h5]⟩
-  · exact chain_keep (hob := hobF) _ f.body f.henv hC (fun w hw y b hb => ⟨hkeep b (hwsl w hw y b hb), hG.kept b⟩)
+  · exact chain_keep (hob := hobF) (hkm := hkmF) _ f.body f.henv hC (fun w hw y b hb => ⟨hkeep b (hwsl w hw y b hb), hG.kept b⟩)
       hkc hks hown (fun w hw => .inl (by
         rw [hfrF]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)))
       (fun _ _ _ _ _ => linKeepAt_of_eq hG.lins) (Nat.le_of_eq (congrArg Array.size hG.conts.symm))
@@ -519,7 +520,8 @@ theorem fork_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact (forkSpawns_fr (env := env) s.scopes.size pt (pSim s.frames pt) vs
       (forkScoped { s with heap := H } f) _ hvsC hcs).symm
   rw [hFS]
-  refine ⟨hRF, ?_, fun k r h => hnf k r (by rw [hG.conts] at h; exact h), hG.flow, hG.cur⟩
+  refine ⟨hRF, ?_, fun k r h ho => hnf k r (by rw [hG.conts] at h; exact h)
+    (by rw [hG.cur] at ho; exact ho), hG.flow, hG.cur⟩
   refine fork_top hG rfl ⟨_, Array.getElem?_push_size, rfl, rfl, rfl, rfl⟩
     (by rw [hI, hbr, run_moves]; exact hf1) hCP hDP hid hvwP hownP hltP hownF hksF htk hB hb hblk
     hc0 hi0 hcl hst hkd hch hfo hks ⟨by simp [forkIds, hvlen], hun, fun j t hj => ?_⟩ hcs (by

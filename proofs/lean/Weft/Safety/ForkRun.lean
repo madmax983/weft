@@ -35,7 +35,7 @@ theorem runBase_alloc {env : Env} {tys : Tys} {B : BodyId → Prop}
     exact h2 w' (by rw [e] at hw'; exact hw') l'
   refine runBase_after_vstep h ⟨HdlAb.refl Q, rfl, rfl, .inl rfl, fun hT => ⟨hT.wake, hT.cover, hT.fresh⟩, ScopesUp.refl _, .inl rfl,
     fun _ hz => hz⟩ (fun w hw _ l a ha => ?_) hOQ hOF ⟨fun a hca => ?_, Nat.le_refl _, Nat.le_refl _,
-    fun _ _ hj => hj, ScopesKeep.refl Q, Nat.le_refl _, templEq_of_conts rfl⟩
+    fun _ _ hj => hj, ScopesKeep.refl Q, Nat.le_refl _, templEq_of_conts rfl, KMineAll.of_eq rfl⟩
     (markFrom_of (fun _ _ hm => .inl hm) (fun _ hx => .inl hx))
     (OwnInvF.of_own' (own_alloc hown flat_moved) (by
       show UnwFlat Q.frames
@@ -213,7 +213,7 @@ theorem runBase_forkSpawns {env : Env} {tys : Tys} {B : BodyId → Prop}
     · rcases List.mem_append.mp hw with hw | hw
       · rw [eh, hAh]
         refine Nat.lt_succ_of_lt (hlt a (.inr ⟨w, List.mem_append_left _ ?_, l, hl⟩))
-        unfold contFrames at hw ⊢; rw [ect] at hw; exact hw
+        unfold contFrames at hw ⊢; rw [ect, ecur] at hw; exact hw
       · exact (hR'.oth w hw l a hl).1
 
 end Weft.Safety

@@ -1008,6 +1008,19 @@ theorem ArgV.kontV {tys : Tys} {cb : Body} {s S : State} {H : HEnv} {l : LocalId
   · kont_ok
   · kont_ok
 
+/-- An argument value is not `.kont n` (U5g.3). -/
+theorem ArgV.noKont {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
+    (h : ArgV tys cb s H l v) (n : Nat) : v ≠ .kont n := by
+  rcases h with ⟨k, hk, hv⟩ | ⟨k, b, ps, w, -, rfl, -⟩ | ⟨e, b, he, rfl⟩ | ⟨hfl, hv, -⟩ |
+      ⟨k, hk, hv, -⟩ | ⟨k, b, ps, -, rfl, -⟩ | ⟨k, b, buf, j, xs, y, -, -, rfl, -⟩
+  · exact noKont_of_valOk hv (kindOf_depth hk) n
+  · intro e; cases e
+  · intro e; cases e
+  · rcases hv with ⟨fn, rfl, -⟩ | ⟨c, cs, os, e, rfl, -⟩ <;> (intro e; cases e)
+  · exact noKont_of_own hk hv n
+  · intro e; cases e
+  · intro e; cases e
+
 /-- The value of a cell of a new frame is a cell value of its local. -/
 theorem ArgR.cellVal {tys : Tys} {cb : Body} {s : State} {H : HEnv} {l : LocalId} {v : Val}
     (h : ArgR tys cb s H l v) : CellVal tys cb l v := by
@@ -1229,9 +1242,15 @@ theorem entry_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
     (fun r hr hv => by
       obtain ⟨a, v, -, -, hq⟩ := hpar r hr
       rw [hq.noItr] at hv; cases hv),
-    fun r e hr hv => by
+    (fun r e hr hv => by
       obtain ⟨a, v, -, -, hq⟩ := hpar r hr
-      rw [hq.noSref] at hv; cases hv⟩, hfr, ?_, ?_, ?_⟩
+      rw [hq.noSref] at hv; cases hv),
+    fun l a k ha hv => by
+      obtain ⟨-, v, hv', -, hr⟩ := hcell l a ha
+      rw [hv'] at hv; cases hv
+      rcases hr with ⟨-, e⟩ | hr
+      · cases e
+      · exact absurd rfl (hr.noKont k)⟩, hfr, ?_, ?_, ?_⟩
   · intro l a h
     obtain ⟨hge, v, hv, -, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, hq.cellVal⟩
@@ -1547,11 +1566,15 @@ theorem push_inv (env : Env) (tys : Tys) (b : BodyId) (cb : Body) (henv : HEnv)
       rcases hq with ⟨k, hk, -⟩ | ⟨k, hk, -⟩
       · rw [itrOf_of_kind hk] at hv; cases hv
       · rw [itrOf_of_own hk] at hv; cases hv),
-    fun r e hr hv => by
+    (fun r e hr hv => by
       obtain ⟨a, v, -, -, -, hq⟩ := hpar r hr
       rcases hq with ⟨k, hk, -⟩ | ⟨k, hk, -⟩
       · rw [srefOf_of_kind hk] at hv; cases hv
-      · rw [srefOf_of_own hk] at hv; cases hv⟩
+      · rw [srefOf_of_own hk] at hv; cases hv),
+    fun l a k ha hv => by
+      obtain ⟨-, v, hv', hf, -⟩ := hcell l a ha
+      rw [hv'] at hv; cases hv
+      exact absurd rfl (hf.2.2 k)⟩
   · intro l a h
     obtain ⟨hge, v, hv, hf, hq⟩ := hcell l a h
     refine ⟨.inl ?_, v, hv, ?_⟩

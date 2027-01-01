@@ -162,7 +162,7 @@ theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl rfl hz, hinv.vecs, hinv.vrefs,
     fun l k hl ho => by
       obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hl ho
-      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent, hinv.flatv, hinv.itrs, hinv.srefs⟩
+      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent, hinv.flatv, hinv.itrs, hinv.srefs, hinv.kmall⟩
 
 /-- A push to the linear table keeps each live record. -/
 theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat) (oa : LinSt × Bool)
@@ -208,6 +208,14 @@ theorem kontV_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {s : State}
   cases k <;> simp [ValOk] at hr
   simp [VTy.isAgg] at this
 
+/-- A value of an owning shape is not `.kont n` (U5g.3). -/
+theorem noKont_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {r : Val}
+    (hk : ownOf tys bd l = some k) (hr : ValOk k r) (n : Nat) : r ≠ .kont n := by
+  intro e; subst e
+  have := (ownOf_spec hk).1
+  cases k <;> simp [ValOk] at hr
+  simp [VTy.isAgg] at this
+
 /-- A store of data of the shape of an owning local to its cell keeps the frame
 invariant, and the local has a value after it. -/
 theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
@@ -234,7 +242,8 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       (.inl (tskOf_of_own hk)), h.lent,
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_own hk] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_own hk) fun r hr hv hm => (itrFree_spec hit r hr hv hm).elim,
-    srefs_set h ha hasz hsz (srefOf_of_own hk)⟩
+    srefs_set h ha hasz hsz (srefOf_of_own hk),
+    kmall_storeCell h.kmall hasz ha h.distinct fun n e => absurd e (noKont_of_own hk hr n)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -380,7 +389,7 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     fun l' k' hl' ho => hinv.owns l' k' (hsub l' hl') ho, fun l' hl' ho => ?_,
     fun l' hl' hk => hinv.konts l' (hsub l' hl') hk, fun l' hl' hk => hinv.scps l' (hsub l' hl') hk,
     ⟨fun l' hl' hk => hinv.tsks.1 l' (hsub l' hl') hk, hinv.tsks.2, hinv.tsks.3, hinv.tsks.4⟩, hinv.lent,
-    hinv.flatv, fun r hr => hinv.itrs r (hsub r hr), fun r e hr => hinv.srefs r e (hsub r hr)⟩
+    hinv.flatv, fun r hr => hinv.itrs r (hsub r hr), fun r e hr => hinv.srefs r e (hsub r hr), hinv.kmall⟩
   · obtain ⟨a, v, ha, hv', hra⟩ := hinv.vrefs r (hsub r hr) hv
     exact ⟨a, v, ha, hv', hra.imp (fun h => h.mono hsub) id⟩
   · obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns l' (hsub l' hl') ho

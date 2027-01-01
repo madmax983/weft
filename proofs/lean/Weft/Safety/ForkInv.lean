@@ -74,7 +74,7 @@ theorem forkTop_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
     (hsz : S.sims.size ≤ S'.sims.size) (hsp : ScopesKeepP S S')
-    (hob : OthersHoldB S S' := by others_heapB) :
+    (hob : OthersHoldB S S' := by others_heapB) (hkm : KMineUp S S' := by kmine) :
     ForkTop env tys B ann S' := by
   obtain ⟨sid, ts, g, ws, hfr, hW, hsc, hC, hd, hid, hkd⟩ := h
   have hgs : ∀ w ∈ (SFrame.code g :: ws), w ∈ S.frames := fun w hw => by

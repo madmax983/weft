@@ -118,7 +118,7 @@ theorem return_dropT (env : Env) (bd : Body) (s : State) (f g : Frame)
 /-- `ContsSameD`, then `ContsSame`. -/
 theorem ContsSameD.trans_same {s1 s2 s3 : State} (h1 : ContsSameD s1 s2) (h2 : ContsSame s2 s3) :
     ContsSameD s1 s3 := by
-  refine ⟨h2.1.trans h1.1, fun k r hr => ?_, ?_⟩
+  refine ⟨h2.1.trans h1.1, fun k r hr => ?_, ?_, h2.2.2.2.trans h1.2.2.2⟩
   · obtain ⟨r2, hr2, h12⟩ := h1.2.1 k r hr
     obtain ⟨r3, hr3, h23⟩ := h2.2.1 k r2 hr2
     refine ⟨r3, hr3, ?_⟩
@@ -129,11 +129,11 @@ theorem ContsSameD.trans_same {s1 s2 s3 : State} (h1 : ContsSameD s1 s2) (h2 : C
       rcases e3 with e | ⟨-, e⟩
       · rw [e, hd]
       · exact e
-  · have ht := h2.2.2
+  · have ht := h2.2.2.1
     have hT := h2.templ
     unfold taskFrames at ht
     rw [hT] at ht
-    exact (List.append_cancel_right ht).trans h1.2.2
+    exact (List.append_cancel_right ht).trans h1.2.2.1
 
 /-- `Others` after a step that keeps the cells of the frames of the other tasks and of
 the templates that stay, when each such frame was such a frame before the step. -/
@@ -361,8 +361,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hPf : P.frames = .code g :: rest := rfl
   have hncP : contFrames P = [] := by
     have e := endState_eq (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)
-    unfold contFrames at hnc ⊢
-    show (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)).conts.toList.flatMap _ = []
+    show contFrames (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)) = []
     rw [e]; exact hnc
   have htP : taskFrames P = taskFrames s := by
     show taskFrames (endState (storeCell s a .moved) (ownList (storeCell s a .moved) bd f)) = _
@@ -445,7 +444,8 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hTFP : TemplFacts env P := by
     have e1 : templFrames P = templFrames s := by unfold templFrames; rw [hPct]
     have e1R : templRs P = templRs s := by unfold templRs; rw [hPct]
-    have e2 : otherTaskFrames P = otherTaskFrames s := by unfold otherTaskFrames; rw [hPtk, hPcur]
+    have e2 : otherTaskFrames P = otherTaskFrames s := by
+      unfold otherTaskFrames stackFrames heldFrames; rw [hPtk, hPcur, hPct]
     obtain ⟨t1, t2, t3⟩ := hTF
     refine ⟨?_, e1 ▸ t2, by rw [e1, e2]; exact t3⟩
     rw [e1R]
@@ -473,14 +473,17 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     simp only [schedView, Prod.mk.injEq] at h0
     exact h0.2.2.2.1
   have hcsT : ContsSameD s T := by
-    obtain ⟨c1, c2, -⟩ := contsSameD_endRec hkP hst
-    refine ⟨by rw [eTct, c1, hPct], fun j r0 hj => ?_, ?_⟩
+    obtain ⟨c1, c2, c3, -⟩ := contsSameD_endRec hkP hst
+    refine ⟨by rw [eTct, c1, hPct], fun j r0 hj => ?_, ?_, by rw [eTcur, hPcur]⟩
     · rw [eTct]; exact c2 j r0 (by rw [hPct]; exact hj)
-    · unfold otherTaskFrames; rw [eTtk, eTcur, hPtk, hPcur]
+    · have e0 : otherTaskFrames T = otherTaskFrames (endRecS P k r) := by
+        unfold otherTaskFrames stackFrames heldFrames; rw [eTtk, eTcur, eTct]
+      rw [e0, c3]
+      unfold otherTaskFrames stackFrames heldFrames; rw [hPtk, hPcur, hPct]
   have htkT : ∀ w ∈ taskFrames T, w ∈ taskFrames s := hcsT.task
   have hncT : contFrames T = [] := by rw [hcsT.frames]; exact hnc
   have htT' : taskFrames T = taskFrames (endRecS P k r) := by
-    unfold taskFrames otherTaskFrames templFrames; rw [eTtk, eTcur, eTct]
+    unfold taskFrames otherTaskFrames stackFrames heldFrames templFrames; rw [eTtk, eTcur, eTct]
   have hcT : ∀ x, IsCell T x → IsCell P x := by
     rintro x (⟨w, hw, l', hl⟩ | ⟨w, hw, l', hl⟩)
     · exact .inl ⟨w, by rw [eTf] at hw; exact hw, l', hl⟩
@@ -603,7 +606,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       exact hinv.own.disj b y hbc (hyc y hy) (fun e => hnb (e ▸ hy)) x hx hm
   have h1 : FrameInv tys bdg T g (c0g.run (stmtsOps bdg blkg blkg.stmts.size))
       ((i0g.run (stmtsInit blkg blkg.stmts.size)).run (args.toList.flatMap Operand.initOps)) := by
-    refine inv_keepB (s' := T) (hsc := ScopesKeep.of_eq (eTsc.trans hPsc) (eTcur.trans hPcur)
+    refine inv_keepB (s' := T) (hkm := hcsT.kmine) (hsc := ScopesKeep.of_eq (eTsc.trans hPsc) (eTcur.trans hPcur)
       (.of_eq (eTtk.trans hPtk))) hinvg ⟨xs, eTf⟩ ?_
       (by rw [eTk', hPk]; exact Nat.le_trans hinv.ksz (Nat.le_of_eq (eTsz.trans hPs).symm))
       (by rw [eTf] <;> rfl) ?_ hownT ?_ (hlk := fun _ _ _ => linKeepAt_of_eq (eTl'.trans hPl))
@@ -847,11 +850,11 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     · exact .inl (by rw [hexp]; exact hx)
   have hOS : OthersKept s s' ∧ CellsFrom s s' ∧ BgKeepS s s' ∧ MarkFrom s s' := by
     refine ⟨fun w hw hw' l' x hx => ?_, fun w hw l' x hx => ?_, ⟨hkc, Nat.le_of_eq hcmD.1.symm, hcmN,
-      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templS⟩, hmf⟩
+      fun _ _ h => h.keepD hcmD, hcmS, hcmZ, hcmD.templS, hcmD.kmineA⟩, hmf⟩
     · have hn := hnfR w (List.mem_append_right _ hw) l' x hx
       have hxb : x ≠ b := fun e => hO.not_frame hw hx (hsubm _ (List.mem_cons_self ..)) l
         ((cellOf_code g l x).mpr (e ▸ hbc))
-      have hwT : w ∈ taskFrames T := by rw [← hcmC.2.2]; exact hw'
+      have hwT : w ∈ taskFrames T := by rw [← hcmC.2.2.1]; exact hw'
       refine ⟨keeps_of_eq (hsh x hxb (.inr ⟨w, List.mem_append_right _ hwT, l', hx⟩) hn.1 hn.2
         (hcb x (hcsR w (List.mem_append_right _ hw) l' x hx))), by rw [hkept],
         linKeepAt_of_eq hli, fun y hy => ?_⟩
@@ -919,6 +922,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
     .mk' (sc := s.scopes) (ids := []) (xs := [])
       (by rw [hview]; simp [schedView, tmDels, tmKeep_nil, filter_all_true]) (.refl _) hflow
   have hobR : OthersHoldB s s' := othersHoldB_of_view hinv.own hOS.1 hview
+    (heldFrames_of_otherTF hview hcmD.2.2.1)
   suffices h0 : StackInv0 env tys B ann s' from
     ⟨⟨h0, hstdy, hcmD⟩, hOS, .inr (preMoveS_top hxs hbg (.inl hne))⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
@@ -926,7 +930,7 @@ theorem stack_returnT (env : Env) (tys : Tys) (B : BodyId → Prop)
       Nat.zero_le _, ?_⟩, htys, noGuard_start rfl⟩, rfl, ?_, ?_, ?_⟩
   · simp only [stmtsOps, stmtsInit, List.take_zero, List.flatMap_nil]
     exact h4
-  · refine chain_keep (hob := hobR) xs g.body g.henv hcr hkx hkc hks h4.own
+  · refine chain_keep (hob := hobR) (hkm := hcmD.kmine) xs g.body g.henv hcr hkx hkc hks h4.own
       (fun w hw => .inl (by rw [hxs]; exact List.mem_cons_of_mem _ hw)) (hlk := fun _ _ _ _ _ => linKeepAt_of_eq hli) (hct := Nat.le_of_eq hcmD.1.symm)
       (hnid := hcmN) (hcs := fun _ _ h => h.keepD hcmD) (hsco := hcmS)
       (hrf := fun h => RootFits.of_eq h (rootOf_of_view hview)) (hsz := hcmZ)

@@ -86,7 +86,8 @@ theorem BgKeep.trans {s1 s2 s3 : State} (h1 : BgKeep s1 s2) (h2 : BgKeep s2 s3) 
   ⟨fun a ha => ⟨keeps_trans (h1.1 a ha).1 (h2.1 a (h1.1 a ha).2).1, (h2.1 a (h1.1 a ha).2).2⟩,
     Nat.le_trans h1.2.1 h2.2.1, Nat.le_trans h1.2.2.1 h2.2.2.1,
     fun j h hc => h2.2.2.2.1 j h (h1.2.2.2.1 j h hc), h1.2.2.2.2.1.trans h2.2.2.2.2.1,
-    Nat.le_trans h1.2.2.2.2.2.1 h2.2.2.2.2.2.1, h1.2.2.2.2.2.2.trans h2.2.2.2.2.2.2⟩
+    Nat.le_trans h1.2.2.2.2.2.1 h2.2.2.2.2.2.1, h1.2.2.2.2.2.2.1.trans h2.2.2.2.2.2.2.1,
+    h1.kmA.trans h2.kmA h1.2.1 h1.2.2.2.2.1.2.1⟩
 
 /-- `fail_live_sc` at a `join`: the frame moved the handle out of local `x` (its cell is
 `a`) and it waits for a result that does not come. The facts are relative to the state `s`
@@ -134,7 +135,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun _ _ _ => ⟨rfl, rfl⟩) rfl hinv.own (notTaskBuf_of_own hinv.own hO) (fun _ _ _ => rfl), cellsFrom_top hfr hfr1 hnew hcm.conts.frames,
     bgKeep_of_footP hinv.own hfr (fun b ⟨a, ha, hm⟩ => hinv.own.capB a b ha.isCell hm) hft.p,
     markFrom_top hfr hfr1 hcm.conts.frames hcm.p.expired⟩
-  have hO1 : Others S1 := Others.step' hO hOS.1 hOS.2.1 hcm.conts.2.2
+  have hO1 : Others S1 := Others.step' hO hOS.1 hOS.2.1 hcm.conts.2.2.1
   have hst : Still s S1 := ⟨hcm.1, hcm.2.1⟩
   have hsv := hcm.1
   simp only [schedView, Prod.mk.injEq] at hsv
@@ -152,7 +153,7 @@ theorem fail_live_moved {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨⟨h1, StillD.of_still hst h2⟩, fun w hw hw' l b hl => ?_, fun w hw l b hl => ?_, hOS.2.2.1.trans h5,
     hOS.2.2.2.trans h6 hcm.2.2.2 h5.2.2.1⟩
   · have e := hne w hw l b hl
-    obtain ⟨k1, k2, k3, k4⟩ := h3 w (by rw [hcm.conts.2.2]; exact hw) hw' l b hl
+    obtain ⟨k1, k2, k3, k4⟩ := h3 w (by rw [hcm.conts.2.2.1]; exact hw) hw' l b hl
     refine ⟨by unfold Keeps at k1 ⊢; rw [← e]; exact k1, by rw [k2, hS1]; rfl, ?_, fun y hy => ?_⟩
     · intro v hv n e1 hn he1
       exact k3 v (by rw [e]; exact hv) n e1 hn (by rw [hS1]; exact he1)

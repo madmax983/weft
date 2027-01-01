@@ -26,7 +26,7 @@ theorem fork_framesU {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hr : NoRegion env g.body := (frag_unique hP g.body bd hB hb).2
   have hgU : FrameU env s g := by
     have h1 := frameInv_U hinv hb (hab.1 _ _ hB hb) hr hwo
-    exact ⟨h1.body, h1.noRegion, h1.owned, h1.cells, h1.distinct, h1.lent⟩
+    exact ⟨h1.body, h1.noRegion, h1.owned, h1.cells, h1.distinct, h1.lent, h1.kmine⟩
   refine ⟨own_sub hinv.own rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => ?_) (linsUp_of_eq rfl)
       (contsSame_of_eq rfl rfl), hd, fun w hw => ?_, hnf, hO, ?_⟩
   · rw [hfr] at hw
@@ -70,7 +70,7 @@ theorem fork_abort {env : Env} {tys : Tys} {B : BodyId → Prop}
     hab⟩, ⟨rfl, rfl⟩⟩, fun w _ _ l a _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl,
       fun _ _ => keeps_of_eq rfl⟩, fun w hw y a hy => ?_,
     ⟨fun a h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _, Nat.le_refl _, fun _ _ h => h,
-      ScopesKeep.of_eq rfl rfl, Nat.le_refl _, TemplEq.refl _⟩, hmf⟩
+      ScopesKeep.of_eq rfl rfl, Nat.le_refl _, TemplEq.refl _, KMineAll.of_eq rfl⟩, hmf⟩
   · rw [List.append_nil]
     unfold abortedState
     exact framesU_congr hFU rfl rfl rfl rfl rfl
@@ -172,7 +172,7 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
     subst hS'
     refine ⟨fun w _ _ l a _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl,
       fun _ _ => keeps_of_eq rfl⟩, ?_, ⟨fun a h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-      Nat.le_refl _, fun _ _ h => h, hSt.scopesLe, Nat.le_refl _, TemplEq.refl _⟩, hmL⟩
+      Nat.le_refl _, fun _ _ h => h, hSt.scopesLe, Nat.le_refl _, TemplEq.refl _, KMineAll.of_eq rfl⟩, hmL⟩
     intro w hw l a ha
     rcases List.mem_append.mp hw with hw | hw
     · rcases List.mem_cons.mp hw with rfl | hw
@@ -197,7 +197,7 @@ theorem fork_late {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU w hw)
   have hScS := hSt.scopesLe
   obtain ⟨hW', hC'⟩ := wcK_move (S' := S') hW0 hC0 (by subst hS'; rfl) (by subst hS'; rfl)
-    (by subst hS'; rfl) (by subst hS'; rfl) (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl))
+    (by subst hS'; rfl) (by subst hS'; rfl) (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl))
     (by subst hS'; exact Nat.le_refl _) hScS (.inl (by subst hS'; rfl)) hown' hsub
     (by subst hS'; exact Nat.le_refl _) hSt.forkHeld
   exact .inr ⟨_, g0, fs0, b0, hU, hW', hat, hC', hks', htm, hty⟩
@@ -266,7 +266,7 @@ theorem fork_fail_mid {env : Env} {tys : Tys} {B : BodyId → Prop}
     subst hS'
     refine ⟨fun w _ _ l a _ => ⟨keeps_of_eq rfl, rfl, linKeepAt_of_eq rfl,
       fun _ _ => keeps_of_eq rfl⟩, ?_, ⟨fun a h => ⟨keeps_of_eq rfl, h⟩, Nat.le_refl _,
-      Nat.le_refl _, fun _ _ h => h, hSt.scopesLe, Nat.le_refl _, TemplEq.refl _⟩, hmL⟩
+      Nat.le_refl _, fun _ _ h => h, hSt.scopesLe, Nat.le_refl _, TemplEq.refl _, KMineAll.of_eq rfl⟩, hmL⟩
     intro w hw l a ha
     rcases List.mem_append.mp hw with hw | hw
     · rcases List.mem_cons.mp hw with rfl | hw
@@ -285,7 +285,7 @@ theorem fork_fail_mid {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hScS := hSt.scopesLe
   obtain ⟨hW', hC'⟩ := wcK_move (S' := S') (.inr ⟨sid, ts, hW⟩) hC (by subst hS'; rfl)
     (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl)
-    (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl))
+    (contsSame_of_eq (by subst hS'; rfl) (by subst hS'; rfl) (by subst hS'; rfl))
     (by subst hS'; exact Nat.le_refl _) hScS (.inl (by subst hS'; rfl)) hown' hsub
     (by subst hS'; exact Nat.le_refl _) hSt.forkHeld
   exact .inr ⟨_, g, fs, g.body, hU, hW', .inr (.inr hW.atFork), hC', hks', htm, hty⟩

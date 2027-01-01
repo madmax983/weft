@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Stack.lean"
 s = p.read_text()
-old = '  RetT env bd ∧ AllAbort env tys B ∧\n'
+old = '  RetTS env tys bd ia ∧ AllAbort env tys B ∧\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '  RetT env bd ∧ InnerOk env tys B ∧\n'))
+p.write_text(s.replace(old, '  RetTS env tys bd ia ∧ InnerOk env tys B ∧\n'))

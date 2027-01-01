@@ -42,7 +42,7 @@ theorem TmInv.ofIn {s s' : State} (h : TmInv s) (ht : s'.tasks = s.tasks)
 /-- `Others` reads only the frames, the cells and the continuations. -/
 theorem Others.seq {s s' : State} (h : Others s) (e : SchedEq s s') : Others s' := by
   intro w hw l a ha
-  have hc : contFrames s' = contFrames s := by unfold contFrames; rw [e.conts]
+  have hc : contFrames s' = contFrames s := by unfold contFrames; rw [e.conts, e.cur]
   rw [e.taskFrames] at hw
   rw [e.heap, e.frames, hc]
   exact h w hw l a ha
@@ -60,7 +60,8 @@ theorem RunBase.lift {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hsep : Sep s' := by have := e.sep h.sep; exact this
   exact ⟨hq.cur, hq.sims, hq.qsize, hsep, ho, hT,
     fun j hj hjc => hq.task j hj hjc, hq.q, hq.tm, ScopesOk.congr h.scopes e.scopes, hh,
-    h1, ⟨t, by rw [hrun]; exact ht, hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩⟩
+    h1, ⟨t, by rw [hrun]; exact ht, hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩,
+    h.ofr.congr e.conts (Nat.le_of_eq e.size.symm)⟩
 
 /-! ## A timer wakes a task that sleeps -/
 
@@ -82,7 +83,7 @@ theorem wake_coreU {env : Env} {tys : Tys} {B : BodyId → Prop}
       (WaitHeld s → WaitHeld (wokeState' s rest j t)) ∧
       ∀ si, enqKey { s with timers := rest, tasks := s.tasks.modify j (wokeTask .unit) } j
         (wokeTask .unit t) = some si → si < s.sims.size := by
-  obtain ⟨t0, ht0, hok, hst0⟩ := hS.task j (lt_of_getElem? ht) hj
+  obtain ⟨t0, ht0, hok, hst0, hHF0⟩ := hS.task j (lt_of_getElem? ht) hj
   rw [ht] at ht0; cases ht0
   have hasl : t.suspended = true ∧ SleepAny0 env tys B ann (TaskView s j) := by
     rcases hst0 with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, -, h3, -, h5⟩ | ⟨h1, -⟩ | ⟨-, ⟨sid, h2⟩ | ⟨j', h2⟩, -⟩ |
@@ -142,7 +143,8 @@ theorem wake_coreU {env : Env} {tys : Tys} {B : BodyId → Prop}
   · by_cases ejk : j = k
     · subst ejk
       refine ⟨{ wokeTask .unit t with worker := A, simWorker := B },
-        by rw [hT]; simp, ?_, .inr (.inl ⟨rfl, hasl.1, .inl (.inl rfl), hasl.2.seq (e.view hS.cur j)⟩)⟩
+        by rw [hT]; simp, ?_, .inr (.inl ⟨rfl, hasl.1, .inl (.inl rfl), hasl.2.seq (e.view hS.cur j)⟩),
+          fun hf => sleepF_seq (hHF0 (hf.of_conts e.conts)) (e.view hS.cur j)⟩
       obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := hok
       exact ⟨h1, h2, ⟨h3.mono (by sims_le), hB h4⟩, h5, h6⟩
     · refine taskInv_rec (hS.task k (e.size ▸ hk) hX) (e.view hS.cur k) fun t1 ht1 => ⟨t1, ?_, ⟨rfl, rfl, rfl,
@@ -189,7 +191,7 @@ theorem wake_coreN {env : Env} {tys : Tys} {B : BodyId → Prop}
       (WaitHeld s → WaitHeld (wokeN s j t)) ∧
       ∀ si, enqKey { s with tasks := s.tasks.modify j wokeTaskN } j (wokeTaskN t) = some si →
         si < s.sims.size := by
-  obtain ⟨t0, ht0, hok, hst0⟩ := hS.task j (lt_of_getElem? ht) hj
+  obtain ⟨t0, ht0, hok, hst0, -⟩ := hS.task j (lt_of_getElem? ht) hj
   rw [ht] at ht0; cases ht0
   have hf : t.wait ≠ some .sleep ∨ WokeT (TaskView s j) { t with wake := none } := by
     rcases hst0 with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, -, -, -, h5⟩ | ⟨h1, -⟩ | ⟨-, hw, -, -, h5, -⟩ | ⟨h1, -⟩ |
@@ -310,12 +312,15 @@ theorem AdvJ.expire {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hc := h.core
   refine ⟨⟨hc.cur, hc.sims, hc.qsize, fun k hk hX => ?_, ⟨fun x hx => hc.q.ready x hx, hc.q.nodup, fun k t hk h => hc.q.cover k t hk h⟩, ⟨hc.tm.wake, hc.tm.cover, hc.tm.fresh⟩⟩,
     WaitHeld.congr h.held rfl rfl, h.seq, fun z hz => hE z (h.exp z hz), h.crec, h.run, h.due, h.flow⟩
-  obtain ⟨t, ht, hok, hst⟩ := hc.task k hk hX
-  refine ⟨t, ht, hok, ?_⟩
-  rw [show TaskView (withRest { X with expired := E } KL) k = _ from
-    taskView_exp (withRest X KL) E (withRest X KL).scopes k]
-  exact taskSt_exp hst E (fun x hx => hE x (by rw [tv_expired] at hx; exact hx))
-    (by rw [tv_scopes]; exact .refl _)
+  obtain ⟨t, ht, hok, hst, hHF⟩ := hc.task k hk hX
+  refine ⟨t, ht, hok, ?_, fun hf => ?_⟩
+  · rw [show TaskView (withRest { X with expired := E } KL) k = _ from
+      taskView_exp (withRest X KL) E (withRest X KL).scopes k]
+    exact taskSt_exp hst E (fun x hx => hE x (by rw [tv_expired] at hx; exact hx))
+      (by rw [tv_scopes]; exact .refl _)
+  · rw [show TaskView (withRest { X with expired := E } KL) k = _ from
+      taskView_exp (withRest X KL) E (withRest X KL).scopes k]
+    exact sleepF_exp (hHF hf) E (by rw [tv_scopes]; exact .refl _)
 
 /-- A wake timer fires: it wakes its task, or the task does not wait for it. -/
 theorem advJ_wake {env : Env} {tys : Tys} {B : BodyId → Prop}
