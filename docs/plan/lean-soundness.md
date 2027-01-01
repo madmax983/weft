@@ -3488,7 +3488,7 @@ task, part B1 gives the sleep in such a clause.
   annotation, so it has no such call: `RetAbort.anyIa`). `SleepF` holds `PreRes` or
   `RetAbort`, so `sleep_fresh_pre` and `sleep_wakeF` cover the sleep of such a clause. The
   checks are `retTermSB` and `retTSB`. Mutations `mu5e` to `mu5g`. The new program
-  `clause_sleep_abort.wf` adds 4 bodies.
+  `clause_sleep_abort.wf` adds 4 bodies. Yield: 1305 scalar, 1003 program (381 with a call), on 202 programs.
 
 The 18 bodies are still out. `SleepPre` still asks for a program with no `spawn` and no
 scope (`NoKidsE`). In `interrupt_clause_value.wf` and `interrupt_wait_clause_value.wf` the
