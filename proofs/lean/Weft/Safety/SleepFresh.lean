@@ -641,6 +641,64 @@ theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     freshTail_congr hT hfr (own_eq hinv.own hh hk hcp hf (by apply linsUp_of_eq; rw [hli]))
       (by rw [hh, hk]; exact hinv.ksz) hh hk hcp hf hli hct hn hsc hrt hsz hfh, hef⟩
 
+/-- The frame rule for `SleepF` (U5g.3): a step of another task keeps the cells of the
+stack and of the fresh records of the task, keeps these records, and makes no new fresh
+record of the task. -/
+theorem sleepF_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {S S' : State} (h : SleepF env tys B ann S)
+    (hfr' : S'.frames = S.frames) (hcur : S'.cur = S.cur)
+    (hK : ∀ w ∈ S.frames ++ contFrames S, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps S S' a ∧ S'.kept.getD a false = S.kept.getD a false ∧ LinKeepAt S S' a)
+    (hkc : ∀ a : Addr, S.capture.getD a false = true →
+      Keeps S S' a ∧ S'.capture.getD a false = true)
+    (hown' : OwnInv S') (hks' : S'.kept.size ≤ S'.heap.size)
+    (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
+    (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
+    (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
+    (hsz : S.sims.size ≤ S'.sims.size) (hot : OthersHoldB S S') (hkm : KMineUp S S')
+    (hkr : ∀ (k : Nat) (r : ContRec), S.conts[k]? = some r → r.st = .fresh → r.owner = S.cur →
+      S'.conts[k]? = some r)
+    (hback : ∀ (k : Nat) (r' : ContRec), S'.conts[k]? = some r' → r'.st = .fresh →
+      r'.owner = S.cur → S.conts[k]? = some r')
+    (hNS : NFSettled S') :
+    SleepF env tys B ann S' := by
+  obtain ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr, hB, hb, hr, htys, hblk,
+    hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, hlt, hPn, hpr, hus, hmrS, hne,
+    hT, hef⟩ := h
+  have hf : SFrame.code f ∈ S.frames ++ contFrames S := by
+    rw [hfr]; exact List.mem_append_left _ (List.mem_cons_self ..)
+  have hws : ∀ w ∈ ws, w ∈ S.frames ++ contFrames S := fun w hw => by
+    rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw)
+  have hfK : ∀ (l : LocalId) (a : Addr), f.cells[l]? = some (some a) → Keeps S S' a :=
+    fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).1
+  have hkont : ∀ (a : Addr) (kl : LocalId), f.cells[kl]? = some (some a) →
+      (∀ (k : Nat) (r : ContRec), S.conts[k]? = some r → r.st = .fresh → r.owner = S.cur →
+        S.heap[a]? = some (some (.kont k))) →
+      ∀ (k : Nat) (r : ContRec), S'.conts[k]? = some r → r.st = .fresh → r.owner = S'.cur →
+        S'.heap[a]? = some (some (.kont k)) := fun a kl ha h6 k r hk hst ho =>
+    keeps_kont (hfK kl a ha) (h6 k r (hback k r hk hst (hcur ▸ ho)) hst (hcur ▸ ho))
+  have hne' : ¬ ERefIn tys bd ((i0.run (stmtsInit blk blk.stmts.size)).run (operandsInit args)) :=
+    erefFree_none (erefFree_mono hef fun x hx => has_of_initOps args.toList _ x hx)
+  exact ⟨f, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P, hfr'.trans hfr, hB, hb, hr,
+    htys, hblk, hc0, hi0, hcl, hkd, hp, hch, hkl,
+    inv_keep (hbs := fun he => absurd he hne') (hot := fun he => absurd he hne') (hkm := hkm)
+      hinv ⟨ws, hfr'.trans hfr⟩
+      (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
+        (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr', hfr])
+      (fun w hw l a ha => (hK w (by rw [hfr] at hw; exact hws w hw) l a ha).1) hown' hkc
+      (fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.2) hct hsco,
+    views_keep (hot := fun _ => hot) hvw rfl (fun l a h => .inl ⟨l, h⟩)
+      (fun w hw y a hy => (hK w (hws w hw) y a hy).1) hkc, hpm,
+    fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo, hlt, hPn, hpr,
+    hus.imp id fun ⟨hst, p, pblk, st, kl, a, h1, h2, h3, h4, h5, h6⟩ =>
+      ⟨hst, p, pblk, st, kl, a, h1, h2, h3, h4, h5, hkont a kl h5 h6⟩,
+    fun hm => (hmrS hm).imp id fun ⟨⟨kl, t, a, h1, h2, h6⟩, hlk⟩ =>
+      ⟨⟨kl, t, a, h1, h2, hkont a kl h2 h6⟩, hlk⟩, hne,
+    freshTail_keepV hT hfr hfr' hcur
+      (fun w hw l a ha => hK w ((List.mem_append.mp hw).elim (fun h => hws w h)
+        (fun h => List.mem_append_right _ h)) l a ha)
+      hkc hks' hown' hct hkr hback hNS hcd hkm hnid hsco hro hsz hot, hef⟩
+
 /-- The frames of a stack with `SleepF` are code frames and marks. -/
 theorem sleepF_code {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : SleepF env tys B ann s) :

@@ -1949,9 +1949,9 @@ theorem runBase_after_vstepG {env : Env} {tys : Tys} {B : BodyId → Prop}
       htk.map (fun x => x.frames) fun _ => rfl]) hmf
       hbg.2.2.1 h.oth hTF hhd, hO', hTo,
     fun j hj hjc => taskInv_step (h.task j (htk.size ▸ hj) (hcur ▸ hjc)) (hcur ▸ hjc) hcur hc'
-      (htk j) hOK hbg hmf h.sep.2.2.1 hown hks (fun hn => h.one.none h.cur hn (hcur ▸ hjc))
+      (htk j) hOK hbg hmf h.sep.2.2.1 hown hks
       (.of_map fun k _ => htk.map (·.frames) (fun _ => rfl) k) hpar
-      (fun _ _ e ho => hsd.scopes.other e ho),
+      (fun _ _ e ho => hsd.scopes.other e ho) h.ofr.2,
     h.q.mapQ hm hq hsm.simQ_eq, hsd.tm h.tm, ScopesUp.ok hsd.scopes h.scopes,
     WaitHeld.mono h.held (fun x sc e => (hsd.scopes.get e).elim fun _ h => ⟨_, h, rfl, rfl⟩)
       (fun i t' _ hi hb hw _ => by
@@ -2093,9 +2093,9 @@ theorem sched_done0 {env : Env} {tys : Tys} {B : BodyId → Prop}
       exact .inr (.inr (.inr (.inl ⟨rfl, fun _ => ⟨r, rfl⟩, hfr⟩)))
     · exact taskInv_step (h.task j (hsz ▸ hj) (hcur ▸ ej)) (hcur ▸ ej) hcur hc'
         (by rw [hT]; simp [Ne.symm (hcur ▸ ej : j ≠ s.cur)]) hOK hbg hmf0 h.sep.2.2.1
-        (OwnInvF.of_own hown hnu') hks (fun hn => h.one.none h.cur hn (hcur ▸ ej))
+        (OwnInvF.of_own hown hnu') hks
         (fun k x hk hx => ⟨x, by rw [hT k]; simp [Ne.symm hk, hx], rfl⟩) (parKeepAll_of_not hnft)
-        (fun x sc e _ => hsco.symm ▸ e)
+        (fun x sc e _ => hsco.symm ▸ e) h.ofr.2
   · have hne : x ≠ s.cur := fun e => hcq (e ▸ hqa ▸ hx)
     rw [hT]; simp only [Ne.symm hne, ↓reduceIte]
     exact h.q.ready x (hqa ▸ hx)
@@ -3079,9 +3079,8 @@ theorem sched_after_sleep {env : Env} {tys : Tys} {B : BodyId → Prop}
     · have hj' : j < W.tasks.size := by rw [← e.size]; exact hj
       have hW' := taskInv_step (h.task j (htk ▸ hj') (hcur ▸ Ne.symm ej)) (hcur ▸ Ne.symm ej)
         hcur hcW (.inl (by rw [htk])) hOS.1 hOS.2.2.1 hOS.2.2.2 h.sep.2.2.1 (OwnInvF.of_own' hown.1 hflW) hown.2
-        (fun hn => h.one.none h.cur hn (hcur ▸ Ne.symm ej))
         (fun k x _ hx => ⟨x, by rw [htk]; exact hx, rfl⟩) (parKeepAll_of_not hnft)
-        (fun x sc e _ => hsco.symm ▸ e)
+        (fun x sc e _ => hsco.symm ▸ e) h.ofr.2
       refine taskInv_rec hW' (e.view hcW j) fun t1 h1 => ⟨t1, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         rfl, rfl, rfl, rfl, rfl⟩⟩
       rw [hT]; simp only [ej, ↓reduceIte]; rw [htk] at h1; exact h1
@@ -3746,14 +3745,14 @@ theorem runBase_spawn {env : Env} {hd : LinSt} {tys : Tys} {B : BodyId → Prop}
       exact taskInv_step (hR.task j hjP (by rw [← ecur]; exact hjc)) (by rw [← ecur]; exact hjc) ecur
         hcS (.inl (htS j ej)) (othersKept_of_eq eh ek eli) hbg
         (markFrom_of (fun x th h => .inl (by rw [efr, hcf] at h; exact h)) (fun x hx => .inl (eex ▸ hx)))
-        hR.sep.2.2.1 (OwnInvF.of_own' hown (by rw [efr]; exact hF)) hks' (fun hn => absurd hn hns)
+        hR.sep.2.2.1 (OwnInvF.of_own' hown (by rw [efr]; exact hF)) hks'
         (fun k x hk hx => ⟨x, by rw [htS k (hne k x hx)]; exact hx, rfl⟩)
         (parKeepAll_of_same efr (fun _ _ => by rw [eh]) ecur (scopesGrow_addChild esc))
         (fun x sc0 e ho => by
           rw [esc, Array.getElem?_modify]
           split
           · rename_i ex; subst ex; rw [hsc] at e; cases e; exact absurd how ho
-          · exact e)
+          · exact e) hR.ofr.2
   · -- QInv
     refine ⟨fun x hx => ?_, ?_, fun j r hj hr => ?_⟩
     · rcases List.mem_append.mp (hq.mem_iff.mp hx) with hx | hx
