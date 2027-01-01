@@ -1,0 +1,109 @@
+// Hole hunt round 62.
+//
+// Code changes a list and then takes a reference into it out of a value that
+// had it before. The copy of the reference is a use of it, as a read through
+// it is.
+struct H<T> { r: T, n: u64 }
+
+struct K<V, T> { w: V, r: T }
+
+mod a_function {
+    // The change and the reference come through one parameter.
+    fn change(k: &K<&Vec<u64>, &u64>) -> &u64 in k.r.. / mut(k..) {
+        k.w.push(1)
+        k.r
+    }
+
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let k = K { w: &v, r: &v[0] }
+        let y = change(&k) //~ W0312
+        print(y)
+    }
+
+    // The reference points into another list.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let k = K { w: &v, r: &x[0] }
+        let y = change(&k)
+        print(y)
+    }
+}
+
+mod a_closure {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let t = H { r: &v[0], n: 1 }
+        let h = &t
+        let f = |w: &Vec<u64>| {
+            w.push(1)
+            h.r
+        }
+        let y = f(&v) //~ W0312
+        print(y)
+    }
+
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let t = H { r: &x[0], n: 1 }
+        let h = &t
+        let f = |w: &Vec<u64>| {
+            w.push(1)
+            h.r
+        }
+        let y = f(&v)
+        print(y)
+    }
+
+    // The closure reads a number of the value, not the reference.
+    pub fn a_number() {
+        let v: Vec<u64> = [1]
+        let t = H { r: &v[0], n: 1 }
+        let h = &t
+        let f = |w: &Vec<u64>| {
+            w.push(1)
+            h.n
+        }
+        print(f(&v))
+    }
+}
+
+mod a_store {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let t = [&v[0]]
+        let h = &t
+        let y = &x[0]
+        let f = |w: &Vec<u64>| {
+            w.clear()
+            y = h[0]
+        }
+        f(&v) //~ W0312
+        print(y)
+    }
+
+    // The reference points into another list.
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        let t = [&x[0]]
+        let h = &t
+        let y = &x[0]
+        let f = |w: &Vec<u64>| {
+            w.clear()
+            y = h[0]
+        }
+        f(&v)
+        print(y)
+    }
+}
+
+fn main() {
+    a_function.ok()
+    a_closure.ok()
+    a_closure.a_number()
+    a_store.ok()
+}

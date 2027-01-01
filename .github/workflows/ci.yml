@@ -13,7 +13,7 @@ env:
 
 jobs:
   rust:
-    name: fmt, clippy, test, doc
+    name: fmt, clippy, doc, spec
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +26,6 @@ jobs:
         run: cargo xtask fmt
       - name: clippy
         run: cargo xtask clippy
-      - name: test
-        run: cargo xtask test
       - name: doc
         run: cargo xtask doc
       # Each mutation of the Verus proof crates must apply to the sources.
@@ -50,6 +48,24 @@ jobs:
       # debug build `cargo test --workspace` ignores them.
       - name: scale (release, time bounds)
         run: cargo xtask scale
+
+  # All tests need hours, and a job has six hours. So each part of the tests has
+  # its own job (`cargo xtask test` runs all of them in one step).
+  test-part:
+    name: test, part ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: tests of the part
+        run: cargo xtask test-part ${{ matrix.part }}
 
   # All tests under coverage need more than six hours, the limit of a job. So
   # each part of the tests has its own job, and the job `coverage` joins them.

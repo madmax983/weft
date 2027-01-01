@@ -1,9 +1,10 @@
-//! The line coverage in parts (`coverage-part` and `coverage-merge`).
+//! The tests in parts: `test-part`, and the line coverage in parts
+//! (`coverage-part` and `coverage-merge`).
 //!
-//! All tests under coverage need more than the six hours that GitHub gives a
-//! job. So the workflow runs the tests in [`PARTS`] jobs. Each job writes the
-//! lines that its tests ran, in the lcov format. The last job joins the files
-//! and checks the bound. Each test program is in exactly one part.
+//! All tests need hours, and GitHub gives a job six hours. So the workflow runs
+//! the tests in [`PARTS`] jobs, without and with coverage. Each coverage job
+//! writes the lines that its tests ran, in the lcov format. The last job joins
+//! the files and checks the bound. Each test program is in exactly one part.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -12,56 +13,62 @@ use smop::prelude::*;
 
 use crate::text;
 
-/// The number of parts (the matrix of the job `coverage-part` in
-/// `.github/workflows/ci.yml` has the same number).
+/// The number of parts (the matrices of the jobs `test-part` and
+/// `coverage-part` in `.github/workflows/ci.yml` have the same number).
 pub const PARTS: usize = 4;
 
 /// The smallest line coverage, in percent.
 pub const BOUND: usize = 85;
 
 /// The slow test programs, with their minutes under coverage in CI on
-/// 2026-12-30. Each other test program counts as one minute. A wrong number
+/// 2026-12-31. Each other test program counts as one minute. A wrong number
 /// makes a part slow, but no test gets lost.
 const SLOW: &[(&str, u32)] = &[
-    ("clause_values", 48),
-    ("ref_values", 18),
+    ("clause_values", 27),
     ("kept_closures", 18),
-    ("frame_refs", 17),
-    ("stated_results", 12),
-    ("task_fn_values", 12),
+    ("frame_refs", 18),
+    ("ref_values", 15),
+    ("stated_results", 11),
     ("handler_values", 11),
-    ("enum_values", 11),
-    ("parts_across_resumes", 10),
-    ("carrier_values", 10),
-    ("copied_refs", 10),
-    ("runs_and_handlers", 9),
-    ("param_closure_values", 9),
-    ("shared_places", 9),
-    ("embed", 8),
-    ("later_runs", 7),
-    ("kept_rc_refs", 6),
-    ("enum_payload_refs", 6),
-    ("rc_task_values", 6),
-    ("stored_values", 6),
+    ("carrier_values", 11),
+    ("parts_across_resumes", 11),
+    ("enum_values", 9),
+    ("task_fn_values", 9),
+    ("runs_and_handlers", 8),
+    ("kept_rc_refs", 7),
+    ("enum_payload_refs", 7),
+    ("later_runs", 6),
     ("self_references", 5),
+    ("stopped_code", 5),
+    ("shared_places", 5),
     ("failure_paths", 5),
-    ("callback_args", 5),
-    ("ir_preview", 5),
-    ("returned_closures", 5),
-    ("shared_ref_state", 5),
-    ("nested_fn_values", 5),
-    ("callee_values", 4),
-    ("moved_bodies", 4),
-    ("callee_tasks", 4),
+    ("param_closure_values", 5),
+    ("tier1", 5),
+    ("rc_task_values", 5),
+    ("factgen_units", 5),
+    ("two_handlers", 5),
+    ("copied_refs", 4),
+    ("embed", 4),
+    ("nested_fn_values", 4),
     ("self_refs", 4),
-    ("linear_callbacks", 3),
-    ("shared_objects", 3),
-    ("moved_calls", 3),
-    ("rc_references", 3),
+    ("moved_bodies", 3),
+    ("ir_preview", 3),
+    ("callee_tasks", 3),
+    ("stored_values", 3),
     ("repeated_operations", 3),
-    ("closure_values", 3),
-    ("shared_closure_state", 3),
-    ("callback_turns", 3),
+    ("callback_args", 3),
+    ("callee_values", 2),
+    ("thir", 2),
+    ("rc_references", 2),
+    ("returned_closures", 2),
+    ("clause_leftovers", 2),
+    ("shared_ref_state", 2),
+    ("shared_objects", 2),
+    ("linear_callbacks", 2),
+    ("result_values", 2),
+    ("moved_calls", 2),
+    ("closure_values", 2),
+    ("callback_stores", 2),
 ];
 
 /// The names of the integration tests of the workspace: the files
@@ -103,18 +110,16 @@ fn split(names: &BTreeSet<String>, n: usize) -> Vec<Vec<String>> {
     parts.into_iter().map(|p| p.1).collect()
 }
 
-/// The arguments of cargo for part `part` (from 1): its integration tests,
-/// and the unit tests in part 1.
-fn part_args(names: &BTreeSet<String>, part: usize, out: &str) -> Result<Vec<String>> {
+/// The arguments of cargo for part `part` (from 1) after the arguments `first`:
+/// its integration tests, and in part 1 also the unit tests and the examples.
+fn part_args(names: &BTreeSet<String>, part: usize, first: &[&str]) -> Result<Vec<String>> {
     let parts = split(names, PARTS);
     let Some(mine) = part.checked_sub(1).and_then(|i| parts.get(i)) else {
         bail!("no part {part}: the parts are 1 to {PARTS}");
     };
-    let mut args = ["llvm-cov", "--workspace", "--lcov", "--output-path", out]
-        .map(str::to_owned)
-        .to_vec();
+    let mut args: Vec<String> = first.iter().map(|s| (*s).to_owned()).collect();
     if part == 1 {
-        args.extend(["--lib", "--bins"].map(str::to_owned));
+        args.extend(["--lib", "--bins", "--examples"].map(str::to_owned));
     }
     for t in mine {
         args.extend(["--test".to_owned(), t.clone()]);
@@ -125,8 +130,23 @@ fn part_args(names: &BTreeSet<String>, part: usize, out: &str) -> Result<Vec<Str
 /// Runs the tests of part `part` and writes their lines to `out` (needs
 /// `cargo-llvm-cov`).
 pub fn part(root: &Path, part: usize, out: &Path) -> Result<()> {
-    let args = part_args(&test_names(root)?, part, &text::slash(out))?;
+    let out = text::slash(out);
+    let first = ["llvm-cov", "--workspace", "--lcov", "--output-path", &out];
+    let args = part_args(&test_names(root)?, part, &first)?;
     sh::cargo().args(args).dir(root).echo().run()
+}
+
+/// Runs the tests of part `part` without coverage. Part 1 also runs the tests
+/// in the documentation. All parts together run what `cargo test --workspace`
+/// runs.
+pub fn test_part(root: &Path, part: usize) -> Result<()> {
+    let args = part_args(&test_names(root)?, part, &["test", "--workspace"])?;
+    sh::cargo().args(args).dir(root).echo().run()?;
+    if part == 1 {
+        let doc = ["test", "--workspace", "--doc"];
+        sh::cargo().args(doc).dir(root).echo().run()?;
+    }
+    Ok(())
 }
 
 /// The lines of each file: true if a test ran the line.
@@ -208,7 +228,8 @@ mod tests {
         let yml = fs::read_string(root.join(".github/workflows/ci.yml"))?;
         let parts: Vec<String> = (1..=PARTS).map(|n| n.to_string()).collect();
         let row = format!("part: [{}]", parts.join(", "));
-        assert!(yml.contains(&row), "no `{row}` in ci.yml");
+        // The jobs `test-part` and `coverage-part`.
+        assert_eq!(yml.matches(&row).count(), 2, "`{row}` in ci.yml");
         Ok(())
     }
 
@@ -227,21 +248,20 @@ mod tests {
         let all = names(&["clause_values", "ref_values", "kept_closures", "a", "b"]);
         let parts = split(&all, 3);
         assert_eq!(parts[0], ["clause_values"]);
-        assert_eq!(parts[1], ["kept_closures", "a"]);
-        assert_eq!(parts[2], ["ref_values", "b"]);
+        assert_eq!(parts[1], ["kept_closures"]);
+        assert_eq!(parts[2], ["ref_values", "a", "b"]);
     }
 
     #[test]
     fn part_one_has_the_unit_tests() -> Result<()> {
         let all = names(&["a", "b", "c", "d"]);
-        let one = part_args(&all, 1, "o")?.join(" ");
-        assert_eq!(
-            one,
-            "llvm-cov --workspace --lcov --output-path o --lib --bins --test a"
-        );
-        assert!(part_args(&all, 2, "o")?.join(" ").ends_with("o --test b"));
-        assert!(part_args(&all, 0, "o").is_err());
-        assert!(part_args(&all, PARTS + 1, "o").is_err());
+        let first = ["test", "--workspace"];
+        let one = part_args(&all, 1, &first)?.join(" ");
+        assert_eq!(one, "test --workspace --lib --bins --examples --test a");
+        let two = part_args(&all, 2, &first)?.join(" ");
+        assert_eq!(two, "test --workspace --test b");
+        assert!(part_args(&all, 0, &first).is_err());
+        assert!(part_args(&all, PARTS + 1, &first).is_err());
         Ok(())
     }
 

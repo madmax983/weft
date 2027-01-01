@@ -259,6 +259,9 @@ pub struct Em<'a> {
     /// closures: the last value of a variable that a closure keeps (`Kept`)
     /// when the body gives the closure back (stage F12).
     pub last: Option<State>,
+    /// The runtime starts the body (`main`, a test): no closure of the body
+    /// runs after its end.
+    pub runtime_starts: bool,
     /// The handlers of the component (plan stage F14): the analysis keeps
     /// what their runs found, and the templates keep the run nodes of the
     /// clauses (`super::handlers`).
@@ -2954,12 +2957,17 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
 /// struct or an enum (class C-RR: `enum E { A(&Vec<&i64>) }`).
 ///
 /// The walk does each type one time: types can share parts. A declaration can
-/// have a larger type of itself as a part, so it ends after some levels.
+/// have larger types of itself as parts (`enum E<T> { End, L(E<(T, bool)>),
+/// R(E<(bool, T)>) }`), so the walk ends after some types. The answer is then
+/// `true`: the walk did not see each part.
 pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
-    const LEVELS: usize = 64;
+    const TYPES: usize = 1024;
+    if !ir_props(tys, t).holds_refs {
+        return false;
+    }
     let mut seen = std::collections::BTreeSet::from([t]);
     let mut level = vec![t];
-    for _ in 0..LEVELS {
+    while seen.len() <= TYPES {
         let mut next: Vec<TyId> = Vec::new();
         for t in level {
             match tys.try_get(t).cloned() {
@@ -2991,7 +2999,7 @@ pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
         }
         level = next;
     }
-    false
+    true
 }
 
 /// `UnwindValue(p, a)`: `unwound_at` of `S(l)` and of the variables below
@@ -4844,7 +4852,8 @@ fn captures_given_out(
             // The variable of the maker: a maker that is not in the state of
             // this body gives a value that the analysis does not know.
             weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef => {
-                if let Ok(t) = transfer::place_value(&mut em.cx(), decl.maker, st, &cap.source) {
+                let of = em.hx.waiting.of_maker(em.p, decl.maker, st);
+                if let Ok(t) = transfer::place_value(&mut em.cx(), decl.maker, &of, &cap.source) {
                     t.flat().fns
                 } else {
                     once = true;
@@ -10064,6 +10073,7 @@ pub fn fork(
     let body = em.body;
     let main = nodes.main;
     let mut tasks = Vec::new();
+    let old_frames = em.task_frames.len();
     for (i, (site, br)) in sites.iter().zip(branches).enumerate() {
         let n = branch_nodes.get(i).copied().unwrap_or(main);
         if n != main {
@@ -10076,6 +10086,11 @@ pub fn fork(
         task_start(em, (n, None), st, block, *site, br, at)?;
         tasks.extend(em.hx.task_ids.get(site).copied());
     }
+    // A branch that fails stops the other branches: the frames of all of them
+    // end before the clause of `Fail` runs (hole hunt round 48).
+    let new_frames = em.task_frames.iter().skip(old_frames);
+    let new_frames: Vec<VarId> = new_frames.map(|x| x.1).collect();
+    end_frames(em, nodes, &new_frames);
     em.facts.escapes_at.push((main, "Par".to_string()));
     if nodes.may_abort {
         em.facts.may_abort.push(main);

@@ -19899,6 +19899,358 @@ Limits: `fn(l, a) { l.push(a); resume(()) }` as a clause that gets two arguments
 false W0312. The type of a local that is a function value says nothing about its captures, so paths below it can still
 grow to the widening limit; such a check takes some seconds.
 
+### Locals of a clause that the handled code uses as built (hole hunt round 42)
+
+Programs 483 and 484, and `clause_leftovers.rs` (4,776 programs). A clause can give a reference to its own local, or a
+closure over it, to a place outside the handler. The handled code uses it after the `resume`, and so does a later run of
+the clause. The local is there while the clause waits. About 14,200 systematic programs, from the notes of issue #78,
+found six holes:
+
+1. The first run of a clause waits with a reference to its local, and a later run changes the local through a closure in
+   `m`. The changes of a clause that can run again now go to its `resume` node too, also for its own locals
+   (`handlers::continuations`).
+2. `fn e(k) { { let v = [k]; m.push(&v[0]) }; resume(()) }` with `print(m[0])` in the handled code. The local ends, changes
+   or moves away before the `resume`. The facts of the clause had this, but not the node of the handled code that runs the
+   clause. That node now has the reads, the changes and the ends of the locals that the clause gives away
+   (`handlers::own_rows`, `local_ends`). A move counts if the variable has no new value at the `resume`
+   (`handlers::moved_cells`). The end node of the operation has them for the references in parts and in heap slots
+   (`SlotHolds::ended`).
+3. `fn e(k) { let a = || v.clear(); m = || a(); resume(()) }` with `m()` in the handled code. The states of the handled
+   body have no values for the locals of the clause, so the run of `m` found no function value in `a` and did nothing.
+4. A later run of the clause runs `m`. The analysis read the variable `a` of the later run, not the one of the first run.
+5. A clause stores `m = || print(a)` and `t = || { a = 2 }`, and a task runs `t` while a later run of the clause runs `m`.
+   A value does not point into the cell of each variable that its closures capture. So the node that runs the clause had
+   no read of `a`, and there was no W0405. Now the closures of a value name their variables (`Waiting::shared`).
+6. `t = || { a = &w }` with `t()` in the handled code. The new value of `a` was lost, for `m = || a.clear()` and for the
+   clause after its `resume`.
+
+For 3, 4 and 6, the analysis keeps the locals of each clause at its `resume`, at its end, and where other code gave them a
+value (`clause::Waiting`). A read of a captured variable of a clause joins these values with the values in the state. If
+they change after a read, the analysis runs again.
+
+Limits: a clause that moves a part of a local (`eat(s.b)`) after it gave away a closure that reads another part (`s.a`)
+is refused. `v.push(3); m.push(&v[0])` in a clause is a false W0301 (old). A clause that starts a task with a stored
+closure gives a false W0405 if the clause runs one time only and other code runs another closure after it.
+
+### Code that stops in the middle as built (hole hunt round 43)
+
+Program 485, and `stopped_code.rs` (2,880 programs). `let x = [2]; m.0 = &x; stop(); m.0 = &v`: the clause of `stop` does
+not resume, so the last assignment does not run. About 11,700 systematic programs found two holes, both old:
+
+1. The code is in a clause of another handler, and `m.0` is a part of a variable. An abort runs the cleanup code of the
+   clause, and the local `x` ends there. The facts looked for the locals that end only in the code before the `resume`
+   and in the code after it, not in the cleanup code. Now the parts of the clause have the cleanup code that an abort in
+   them runs (`handlers::with_cleanup`), and `local_ends` has the ends on an abort path (`unwound_at`).
+2. `scope { s => s.spawn(|| fail("x")); v.clear(); sleep(5.ms); m = &w[0] }` in a `handle Fail`. The failure of the task
+   stops the scope body at the `sleep` (ADR 0010). The facts had an abort to the `Fail` handler only at a `join`, at a
+   `fork` and at the end of the scope. Now each node that can wait in a scope with a task has it: an operation of the
+   runtime, a call of code that can wait, a `join` of an inner scope (`frames::open_scopes`, `frames::can_wait`). An
+   operation of a handler of the program is no such node: its clause runs, and a `resume` is no check.
+
+Limit: the facts do not ask if the tasks of the scope can fail.
+
+### The clause of a task that failed as built (hole hunt round 46)
+
+Program 486, and the third test of `stopped_code.rs` (864 programs). `handle Fail { fn fail(e) { print(m.0) } } in { scope
+{ s => s.spawn(|| fail("x")); let x = [2]; m.0 = &x[0]; sleep(5.ms); m.0 = &v[0] } }`: when a task fails, the runtime
+first unwinds the code of the scope, and then it runs the clause of `Fail`. The facts ran the clause at the node that
+stops, where `x` is alive. This hole is old. Two sets of 18,938 systematic programs had 268 programs with it.
+
+- `Handlers::stop_uses` has the last nodes of the unwinding of each scope body that a failure of a task can stop, for each
+  run node of the clause (`handlers::stop_uses`, `frames::stopped_by`). `project` gives these nodes the uses of the clause that see the
+  value of the site. The end of the locals is before these nodes, so W0301 comes.
+- The nodes are at the end of the scope, not at the `handle`: a local between them is alive when the clause runs.
+- A `fail` of the scope body itself runs the clause before the unwinding: it gets no such use.
+- A `with_timeout` that ends has the same order, but its code is a closure, and the frame of the closure ends at the call:
+  11,270 programs had no hole.
+
+Limit: a clause that waits, changes a list and then gives a part of a variable a new reference (`sleep(..); v.clear();
+m.0 = &w[0]`) gives W0301 at the use in the clause of `Fail`: the node of the call has the change and the old value (14 of
+the 18,938 programs).
+
+### The clause of a task that failed in a callee as built (hole hunt round 47)
+
+Program 487, and the fourth test of `stopped_code.rs` (1,584 programs, with round 48). The scope of round 46 is in a callee: `fn
+beside(f: fn()) { scope { s => s.spawn(|| fail("x")); f() } }`, and `beside(|| { let x = [2]; m = &x[0]; sleep(5.ms); m =
+&v[0] })` in a `handle Fail` whose clause reads `m`. The caller has only the node of the call. The frames of the callee end
+before the clause of `Fail` runs, but the facts had the clause only before them. 104 of 2,275 systematic programs had this
+hole, and it is old.
+
+- A call that can fail in this way (`frames::fails_inside`) gives the uses of the clause to the first node of the cleanup
+  code of the caller too. The callee has a scope with a task that can fail (`Abort::Raises`), it runs a function value, or
+  it has no summary (`with_timeout`). A callee that only performs `fail` itself runs the clause first.
+- That node can end a local of the caller. The mirror of the borrowing proof then has a new node right before it with the
+  use (`embed`, `late_calls`).
+- 1,620 programs with a task that changes a value while the clause of `Fail` reads it had no hole (W0405).
+
+Limits:
+
+- The function value of a call that performs `fail` itself has the use too: `app(|| { let x = [2]; m = &x[0]; fail("x") })`
+  gives W0301 at a read of `m` in the clause.
+- The facts of a call have no order of the changes in the callee: `beside(|| { sleep(5.ms); n.clear(); m = &v[0] })` gives
+  W0301 at a read of `m` in the clause, as a read after the `handle` does.
+- `--fact-oracle` reports a false "task start" if the clause of a handler runs another clause while a task runs.
+
+### A branch of a `fork` that fails as built (hole hunt round 48)
+
+Program 488. `fork(|| { let x = [2]; m = &x[0]; sleep(5.ms); m = &v[0] }, || fail("x"))` in a clause, in a `handle Fail`
+whose clause reads `m`. The branch that fails stops the other branch, and the frames of the branches end before the clause of
+`Fail` runs. The abort edge of a `fork` came from its `Main` node with no end of these frames. In a handled body W0405
+refused the program; in a clause nothing did. The hole is old (4 of 1,428 programs with `fork`, parallel iterators and
+`sim.run`; the other programs had no hole).
+
+- The abort path of a `fork` has a `FrameEnd` node, as a call has: the frames of the branches end there.
+- `frames::fails_inside` is true for a `fork`: the uses of the clause are at the first node of the cleanup code after it.
+
+### A closure in a clause as built (hole hunt round 52)
+
+Program 489, and the fourth test of `clause_leftovers.rs` (756 programs). `fn e(k) { let g = || { let r = &w[0]; m = ||
+print(r) }; g(); resume(()) }`: the stored closure captures `r`, a local of the closure `g`. Round 42 added a table of the
+locals of each clause that waits at a `resume`, and a run of a stored closure reads its captured variables there.
+`Waiting::source` also took `r` for a local of the clause. The table has no value for `r`, so the run of `m` had no read of
+`w`, and a race was accepted (round 42 was not in `main`).
+
+The change: `frame_clause` finds the clause whose run has the locals of a body. It stops at a closure body, because each run
+of a closure has its own locals. For such a variable the value of the closure holds what it captures, as before round 42.
+
+### A stopped handler in a clause as built (hole hunt round 53)
+
+Program 490, and the fifth test of `stopped_code.rs` (3,456 programs). The code of round 43 is in a clause of `Inner`, and
+the `handle Inner` is in a clause of `Outer`: `let x = [2]; m.0 = &x[0]; sleep(5.ms); m.0 = &v[0]`, and a task of a scope in
+`Outer` fails. Random programs with structs and enums found it (1 of 2,400). Both holes are old. A plain variable had no
+hole: the facts keep each of its versions. A part of a variable is a slot.
+
+1. The local `x` ends in the cleanup code of the inner clause. `clause_stale` gave the end to the site of `Inner`. That
+   site is in the clause of `Outer`, and nothing gave the end to the site of `Outer`. Now each round has the ends of the
+   rounds before (`gone`), with one round for each level of nesting, as for the changes.
+2. `m.0 = &w[0]; w.clear(); stop(); m.0 = &v[0]`, where the handler of `stop` is in the clause of `Outer`. The change was
+   at a node of the cleanup code that lands in the clause, and the first part of the clause did not have that code. Now
+   each part has the cleanup code of its aborts (`with_cleanup`) in each step of `clause_stale_round`, not only for an
+   abort that leaves the clause.
+
+### A new value after a stopped clause as built (hole hunt round 54)
+
+Program 492, and the sixth test of `stopped_code.rs` (4,032 programs). `let x = [2]; m = &x[0]; fail("x")` is in a clause of
+`Step`, and `handle Fail` is outside `handle Step`. The code between the two handlers is `m = &w[0]`. The failure does not run
+that code, so `m` has a reference to `x` after `handle Fail`. Random programs found it (1 of 11,500), and the hole is old.
+
+The facts had an edge from the node of the operation to the `Landing` of `Fail`. An abort past the handler of the clause does
+not go to the `Post` or the `Landing` of that handler, and two things were only there:
+
+1. The end of the locals of the clause.
+2. The changes of the code after a `resume` (`resume(()); v.clear(); stop()`). The matrix found this one.
+
+The checker found the error only if the other path kept the reference: the new value hid it. Now `abort_changes`
+(`factgen/handlers.rs`) has both at each node where an abort of the clause goes on in the site. A change that comes only
+after each abort of the clause is not there.
+
+Limit: a clause that gives the variable a good value again before it stops (`m = &x[0]; m = &w[0]; fail("x")`) is refused
+(W0301), as the same clause that does not stop. The facts have one version of `m` for both stores.
+
+### Extern functions as built (hole hunt round 56)
+
+Program 491, and `extern_functions.rs` (468 pairs of programs). The interpreter has no body for an extern function, so the
+oracle finds no fault in it. The test gives each program a twin: the same signature with a body that it allows. If the twin
+has a fault, the checker must refuse the program with the extern function. 2,800 pairs found three old holes, all with a
+callback that gives back a reference (`f: fn() -> &Vec<u64>`):
+
+1. The foreign code reads what `f` gives back, next to a task that changes it.
+2. The foreign code gives it to another callback, which changes or keeps it (`g(f())`).
+3. The row states `mut(f)`: the foreign code changes what `f` gives back. The checker ignored it.
+
+`sig::foreign_fn_parts` has these parts now. A change needs `mut(f)` in the row, as each other change of an extern
+function: the row of an extern function is a promise.
+
+### Clauses that wait and parts of a new value as built (hole hunt round 57)
+
+Program 494, the seventh test of `stopped_code.rs` (2,880 programs) and `closure_parts.rs` (1,764 programs). Random nested
+handlers found the first two holes. The matrix for the first one found the third.
+
+1. A clause waits at its `resume`, and the handled code stops: `c(1); stop()`, where the clause of `c` has `let x = [2];
+   m = &x[0]; resume(())`. The abort goes past the handler of the clause, and its frame ends. The facts had that end only at
+   `Post` and at `Landing`. Now `abort_changes` has it at the unwind exit of the handled body, for each destination past the
+   handler. A local that starts only after a `resume` (`locals_after_resume`) does not count.
+2. `|| { h = H { r: &v[0], n: 2 }; h.r = &w[0] }`. The summary of the closure has a new value for `h` (`rebinds`) and a store
+   into `h.r` (`puts`). The run node applied the store first, and the new value removed it: a race on `w` was accepted. The
+   new part `late_parts` has the captures that can get a store into a part after the last whole value. The run node applies
+   those stores again after the new value. With the store before the new value, nothing changes.
+3. The clause has `m.0 = &w[0]; w.clear(); resume(())`, and a closure of the handled code performs and then stops. The site is
+   the call of the closure, and `clause_stale` gave the change only to the normal end of that call. Now each abort of the
+   call has it too. This hole is old.
+
+Limit: `h = H { .. }; h.r = &w[0]; h.r = &v[0]` in a closure keeps the reference into `w`, as `h.r = &w[0]; h.r = &v[0]`
+does: the places that a closure stores into only grow.
+
+The mirror of the proofs has no binding for a reference local of a clause that a stored closure reads after the `handle`
+(program 484). Such a body is out of the fragment (`embed::CLAUSE_LOCAL`).
+
+### The operations of a callback as built (hole hunt round 59)
+
+Program 495 and `callback_operations.rs` (864 programs). A random generator of orders of operations over 20 kinds of code found
+the hole. It is old.
+
+`fn f(g: fn()) / A, B, D { g(); b(1); d(1) }` with `f(|| a(1))`: the clause of `a` stores `&w[0]`, the clause of `b` has
+`w.clear()` and the clause of `d` reads the reference. The summary of `f` counts and orders its own performs. The perform of
+the function value goes through a captured capability, so no count had it. Three parts were wrong:
+
+- `after_runs` gave no pair (a, b): no clause ran after the clause of `a`.
+- `LateUses::op_changes` had the changes of a clause only if the callee itself performs the effect before an operation. With
+  `fn f(g: fn()) / A, D { a(1); g(); d(1) }` and `f(|| b(1))` the clause of `d` runs after the change of the clause of `b`.
+- `count.once` of `call_clauses` was true for `fn f(g: fn()) / A { a(1); g() }`: the clause ran one time in the facts.
+
+Now a handler that a value of the call can reach (`Handlers::cap_active`) has no known count and no known order at the call.
+If the callee runs a value before an operation (`OpFirst::run_first`), the changes of the clause of that handler come first.
+
+Limit: `fn f(g: fn()) / A { g() }` with a clause that cannot run two times is refused, as `fn f(g: fn()) { g() }` is.
+
+Two findings of the review of PR 450 are here too:
+
+- `generic_values` counted the environment of a closure as its first parameter. A generic closure that captured argument 0
+  got the places of argument 1 too: a false W0301.
+- The walks `refs_to_refs` and `refs_held` over the parts of a type had a limit of levels. `enum E<T> { End, L(E<(T, bool)>),
+  R(E<(bool, T)>) }` has two new types for each type of a level, so the check did not end. The limit is now 1024 types, and the
+  answer after it is the careful one.
+
+### The result of `with_timeout` as built (hole hunt round 60)
+
+The hole. `let y = with_timeout(5.ms, || &w[0]); w.clear(); print(y)` was
+accepted, and the read of `y` is a dangling read. The same call of `fn id<T>(f:
+fn() -> T) -> T { f() }` was refused (W0301). A result with a reference in a
+struct, a function value (`with_timeout(5.ms, || || print(w[0]))`) and a race
+through the result were accepted too.
+
+Cause. `with_timeout` is an intrinsic, so it has a summary with no body
+(`analysis/sig.rs`, `intrinsic`). That summary had the run of the block, but no
+part `ret`. So the result had no places and no function values.
+
+Fix. The summary of `with_timeout` has the part `ret` of the summary of `id`:
+the flows of the signature (`ret_of`), `given` (the result is the result of a
+value that the callee runs) and the function values of the block
+(`RetFn::Param`). `sim.run` gives nothing back, so its summary does not change.
+No rule of the spec changes.
+
+Tests: program 496 (`tests/programs/496_results_of_a_timeout.wf`) and
+`timeout_results.rs` (1,680 programs: 14 values, 5 forms of the call, 6 orders,
+2 changes, and each program with `id` as the callee). The test compares the two
+callees: they get the same verdict. A larger run (6,240 programs) and 3,000
+random programs that move a reference through the functions of the library find
+no hole.
+
+### Two closures of one maker as built (hole hunt round 61)
+
+Hole 1. `fn mk(a: &Vec<u64>) -> fn() { || a.push(1) }` with `let f = mk(&v); let h
+= mk(&w); let r = &w[0]; co(f, h); print(r)` was accepted, and the read of `r` is a
+dangling read. A race through `h` was accepted too.
+
+Cause. The abstract value of a closure that a callee made is `FnVal::Made(c,
+site)`. The site was only there if a closure changes a variable that `c`
+captures. So `f` and `h` were one value, and a run node applies a value one time
+only: with the references of `f`.
+
+Fix (`Apps::also_holds`). If an operand of a run node has a closure that another operand
+of the node has too, with other references, its references join what the closure holds.
+So the node applies the closure again with all of them. This covers two closures from two
+nodes, and two closures from one node (a maker of a pair, a clause that resumes with a
+closure).
+
+A site for each made closure with a capture closes the first case too, and it was in the
+first version. But then a program with many callbacks has a value for each closure and
+each run node. The check of a generated program of `kept_closures.rs` went from 0.8
+seconds to more than one minute, so `apply::made_site` gives a site only for a changed
+variable, as before.
+
+Hole 2. `fn up(m: fn(&Vec<u64>) -> fn()) { let f = m(&v); let r = &v[0]; one(f);
+print(r) }` was accepted. The result of a value of a parameter
+(`FnVal::ParamResult`) can be a closure that holds the arguments of its run. A
+direct run `f()` had the changes behind them (round 30), but the run in the callee
+`one` did not. Fix (`apply_value_at`): the run in a callee gets the same places.
+The same holds for the result of a value of a capture.
+
+With these places, a run node can lend a place of a result and read it for the body
+too: `fn all(m: fn() -> &Vec<fn()>) { last(m()) }`, where `last` reads the list and runs
+a closure of it. `gret::changed_keys` took each read of a lent place as a read of the
+value, so the caller of `all` had no read of the list (a lost W0405). Now only the reads
+that the runs make are left out (`run_reads`).
+
+A false error is gone. `co(mk(&v), mj(&w))` with two makers was refused (W0312):
+the places behind each function argument were `Sigma::others` of the run of the
+other argument, and the rows of the two runs are at one node. A function value
+whose type gives the callee no reference (`gives_no_refs`: no reference, function
+value or type parameter in its parameters and its result, no stated effect) is
+the only code that uses its places. So these places are now in `Sigma::kept`: a
+change is an error only if it makes a reference there invalid.
+
+No rule of the spec changes.
+
+Tests: program 497 (`tests/programs/497_two_closures_of_a_maker.wf`) and
+`made_pairs.rs` (945 programs: 5 makers, 7 sources of the closures, 9 ways to run
+them, 3 lists; the old checker accepts 73 of the 630 programs with a fault). A
+random generator (makers, callees, handlers and clauses; 12,000 programs) finds
+no hole. The checker accepts 432 of 9,000 of these programs that it refused
+before, and none of them has a fault.
+
+### Copies of old references as built (hole hunt round 62)
+
+Hole. `let h = &k; let f = |w: &Vec<u64>| { w.push(1); h.r }; let y = f(&v); print(y)`
+with `k.r` in `v` was accepted, and `y` is a dangling reference. The same for a plain
+function whose parameter holds both: `fn f(k: &K) { k.v.push(1); k.r }`. The reference
+can also go into a captured variable or into a new value.
+
+Cause. The body sees the change and the reference as separate places, so a pair of the
+two goes to the caller (`Summary::self_kept`), which checks it (W0312). A reference in a
+variable makes a pair while the variable is live. A reference behind a capture or a
+parameter is in no variable, so its reads are its uses (`LateReads`). The uses were the
+nodes that use a place behind the reference (`uses_of`). A node that only copies the
+reference reads the value that holds it, not a place behind it.
+
+Fix (`factgen::copies_from`). A read of a place whose type holds a reference
+(`Roots::gives_refs`) is a use too, for the references of a captured reference
+(`CaptureDeep`) and of a parameter (`Held`). A read of a part with no reference (`h.n`)
+is not. If the types do not tell, the read is a use.
+
+Limits. The places behind one value have one root. So a closure that takes `h.s` after a
+change of the list that `h.r` points into is refused too, as a read of `h.s` was before.
+A new value for `h.r` before the copy does not help.
+
+No rule of the spec changes.
+
+Tests: program 498 (`tests/programs/498_copies_of_old_references.wf`) and
+`kept_copies.rs` (1,600 programs: 8 ways to get the list and the value, 5 values, 4
+changes, 5 uses, 2 lists; the old checker accepts 240 of the 800 programs with a
+fault). A random generator found the hole (one body as a function, as a closure with
+parameters or captures, and as a closure of a maker).
+
+### Closures of inner bodies as built (hole hunt round 67)
+
+Hole. `{ let q = &n; scope { s => h.f = (|| print(q)) } }; let x = h.f` and then a task
+that changes `n` while `x()` runs was accepted. The same with a `handle` in place of the
+`scope`, and with a closure that changes the list behind `q`.
+
+Cause. `Dead(q)` keeps the value of a variable that a closure keeps (`docs/ir.md` 5.1.7).
+The check looked only for closures that the body of `q` makes. The body of a `scope` or a
+`handle` is a body of its own, and there `q` is an upvar local with another number. So
+`q` lost its value at the end of its block, and a later run of the closure had no read of
+`n`.
+
+Fix (`transfer::dead`). The check compares the variables (`transfer::key`), not the
+locals of one body.
+
+The facts of a closure body start from the join of the states of its maker. That join has
+the state at the end of the maker too. No code runs after the end of `main` or of a test,
+so there the join does not get the values that only a closure of an inner body keeps
+(`transfer::keeper`, `Em::runtime_starts`). Else `scope { s => call(|| f()) }; f = work`
+in `main` ran `work` in the closure (a false W0805). The state as a whole must stay in
+the join: a closure that runs a clause sees the changes of the clause only there (probe
+`r0zrcode/rv_d01_clause_reassign`).
+
+No rule of the spec changes.
+
+Tests: program 499 (`tests/programs/499_closures_of_inner_bodies.wf`) and
+`inner_makers.rs` (1,260 programs: 7 bodies that make the closure, 6 blocks with the
+variable, 3 ways to store the closure, 5 changes and reads, a bad and a clean target).
+The checker refuses each bad program and accepts each clean one. Small random changes of
+the programs of the gate found the hole.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

@@ -432,7 +432,12 @@ fn each_fault_of_a_nested_handler_is_an_error() {
 /// W0502), and their body `case` has no effects proof for the reason above: 78.
 /// The copies of the frames and the versions of a part in more shapes
 /// (program 444) close 3 more: 75.
-const GAP_BODIES: usize = 75;
+/// The changes that a stopped clause leaves on the path of its abort (hole
+/// hunt round 54, program 492) are changes of a place of a caller in the
+/// closure `f1` of seed 259. A clause of its maker gives that closure a
+/// reference, so the checker does not support the program (W0708, stage F16).
+/// The program had errors before too (W0301, W0302). All its 15 bodies count: 90.
+const GAP_BODIES: usize = 90;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

@@ -1,0 +1,105 @@
+// Hole hunt round 60.
+//
+// `with_timeout(d, f)` gives back what `f` gives back. The result holds the
+// references and the function values of the block.
+struct Named<T> {
+    r: T,
+    n: u64,
+}
+
+mod a_reference {
+    fn bad() {
+        let w: Vec<u64> = [1]
+        handle Fail { fn fail(m) { () } } in {
+            let y = with_timeout(5.ms, || &w[0])
+            w.clear()
+            print(y) //~ W0301
+        }
+    }
+
+    // The block points into another list.
+    pub fn ok() {
+        let w: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        handle Fail { fn fail(m) { () } } in {
+            let y = with_timeout(5.ms, || &w[0])
+            x.clear()
+            print(y)
+        }
+    }
+}
+
+mod a_reference_in_a_struct {
+    fn bad() {
+        let w: Vec<u64> = [1]
+        handle Fail { fn fail(m) { () } } in {
+            let y = with_timeout(5.ms, || Named { r: &w[0], n: 1 })
+            w.push(3)
+            print(y.r) //~ W0301
+        }
+    }
+
+    // The number is a copy.
+    pub fn ok() {
+        let w: Vec<u64> = [1]
+        handle Fail { fn fail(m) { () } } in {
+            let y = with_timeout(5.ms, || Named { r: w[0] + 0, n: 1 })
+            w.push(3)
+            print(y.r)
+        }
+    }
+}
+
+mod a_function_value {
+    fn bad() {
+        let w: Vec<u64> = [1]
+        handle Fail { fn fail(m) { () } } in {
+            let r = &w[0]
+            let y = with_timeout(5.ms, || || w.clear())
+            y()
+            print(r) //~ W0301
+        }
+    }
+
+    pub fn ok() {
+        let w: Vec<u64> = [1]
+        handle Fail { fn fail(m) { () } } in {
+            let r = &w[0]
+            let y = with_timeout(5.ms, || || print(w[0]))
+            y()
+            print(r)
+        }
+    }
+}
+
+mod a_race {
+    fn bad() {
+        let w: Vec<u64> = [1]
+        handle Fail { fn fail(m) { () } } in {
+            let y = with_timeout(5.ms, || &w[0])
+            scope { s =>
+                s.spawn(|| w[0] = 7)
+                print(y) //~ W0301 W0405
+            }
+        }
+    }
+
+    pub fn ok() / async {
+        let w: Vec<u64> = [1]
+        let x: Vec<u64> = [2]
+        handle Fail { fn fail(m) { () } } in {
+            let y = with_timeout(5.ms, || &w[0])
+            scope { s =>
+                s.spawn(|| x[0] = 7)
+                print(y)
+            }
+        }
+    }
+}
+
+fn main() {
+    a_reference.ok()
+    a_reference_in_a_struct.ok()
+    a_function_value.ok()
+    a_race.ok()
+}

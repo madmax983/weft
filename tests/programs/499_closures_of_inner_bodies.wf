@@ -1,0 +1,111 @@
+// Hole hunt round 67.
+//
+// A closure that the body of a `scope` or a `handle` makes keeps a variable of
+// a block around that body. After the end of the block, a run of the closure
+// still reads what the variable points into.
+struct H { f: fn() }
+
+fn noop() {}
+
+mod a_race {
+    fn in_a_scope() / async {
+        let n = 1
+        let h = H { f: noop }
+        {
+            let q = &n
+            scope { s => h.f = (|| print(q)) }
+        }
+        let x = h.f
+        scope { s =>
+            s.spawn(|| {
+                n += 1
+                ()
+            })
+            x() //~ W0405
+        }
+    }
+
+    fn in_a_handle() / async {
+        let n = 1
+        let h = H { f: noop }
+        {
+            let q = &n
+            handle Fail { fn fail(m) { () } } in { h.f = (|| print(q)) }
+        }
+        let x = h.f
+        scope { s =>
+            s.spawn(|| {
+                n += 1
+                ()
+            })
+            x() //~ W0405
+        }
+    }
+
+    // The task ends before the closure runs.
+    pub fn ok() / async {
+        let n = 1
+        let h = H { f: noop }
+        {
+            let q = &n
+            scope { s => h.f = (|| print(q)) }
+        }
+        let x = h.f
+        scope { s =>
+            s.spawn(|| {
+                n += 1
+                ()
+            })
+            ()
+        }
+        x()
+    }
+}
+
+mod a_change {
+    // The closure changes the list through the reference.
+    fn bad() / async {
+        let v: Vec<u64> = [1]
+        let h = H { f: noop }
+        {
+            let q = &v
+            scope { s => h.f = (|| q.push(1)) }
+        }
+        let x = h.f
+        let r = &v[0]
+        x()
+        print(r) //~ W0301
+    }
+
+    pub fn ok() / async {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [2]
+        let h = H { f: noop }
+        {
+            let q = &w
+            scope { s => h.f = (|| q.push(1)) }
+        }
+        let x = h.f
+        let r = &v[0]
+        x()
+        print(r)
+    }
+}
+
+effect Log { fn log(m: u64) }
+
+fn work() { log(1) }
+
+fn id(f: fn()) -> fn() { f }
+
+fn call(f: fn()) { f() }
+
+// No closure runs after the last value of `f`.
+fn main() / async {
+    a_race.ok()
+    a_change.ok()
+    let f = id(|| print(3))
+    scope { s => call(|| f()) }
+    f = work
+    print(4)
+}

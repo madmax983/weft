@@ -1,0 +1,70 @@
+// Hole hunt round 46: a task fails while the scope body waits. The scope body
+// unwinds first. The clause of `Fail` runs after that, so it must not read a
+// local of the scope body.
+mod the_clause_reads_a_local_that_ended {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let m: (&u64, u64) = (&v[0], 1)
+        handle Fail { fn fail(e) { print(m.0) } } in {
+            scope { s => //~ W0301
+                s.spawn(|| { fail("x"); () })
+                let x: Vec<u64> = [2]
+                m.0 = &x[0]
+                sleep(5.ms)
+                m.0 = &v[0]
+            }
+        }
+    }
+
+    fn bad_at_a_join() {
+        let v: Vec<u64> = [1]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { print(m) } } in {
+            scope { s => //~ W0301
+                let t = s.spawn(|| { fail("x"); 1 })
+                let x: Vec<u64> = [2]
+                m = &x[0]
+                print(t.join())
+                m = &v[0]
+            }
+        }
+    }
+}
+
+// The local is outside the scope: it is alive when the clause runs.
+mod the_local_is_outside_the_scope {
+    pub fn ok() / clock {
+        let v: Vec<u64> = [1]
+        let m: (&u64, u64) = (&v[0], 1)
+        let x: Vec<u64> = [2]
+        handle Fail { fn fail(e) { print(m.0) } } in {
+            scope { s =>
+                s.spawn(|| { fail("x"); () })
+                m.0 = &x[0]
+                sleep(5.ms)
+                m.0 = &v[0]
+            }
+        }
+    }
+}
+
+// The scope body itself fails: the clause runs before the scope unwinds.
+mod the_scope_body_fails {
+    pub fn ok() / async {
+        let v: Vec<u64> = [1]
+        let m: &u64 = &v[0]
+        handle Fail { fn fail(e) { print(m) } } in {
+            scope { s =>
+                let x: Vec<u64> = [2]
+                m = &x[0]
+                fail("x")
+                m = &v[0]
+            }
+        }
+    }
+}
+
+fn main() {
+    the_local_is_outside_the_scope.ok()
+    the_scope_body_fails.ok()
+}

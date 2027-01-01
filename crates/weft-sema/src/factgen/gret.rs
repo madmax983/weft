@@ -867,7 +867,10 @@ fn active_from(
 /// `h` gives back (`Run::from`). So the lends of such values (`run_lends`), and
 /// their reads (`run_reads`), are not in the result. A node that runs such a
 /// value can read a result for the body too: a closure of the body that a
-/// callee runs (`let r = m(); call(|| { n(); print(r) })`, hole hunt round 31).
+/// callee runs (`let r = m(); call(|| { n(); print(r) })`, hole hunt round 31),
+/// or the callee itself (`last(m())` runs the last function of the list, and
+/// reads the list, round 61). So a read is not in the result only if each copy
+/// of its row is a read of such a value, also if the value gets the place.
 pub fn changed_keys(
     facts: &FnFacts,
     roots: &Roots,
@@ -898,7 +901,7 @@ pub fn changed_keys(
     let read = facts
         .reads_at
         .iter()
-        .filter(|r| !run_reads.contains(r) && !run_lends.contains(r))
+        .filter(|r| !run_reads.contains(r))
         .filter_map(|&(_, q)| key(q))
         .collect();
     RetKeys {
