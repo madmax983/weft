@@ -87,7 +87,12 @@ pub const fn visit_bound(locals: usize) -> usize {
 /// The rank of each block of `b` in reverse post-order (`usize::MAX` for a
 /// block that the entry does not reach).
 pub fn ranks(b: &Body) -> Vec<usize> {
-    let order = weft_ir::order::reverse_post_order(b);
+    ranks_in(b, &weft_ir::order::reverse_post_order(b))
+}
+
+/// [`ranks`], with the reverse post-order `order` of `b`
+/// (`weft_ir::order::reverse_post_order`).
+pub fn ranks_in(b: &Body, order: &[weft_ir::BlockId]) -> Vec<usize> {
     let mut rank = vec![usize::MAX; b.blocks.len()];
     for (i, blk) in order.iter().enumerate() {
         if let Some(r) = rank.get_mut(blk.index()) {

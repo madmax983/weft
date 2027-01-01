@@ -1579,3 +1579,74 @@ fn a_parameter_with_many_parts_checks_fast() {
     let codes: Vec<String> = c.diags.iter().map(|d| format!("{:?}", d.code)).collect();
     assert_eq!(codes, ["W0601"], "{:?}", c.diags);
 }
+
+/// `depth` nested `handle`s of the effects `E0` to `E<depth - 1>`. The clause
+/// of `E<i>` performs each operation of the handlers outside it `m` times, then
+/// resumes. The handled body performs each operation once, and a mutation
+/// after each perform invalidates the reference that the clause uses after its
+/// `resume` (track P, `nestperf/gen4.py` with no loop).
+fn nested_clauses(depth: usize, m: usize) -> String {
+    let mut s = String::from("fn show(x: &u64) { print(x) }\nfn apply(f: fn()) { f() }\n");
+    for i in 0..depth {
+        let _ = writeln!(s, "effect E{i} {{ fn e{i}(x: &u64) }}");
+    }
+    s.push_str(
+        "fn case(c: bool) {\n let v: Vec<u64> = [1, 2]\n let w: Vec<u64> = [3]\n let r = &v[0]\n",
+    );
+    for i in 0..depth {
+        let mut outer = String::new();
+        for j in 0..i {
+            let _ = write!(outer, "e{j}(&v[0]); ");
+        }
+        let calls = outer.repeat(m);
+        let _ = writeln!(
+            s,
+            " handle E{i} {{ fn e{i}(x) {{ {calls}resume(()); show(x); () }} }} in {{"
+        );
+    }
+    for i in 0..depth {
+        let _ = writeln!(
+            s,
+            "  e{i}(r); r = &w[0]; if c {{ v.clear() }} else {{ show(r) }}"
+        );
+    }
+    s.push_str(&" (); }\n".repeat(depth));
+    s.push_str(" show(r)\n}\nfn main() { case(true); case(false) }\n");
+    s
+}
+
+/// The errors of [`nested_clauses`]: the use of `x` after the `resume` in each
+/// clause but the first one, and each use of `r` after a mutation (W0301).
+fn nested_clause_errors(depth: usize, m: usize) {
+    let src = nested_clauses(depth, m);
+    let c = check_source("nested.wf", &src, Options::default());
+    let codes: Vec<String> = c.diags.iter().map(|d| format!("{:?}", d.code)).collect();
+    assert_eq!(codes, vec!["W0301"; 2 * depth - 1], "{:?}", c.diags);
+}
+
+/// [`nested_clauses`] with 4 levels and 16 performs of each outer operation in
+/// each clause checks in time. A perform runs the code of its clause, and the
+/// code of the clause runs the clauses outside it: so the number of runs grows
+/// with `(m + 1)` to the power `depth - 1` (4913 runs). The rows of each run
+/// go to the run nodes of the clause around it, so the rows of a clause have
+/// the same use many times. Each use of the rows searched all the rows of the
+/// clause (`exposed`) and had a copy of all its places: 5.6 s and 1.5 GB in a
+/// release build, and with 24 performs more memory than the machine had. Now
+/// the search runs one time for each variable and the uses share their places:
+/// 1.3 s and 60 MB on a loaded machine (load 10 on 4 processors). The bound is
+/// about two times that (see [`many_locals_check_in_time`]). The number of
+/// runs of the clauses is the same: each perform has its own state.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn nested_clauses_check_in_time() {
+    let ((), time) = least_time(|| nested_clause_errors(4, 16));
+    eprintln!("nested clauses: {time:?}");
+    assert!(time < Duration::from_secs(2), "{time:?}");
+}
+
+/// [`nested_clauses`], smaller, gives the same errors in a debug build, with
+/// no clock.
+#[test]
+fn nested_clauses_check() {
+    nested_clause_errors(3, 4);
+}

@@ -44,6 +44,7 @@
 //!   F16).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use weft_facts::{CapId, FnFacts, HandlerInfo, NodeId, PlaceId, VarId};
 use weft_ir::{BlockId, BodyId, BodyKind, HandlerId, Place, Program, TermKind, TyTable};
@@ -7429,8 +7430,8 @@ pub struct LateUses {
     parts: HashSet<(PlaceId, NodeId)>,
     /// Each use `(v, n)` of a clause at its run node `n` that can see the
     /// value of `v` from the site, with the places that the clause reads,
-    /// changes or lends.
-    uses: Vec<(VarId, NodeId, Vec<PlaceId>)>,
+    /// changes or lends. The uses of one clause share one set of places.
+    uses: Vec<(VarId, NodeId, Rc<[PlaceId]>)>,
     /// The handler of each row of `uses`.
     handlers: Vec<HandlerId>,
     /// For each node of `OpNodes::first` where a run of a value comes first:
@@ -7531,11 +7532,17 @@ impl OwnRows {
 /// The uses `uses` of a clause at its run node that can see the value of
 /// their variable from the site ([`exposed`]), each with the places that the
 /// clause (rows `part`, nodes `nodes`) reads, changes or lends.
+///
+/// The places are a set: each use of the result only asks if a place of the
+/// set is in a relation. So the places come sorted and once each, and the
+/// uses share them. A clause that runs other clauses has the rows of their
+/// runs many times, and a copy for each use made the memory grow with the
+/// square of the runs.
 fn clause_uses(
     (part, nodes, preds): (&FnFacts, &HashSet<NodeId>, &Preds),
     uses: &[(VarId, NodeId)],
-) -> Vec<(VarId, NodeId, Vec<PlaceId>)> {
-    let places: Vec<PlaceId> = part
+) -> Vec<(VarId, NodeId, Rc<[PlaceId]>)> {
+    let places: BTreeSet<PlaceId> = part
         .reads_at
         .iter()
         .chain(&part.mutates_at)
@@ -7543,9 +7550,18 @@ fn clause_uses(
         .filter(|(x, _)| nodes.contains(x))
         .map(|&(_, q)| q)
         .collect();
+    let places: Rc<[PlaceId]> = places.into_iter().collect();
+    // The test of `exposed` reads only the variable, not the node: each
+    // variable gets one test. The rows of a clause that runs other clauses
+    // can have the same variable many times.
+    let mut seen: HashMap<VarId, bool> = HashMap::new();
     uses.iter()
-        .filter(|&&(v, _)| exposed((part, nodes, preds), v))
-        .map(|&(v, n)| (v, n, places.clone()))
+        .filter(|&&(v, _)| {
+            *seen
+                .entry(v)
+                .or_insert_with(|| exposed((part, nodes, preds), v))
+        })
+        .map(|&(v, n)| (v, n, Rc::clone(&places)))
         .collect()
 }
 
