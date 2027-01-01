@@ -1636,6 +1636,66 @@ theorem nestFwdB_sound {env : Env} {tys : Tys} {cb : Body} {P : BlockId → Prop
     · cases h
   | _ => simp [nestFwdB] at h
 
+/-- The check of `PlainB` (U5g.2). -/
+def plainBB (env : Env) (b : BodyId) : Bool :=
+  match env.prog.bodies[b]? with
+  | some bd => (List.range bd.blocks.size).all fun j => match bd.blocks[j]? with
+    | some blk => blk.cleanup || match blk.term.kind with
+      | .Goto n => decide (j < n)
+      | .Switch _ arms d => decide (j < d) && arms.toList.all (fun q => decide (j < q.2))
+      | .Return => true
+      | .Unreachable => true
+      | _ => false
+    | none => true
+  | none => true
+
+theorem plainBB_sound {env : Env} {b : BodyId} (h : plainBB env b = true) : PlainB env b := by
+  intro bd hb j blk hblk hcl
+  unfold plainBB at h
+  rw [hb] at h
+  simp only [List.all_eq_true, List.mem_range] at h
+  have h1 := h j (lt_of_getElem? hblk)
+  simp only [hblk, hcl, Bool.false_or] at h1
+  split at h1
+  · rename_i n hk
+    exact .inl ⟨n, hk, of_decide_eq_true h1⟩
+  · rename_i o arms d hk
+    simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h1
+    exact .inr (.inl ⟨o, arms, d, hk, h1.1, h1.2⟩)
+  · rename_i hk
+    exact .inr (.inr (.inl hk))
+  · rename_i hk
+    exact .inr (.inr (.inr hk))
+  · cases h1
+
+/-- The check of `CallFwd` without the next block (U5g.2): a call of an item with a plain
+body, to a destination that is no task handle, in a program with no `multi` operation. -/
+def callFwdB (env : Env) (tys : Tys) (cb : Body) : TermKind → Bool
+  | .Call (.Fn fn _) _ dest _ (some _) _ => match env.prog.fns[fn]? with
+    | some d => match d.body with
+      | some cbi => plainBB env cbi && !tskOf tys cb dest.local && !hasMultiB env
+      | none => false
+    | none => false
+  | _ => false
+
+theorem callFwdB_sound {env : Env} {tys : Tys} {cb : Body} {P : BlockId → Prop} {b : BlockId}
+    {k : TermKind} {fn : FnId} {ty : Array TyId} {args : Array Operand} {dest : Place}
+    {caps : CapArgs} {nn : BlockId} {u : Option BlockId}
+    (hk : k = .Call (.Fn fn ty) args dest caps (some nn) u)
+    (h : callFwdB env tys cb k = true) (hlt : b < nn) (hP : P nn) :
+    CallFwd env tys cb P b k := by
+  subst hk
+  cases hd : env.prog.fns[fn]? with
+  | none => simp [callFwdB, hd] at h
+  | some d =>
+    cases hdb : d.body with
+    | none => simp [callFwdB, hd, hdb] at h
+    | some cbi =>
+      simp only [callFwdB, hd, hdb, Bool.and_eq_true, Bool.not_eq_true'] at h
+      obtain ⟨⟨hpl, htd⟩, hnm⟩ := h
+      exact ⟨fn, ty, args, dest, caps, nn, u, d, cbi, rfl, hd, hdb, plainBB_sound hpl, hlt, hP,
+        htd, fun hm => by rw [hasMultiB_of hm] at hnm; cases hnm⟩
+
 /-- The check of one block `b` of `PreRes` for the set `R`. -/
 def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R : List BlockId)
     (b : BlockId) : Bool :=
@@ -1647,7 +1707,8 @@ def preBlockB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (vk : VTy) (R :
     | .Perform _ _ _ _ n _ => (rootTB env cb blk.term.kind || nestFwdB env tys cb blk.term.kind) &&
         decide (b < n) && R.contains n
     | .Call (.Fn _ _) _ _ _ (some nn) _ =>
-      sleepPreB env tys cb ia b blk && decide (b < nn) && R.contains nn
+      (sleepPreB env tys cb ia b blk || callFwdB env tys cb blk.term.kind) && decide (b < nn) &&
+        R.contains nn
     | _ => false)
   | none => true
 
@@ -1691,8 +1752,10 @@ theorem resumeRB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {vk : 
     · refine .inr (.inr (.inr (.inr (.inl (nestFwdB_sound hnB fun cap' op' args' dest' n' u' hk' => ?_)))))
       rw [hk] at hk'; cases hk'; exact ⟨hlt, hin⟩
   · rename_i fn ty args dest caps nn u hk
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
-    exact .inr (.inr (.inr (.inl (sleepPreB_sound hk h1.1.1 h1.1.2 h1.2))))
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.contains_iff_mem] at h1
+    obtain ⟨⟨hsl | hcf, hlt⟩, hin⟩ := h1
+    · exact .inr (.inr (.inr (.inl (sleepPreB_sound hk hsl hlt hin))))
+    · exact .inr (.inr (.inr (.inr (.inr (callFwdB_sound hk hcf hlt hin)))))
   · cases h1
 
 /-- The Bool check of `SleepT` (U5f.6a). -/

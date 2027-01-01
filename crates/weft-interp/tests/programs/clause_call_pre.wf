@@ -1,0 +1,18 @@
+// A clause calls a plain function before its `resume` (Track M, U5g.2). The
+// continuation stays fresh while the callee runs.
+effect Ask { fn ask(x: u64) -> u64 }
+
+fn double(x: u64) -> u64 {
+    if x > 10 { return x }
+    x + x
+}
+
+fn body() -> u64 / Ask {
+    let n = Ask.ask(3)
+    n + 1
+}
+
+fn main() {
+    let r = handle Ask { fn ask(x) { let y = double(x); resume(y) } } in body()
+    print(r)
+}
