@@ -3463,6 +3463,40 @@ calls of the native `sleep`), so its yield does not change; the new program
 `clause_call_pre.wf` adds 5 bodies. Yield: 1301 scalar, 999 program (378 with a call), on
 201 programs.
 
+**As built (U5g.3 parts A and B1, 2027-01-01).** A survey of the 18 acc4 bodies that
+U5g.2 left out shows that each one is a clause that calls `sleep` and then returns
+without a `resume`, so it drops its continuation. Part A gives the facts for more than one
+task, part B1 gives the sleep in such a clause.
+
+- Part A, the records of a task that is not running. Each record has a ghost owner, the
+  task that made it (`ContRec.owner`; `perform` sets `s.cur`). `NoFresh` is relative to
+  the running task: a record that is not fresh, or whose owner is the running task, is
+  `Settled`. The last conjunct of `BgKeepG` is `KMineAll`: a step makes fresh records only
+  for the running task, it does not change a fresh record of another task (`HeldSame`),
+  and it keeps `Settled` records (`SettledUp`). The fresh records of task `j` are
+  `recsOf s j`, and its frames are `TaskFr s j = flatU (StackOf s j) ++ recsOf s j`: the
+  separation facts (`Sep`, `MarkSep`, `SepT`) read these frames, so they stay at a switch
+  (`Sep.sw`, `Sep.step`). The task invariant has one more conjunct: a task that holds a
+  fresh record sleeps in a clause of `SleepF` (`HasFresh`, `TaskInv`, `sleepF_sw`,
+  `sleepF_keep`). `OthFree` (the last field of `RunBase`, `SchedN` and `SchedN0`) says that
+  the owner of each fresh record is a task and that each other record is `Settled`.
+  `FreshSl` no longer needs one task.
+- Part B1, a clause of `RetAbort` can call `sleep`. `RetTS` is `RetT` with one more case:
+  in a program with no `multi` operation, a block can end with a call of `sleep` of
+  `SleepPre` whose next block comes after the block. `RetAbort` takes the annotation of
+  the init cells and holds `RetTS` (a clause of the `fail` of a timeout uses the empty
+  annotation, so it has no such call: `RetAbort.anyIa`). `SleepF` holds `PreRes` or
+  `RetAbort`, so `sleep_fresh_pre` and `sleep_wakeF` cover the sleep of such a clause. The
+  checks are `retTermSB` and `retTSB`. Mutations `mu5e` to `mu5g`. The new program
+  `clause_sleep_abort.wf` adds 4 bodies.
+
+The 18 bodies are still out. `SleepPre` still asks for a program with no `spawn` and no
+scope (`NoKidsE`). In `interrupt_clause_value.wf` and `interrupt_wait_clause_value.wf` the
+clause returns a linear value (`plainL` fails): the value must stay live through the
+unwinding of the continuation, and an outer timeout can interrupt that unwinding (part
+B2, a local trial gives +9 bodies). In `child_fail_dropped.wf` the continuation holds a
+scope with a child task (U5g.4), and its clause installs a handler.
+
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
 `clause_abort.wf` (3 bodies: a clause performs `Fail`, which no handler takes) and
