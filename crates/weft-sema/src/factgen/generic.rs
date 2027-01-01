@@ -16,6 +16,8 @@
 //!   a `multi` continuation more than once (`abort_unhandled`, W0503), or it
 //!   moves into a task that a scope can cancel before it runs.
 //!
+//! - `relocates`: the body moves a value that a type argument can make `!Move`
+//!   (W0604, hole hunt round 84);
 //! - `forks`: a `fork` branch captures a value that a type argument can make
 //!   nonportable (OL-NR-ptrfork).
 //!
@@ -32,7 +34,7 @@
 //! [`item_values`] gives the same checks to a generic function item as a
 //! value (RR9, V081).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use weft_facts::{FnFacts, NodeId, VarId};
 
@@ -51,6 +53,13 @@ pub struct Found {
     /// (part `forks`, OL-NR-ptrfork): a nonportable type argument is W0401
     /// at a call.
     pub forks: BTreeSet<u32>,
+    /// The type parameters of the values that the body moves (part
+    /// `relocates`, issue #54): a `!Move` type argument is W0604 at a call.
+    pub relocates: BTreeSet<u32>,
+    /// The part `Summary::copied`.
+    pub copied: BTreeSet<u32>,
+    /// The part `Summary::held_over`.
+    pub held_over: BTreeSet<(u32, (u32, bool))>,
 }
 
 /// True if a body of component `comp` has a local whose type names a type
@@ -69,7 +78,17 @@ pub fn is_generic(p: &weft_ir::Program, tys: &weft_ir::TyTable, comp: &[weft_ir:
 /// Each variable that is linear only through a type parameter then loses the flags `linear`
 /// and `has_on_abort`. `lost_at` has the nodes whose abort a handler of the
 /// component or of a callee catches.
-pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
+///
+/// `result_moves` has the moves that end the value of a `handle` only for the
+/// facts of a linear value: no code moves the value there. `run_at` has the
+/// nodes that run a value of the interface, and `runs_only` the nodes that
+/// resume more than once only through such a value.
+pub fn finish(
+    facts: &mut FnFacts,
+    lost_at: &BTreeSet<NodeId>,
+    result_moves: &BTreeSet<(VarId, NodeId)>,
+    (run_at, runs_only): (&BTreeSet<(u32, bool, NodeId)>, &BTreeSet<NodeId>),
+) -> Found {
     let mut out = Found::default();
     // A `fork` branch that captures a value that a type argument can make
     // nonportable.
@@ -85,6 +104,15 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
             if let Some(info) = facts.vars.get(v.index()) {
                 out.forks.extend(info.generic.nonportable.iter().copied());
             }
+        }
+    }
+    // A move of a value that a type argument can make `!Move`.
+    for &(v, n) in &facts.moved_at {
+        if result_moves.contains(&(v, n)) {
+            continue;
+        }
+        if let Some(info) = facts.vars.get(v.index()) {
+            out.relocates.extend(info.generic.immovable.iter().copied());
         }
     }
     // A spawned task that captures such a value stays on its worker (the rule
@@ -132,18 +160,29 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
     // A node that can resume more than once: `multi_at`, and the rules of
     // the spec over the clauses and the resumes.
     let mut multi = node_set(&facts.multi_at);
+    // The nodes of `multi` that do so for each value of the interface.
+    let mut own_multi = multi.clone();
+    for n in runs_only {
+        own_multi.remove(&n.index());
+    }
     let clause_multi: HashSet<_> = facts.clause_multi.iter().copied().collect();
     let body_multi: HashSet<_> = facts.body_multi.iter().copied().collect();
     let once: HashSet<_> = facts.performs_once_at.iter().copied().collect();
     for &(p, c) in &facts.performs_at {
         if clause_multi.contains(&c) && !once.contains(&(p, c)) {
+            own_multi.insert(p.index());
             multi.insert(p.index());
         }
     }
     for &(p, c) in &facts.resumes_at {
         if clause_multi.contains(&c) || body_multi.contains(&c) {
+            own_multi.insert(p.index());
             multi.insert(p.index());
         }
+    }
+    let mut runs: HashMap<usize, Vec<(u32, bool)>> = HashMap::new();
+    for &(i, capture, p) in run_at {
+        runs.entry(p.index()).or_default().push((i, capture));
     }
     let spawns: HashSet<usize> = facts.spawned_at.iter().map(|(_, p)| p.index()).collect();
     for v in wanted {
@@ -170,6 +209,8 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
             work.extend(succ.get(p).into_iter().flatten().copied());
         }
         let (mut dropped, mut held, mut held_abort, mut lost) = (false, false, false, false);
+        let mut across: BTreeSet<(u32, bool)> = BTreeSet::new();
+        let mut copied = false;
         while let Some(p) = work.pop() {
             if p >= n || std::mem::replace(&mut live[p], true) {
                 continue;
@@ -186,8 +227,14 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
                 && !spared.contains(&p)
             {
                 held = true;
+                copied |= own_multi.contains(&p);
                 held_abort |= may_abort.contains(&p);
                 lost |= may_abort.contains(&p) && caught.contains(&p);
+            }
+            // A call can give the value of the interface to a callee, so the
+            // node has no abort of its own here.
+            if !ends_linear(p) && !spared.contains(&p) {
+                across.extend(runs.get(&p).into_iter().flatten().copied());
             }
             if !ends_linear(p) && !unwound.contains(&p) {
                 work.extend(succ.get(p).into_iter().flatten().copied());
@@ -206,6 +253,17 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
         // the body checks the rest itself. The parts of a type parameter
         // in it (`Generic::parts`) go away or stay with the value, so the
         // body drops or holds them too.
+        let params = [
+            &info.generic.linear,
+            &info.generic.parts,
+            &info.generic.on_abort,
+        ];
+        for &j in params.into_iter().flatten() {
+            out.held_over.extend(across.iter().map(|&k| (j, k)));
+            if copied {
+                out.copied.insert(j);
+            }
+        }
         if info.generic.linear.is_empty() {
             if held_abort {
                 out.holds.extend(info.generic.on_abort.iter().copied());
@@ -247,7 +305,9 @@ pub fn finish(facts: &mut FnFacts, lost_at: &BTreeSet<NodeId>) -> Found {
 /// a type argument in the part `holds` of the summary of the item gets a
 /// variable that is live across a node that can abort or resume more than
 /// once, as the item can (W0602, W0503); a type argument in the part
-/// `drops` gets a value that goes away (W0601). In a generic body these
+/// `drops` gets a value that goes away (W0601); a type argument in the part
+/// `forks` gets a value that a `fork` branch captures (W0401); a type argument
+/// in the part `relocates` gets a value that moves (W0604). In a generic body these
 /// variables are linear through a type parameter too, so [`finish`] finds
 /// them. `names` gives the name of a type parameter of an item.
 pub fn item_values(
@@ -293,7 +353,8 @@ pub fn item_values(
         let (Ok(sum), Some(decl)) = (sums.get(f), p.fns.get(f.index())) else {
             continue;
         };
-        if sum.holds.is_empty() && sum.drops.is_empty() {
+        let parts = [&sum.holds, &sum.drops, &sum.forks, &sum.relocates];
+        if parts.iter().all(|x| x.is_empty()) && sum.held_over.is_empty() {
             continue;
         }
         let item = decl
@@ -306,12 +367,20 @@ pub fn item_values(
             lo: at.lo,
             hi: at.hi,
         };
-        for &j in &sum.holds {
+        // The code that runs the item can give it each function value.
+        let over: BTreeSet<u32> = sum.held_over.iter().map(|x| x.0).collect();
+        for &j in sum.holds.union(&over) {
             let Some(&t) = targs.get(j as usize) else {
                 continue;
             };
-            let how = held_how(sum, j);
-            if how != (false, false) {
+            let mut how = held_how(sum, j);
+            if over.contains(&j) {
+                let multi = super::frames::has_multi_ops(tys);
+                how.abort = true;
+                how.multi |= multi;
+                how.copied |= multi;
+            }
+            if how.abort || how.multi {
                 held_across(facts, tys, span, (names(f, j), &item), t, how);
             }
         }
@@ -321,18 +390,102 @@ pub fn item_values(
             };
             dropped_value(facts, tys, span, &item, t);
         }
+        for &j in &sum.forks {
+            if let Some(&t) = targs.get(j as usize) {
+                forked_value(facts, tys, span, &item, t);
+            }
+        }
+        for &j in &sum.relocates {
+            if let Some(&t) = targs.get(j as usize) {
+                moved_value(facts, tys, span, &item, t);
+            }
+        }
     }
+}
+
+/// The callee `callee` moves a value of type `t` (the part `relocates`): a
+/// `!Move` value keeps its address, so this is W0604. The value is not live
+/// in the caller: the move has a part of the graph of its own.
+pub(super) fn moved_value(
+    facts: &mut FnFacts,
+    tys: &weft_ir::TyTable,
+    span: weft_facts::Span,
+    callee: &str,
+    t: weft_ir::TyId,
+) {
+    let immovable = crate::props::ir_props(tys, t).immovable;
+    let generic = super::vars::generic_immovable(tys, t);
+    if !immovable && generic.is_empty() {
+        return;
+    }
+    let mut info = weft_facts::VarInfo::plain(
+        format!("{{value that `{callee}` moves}}"),
+        weft_facts::VarKind::Temp,
+        span,
+        tys.show(t),
+    );
+    info.flags.immovable = immovable;
+    info.generic.immovable = generic;
+    let v = facts.add_var(info);
+    let b = facts.add_ir_node(span, callee, "moved", "");
+    let m = facts.add_ir_node(span, "moved by the callee", "moved", "");
+    facts.cfg_edge.push((b, m));
+    facts.rebound_at.push((v, b));
+    facts.moved_at.push((v, m));
+}
+
+/// A `fork` branch of the function item `item` captures a value of type `t`
+/// (the part `forks`): the code that runs the item can give it a nonportable
+/// value (W0401, issue #54). The type of a function value does not say what
+/// the value captures, so a value that holds one can be nonportable.
+fn forked_value(
+    facts: &mut FnFacts,
+    tys: &weft_ir::TyTable,
+    span: weft_facts::Span,
+    item: &str,
+    t: weft_ir::TyId,
+) {
+    let nonportable =
+        crate::props::ir_props(tys, t).nonportable || crate::props::ir_has_fns(tys, t);
+    let generic = super::vars::generic_nonportable(tys, t);
+    if !nonportable && generic.is_empty() {
+        return;
+    }
+    let mut info = weft_facts::VarInfo::plain(
+        format!("{{value that `{item}` forks with}}"),
+        weft_facts::VarKind::Temp,
+        span,
+        tys.show(t),
+    );
+    info.flags.nonportable = nonportable;
+    info.generic.nonportable = generic;
+    let v = facts.add_var(info);
+    let task = facts.add_task(weft_facts::TaskKind::Fork, span);
+    facts.captures.push((task, v));
 }
 
 /// How a callee with summary `sum` holds a value of its type parameter `j`,
 /// of the part `holds`: across an abort, and across a node that can resume
 /// more than once. An abort that a handler of the callee catches ends the
 /// value too (`Summary::lost`).
-pub(super) fn held_how(sum: &crate::analysis::Summary, j: u32) -> (bool, bool) {
-    (
-        sum.can_abort() || !sum.performs.is_empty() || sum.lost.contains(&j),
-        sum.multi || sum.unknown_multi,
-    )
+pub(super) fn held_how(sum: &crate::analysis::Summary, j: u32) -> HeldHow {
+    HeldHow {
+        abort: sum.can_abort() || !sum.performs.is_empty() || sum.lost.contains(&j),
+        multi: sum.multi || sum.unknown_multi,
+        copied: sum.copied.contains(&j) || sum.unknown_multi,
+    }
+}
+
+/// How a callee holds a value (`held_how`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HeldHow {
+    /// A node of the callee can abort.
+    pub abort: bool,
+    /// A node of the callee can resume more than once.
+    pub multi: bool,
+    /// The callee holds the value at such a node (`Summary::copied`): a value
+    /// that is not linear counts only then.
+    pub copied: bool,
 }
 
 /// A variable of a value of type `t`, if the value can be linear (also
@@ -404,16 +557,24 @@ pub fn held_across(
     span: weft_facts::Span,
     name: (String, &str),
     t: weft_ir::TyId,
-    (abort, multi): (bool, bool),
+    how: HeldHow,
 ) {
-    let Some(v) = linear_var(facts, tys, span, name.0, weft_facts::VarKind::Temp, t) else {
+    let temp = weft_facts::VarKind::Temp;
+    let v = if how.copied {
+        // Each resume runs with a copy of the value, so a `!Move` value has
+        // W0503 too (hole hunt round 84).
+        held_var(facts, tys, span, (name.0, true), t)
+    } else {
+        linear_var(facts, tys, span, name.0, temp, t)
+    };
+    let Some(v) = v else {
         return;
     };
     let a = held_node(facts, span, v, name.1);
-    if abort {
+    if how.abort {
         facts.may_abort.push(a);
     }
-    if multi {
+    if how.multi || how.copied {
         facts.multi_at.push(a);
     }
 }

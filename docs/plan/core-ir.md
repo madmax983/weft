@@ -20459,6 +20459,44 @@ Limit: if the callee gives its place to other code of a caller after the run
 Tests: program 505 (`tests/programs/505_spawned_by_callbacks.wf`) and `spawned_by_callbacks.rs`
 (6,624 programs).
 
+### Kinds of type arguments as built (hole hunt round 84)
+
+A generic body does not know the kind of a type argument. Its summary says what the body does with
+a value of the type parameter, and the call checks it. Issue #54 had two things that the
+summary did not say. Two more came from generated programs:
+
+- The part `forks` did not apply to an item value. `apply(Rc.new(1), both)` gave an `Rc` to a
+  `fork` branch of `both`. `generic::item_values` now checks it (W0401).
+- A body could move a `!Move` value: `let a = f(); g(&a); let b = a; h(&b)`, where `g` puts a
+  reference into `a.buf` in `a.cur`. The new part `relocates` has the type parameters of the
+  values that the body moves. A call with a `!Move` type argument gets W0604. A construction in
+  place is no move, as in a body with the type itself: in a generic body, an operand that is
+  built in place is `in_place` too.
+- A body could hold a `!Move` value at an operation that resumes two times. The new part `copied`
+  has the type parameters of such values (W0503).
+- A body could hold a value that it makes (`let a = f(); g(); h(a)`) while `g`, a value of the
+  caller, fails or resumes two times. The run-time fault is "a linear value has no `on abort`".
+  The new part `held_over` has the type parameter and the value of the interface that runs. The
+  call knows both, so it checks them (`templates::held_over_at`: W0602, W0503). If the value is a
+  value of the interface of the caller too, and the type argument names a type parameter, the
+  part goes up (`Handlers::over_at`). A closure of the body that runs a parameter of its own
+  (`|u: fn()| u()`) can run each value of the interface there (`Handlers::any_run_at`).
+
+An item value (`let k = go`) gets the errors for the worst function values, because code that the
+body does not follow can run it. This is the error that the same body has with the type itself.
+
+No rule of the spec changes.
+
+Limits:
+
+- A function type does not say what a closure holds. So an item value that forks with a value of a
+  function type is W0401, also for a closure that holds nothing nonportable.
+- The end of a block counts as a use of a `!Move` value. So
+  `let a = f(); h(&a); g()` with a `g` that resumes two times gets W0503.
+
+Tests: programs 506, 507 and 508, and `type_argument_kinds.rs` (4,152 programs). Its second test
+compares 960 generic functions with their copies for one `!Move` type.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

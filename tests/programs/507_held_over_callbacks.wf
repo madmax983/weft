@@ -1,0 +1,76 @@
+// A generic function makes a value of a type parameter and holds it while it
+// runs a callback (hole hunt round 84). The callback can fail, and then no
+// code finishes a linear value (W0602). The body knows neither the type nor
+// the callback, so the call gets the error.
+
+linear struct File { n: u64 }
+fn open() -> File { File { n: 1 } }
+fn close(f: File) {
+    let File(n) = f
+    print(n)
+}
+fn bad() / fail { fail("no") }
+fn run(g: fn()) { g() }
+
+fn with<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let a = f()
+    g()
+    h(a)
+}
+
+// The callback runs in a closure, in a callee, or in a callee that gets the
+// value too.
+fn in_closure<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let a = f()
+    let k = || g()
+    k()
+    h(a)
+}
+fn in_parameter<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let k = |u: fn()| {
+        let a = f()
+        u()
+        h(a)
+    }
+    k(g)
+}
+fn in_callee<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let a = f()
+    run(g)
+    h(a)
+}
+fn given<T>(a: T, g: fn(), h: fn(T)) {
+    g()
+    h(a)
+}
+fn gives<T>(f: fn() -> T, g: fn(), h: fn(T)) { given(f(), g, h) }
+fn outer<T>(f: fn() -> T, g: fn(), h: fn(T)) { with(f, g, h) }
+
+// The value is not there while the callback runs.
+fn first<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    g()
+    h(f())
+    g()
+}
+
+fn fails() {
+    handle Fail { fn fail(e) { print(e) } } in { with(open, || bad(), close) }   //~ W0602
+    handle Fail { fn fail(e) { print(e) } } in { in_closure(open, || bad(), close) }   //~ W0602
+    handle Fail { fn fail(e) { print(e) } } in { in_callee(open, || bad(), close) }   //~ W0602
+    handle Fail { fn fail(e) { print(e) } } in { in_parameter(open, || bad(), close) }   //~ W0602
+    handle Fail { fn fail(e) { print(e) } } in { gives(open, || bad(), close) }   //~ W0602
+    handle Fail { fn fail(e) { print(e) } } in { outer(open, || bad(), close) }   //~ W0602
+}
+
+fn fails_ok() {
+    with(open, || (), close)
+    outer(open, || print(1), close)
+    in_parameter(open, || print(1), close)
+    handle Fail { fn fail(e) { print(e) } } in { first(open, || bad(), close) }
+    handle Fail { fn fail(e) { print(e) } } in { with(|| 1, || bad(), |x| print(x)) }
+}
+
+fn main() {
+    fails()
+    fails_ok()
+}

@@ -286,7 +286,8 @@ use weft_sema::Options;
 /// The programs 494 and 495 (rounds 57 and 59) add 51.
 /// The programs 504 and 505 (rounds 82 and 83) add 46, with fewer copies of
 /// bodies for calls.
-const BORROWING_BODIES: usize = 10017;
+/// The programs 506 to 508 (round 84) add 86.
+const BORROWING_BODIES: usize = 10103;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -443,7 +444,8 @@ const BORROWING_BODIES: usize = 10017;
 /// The programs 494 and 495 (rounds 57 and 59) add 56.
 /// The programs 504 and 505 (rounds 82 and 83) add 46, with fewer copies of
 /// bodies for calls.
-const EFFECTS_BODIES: usize = 10342;
+/// The programs 506 to 508 (round 84) add 55.
+const EFFECTS_BODIES: usize = 10397;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -677,7 +679,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The programs 494 and 495 (rounds 57 and 59) add 51.
 /// The programs 504 and 505 (rounds 82 and 83) add 46, with fewer copies of
 /// bodies for calls.
-const PROVED_BODIES: usize = 9454;
+/// The programs 506 to 508 (round 84) add 55.
+const PROVED_BODIES: usize = 9509;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -847,7 +850,8 @@ const PROVED_BODIES: usize = 9454;
 /// The programs 494 and 495 (rounds 57 and 59) add 16.
 /// The programs 504 and 505 (rounds 82 and 83) add 22, with fewer copies of
 /// bodies for calls.
-const PROVED_FUNCTIONS: usize = 4376;
+/// The programs 506 to 508 (round 84) add 37.
+const PROVED_FUNCTIONS: usize = 4413;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

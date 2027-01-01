@@ -194,6 +194,9 @@ fn stated(
     out.holds.clone_from(&body.holds);
     out.lost.clone_from(&body.lost);
     out.forks.clone_from(&body.forks);
+    out.relocates.clone_from(&body.relocates);
+    out.copied.clone_from(&body.copied);
+    out.held_over.clone_from(&body.held_over);
     out.runs.clone_from(&body.runs);
     out.ret_fns.clone_from(&body.ret_fns);
     out.ret_unsure.clone_from(&body.ret_unsure);
@@ -301,6 +304,9 @@ fn summary_of(
             sum.task_effects.clone_from(&inf.task_effects);
             sum.waits = sig::waits_part(inf);
             sum.forks.clone_from(&inf.forks);
+            sum.relocates.clone_from(&inf.relocates);
+            sum.copied.clone_from(&inf.copied);
+            sum.held_over.clone_from(&inf.held_over);
             sum.reentry.clone_from(&inf.reentry);
             sum.row_bounds.clone_from(&inf.row_bounds);
             sum.held_results.clone_from(&inf.held_results);
@@ -642,6 +648,9 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                         body.holds.clone_from(&e.holds);
                         body.lost.clone_from(&e.lost);
                         body.forks.clone_from(&e.forks);
+                        body.relocates.clone_from(&e.relocates);
+                        body.copied.clone_from(&e.copied);
+                        body.held_over.clone_from(&e.held_over);
                         body.row_refs.clone_from(&e.row_refs);
                         // The re-entrant parameters that the self forms of
                         // this function gave (plan stage R0z C10).

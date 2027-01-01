@@ -269,7 +269,10 @@ impl Builder<'_> {
         }
         let ty = self.ty(e)?;
         let t = self.temp(ty, TempKind::Operand, origin);
-        if in_place && self.props(ty).immovable {
+        // In a generic body, a type argument can make the value `!Move`.
+        let fixed =
+            self.props(ty).immovable || !crate::props::ir_immovable_params(self.tys, ty).is_empty();
+        if in_place && fixed {
             if let Some(d) = self.locals.get_mut(t.index()) {
                 d.in_place = true;
             }

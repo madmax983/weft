@@ -594,6 +594,12 @@ pub struct Handlers {
     /// The nodes of the values that a callee loses in an abort that a handler
     /// of the callee catches (`Summary::lost`, `Run::caught`).
     pub lost_at: BTreeSet<weft_facts::NodeId>,
+    /// The nodes of the values that a callee holds while it runs a value of
+    /// the interface of the body (`Summary::held_over`), with that value.
+    pub over_at: BTreeSet<(u32, bool, weft_facts::NodeId)>,
+    /// The moves of the value of a `handle` between two runs of its handled
+    /// body: facts of a linear value only.
+    pub result_moves: BTreeSet<(weft_facts::VarId, weft_facts::NodeId)>,
     /// The places of the parts `self_read` of the callees, at the nodes of
     /// their calls (`Summary::self_read`).
     pub self_reads: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
@@ -782,6 +788,10 @@ pub struct Handlers {
     /// The nodes where the closure bodies of the component run a value of the
     /// interface, with the value (`factgen::gret::finish`).
     pub inner_run_at: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The nodes of `inner_run_at` where a closure body runs a parameter of
+    /// its own (`|u: fn()| u()`): the run of the closure can give it each
+    /// value of the interface (hole hunt round 84).
+    pub any_run_at: BTreeSet<weft_facts::NodeId>,
     /// The same for the clauses inside the closure bodies, with the clause:
     /// the value runs at each node that runs the clause.
     pub inner_clause_at: Vec<(BodyId, (u32, bool, weft_facts::NodeId))>,

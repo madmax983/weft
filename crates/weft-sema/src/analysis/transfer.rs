@@ -2099,7 +2099,7 @@ pub fn call_out(
         0,
         &mut apps,
     )?;
-    let ran = if summary.held_results.is_empty() {
+    let ran = if summary.held_results.is_empty() && summary.held_over.is_empty() {
         BTreeMap::new()
     } else {
         ran_by(&apps, &back)

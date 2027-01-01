@@ -459,6 +459,7 @@ fn body_worst_case(
     inf.drops = (0..decl.generics).collect();
     inf.holds = (0..decl.generics).collect();
     inf.forks = (0..decl.generics).collect();
+    inf.copied = (0..decl.generics).collect();
     let stated = |i: usize| !sig.declared || changes_param(sig, i);
     foreign_fn_parts(decl, tys, &stated, inf);
     for r in &mut inf.runs {
@@ -769,6 +770,12 @@ pub struct Inferred {
     /// The type parameters of the values that a `fork` branch of the body
     /// captures (plan stage F20).
     pub forks: BTreeSet<u32>,
+    /// The type parameters of the values that the body moves (part `relocates`).
+    pub relocates: BTreeSet<u32>,
+    /// The part `Summary::copied`.
+    pub copied: BTreeSet<u32>,
+    /// The part `Summary::held_over`.
+    pub held_over: BTreeSet<(u32, (u32, bool))>,
     /// The function values of the interface that the body runs (part
     /// `runs`, stage F12), one entry for each parameter.
     pub runs: Vec<Run>,
@@ -1073,6 +1080,15 @@ impl Inferred {
         }
         for h in &o.forks {
             grew |= self.forks.insert(*h);
+        }
+        for h in &o.relocates {
+            grew |= self.relocates.insert(*h);
+        }
+        for h in &o.copied {
+            grew |= self.copied.insert(*h);
+        }
+        for h in &o.held_over {
+            grew |= self.held_over.insert(*h);
         }
         if o.raises && !self.raises {
             self.raises = true;
@@ -1669,6 +1685,9 @@ pub fn build(
     s.holds.clone_from(&inf.holds);
     s.lost.clone_from(&inf.lost);
     s.forks.clone_from(&inf.forks);
+    s.relocates.clone_from(&inf.relocates);
+    s.copied.clone_from(&inf.copied);
+    s.held_over.clone_from(&inf.held_over);
     s.runs.clone_from(&inf.runs);
     s.ret.fns = inf.ret_fns.iter().cloned().collect();
     s.ret.linear = inf.ret_linear;

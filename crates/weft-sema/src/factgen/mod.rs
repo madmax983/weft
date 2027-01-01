@@ -984,6 +984,13 @@ pub struct Emitted {
     /// The type parameters of the values that a `fork` branch of a generic
     /// entry body captures (part `forks`).
     pub forks: std::collections::BTreeSet<u32>,
+    /// The type parameters of the values that a generic entry body moves
+    /// (part `relocates`).
+    pub relocates: std::collections::BTreeSet<u32>,
+    /// The part `Summary::copied` of a generic entry body.
+    pub copied: std::collections::BTreeSet<u32>,
+    /// The part `Summary::held_over` of a generic entry body.
+    pub held_over: std::collections::BTreeSet<(u32, (u32, bool))>,
     /// The results that a generic entry body holds across code of a caller
     /// (part `held_results`, plan stage R0z GENERIC, [`gret`]).
     pub held_results: std::collections::BTreeSet<crate::analysis::summary::HeldResult>,
@@ -1233,6 +1240,7 @@ pub fn emit_parts(
     let fn_task_runs: Vec<(weft_facts::TaskId, u32, bool, bool)>;
     let fn_unself: std::collections::BTreeSet<(u32, bool)>;
     let fn_run_at: Vec<(u32, bool, weft_facts::NodeId)>;
+    let fn_run_multi: Vec<weft_facts::NodeId>;
     let fn_run_lends: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_run_reads: std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>;
     let fn_inherited: Vec<crate::analysis::tasks::Inherited>;
@@ -1339,6 +1347,7 @@ pub fn emit_parts(
         fn_task_with = std::mem::take(&mut em.task_with);
         fn_task_runs = std::mem::take(&mut em.task_runs);
         fn_run_at = std::mem::take(&mut em.run_at);
+        fn_run_multi = std::mem::take(&mut em.run_multi);
         fn_run_lends = only_run_lends(em.facts, &std::mem::take(&mut em.run_lends));
         fn_run_reads = only_runs(&em.facts.reads_at, &std::mem::take(&mut em.run_reads));
         fn_inherited = std::mem::take(&mut em.run_during);
@@ -1749,6 +1758,31 @@ pub fn emit_parts(
             .and_then(|def| def.sig.generics.get(j as usize).cloned())
             .unwrap_or_else(|| format!("T{j}"))
     };
+    // The nodes that resume more than once only through a value of the
+    // interface (`Em::run_multi` has one entry for each such row), and the
+    // nodes of the values that a callee holds there.
+    let mut runs_only: std::collections::BTreeSet<weft_facts::NodeId> =
+        fn_run_multi.iter().copied().collect();
+    let mut rest: std::collections::HashMap<weft_facts::NodeId, usize> =
+        std::collections::HashMap::new();
+    for &n in &fn_run_multi {
+        *rest.entry(n).or_default() += 1;
+    }
+    for n in &facts.multi_at {
+        match rest.get_mut(n) {
+            Some(0) => {
+                runs_only.remove(n);
+            }
+            Some(k) => *k -= 1,
+            None => {}
+        }
+    }
+    let like: Vec<weft_facts::NodeId> = held
+        .iter()
+        .filter(|(_, main)| runs_only.contains(main))
+        .map(|&(a, _)| a)
+        .collect();
+    runs_only.extend(like);
     generic::copy_held(facts, &held);
     gret::copy_other(facts, &hx.gret_like);
     // The uses of the clauses after the moves of their run nodes (follow-up
@@ -1822,19 +1856,6 @@ pub fn emit_parts(
         ),
     );
     generic::item_values(p, &tys, sums, &comp, &names, facts);
-    // The parts `drops` and `holds` of a generic body.
-    let found = if is_generic {
-        let mut lost_at = caught_nodes(p, &table, facts);
-        for (at, main) in &held {
-            if lost_at.contains(main) {
-                lost_at.insert(*at);
-            }
-        }
-        lost_at.extend(hx.lost_at.iter().copied());
-        generic::finish(facts, &lost_at)
-    } else {
-        generic::Found::default()
-    };
     // The runs whose results the body changes (issue #156).
     mark_ret_changed(
         &gret::changed_keys(facts, &roots, (&fn_run_reads, &fn_run_lends)),
@@ -1855,6 +1876,25 @@ pub fn emit_parts(
     }
     // A `resume` runs each value that the rest of the handled body runs.
     rest_runs(&rests, &fn_run_at, &in_tasks, &mut more);
+    // The parts `drops` and `holds` of a generic body.
+    let found = if is_generic {
+        let mut lost_at = caught_nodes(p, &table, facts);
+        for (at, main) in &held {
+            if lost_at.contains(main) {
+                lost_at.insert(*at);
+            }
+        }
+        lost_at.extend(hx.lost_at.iter().copied());
+        // The nodes that run a value of the interface.
+        let mut at = hx.over_at.clone();
+        at.extend(fn_run_at.iter().chain(&more).chain(&in_tasks));
+        for i in fn_params(&tys, body) {
+            at.extend(hx.any_run_at.iter().map(|&n| (i, false, n)));
+        }
+        generic::finish(facts, &lost_at, &hx.result_moves, (&at, &runs_only))
+    } else {
+        generic::Found::default()
+    };
     let calls = table.instructions();
     let held_results = gret::finish(
         facts,
@@ -1971,6 +2011,9 @@ pub fn emit_parts(
         holds: found.holds,
         lost: found.lost,
         forks: found.forks,
+        relocates: found.relocates,
+        copied: found.copied,
+        held_over: found.held_over,
         held_results,
         diags,
         roots,
@@ -3895,6 +3938,20 @@ fn site_seed(
     states.get(at)?.clone()
 }
 
+/// The parameters of function body `b` that can hold a function value.
+fn fn_params(tys: &weft_ir::TyTable, b: &weft_ir::Body) -> Vec<u32> {
+    b.params
+        .iter()
+        .zip(0u32..)
+        .filter(|(l, _)| {
+            b.locals
+                .get(l.index())
+                .is_some_and(|d| crate::props::ir_has_fns(tys, d.ty) || tys.mentions_param(d.ty))
+        })
+        .map(|(_, i)| i)
+        .collect()
+}
+
 /// The parameter seeds of one closure (`Handlers::param_seeds`).
 type SeedSnap = Vec<(u32, crate::analysis::Tree)>;
 
@@ -5063,6 +5120,12 @@ fn emit_closure(
     );
     let mut params = decls::closure_params(p, out.tys, out.facts, out.roots, cb)?;
     entry_fields(p, out.tys, out.facts, out.roots, out.holders, (cb, en));
+    // The function values that are parameters of the closure itself.
+    let own_fns: std::collections::BTreeSet<crate::analysis::FnVal> = params
+        .entry
+        .iter()
+        .flat_map(|(_, v)| v.top.fns.iter().cloned())
+        .collect();
     // The parameter seeds (stage RCODE-P1, issue #101): a parameter of
     // function type starts with the values that the run sites of the
     // closure give it, as a capture starts with the value of its source.
@@ -5203,6 +5266,11 @@ fn emit_closure(
     out.task_frames.append(&mut em.task_frames);
     out.stored.append(&mut em.stored);
     let returns = std::mem::take(&mut em.returns);
+    for &(i, capture, n) in &em.run_at {
+        if !capture && own_fns.contains(&crate::analysis::FnVal::Param(i)) {
+            fhx.any_run_at.insert(n);
+        }
+    }
     fhx.inner_run_at.append(&mut em.run_at);
     fhx.inner_task_runs.append(&mut em.task_runs);
     let union = em.union.take().unwrap_or_default();
@@ -5367,6 +5435,9 @@ fn merge_handlers(
     into.certain_runs.append(&mut from.certain_runs);
     into.later_runs.append(&mut from.later_runs);
     into.lost_at.append(&mut from.lost_at);
+    into.result_moves.append(&mut from.result_moves);
+    into.over_at.append(&mut from.over_at);
+    into.any_run_at.append(&mut from.any_run_at);
     into.self_reads.append(&mut from.self_reads);
     into.early_aborts.append(&mut from.early_aborts);
     into.ret_aborts.append(&mut from.ret_aborts);

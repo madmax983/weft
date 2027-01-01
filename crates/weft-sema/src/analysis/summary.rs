@@ -1002,6 +1002,19 @@ pub struct Summary {
     /// captures (plan stage F20, OL-NR-ptrfork): the branch runs on another
     /// thread, so a nonportable type argument is W0401 at a call.
     pub forks: BTreeSet<u32>,
+    /// The type parameters of the values that the body moves: a `!Move` type
+    /// argument is W0604 at a call (hole hunt round 84, issue #54).
+    pub relocates: BTreeSet<u32>,
+    /// The type parameters of `holds` whose value the body holds at a node
+    /// that can resume more than once: each resume runs with a copy, so a
+    /// `!Move` type argument is W0503 at a call (hole hunt round 84).
+    pub copied: BTreeSet<u32>,
+    /// A value of a type parameter that the body holds while it runs a value
+    /// of the interface (the parameter, or the capture with `true`) that can
+    /// abort or resume more than once: `let a = f(); g(); h(a)`. The body does
+    /// not know what `g` does, so a call checks the value that it gives (hole
+    /// hunt round 84).
+    pub held_over: BTreeSet<(u32, (u32, bool))>,
     /// The captures and upvars that the body uses.
     pub uses: BTreeSet<u32>,
     /// The captures and upvars that the body moves.

@@ -3817,6 +3817,7 @@ pub fn call(
     // The results that the callee holds across code of a caller (part
     // `held_results`, plan stage R0z GENERIC).
     held_results_at(em, main, &out, targs, (at, &callee))?;
+    held_over_at(em, main, (&out, &decl.params), targs, (at, &callee));
     gret_puts(em, main, st, &out, args)?;
     if decl.intrinsic == Some(weft_ir::Intrinsic::SimRun) {
         sim_run(em, nodes, at);
@@ -3996,6 +3997,21 @@ pub fn call(
         task_captures(em, (st, block, main), t, &fns, &[])?;
         for f in &fns {
             kept_value(em, (block, main), (t, None), f);
+        }
+    }
+    // A value of a type parameter in `relocates`: the callee moves it, and a
+    // `!Move` type argument is W0604 (issue #54). An argument of the type
+    // parameter moves at the call, with its own error.
+    for &j in &sum.relocates {
+        let Some(&targ) = targs.get(j as usize) else {
+            continue;
+        };
+        let given = args.iter().zip(&decl.params).any(|(op, &pt)| {
+            matches!(op, Operand::Move(_))
+                && crate::props::ir_immovable_params(em.tys, pt).contains(&j)
+        });
+        if !given {
+            super::generic::moved_value(em.facts, em.tys, at, &callee, targ);
         }
     }
     // A linear closure that goes to a parameter of a type that is not
@@ -4186,6 +4202,76 @@ fn code_drops(
         }
     }
     Ok(false)
+}
+
+/// The check of the part `held_over` of the callee at the call node `main`
+/// (hole hunt round 84), with the type arguments `targs` of the call.
+///
+/// The callee holds a value of a type parameter while it runs a value of
+/// `main` that can abort or resume more than once. A linear value then needs
+/// its `on abort` (W0602), and a `!Move` value has W0503. A variable of the
+/// value has a node of its own with the abort and the `multi` of `main`. A
+/// value that an argument gives has its check in [`held_args`], but for a
+/// value of the interface of the body.
+///
+/// If the value that runs is a value of the interface of the body, the body
+/// does not know it: for a type that names a type parameter, a caller of the
+/// body checks it (`Handlers::over_at`).
+fn held_over_at(
+    em: &mut Em<'_>,
+    main: NodeId,
+    (out, params): (&transfer::CallOut, &[weft_ir::TyId]),
+    targs: &[weft_ir::TyId],
+    (at, callee): (Span, &str),
+) {
+    let mut of: std::collections::BTreeMap<u32, BTreeSet<(u32, bool)>> =
+        std::collections::BTreeMap::new();
+    for &(j, key) in &out.summary.held_over {
+        of.entry(j).or_default().insert(key);
+    }
+    for (j, keys) in of {
+        let given = params
+            .iter()
+            .any(|&t| crate::props::ir_part_linear_params(em.tys, t).contains(&j));
+        let Some(&targ) = targs.get(j as usize) else {
+            continue;
+        };
+        // A value of `main` that runs there can abort, or resume more than
+        // once.
+        let (mut aborts, mut again) = (false, false);
+        let mut ups = BTreeSet::new();
+        for k in transfer::reached_by(&out.ran, &|k| keys.contains(&k)) {
+            let Some(app) = out.apps.get(k) else {
+                continue;
+            };
+            let sum = &app.summary;
+            if let Some(r) = &app.run {
+                ups.insert((r.param, r.capture));
+            }
+            let open = app.run.is_some() || app.code || !sum.performs.is_empty();
+            aborts |= open || sum.can_abort();
+            again |= open || sum.multi || sum.unknown_multi;
+        }
+        let up = !ups.is_empty() && em.tys.mentions_param(targ);
+        if !(aborts || again) || (given && !up) {
+            continue;
+        }
+        let name = "temporary".to_string();
+        let v = if again {
+            super::generic::held_var(em.facts, em.tys, at, (name, true), targ)
+        } else {
+            let temp = weft_facts::VarKind::Temp;
+            super::generic::linear_var(em.facts, em.tys, at, name, temp, targ)
+        };
+        let Some(v) = v else {
+            continue;
+        };
+        let a = super::generic::held_node(em.facts, at, v, callee);
+        em.holders.held_like(a, main);
+        em.hx
+            .over_at
+            .extend(ups.into_iter().map(|(i, capture)| (i, capture, a)));
+    }
 }
 
 /// The check of the part `held_results` of the callee at the call node
@@ -4537,7 +4623,7 @@ fn held_args(
             .collect();
         if given.is_empty() {
             let how = super::generic::held_how(sum, j);
-            if how != (false, false) {
+            if how.abort || how.multi {
                 super::generic::held_across(
                     em.facts,
                     em.tys,
@@ -10155,7 +10241,11 @@ fn held_result(em: &mut Em<'_>, main: NodeId, what: &str, t: TyId, v: &crate::an
     };
     let name = "a task result".to_string();
     if ir_props(em.tys, t).linear {
-        super::generic::held_across(em.facts, em.tys, at, (name, what), t, (true, false));
+        let how = super::generic::HeldHow {
+            abort: true,
+            ..Default::default()
+        };
+        super::generic::held_across(em.facts, em.tys, at, (name, what), t, how);
     } else if v
         .fns
         .iter()
