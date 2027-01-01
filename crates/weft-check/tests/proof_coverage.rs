@@ -284,7 +284,8 @@ use weft_sema::Options;
 /// The program 487 (round 47) adds 11, and 488 (round 48) adds 10.
 /// The programs 489 to 492 (rounds 52 to 56) add 72.
 /// The programs 494 and 495 (rounds 57 and 59) add 51.
-const BORROWING_BODIES: usize = 9873;
+/// The program 530 (pairs that a function gives on) brings the count to 9888.
+const BORROWING_BODIES: usize = 9888;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -439,7 +440,8 @@ const BORROWING_BODIES: usize = 9873;
 /// The program 487 (round 47) adds 13, and 488 (round 48) adds 11.
 /// The programs 489 to 492 (rounds 52 to 56) add 78.
 /// The programs 494 and 495 (rounds 57 and 59) add 56.
-const EFFECTS_BODIES: usize = 10197;
+/// The program 530 (pairs that a function gives on) brings the count to 10214.
+const EFFECTS_BODIES: usize = 10214;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -465,7 +467,8 @@ const EFFECTS_BODIES: usize = 10197;
 /// adds 2: 300.
 /// Program 446 (the properties of the parts of a value) brings the count
 /// to 351.
-const EFFECTS_BY_MODEL: usize = 351;
+/// Program 530 (pairs that a function gives on) brings the count to 353.
+const EFFECTS_BY_MODEL: usize = 353;
 
 /// The most bodies that only the facts reject for W0302, W0502 or W0503,
 /// at the last count. The model does not prove these rejections. The bodies are
@@ -671,7 +674,8 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 487 (round 47) adds 11, and 488 (round 48) adds 10.
 /// The programs 489 to 492 (rounds 52 to 56) add 72.
 /// The programs 494 and 495 (rounds 57 and 59) add 51.
-const PROVED_BODIES: usize = 9315;
+/// The program 530 (pairs that a function gives on) brings the count to 9330.
+const PROVED_BODIES: usize = 9330;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -839,7 +843,8 @@ const PROVED_BODIES: usize = 9315;
 /// The program 487 (round 47) adds 3, and 488 (round 48) adds 2.
 /// The programs 489 to 492 (rounds 52 to 56) add 18.
 /// The programs 494 and 495 (rounds 57 and 59) add 16.
-const PROVED_FUNCTIONS: usize = 4329;
+/// The program 530 (pairs that a function gives on) brings the count to 4344.
+const PROVED_FUNCTIONS: usize = 4344;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
