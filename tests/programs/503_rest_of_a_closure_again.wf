@@ -1,0 +1,89 @@
+// Hole hunt round 73.
+//
+// `h` performs an operation whose clause resumes twice. A closure `zz` that
+// calls `h` runs its rest again, also if `h` comes from outside `zz`. So what
+// the rest of `zz` changes comes before what it reads.
+effect Pick { multi fn pick() -> bool }
+
+fn picky() / Pick {
+    if pick() { print(1) }
+}
+
+fn a_push_after_the_read() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let h = || picky()
+        let zz = || {
+            let e = &v[0]
+            h()
+            print(e) //~ W0301
+            v.push(1)
+        }
+        zz()
+    }
+}
+
+fn a_made_closure() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let zz = || {
+            let h = mk()
+            let e = &v[0]
+            h()
+            print(e) //~ W0301
+            v.clear()
+        }
+        zz()
+    }
+}
+
+// The reference is made after the operation.
+fn a_new_reference() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let h = || picky()
+        let zz = || {
+            h()
+            let e = &v[0]
+            print(e)
+            v.push(1)
+        }
+        zz()
+    }
+}
+
+// The clause resumes once.
+fn one_resume() {
+    let v: Vec<u64> = [1]
+    handle Pick { fn pick() { resume(true) } } in {
+        let h = || picky()
+        let zz = || {
+            let e = &v[0]
+            h()
+            print(e)
+            v.push(1)
+        }
+        zz()
+    }
+}
+
+fn main() {
+    a_new_reference()
+    one_resume()
+}

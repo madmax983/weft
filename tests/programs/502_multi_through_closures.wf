@@ -1,0 +1,86 @@
+// Hole hunt round 72.
+//
+// A closure calls another closure, and that one performs an operation whose
+// clause can resume twice. The rest of the first closure runs again, so a value
+// that can be used once must not live across the call.
+effect Pick { multi fn pick() -> bool }
+
+fn take(v: Vec<u64>) { print(v.len()) }
+
+fn picky() / Pick {
+    if pick() { print(1) }
+}
+
+fn a_call_of_a_closure() {
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let zz = || {
+            let h = || picky()
+            let v: Vec<u64> = [1]
+            let f = || take(v)
+            h() //~ W0503
+            f()
+        }
+        zz()
+    }
+}
+
+fn an_argument_that_comes_back() {
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let v: Vec<u64> = [1]
+        let h = |x: fn()| {
+            picky()
+            x
+        }
+        let zz = || h(|| take(v)) //~ W0503
+        let k = zz()
+        k()
+    }
+}
+
+// The closure `f` runs before the operation.
+fn the_run_comes_first() {
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let zz = || {
+            let h = || picky()
+            let v: Vec<u64> = [1]
+            let f = || take(v)
+            f()
+            h()
+        }
+        zz()
+    }
+}
+
+// The clause resumes once.
+fn one_resume() {
+    handle Pick { fn pick() { resume(true) } } in {
+        let h = || if pick() { print(2) }
+        let zz = || {
+            let v: Vec<u64> = [1]
+            let f = || take(v)
+            h()
+            f()
+        }
+        zz()
+    }
+}
+
+fn main() {
+    the_run_comes_first()
+    one_resume()
+}

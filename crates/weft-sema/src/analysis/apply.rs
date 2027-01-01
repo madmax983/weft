@@ -1721,10 +1721,7 @@ pub fn made_sigma(
         // body, a handled body and a clause run in the frame of their site:
         // a variable of the site is a variable there too (hole B1 of the
         // review of stage R0g: a run in a scope body, or as a task).
-        if let Some((sb, src)) = frame_capture_source(p, c, k, body)
-            .or_else(|| maker_capture_source(p, c, k, body))
-            .or_else(|| cx.hx.waiting.source(p, c, k))
-        {
+        if let Some((sb, src)) = shared_source(cx, c, k, body) {
             let of = cx.hx.waiting.of_maker(cx.p, sb, st);
             let a = transfer::alpha(cx, sb, &of, &src)?;
             let v = transfer::place_value(cx, sb, &of, &src)?.flat();
@@ -2007,6 +2004,55 @@ fn other_maker(p: &weft_ir::Program, maker: BodyId, body: BodyId) -> bool {
         (Some(a), Some(b)) => a != b,
         _ => false,
     }
+}
+
+/// The variable of a live frame that capture `k` of closure `c` names, for a
+/// run of `c` (made by another closure) in body `body`: a variable of the
+/// frame of `body`, of a maker of `body`, of a clause that waits at its
+/// `resume`, or of a handled body beside `body`.
+pub(crate) fn shared_source(
+    cx: &Cx<'_>,
+    c: weft_ir::ClosureId,
+    k: usize,
+    body: BodyId,
+) -> Option<(BodyId, weft_ir::Place)> {
+    frame_capture_source(cx.p, c, k, body)
+        .or_else(|| maker_capture_source(cx.p, c, k, body))
+        .or_else(|| cx.hx.waiting.source(cx.p, c, k))
+        .or_else(|| beside_source(cx.p, c, k, body))
+}
+
+/// The variable that capture `k` of closure `c` names, for a run in body
+/// `body`, if it is a local of a handled body, a clause or a scope body of the
+/// same function that is not around `body`.
+///
+/// A handled body gives the closure to an operation, and the clause runs it
+/// (`let zz = || || print(n); run(zz())`, hole hunt round 71). The states of
+/// the clause have the locals of the handled body, as for a closure literal of
+/// that body (`closure_sigma`).
+fn beside_source(
+    p: &weft_ir::Program,
+    c: weft_ir::ClosureId,
+    k: usize,
+    body: BodyId,
+) -> Option<(BodyId, weft_ir::Place)> {
+    use crate::factgen::alpha::{env_capture, unit_root};
+    let (b, src) = capture_var(p, c, k)?;
+    let plain = !src.has_deref() && env_capture(p, b, &src).is_none();
+    if !plain || !super::clause::runs_with_maker(p, b, body) {
+        return None;
+    }
+    let root = unit_root(p, b);
+    let mut at = body;
+    // A maker has a lower id than its closures, so the walk ends.
+    for _ in 0..=p.closures.len() {
+        let r = unit_root(p, at);
+        if r == root {
+            return Some((b, src));
+        }
+        at = p.closure_of(r)?.1.maker;
+    }
+    None
 }
 
 /// The body and the place that capture `k` of closure `c` names
