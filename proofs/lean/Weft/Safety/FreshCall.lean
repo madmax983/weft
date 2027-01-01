@@ -132,7 +132,7 @@ def TopInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
     At env tys bd (ann f.body).1 (ann f.body).2 s f ∧ f.chain = false ∧
     K s f ws ∧ List.Pairwise Disj s.frames ∧
     ViewsOk tys bd s f ws ∧ PreMove tys bd s f ∧ (∀ p ∈ f.henv, p.2 < s.nextId) ∧
-    f.owned = [] ∧ TopKont env s f ws
+    f.owned = []
 
 theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State) (f g : Frame)
@@ -140,7 +140,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hfr : s.frames = .code f :: .code g :: rest)
     (hB : B f.body) (hb : env.prog.bodies[f.body]? = some bd)
     (hat : At env tys bd (ann f.body).1 (ann f.body).2 s f)
-    (K : State → Frame → List SFrame → Prop) (hc : Waits env tys B ann s g rest f.body)
+    (K : State → Frame → List SFrame → Prop) (hc : WaitsN env tys B ann s g rest f.body)
     (hK : ∀ s' g', KeepBelow s s' rest → KeepBelow s s' (contFrames s) → ContsSame s s' →
       g'.body = g.body → g'.henv = g.henv → g'.block = pendNext g → g'.cells = g.cells →
       g'.lent = g.lent → g'.owned = g.owned →
@@ -175,7 +175,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
     exact readsOk_uses _ [.use bd.ret] (fun o ho => by simp at ho; exact ⟨_, ho⟩) hrd.2 bd.ret
       (by simp)
   -- The caller.
-  obtain ⟨hvg, hBg, hwog, htkg, -, herg, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
+  obtain ⟨hvg, hBg, hwog, -, herg, bdg, blkg, c0g, i0g, args, l, n, cb, hbg, hblkg, hc0g,
     hi0g, hclg, hendg, hwt, hpg, hchg, he, hro, hinvg⟩ := hc
   rw [he] at hb; cases hb
   obtain ⟨hug, hul, hn1, hn2, hedge⟩ := wterm_facts hwt
@@ -743,23 +743,6 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hne : n ≠ bdg.entry := fun e => hfragg.entry _ _ hblkg (by
     show bdg.entry ∈ blkg.term.kind.succs
     rw [← e]; exact hn1)
-  -- The caller in its resume region keeps its continuation cell: the result goes to
-  -- another cell.
-  have htk' : TopKont env s' { g with pending := none, chain := false, block := n, stmt := 0 } xs := by
-    refine ⟨htkg.1.body rfl, ?_⟩
-    intro k rest' hxs' bd' hbd' hK hr
-    rw [hbg] at hbd'; cases hbd'
-    have hr0 : (waitTop g).block ∈ resumeRegion bdg := by
-      show pendNext g ∈ _; simp only [pendNext, hpg]; exact hr
-    obtain ⟨hf, kl, t0, x, h1, h2, h3⟩ := htkg.2 k rest' hxs' bdg hbg hK hr0
-    have hlk := region_wterm_dest hK hblkg hwt h1
-    have hx := (cellOf_code g kl x).mpr h2
-    have hn := hnf (.code g) (List.mem_cons_self ..) kl x hx
-    have hxb : x ≠ b := fun e => hlk (hinvg.distinct l kl x (e ▸ hbc) h2)
-    refine ⟨by simpa [waitTop, pendNext, hpg] using hf, kl, t0, x, h1, h2, ?_⟩
-    rw [hsh x hxb (.inl ⟨.code g, List.mem_cons_self .., kl, hx⟩) hn.1 hn.2
-      (hcb x (hcs (.code g) (List.mem_cons_self ..) kl x hx))]
-    exact h3
   suffices h0 : TopInv env tys B ann K s' from
     ⟨⟨⟨h0, hcm⟩, hOS⟩, fun hlt => hflw (by simpa [pendNext, hpg] using hlt)⟩
   refine ⟨{ g with pending := none, chain := false, block := n, stmt := 0 }, xs, bdg, hxs, hBg,
@@ -789,7 +772,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun w hw y x hy => (hkx w hw y x hy).1) hkc (fun _ => othersHoldB_of_kept hinv.own hOS.1
         (fun w hw => List.mem_append_left _ (by rw [otherTF_of_view hcm.1]; exact hw))
         fun x h => hcm.forkHeld x h), .inl hne,
-      fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog, htk'⟩
+      fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog⟩
 
 /-- Two code frames with the same cells and lent locals are disjoint from the same frames. -/
 theorem disj_code_congr {f f' : Frame} (hc : f'.cells = f.cells) (hl : f'.lent = f.lent)
@@ -851,7 +834,7 @@ theorem fresh_call_return (env : Env) (tys : Tys) (B : BodyId → Prop)
     (by rw [← hche]; exact hcid) hd0 blk hblk hend hkr hdC hdgC hO
     (fun bd' hb' l n hp => by rw [hbf] at hb'; cases hb'; exact hnT l n hp)) ?_
   rintro _ s' ⟨⟨⟨hti, hcm⟩, hos⟩, hflw⟩
-  obtain ⟨f', ws', bd', hfr', hBf', hbf', hat', hch', hK', hd', hvw', hpm', hid', hfo', htk'⟩ := hti
+  obtain ⟨f', ws', bd', hfr', hBf', hbf', hat', hch', hK', hd', hvw', hpm', hid', hfo'⟩ := hti
   obtain ⟨e0, eb, eh, ebl, ec, el, eo, hne, hkb, hkC, hcs⟩ := hK'
   subst e0
   rw [eb, hbf] at hbf'; cases hbf'
@@ -886,6 +869,42 @@ theorem fresh_call_return (env : Env) (tys : Tys) (B : BodyId → Prop)
   refine List.pairwise_cons.mpr ⟨fun w hw => (disj_code_congr ec el).1
     ((List.pairwise_cons.mp hd1).1 w hw), (List.pairwise_cons.mp hd1).2⟩
 
+
+/-- `waits_keep` for `WaitsN`. -/
+theorem waitsN_keep {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s s' : State} (g : Frame) (ws : List SFrame) (b : BodyId) (h : WaitsN env tys B ann s g ws b)
+    (hh : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      Keeps s s' a ∧ s'.kept.getD a false = s.kept.getD a false)
+    (hkc : ∀ a : Addr, s.capture.getD a false = true →
+      Keeps s s' a ∧ s'.capture.getD a false = true)
+    (hks : s'.kept.size ≤ s'.heap.size) (hown : OwnInv s')
+    (hsub : ∀ w ∈ (SFrame.code g :: ws), w ∈ s'.frames ∨ w ∈ contFrames s')
+    (hlk : ∀ w ∈ (SFrame.code g :: ws), ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      LinKeepAt s s' a)
+    (hct : s.conts.size ≤ s'.conts.size := by conts_le)
+    (hsc : ScopesKeep s s' := by scopes_le)
+    (hob : OthersHoldB s s' := by others_heapB) :
+    WaitsN env tys B ann s' g ws b := by
+  obtain ⟨hvw, hB, hwo, hed, her, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+    h7, h8, h11, h12, hinv⟩ := h
+  refine ⟨fun bd' hb' => views_keep (hvw bd' hb') rfl (fun l a h => .inl ⟨l, h⟩)
+      (fun w hw y a hy => (hh w (List.mem_cons_of_mem _ hw) y a hy).1) hkc
+      (hot := fun _ => hob),
+    hB, hwo, hed, her, bd, blk, c0, i0, args, l, n, cb, h1, h2, h3, h4, h0, h5, h6,
+    h7, h8, h11, h12, ?_⟩
+  refine inv_keepB (s' := { s' with frames := .code g :: ws }) hinv ⟨ws, rfl⟩ ?_ hks rfl ?_
+    (own_subC hown rfl rfl rfl fun a ⟨w, hw, l, hl⟩ =>
+      ((hsub w hw).imp id park_of_cont).elim (fun h => .inl ⟨w, h, l, hl⟩)
+        (fun h => .inr ⟨w, h, l, hl⟩))
+    (fun a hc => hkc a hc)
+    (fun l' a ha => hlk (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)) hct hsc
+    (fun he => absurd he (erefFreeL_none (erefFreeL_mono (her bd blk c0 i0 h1 h2 h3 h4)
+      fun x hx => has_of_initOps _ _ x hx)))
+    fun _ => OthersHoldB.frames hob
+  · intro l' a ha
+    exact hh (.code g) (List.mem_cons_self ..) l' a ((cellOf_code g l' a).mpr ha)
+  · intro w hw l' b hb
+    exact (hh w (List.mem_cons_of_mem _ hw) l' b hb).1
 
 /-- The frames below the callee under `FreshCall`, in the order of its `Disj` fact. -/
 theorem freshCall_mem {w f0 : SFrame} {Q : List SFrame} {i k : Nat} {cl : List Clause}
@@ -1015,7 +1034,7 @@ theorem freshCall_post (env : Env) (tys : Tys) (B : BodyId → Prop)
       (fun j r' h1 _ h2 => hoth j r' h1 h2) (.inl ⟨hpk, hf0id⟩) hcF
       (fun w hw => hbelow w (hLW w hw)) hcap hks hown' (fun w hw => hsubW w (hLW w hw))
       (fun w hw => hlk w (hLW w hw)) hcs hcm.nextId hcm.scopesLe (.inl hcm.rootOf) hcm.simsLe
-  have hwf' := waits_keep (hob := hob) (hsc := hcm.scopesLe) (hct := Nat.le_of_eq hcs.size.symm)
+  have hwf' := waitsN_keep (hob := hob) (hsc := hcm.scopesLe) (hct := Nat.le_of_eq hcs.size.symm)
     f _ c.body hwf (fun w hw => hbelow w (hfW w hw)) hcap hks hown'
     (fun w hw => hsubW w (hfW w hw)) (fun w hw => hlk w (hfW w hw))
   obtain ⟨hpk2, hf0id'⟩ := hpk'.resolve_right (fun h => h.2)

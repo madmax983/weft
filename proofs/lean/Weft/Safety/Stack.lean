@@ -2811,6 +2811,42 @@ def FreshInv (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Cel
     (N ≠ [] → KontCell bd s f k ∧ NestBody env tys bd ∧ f.block ∈ preRegion bd ∧
       ¬ HasMulti env ∧ NoTmFn env)
 
+/-- `Waits` with no fact about the continuation cell (U5g.2): a clause frame that waits at
+a call before its `resume`, above the mark of a fresh continuation, is in its resume region
+but not in its after region, so `TopKont` does not hold for it. -/
+structure WaitsN (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s : State) (g : Frame) (fs : List SFrame) (b : BodyId) : Prop where
+  views : ∀ bd, env.prog.bodies[g.body]? = some bd → ViewsOk tys bd s g fs
+  inB : B g.body
+  owned : g.owned = []
+  edge : ∀ bd blk, env.prog.bodies[g.body]? = some bd → bd.blocks[g.block]? = some blk →
+    TermEdge env tys bd g.body blk.term.kind b
+  eref : ∀ bd blk c0 i0, env.prog.bodies[g.body]? = some bd → bd.blocks[g.block]? = some blk →
+    (ann g.body).1[g.block]? = some (some c0) → (ann g.body).2[g.block]? = some (some i0) →
+    erefFreeL tys bd (i0.run (stmtsInit blk blk.stmts.size)) = true
+  pos : ∃ (bd : Body) (blk : Block) (c0 i0 : Cells) (args : Array Operand) (l : LocalId)
+      (n : BlockId) (cb : Body),
+    env.prog.bodies[g.body]? = some bd ∧ bd.blocks[g.block]? = some blk ∧
+    (ann g.body).1[g.block]? = some (some c0) ∧ (ann g.body).2[g.block]? = some (some i0) ∧
+    blk.cleanup = false ∧ g.stmt = blk.stmts.size ∧ WTerm env b g.body blk.term.kind args l n ∧
+    g.pending = some ⟨⟨l, #[]⟩, some n⟩ ∧ g.chain = false ∧ env.prog.bodies[b]? = some cb ∧
+    RetOk tys cb bd l ∧
+    FrameInv tys bd { s with frames := .code g :: fs } g
+      (c0.run (stmtsOps bd blk blk.stmts.size))
+      ((i0.run (stmtsInit blk blk.stmts.size)).run (args.toList.flatMap Operand.initOps))
+
+theorem Waits.toN {env : Env} {tys : Tys} {B : BodyId → Prop} {ann : BodyId → CellAnn × CellAnn}
+    {s : State} {g : Frame} {fs : List SFrame} {b : BodyId} (h : Waits env tys B ann s g fs b) :
+    WaitsN env tys B ann s g fs b :=
+  ⟨h.views, h.inB, h.owned, h.edge, h.eref, h.pos⟩
+
+theorem WaitsN.dropT {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s : State} {g : Frame} {fs : List SFrame} {b : BodyId}
+    (h : WaitsN env tys B ann s g fs b) : DropT env tys B s g fs := by
+  obtain ⟨bd, blk, c0, i0, args, _, _, _, hb, hbl, hc0, hi0, -, -, -, -, -, -, -, hinv⟩ := h.pos
+  exact ⟨h.inB, h.owned, bd, _, _, hb, erefFreeL_mono (h.eref bd blk c0 i0 hb hbl hc0 hi0)
+    fun x hx => has_of_initOps _ _ x hx, hinv⟩
+
 /-- A plain body (U5g.2): each terminator of a block that is not a cleanup block is a
 `Goto` or a `Switch` to blocks after it, a `Return` or an `Unreachable`. A frame of a plain
 body makes no frame and no record, and its jumps do not end the quantum. -/
@@ -2836,7 +2872,7 @@ def FreshCall (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     At env tys cbd (ann c.body).1 (ann c.body).2 s c ∧ c.chain = false ∧ c.owned = [] ∧
     ViewsOk tys cbd s c (.code f :: ws) ∧ PreMove tys cbd s c ∧ PlainB env c.body ∧
     c.henv = f.henv ∧ (∀ p ∈ c.henv, p.2 < s.nextId) ∧
-    B f.body ∧ env.prog.bodies[f.body]? = some bd ∧ Waits env tys B ann s f ws c.body ∧
+    B f.body ∧ env.prog.bodies[f.body]? = some bd ∧ WaitsN env tys B ann s f ws c.body ∧
     f.chain = false ∧ (∃ P, P (pendNext f) ∧ PreRes env tys bd (ann f.body).2 vk P) ∧
     List.Pairwise Disj (.code c :: .code f :: .clause k :: (contFrames s ++ .code g :: fs)) ∧
     Waits env tys B ann s g fs f.body ∧ f.henv = g.henv ∧
