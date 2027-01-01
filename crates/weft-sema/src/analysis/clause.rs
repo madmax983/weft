@@ -1703,6 +1703,11 @@ pub fn env_cap_of(
 /// made with the same local (a `Kept` capture of the closure) performs
 /// through the same capability, so a perform through it is a perform
 /// through this capture, as for [`env_cap_of`].
+///
+/// The capture can be an upvar local of the maker that points to `q`: the
+/// maker is a `handle` body or a `scope` body inside the body of `q` (a
+/// closure that a nested `handle` makes). The upvar local and its site
+/// local hold the same capability ([`crate::factgen::alpha::owner_local`]).
 pub fn maker_cap_of(
     p: &Program,
     facts: &weft_facts::FnFacts,
@@ -1713,7 +1718,7 @@ pub fn maker_cap_of(
     let cb = crate::factgen::alpha::unit_closure(p, body)?;
     let (_, decl) = p.closure_of(cb)?;
     let ((mb, l), path) = roots.path_of(facts, q)?;
-    if !path.is_empty() || mb != decl.maker {
+    if !path.is_empty() {
         return None;
     }
     let kind = p.body(mb)?.locals.get(l.index())?.kind;
@@ -1721,7 +1726,10 @@ pub fn maker_cap_of(
         return None;
     }
     let k = decl.captures.iter().position(|c| {
-        c.mode == weft_ir::CaptureMode::Cap && c.source.local == l && c.source.proj.is_empty()
+        c.mode == weft_ir::CaptureMode::Cap
+            && c.source.proj.is_empty()
+            && crate::factgen::alpha::owner_local(p, decl.maker, c.source.local)
+                .is_ok_and(|o| o == (mb, l))
     })?;
     u32::try_from(k).ok()
 }
