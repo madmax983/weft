@@ -2848,7 +2848,8 @@ def FreshCall (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → Ce
     (∀ p ∈ f0.henv, p.2 < s.nextId) ∧
     ChainF env tys B ann s f0.body f0.henv (Q ++ .handle i cl o :: .code g :: fs) ∧
     (∃ x ∈ cl, x.body = f.body) ∧ (∀ w ∈ Q, isUnwind w = false) ∧
-    Q.head? ≠ some (.clause k) ∧ ¬ HasMulti env
+    Q.head? ≠ some (.clause k) ∧ ¬ HasMulti env ∧ f.block < pendNext f ∧
+    (∀ l n, f.pending = some ⟨⟨l, #[]⟩, some n⟩ → tskOf tys bd l = false)
 
 /-- `DropT` holds in a new state where the cells of the frame have the same contents. -/
 theorem dropT_keep {env : Env} {tys : Tys} {B : BodyId → Prop}

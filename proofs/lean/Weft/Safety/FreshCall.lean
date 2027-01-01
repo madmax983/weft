@@ -791,4 +791,99 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
         fun x h => hcm.forkHeld x h), .inl hne,
       fun p hp => Nat.lt_of_lt_of_le (hgid p hp) hcmN, hwog, htk'⟩
 
+/-- Two code frames with the same cells and lent locals are disjoint from the same frames. -/
+theorem disj_code_congr {f f' : Frame} (hc : f'.cells = f.cells) (hl : f'.lent = f.lent)
+    {w : SFrame} : (Disj (.code f) w → Disj (.code f') w) ∧ (Disj w (.code f) → Disj w (.code f')) := by
+  have ho : ∀ l, (SFrame.code f').ownCell l = (SFrame.code f).ownCell l := by
+    intro l; simp only [SFrame.ownCell, hc, hl]
+  have hcl : ∀ l, (SFrame.code f').cellOf l = (SFrame.code f).cellOf l := by
+    intro l; simp only [SFrame.cellOf, hc]
+  refine ⟨fun h l1 l2 a h1 h2 => h l1 l2 a (by rw [← ho]; exact h1) h2,
+    fun h l1 l2 a h1 h2 => h l1 l2 a h1 (by rw [← hcl]; exact h2)⟩
+
+/-- `KeepBelow` for the frames of two lists holds for a list of their frames. -/
+theorem KeepBelow.union {s s' : State} {A C W : List SFrame} (h1 : KeepBelow s s' A)
+    (h2 : KeepBelow s s' C) (hs : ∀ w ∈ W, w ∈ A ∨ w ∈ C) : KeepBelow s s' W := by
+  obtain ⟨hh, hkc, hks, hown, hsub, hlk, r⟩ := h1
+  obtain ⟨hh', -, -, -, hsub', hlk', -⟩ := h2
+  refine ⟨fun w hw => ?_, hkc, hks, hown, fun w hw => ?_, fun w hw => ?_, r⟩
+  · rcases hs w hw with h | h
+    · exact hh w h
+    · exact hh' w h
+  · rcases hs w hw with h | h
+    · exact hsub w h
+    · exact hsub' w h
+  · rcases hs w hw with h | h
+    · exact hlk w h
+    · exact hlk' w h
+
+/-- The `Return` of a plain callee above a fresh clause frame (U5g.2): the clause frame goes
+on at the next block of its region before the `resume`, with the facts of `FreshInv`. -/
+theorem fresh_call_return (env : Env) (tys : Tys) (B : BodyId → Prop)
+    (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
+    (hs : FreshCall env tys B ann s) (hO : Others s)
+    (hret : ∀ c ws, s.frames = .code c :: ws → ∃ bd blk, env.prog.bodies[c.body]? = some bd ∧
+      bd.blocks[c.block]? = some blk ∧ c.stmt = blk.stmts.size ∧ blk.term.kind = .Return) :
+    Safe (step env) s fun _ s' =>
+      (FreshInv env tys B ann s' ∧ CalmP s s' ∧ s'.flow = s.flow) ∧ OthersStep s s' := by
+  obtain ⟨c, cbd, f, ws, bd, k, r, f0, Q, i, cl, o, g, fs, vk, hfr, hws, hBc, hcb, hatc, hcch,
+    hcow, hcvw, hcpm, hpl, hche, hcid, hBf, hbf, hwf, hfch, hpre, hd, hwg, hfg, hcg, hk, hrst,
+    hrm, hrf, hcf, hoth, hpk, hf0id, hcF, hcl0, hQu, hQk, hnm, hflt, hnT⟩ := hs
+  subst hws
+  obtain ⟨cbd', blk, hcb', hblk, hend, hkr⟩ := hret c _ hfr
+  rw [hcb] at hcb'; cases hcb'
+  have hd0 : List.Pairwise Disj s.frames := by
+    rw [hfr]
+    exact hd.sublist (List.Sublist.cons_cons _ (List.Sublist.cons_cons _ (List.Sublist.cons_cons _
+      (List.sublist_append_right _ _))))
+  have hdc := (List.pairwise_cons.mp hd).1
+  have hdf := (List.pairwise_cons.mp (List.pairwise_cons.mp hd).2).1
+  have hdC : ∀ w ∈ contFrames s, Disj (.code c) w := fun w hw =>
+    hdc w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_left _ hw)))
+  have hdgC : ∀ w ∈ contFrames s, Disj (.code f) w := fun w hw =>
+    hdf w (List.mem_cons_of_mem _ (List.mem_append_left _ hw))
+  let K : State → Frame → List SFrame → Prop := fun s' f' ws' =>
+    ws' = (SFrame.clause k :: SFrame.code g :: fs) ∧ f'.body = f.body ∧ f'.henv = f.henv ∧ f'.block = pendNext f ∧ f'.cells = f.cells ∧
+      f'.lent = f.lent ∧ f'.owned = f.owned ∧ f'.block ≠ bd.entry ∧ KeepBelow s s' (SFrame.clause k :: SFrame.code g :: fs) ∧
+      KeepBelow s s' (contFrames s) ∧ ContsSame s s'
+  refine safe_mono _ s _ _ (stack_returnC env tys B ann hP s c f _ cbd hfr hBc hcb hatc K hwf
+    (fun s' g' h1 h2 h3 e1 e2 e3 e4 e5 e6 e7 => ⟨rfl, e1, e2, e3, e4, e5, e6, e7 bd hbf, h1, h2, h3⟩)
+    (by rw [← hche]; exact hcid) hd0 blk hblk hend hkr hdC hdgC hO
+    (fun bd' hb' l n hp => by rw [hbf] at hb'; cases hb'; exact hnT l n hp)) ?_
+  rintro _ s' ⟨⟨⟨hti, hcm⟩, hos⟩, hflw⟩
+  obtain ⟨f', ws', bd', hfr', hBf', hbf', hat', hch', hK', hd', hvw', hpm', hid', hfo', htk'⟩ := hti
+  obtain ⟨e0, eb, eh, ebl, ec, el, eo, hne, hkb, hkC, hcs⟩ := hK'
+  subst e0
+  rw [eb, hbf] at hbf'; cases hbf'
+  -- The frames of the record and below keep their facts.
+  have hL : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i cl o :: .code g :: fs),
+      w ∈ (SFrame.clause k :: SFrame.code g :: fs) ∨ w ∈ contFrames s := by
+    intro w hw
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (by rw [hcf, hrf]; exact List.mem_cons_self ..)
+    rcases List.mem_append.mp hw with hw | hw
+    · exact .inr (by rw [hcf, hrf]; exact List.mem_cons_of_mem _ (List.mem_append_left _ hw))
+    rcases List.mem_cons.mp hw with rfl | hw
+    · exact .inr (by rw [hcf, hrf]; exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_singleton_self _)))
+    · exact .inl (List.mem_cons_of_mem _ hw)
+  obtain ⟨hh, hkc, hks, hown, hsub, hlk, hct, hnid, hcd, hsco, hrf0, hsz, hob⟩ :=
+    KeepBelow.union hkb hkC hL
+  obtain ⟨hwg', hcg', ⟨r', hk', hrst', hrm', hrf'⟩, hoth', hpk', hcq'⟩ :=
+    fresh_below (ids := []) (X := False) (hob := hob) hwg hcg hk hrst
+      (fun j r' h1 _ h2 => hoth j r' h1 h2) (.inl ⟨hpk, hf0id⟩) hcF hh hkc hks hown hsub hlk hcs hnid
+      hsco (.inl hcm.rootOf) hsz
+  have hcfe : contFrames s' = contFrames s := hcs.frames
+  refine ⟨⟨⟨f', _, bd, k, r', f0, Q, i, cl, o, g, fs, vk, [], [], 0, hfr', rfl, hBf', eb ▸ hbf,
+    hat', hch', hvw', hpm', hid', hfo', ?_, .inl (by rw [ebl, eb]; exact hpre), eb ▸ hwg',
+    eh.trans hfg, hcg', hk', hrst', .inl (hrm'.trans hrm), hrf'.trans hrf,
+    by rw [hcfe, hcf, hrf']; rfl, fun j r2 h1 _ h2 => hoth' j r2 h1 (by simp) h2,
+    .inl (hpk'.resolve_right (fun h => h.2)), hcq', eb ▸ hcl0, hQu,
+    fun hl => absurd hl.1 hne, fun hm => absurd hm hnm, ⟨rfl, rfl⟩, hQk, by simp,
+    fun h => absurd rfl h⟩, hcm, hflw hflt⟩, hos⟩
+  -- The frames are disjoint: the new clause frame has the cells of the old one.
+  rw [hcfe]
+  have hd1 := (List.pairwise_cons.mp hd).2
+  refine List.pairwise_cons.mpr ⟨fun w hw => (disj_code_congr ec el).1
+    ((List.pairwise_cons.mp hd1).1 w hw), (List.pairwise_cons.mp hd1).2⟩
+
 end Weft.Safety
