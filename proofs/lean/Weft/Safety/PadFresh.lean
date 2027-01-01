@@ -309,7 +309,7 @@ theorem tmIn_inlK_code {t : State} {g : Frame} {W1 rest : List SFrame} {ab : Lis
       contFrames (inlK t k r (.code g :: .unwind (r.frames ++ W1) ab af p kids :: rest))) ↔
       TmIn x (t.frames ++ contFrames t) := by
   have e := tmIn_inlK (t := { t with frames := .unwind (.clause k :: W1) ab af p kids :: rest })
-    (X := []) rfl hk hst hnu x
+    (X := []) (p' := p) rfl hk hst hnu x
   rw [hfr]
   show TmIn x (.code g :: (.unwind (r.frames ++ W1) ab af p kids :: rest ++
     contFrames (inlK t k r (.unwind (r.frames ++ W1) ab af p kids :: rest)))) ↔
@@ -326,56 +326,44 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hfr : s.frames = .unwind (.code G :: .clause k :: W1) [] h pre [] :: rest)
     (hnd : ∀ v, h ≠ .deliver v)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hkow : r.owner = s.cur)
-    (hnk : SFrame.clause k ∉ r.frames)
-    (hnw : SFrame.clause k ∉ W1) (hnc : ∀ w ∈ r.frames ++ W1, NoScopeW w)
+    (hnpR : pre = false → NoPend s (.code G :: .clause k :: W1))
     (hG : PadG env s G k r)
-    (hv : UnwV env tys B ann (vOf s [.code G] W1 rest h pre k r))
+    (hv : UnwV env tys B ann (vOf s [.code G] W1 rest h true k r))
     (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>
       (UnwTP env tys B ann s' ∧ StillD s s') ∧ OthersKept s s' ∧ BgKeep s s' ∧ MarkFrom s s' := by
   obtain ⟨bd, blk, p, pblk, st, kl, a, hb, hch, hblk, hge, hp, hpb, hst0, hkd, hcl, hva, hne, hkE⟩ := hG
   have hU := vOf_framesU hnd hv
-  have hci := childrenIn_fresh hk hU hTd hnk hnw hnc
   -- The real step.
   have hreal : StateT.run (ExceptT.run (step env)) s =
       (.ok (), { s with frames := (.code (chainOf G p) ::
         .unwind (.clause k :: W1) [] h true [] :: rest) }) := by
-    rw [run_unwindStep_frame env s (.code G) (.clause k :: W1) _ pre rest hfr
-      fun _ => noPend_of_nil hci]
+    rw [run_unwindStep_frame env s (.code G) (.clause k :: W1) _ pre rest hfr hnpR]
     rw [run_unwindFrame_pad env bd _ G blk p hb hch hblk hge hp]
   -- The step of the virtual state.
-  have hfr0 : (vOf s [.code G] W1 rest h pre k r).frames =
-      .unwind (.code G :: (r.frames ++ W1)) [] h pre [] :: rest := rfl
-  have hvnp : NoPend (vOf s [.code G] W1 rest h pre k r) (.code G :: (r.frames ++ W1)) := by
-    obtain ⟨out, h1, -, h3⟩ := run_childrenIn (.code G :: (r.frames ++ W1)) _
-      (fun x hx => hU.coh x (List.cons_subset_cons _ (List.subset_append_left _ _) hx)) hU.nf
-      (hTd.inlK hk hst)
-    rw [h3 fun w hw => ?_] at h1
-    · exact noPend_of_nil h1
-    · rcases List.mem_cons.mp hw with rfl | hw
-      · exact noScopeW_code _
-      · exact hnc w hw
-  have hvirt : StateT.run (ExceptT.run (step env)) (vOf s [.code G] W1 rest h pre k r) =
+  have hfr0 : (vOf s [.code G] W1 rest h true k r).frames =
+      .unwind (.code G :: (r.frames ++ W1)) [] h true [] :: rest := rfl
+  have hvirt : StateT.run (ExceptT.run (step env)) (vOf s [.code G] W1 rest h true k r) =
       (.ok (), inlK s k r (.code (chainOf G p) ::
         .unwind (r.frames ++ W1) [] h true [] :: rest)) := by
-    rw [run_unwindStep_frame env _ (.code G) (r.frames ++ W1) _ pre rest hfr0 fun _ => hvnp]
+    rw [run_unwindStep_frame env _ (.code G) (r.frames ++ W1) _ true rest hfr0 fun e => by cases e]
     rw [run_unwindFrame_pad env bd _ G blk p hb hch hblk hge hp]
     rfl
-  have hkw : NoWait (vOf s [.code G] W1 rest h pre k r) := by
+  have hkw : NoWait (vOf s [.code G] W1 rest h true k r) := by
     intro fs ab af p Y e
     rw [hfr0] at e; cases e
-    exact ⟨fun _ => hvnp, (fun _ w more e => by cases e; exact noScopeW_code _), (fun _ _ e => by cases e)⟩
-  have hne' : ¬ UnwTEnd (vOf s [.code G] W1 rest h pre k r) := by
+    exact ⟨(fun e => by cases e), (fun _ w more e => by cases e; exact noScopeW_code _), (fun _ _ e => by cases e)⟩
+  have hne' : ¬ UnwTEnd (vOf s [.code G] W1 rest h true k r) := by
     rintro ⟨_, _, _, e⟩; rw [hfr0] at e; simp at e
-  have hab : ¬ UnwAb (vOf s [.code G] W1 rest h pre k r) := by
+  have hab : ¬ UnwAb (vOf s [.code G] W1 rest h true k r) := by
     rintro ⟨_, _, _, _, _, _, _, e⟩; rw [hfr0] at e; simp at e
   generalize hV' : inlK s k r (.code (chainOf G p) ::
     .unwind (r.frames ++ W1) [] h true [] :: rest) = V' at hvirt
   have hpost : UnwV env tys B ann V' ∧
-      StillD (vOf s [.code G] W1 rest h pre k r) V' ∧
-      MarkFrom (vOf s [.code G] W1 rest h pre k r) V' ∧
-      OthersKept (vOf s [.code G] W1 rest h pre k r) V' ∧
-      BgKeepS (vOf s [.code G] W1 rest h pre k r) V' := by
+      StillD (vOf s [.code G] W1 rest h true k r) V' ∧
+      MarkFrom (vOf s [.code G] W1 rest h true k r) V' ∧
+      OthersKept (vOf s [.code G] W1 rest h true k r) V' ∧
+      BgKeepS (vOf s [.code G] W1 rest h true k r) V' := by
     rcases hv with hT | hH | hF
     · have hs := unwT_step env tys B _ hT hne' hab hkw htk (hTd.inlK hk hst)
       unfold Safe at hs; rw [hvirt] at hs

@@ -809,11 +809,11 @@ theorem sleepF_unw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hsk : ScopesKeep W S') :
     ∃ (F : Frame) (k : Nat) (r : ContRec) (W1 : List SFrame),
       A = .code F :: .clause k :: W1 ∧ W.conts[k]? = some r ∧ r.st = .fresh ∧
-      UnwInvR env af rest (vOf S' [.code F] W1 rest af false k r) ∧
-      (vOf S' [.code F] W1 rest af false k r).kept.size ≤
-        (vOf S' [.code F] W1 rest af false k r).heap.size ∧
-      KMineUp W (vOf S' [.code F] W1 rest af false k r) ∧
-      (UnwV env tys B ann (vOf S' [.code F] W1 rest af false k r) → UnwTF0 env tys B ann S') ∧
+      UnwInvR env af rest (vOf S' [.code F] W1 rest af true k r) ∧
+      (vOf S' [.code F] W1 rest af true k r).kept.size ≤
+        (vOf S' [.code F] W1 rest af true k r).heap.size ∧
+      KMineUp W (vOf S' [.code F] W1 rest af true k r) ∧
+      (UnwV env tys B ann (vOf S' [.code F] W1 rest af true k r) → UnwTF0 env tys B ann S') ∧
       OthersKept W S' ∧ CellsFrom W S' ∧ BgKeep W S' := by
   obtain ⟨F, ws, bd, blk, c0, i0, fn, ty, args, l, caps, n, u, vk, P0, hfr, hB, hb, hr, htys, hblk,
     hc0, hi0, hcl, hkd, hp, hch, hkl, hinv, hvw, hpm, hid, hfo, -, -, -, hpad, -, hnkE, hT, -⟩ := hS
@@ -844,9 +844,9 @@ theorem sleepF_unw {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hSl : S'.lins = W.lins := by rw [hS']
   have hk' : S'.conts[k]? = some r := by rw [hSc]; exact hk
   have hkowS : r.owner = S'.cur := by rw [hS']; exact hQ.2.2
-  let V0 := vOf S' [.code F] (.code g :: P) rest (af) false k r
+  let V0 := vOf S' [.code F] (.code g :: P) rest (af) true k r
   have hVf : V0.frames = .unwind ([.code F] ++ r.frames ++ (.code g :: P)) []
-      (af) false [] :: rest := rfl
+      (af) true [] :: rest := rfl
   have hV0h : V0.heap = W.heap := hSh
   have hV0k : V0.kept = W.kept := hSk
   have hV0cp : V0.capture = W.capture := hScp
@@ -990,7 +990,7 @@ theorem sleepF_unw {env : Env} {tys : Tys} {B : BodyId → Prop}
       · exact absurd hm MarkU.not_code
   have hU : UnwInvR env (af) rest V0 :=
     unwInvR_one (fs := [.code F] ++ r.frames ++ (.code g :: P)) (ab := [])
-      (pre := false) hVf abVs_nil (.inr rfl) (by rw [hWl]; exact hFV)
+      (pre := true) hVf abVs_nil (.inr rfl) (by rw [hWl]; exact hFV)
   have hks' : V0.kept.size ≤ V0.heap.size := by rw [hV0k, hV0h]; exact hinv.ksz
   -- The clause mark `k` is not in the chain below the handler.
   have hnotk : SFrame.clause k ∉ Q ++ .handle i c o :: .code g :: (P ++ rest) :=
@@ -1031,7 +1031,8 @@ theorem sleepF_unw {env : Env} {tys : Tys} {B : BodyId → Prop}
         hkd', hcl', by rw [hSh]; exact hall k r hk hrst hQ.2.2, ?_⟩
       exact ⟨by rw [hrf]; exact List.cons_ne_nil _ _, hnkE⟩
   refine ⟨F, k, r, .code g :: P, rfl, hk, hrst, hU, hks', hkmV, fun hV => ⟨[.code F], .code g :: P, rest, af,
-    false, k, r, hSf, hnd, hk', hrst, hkowS, hnk, hnw, hnsc, .inr ⟨F, rfl, hGd⟩, hV⟩, ?_, ?_, ?_⟩
+    false, k, r, hSf, hnd, hk', hrst, hkowS, hnk, hnw, (fun w hw => hnsc w (List.mem_append_left _ hw)),
+    (fun _ w hw => hnsc w (List.mem_append_right _ hw)), .inr ⟨F, rfl, hGd⟩, hV⟩, ?_, ?_, ?_⟩
   · exact othersKept_of_eq hSh hSk hSl
   · intro w hw l' a ha
     refine .inl ?_
@@ -1116,7 +1117,7 @@ theorem int_sleepF {env : Env} {tys : Tys} {B : BodyId → Prop}
   simp only [List.cons.injEq, SFrame.code.injEq, SFrame.clause.injEq] at hA
   obtain ⟨rfl, rfl, rfl⟩ := hA
   rw [hk] at hk'; cases hk'
-  let V0 := vOf S' [.code F] (.code g :: (P ++ [mk])) rest (.fail m h) false k r
+  let V0 := vOf S' [.code F] (.code g :: (P ++ [mk])) rest (.fail m h) true k r
   have hV0h : V0.heap = W.heap := by show S'.heap = _; rw [hS']
   have hV0k : V0.kept = W.kept := by show S'.kept = _; rw [hS']
   have hV0cp : V0.capture = W.capture := by show S'.capture = _; rw [hS']

@@ -2704,7 +2704,7 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
         ⟨h.2.1, unwInvR_others hU, h.2.2.1, h.2.2.2⟩, .inl h.1.2.flow⟩
   · -- The unwinding after a timeout that fired at the entry of a clause (U5f.6c).
     rcases hTF with hTF | hTP
-    · obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, hkow, hnk, hnw, hnc, hX, hv⟩ := id hTF
+    · obtain ⟨X, W1, rest, h0, pre, k, r, hfr, hnd, hk, hst, hkow, hnk, hnw, hncR, hncW, hX, hv⟩ := id hTF
       rcases hX with ⟨rfl, rfl⟩ | ⟨G, rfl, hG | hG⟩
       · refine safe_mono _ s _ _ (unwTF_stepK env tys B ann s W1 rest h0 k r hfr hnd hk hst hkow hv)
           fun _ _ h => ?_
@@ -2712,12 +2712,14 @@ theorem stack_step_eq (env : Env) (tys : Tys) (B : BodyId → Prop)
         exact ⟨⟨.ofV h.1.1, h.1.2.steady⟩, ⟨h.2.1, unwInvR_others hU, h.2.2.1.toS, h.2.2.2⟩,
           .inl h.1.2.flow⟩
       · refine safe_mono _ s _ _ (unwTF_stepG env tys B ann s W1 rest h0 pre k r G hfr hnd hk hst hkow hnk
-          hnw hnc hG hv ⟨t, ht, hsw⟩ (hTo.toD hTS)) fun _ _ h => ?_
+          hnw hncR (unwTF0_noPend hk (vOf_framesU hnd hv) (hTo.toD hTS) hnk hnw hncR hncW) hG hv
+          ⟨t, ht, hsw⟩ (hTo.toD hTS)) fun _ _ h => ?_
         exact ⟨⟨.ofTF (.inl h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTF0_others h.1.1, h.2.2.1.toS, h.2.2.2⟩,
           .inl h.1.2.flow⟩
       · -- The clause frame goes to its pad (U5g.7 part 3).
-        refine safe_mono _ s _ _ (unwTF_stepP env tys B ann s W1 rest h0 pre k r G hfr hnd hk hst hkow hnk
-          hnw hnc hG hv ⟨t, ht, hsw⟩ (hTo.toD hTS)) fun _ _ h => ?_
+        refine safe_mono _ s _ _ (unwTF_stepP env tys B ann s W1 rest h0 pre k r G hfr hnd hk hst hkow
+          (unwTF0_noPend hk (vOf_framesU hnd hv) (hTo.toD hTS) hnk hnw hncR hncW) hG hv
+          ⟨t, ht, hsw⟩ (hTo.toD hTS)) fun _ _ h => ?_
         exact ⟨⟨.ofTF (.inr h.1.1), h.1.2.steady⟩, ⟨h.2.1, unwTP_others h.1.1, h.2.2.1.toS, h.2.2.2⟩,
           .inl h.1.2.flow⟩
     · -- `UnwindKont` at the pad drops the continuation (U5g.7 part 3).
