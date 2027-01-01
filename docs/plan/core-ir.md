@@ -20321,6 +20321,39 @@ Tests: program 501 (`tests/programs/501_closures_through_calls.wf`) and
 `closures_through_calls.rs` (360 programs, half of them clean). The checker refuses each bad
 program and accepts each clean one.
 
+### A `multi` operation through a closure of a closure as built (hole hunt round 72)
+
+The checker accepted this program, and `f` runs twice:
+
+```
+handle Pick { fn pick() { resume(true); resume(false) } } in {
+    let zz = || {
+        let h = || picky()
+        let v: Vec<u64> = [1]
+        let f = || take(v)
+        h()
+        f()
+    }
+    zz()
+}
+```
+
+The facts of a closure body have an id of their own for the handler of a captured capability.
+A perform in the body itself has the row `multi_at`. A run of another closure has only the row
+`performs_at` with that id, and no row `clause_multi` told that the clause of the id can resume
+more than once. So the node `h()` was no `multi` point of `zz`, and W0503 did not see `f`.
+
+The change (`captured_calls` in `factgen/handlers.rs`): the id gets its row `clause_multi`, if a
+clause of the handler can resume more than once (`clause::multi_twice`, the same condition as at
+the `handle`). A perform of a `once` operation gets the row `performs_once_at`, as in the handled
+body.
+
+No rule of the spec changes.
+
+Tests: program 502 (`tests/programs/502_multi_through_closures.wf`) and
+`multi_through_closures.rs` (936 programs). The checker refuses each bad program and accepts each
+clean one. A random wrap of a statement of a gate program found the hole.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

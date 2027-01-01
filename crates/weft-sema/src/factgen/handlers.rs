@@ -1722,6 +1722,19 @@ fn captured_calls(em: &mut Em<'_>, nodes: &CallNodes, st: &State, t: &TermKind) 
     for h in hs {
         let (_, cap) = ids(em, h);
         em.facts.performs_at.push((n, cap));
+        // The facts of a closure body have an id of their own for the handler
+        // of a captured capability. Its clause can resume more than once here
+        // too: a run of another closure of the handled body, which performs
+        // the operation, runs the rest of this body again (W0503, hole hunt
+        // round 72).
+        if clause::multi_twice(p, h) {
+            if !em.facts.clause_multi.contains(&cap) {
+                em.facts.clause_multi.push(cap);
+            }
+            if matches!(t, TermKind::Perform { op, .. } if once_op(em, h, *op)) {
+                em.facts.performs_once_at.push((n, cap));
+            }
+        }
         let clauses: Vec<BodyId> = p
             .handlers
             .get(h.index())
