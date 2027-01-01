@@ -20415,6 +20415,136 @@ the good value of `r`, but the facts also have its first value.
 Tests: program 503 (`tests/programs/503_rest_of_a_closure_again.wf`) and
 `closures_run_again.rs` (636 programs). The checker refuses each bad program and accepts each clean one.
 
+### Changes through the result of an operation as built (hole hunt round 82)
+
+The checker accepted this program, and `print(r)` reads a freed cell:
+
+```
+fn clearer() / G { g().clear() }
+fn mid(e: &Vec<u64>) / G { let r = &e[0]; let h = || clearer(); h(); print(r) }
+handle G { fn g() { resume(&x) } } in { mid(&x) }
+```
+
+`clearer` changes a place that its caller's handler gives back. The summary of `clearer` has this
+change (`Summary::caller_muts`), but a node that runs `h` did not pass it on. So `mid` did not know
+that the run changes a place of a caller while `r` lives. The same is true for a task of `mid` that
+has `e` (a race), and for a read through a result next to a task that writes.
+
+The change:
+
+- A node that runs such code is a node that changes a place of a caller
+  (`Handlers::caller_muts_at`), or reads one (the new part `Summary::caller_reads` and
+  `Handlers::caller_reads_at`). Only if an operation of the program gives back a reference or a
+  function value (`apply::ops_give_refs`).
+- The pairs of `Summary::self_kept` can have such a place on one side: a live reference or an active
+  task of the body has the other place (`caller_pairs` in `factgen/mod.rs`). The caller of the body
+  knows the two places and compares them.
+- `Run::over` can have a place of a caller: a task of the body has a reference that a value of the
+  interface gave back (`let r = f(); scope { s => s.spawn(|| print(r.len())); clearer() }`). The
+  caller that gives `f` knows where the result points (`caller_over`, `transfer::over_places`).
+
+An older check is gone. It refused a call whose argument has a function value with the place that a
+clause gives back, if the callee changes a place of a caller (`GIVES_BACK`). The pairs find these
+programs more precisely: bodies of the generated tests get their proofs back.
+
+Limit: a callee that gives `|| f()` to another callee, which starts a task with the result, gets
+W0312 also if the clause gives back another place.
+
+No rule of the spec changes.
+
+Tests: program 504 (`tests/programs/504_changes_through_results.wf`) and
+`changes_through_results.rs` (3,696 programs with a change, 720 with a read).
+
+### Tasks that a callback starts as built (hole hunt round 83)
+
+The checker accepted this program, and the task reads `n` while `outer` changes it:
+
+```
+fn outer(g: fn(fn())) / async { let n = 1; g(|| print(n)); n += 1 }
+scope { s => outer(|x| { s.spawn(x); () }) }
+```
+
+The body of `outer` does not know that `g` starts a task. The caller knows it, but its facts had
+only the places of the function values that the caller gives.
+
+The change:
+
+- `Run::given` has the places of the function values that a body gives to a run of a value of its
+  interface. `Run::given_race` is true if the body changes one of these places after the run, or
+  uses a place that the value changes (`tasks::given_values`). A change that only another value of
+  the interface can make, at a place that is no local of the body, does not count: the caller
+  knows that value.
+- If the value starts a task on a scope of its maker (`TaskHow::tasks`), the task gets the places of
+  `Run::given`. For `Run::given_race`, the task reads the new root `a local of the callee`, and the
+  rest of the callee changes it: W0405 (`templates::given_places`).
+- A value that a callee gives to such code and also runs itself, and a value in a closure that the
+  callee gives to it (`gives(g, || f())`), keep the names of that code (`via_names`). So the task
+  gets their places too (`via_tasks`).
+
+No rule of the spec changes.
+
+Limit: if the callee gives its place to other code of a caller after the run
+(`g(|| print(c.n)); h(&c)`), the checker takes that code to change the place. So a caller with an
+`h` that only reads gets W0405.
+
+Tests: program 505 (`tests/programs/505_spawned_by_callbacks.wf`) and `spawned_by_callbacks.rs`
+(6,624 programs).
+
+### Kinds of type arguments as built (hole hunt round 84)
+
+A generic body does not know the kind of a type argument. Its summary says what the body does with
+a value of the type parameter, and the call checks it. Issue #54 had two things that the
+summary did not say. Two more came from generated programs:
+
+- The part `forks` did not apply to an item value. `apply(Rc.new(1), both)` gave an `Rc` to a
+  `fork` branch of `both`. `generic::item_values` now checks it (W0401).
+- A body could move a `!Move` value: `let a = f(); g(&a); let b = a; h(&b)`, where `g` puts a
+  reference into `a.buf` in `a.cur`. The new part `relocates` has the type parameters of the
+  values that the body moves. A call with a `!Move` type argument gets W0604. A construction in
+  place is no move, as in a body with the type itself: in a generic body, an operand that is
+  built in place is `in_place` too.
+- A body could hold a `!Move` value at an operation that resumes two times. The new part `copied`
+  has the type parameters of such values (W0503).
+- A body could hold a value that it makes (`let a = f(); g(); h(a)`) while `g`, a value of the
+  caller, fails or resumes two times. The run-time fault is "a linear value has no `on abort`".
+  The new part `held_over` has the type parameter and the value of the interface that runs. The
+  call knows both, so it checks them (`templates::held_over_at`: W0602, W0503). If the value is a
+  value of the interface of the caller too, and the type argument names a type parameter, the
+  part goes up (`Handlers::over_at`). A closure of the body that runs a parameter of its own
+  (`|u: fn()| u()`) can run each value of the interface there (`Handlers::any_run_at`).
+
+An item value (`let k = go`) gets the errors for the worst function values, because code that the
+body does not follow can run it. This is the error that the same body has with the type itself.
+
+No rule of the spec changes.
+
+Limits:
+
+- A function type does not say what a closure holds. So an item value that forks with a value of a
+  function type is W0401, also for a closure that holds nothing nonportable.
+- The end of a block counts as a use of a `!Move` value. So
+  `let a = f(); h(&a); g()` with a `g` that resumes two times gets W0503.
+
+Tests: programs 506, 507 and 508, and `type_argument_kinds.rs` (4,152 programs). Its second test
+compares 960 generic functions with their copies for one `!Move` type.
+
+### Aborts that a generic callee catches as built (hole hunt round 85)
+
+`stops<T>` holds a value at an abort that its own handler catches. Its summary has the type
+parameter in `holds` and in `lost`, so a call with a linear type gets W0602. A generic caller
+of `stops` had the type parameter only in `holds`. Its summary has no abort (the abort does not
+leave `stops`), so its own callers got no error. Now the nodes of such held values are in
+`Handlers::lost_at`, and the part `lost` goes up through each caller.
+
+An item value of a generic function in a generic body (`let k = with; k(f, g, h)`) had the same
+problem for the part `held_over`. The body does not say which values the item gets, so the
+caller gets the error for the worst function values (`generic::item_values`). This is the limit
+of round 84 for item values, also through a generic body.
+
+No rule of the spec changes. Tests: program 509, and the fourth test of
+`type_argument_kinds.rs` (240 programs). Before the fix, 37 of them had no error and a run-time
+fault (56 before round 84).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

@@ -302,6 +302,16 @@ pub struct Run {
     /// the body (or of a callee) catches the abort. The run then stops where
     /// it waits, so also a task that the value joins can still run.
     pub rest_caught: bool,
+    /// The interface places that the function values use that the body gives
+    /// to the runs (`fn f(g, c) { g(|| print(c.n)) }`). The value can start
+    /// a task with such a value in a scope of its maker: a caller that knows
+    /// this task gives it these places (hole hunt round 83).
+    pub given: Wait,
+    /// The body changes a place after a run that gives a function value that
+    /// uses the place, or uses a place that the function value changes
+    /// (`g(|| print(n)); n += 1`). It is a race if a task of a scope of the
+    /// maker of the value runs the given value (hole hunt round 83).
+    pub given_race: bool,
     /// The interface places that are in conflict with a result of the value
     /// in the body or in its callees (`factgen::gret::held_over`): the body
     /// changes the place while it (or a task) holds the result, or it holds
@@ -992,6 +1002,19 @@ pub struct Summary {
     /// captures (plan stage F20, OL-NR-ptrfork): the branch runs on another
     /// thread, so a nonportable type argument is W0401 at a call.
     pub forks: BTreeSet<u32>,
+    /// The type parameters of the values that the body moves: a `!Move` type
+    /// argument is W0604 at a call (hole hunt round 84, issue #54).
+    pub relocates: BTreeSet<u32>,
+    /// The type parameters of `holds` whose value the body holds at a node
+    /// that can resume more than once: each resume runs with a copy, so a
+    /// `!Move` type argument is W0503 at a call (hole hunt round 84).
+    pub copied: BTreeSet<u32>,
+    /// A value of a type parameter that the body holds while it runs a value
+    /// of the interface (the parameter, or the capture with `true`) that can
+    /// abort or resume more than once: `let a = f(); g(); h(a)`. The body does
+    /// not know what `g` does, so a call checks the value that it gives (hole
+    /// hunt round 84).
+    pub held_over: BTreeSet<(u32, (u32, bool))>,
     /// The captures and upvars that the body uses.
     pub uses: BTreeSet<u32>,
     /// The captures and upvars that the body moves.
@@ -1073,6 +1096,10 @@ pub struct Summary {
     /// call whose local clause gives the callee a reference changes the
     /// places that the clause gives back (`clause::Handlers::back`).
     pub caller_muts: bool,
+    /// The body reads a place of a caller that it names through the result of
+    /// an operation of a caller (hole hunt round 82). An operation itself is
+    /// no such read: the caller knows what its clause reads.
+    pub caller_reads: bool,
     /// The body runs a function value that it does not know: code of a
     /// caller that is no value of its interface (a value from an `rc`
     /// object, the result of an extern function), also through a callee

@@ -848,6 +848,16 @@ pub fn ir_nonportable_params(table: &TyTable, t: TyId) -> std::collections::BTre
     out
 }
 
+/// The type parameters that make a value of the final type `t` `!Move`, as
+/// [`ir_nonportable_params`]. Empty if `t` is `!Move` with no type parameter.
+pub fn ir_immovable_params(table: &TyTable, t: TyId) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    if !ir_has(table, t, TyProp::Immovable) {
+        row_params_into(table, t, TyProp::Immovable, &mut out, 0);
+    }
+    out
+}
+
 /// Adds the type parameters of `t` in the parts that pass property `p` on.
 fn row_params_into(
     table: &TyTable,

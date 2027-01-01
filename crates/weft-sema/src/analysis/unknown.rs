@@ -241,6 +241,7 @@ pub fn code_of_caller(
     s.gives_frame = true;
     // It can change a place that a local clause gives back to it (stage R0h).
     s.caller_muts = true;
+    s.caller_reads = true;
     // A stated row: the code performs its effects (with no row the effects
     // of the value pass through, ADR 0005).
     for e in row.unwrap_or(&[]) {

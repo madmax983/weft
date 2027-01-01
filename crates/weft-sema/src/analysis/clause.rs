@@ -432,6 +432,11 @@ pub struct Handlers {
     /// with the places that the callee that ran the value accesses after the
     /// run (`crate::factgen::templates::rest_places`).
     pub rest_tasks: Vec<crate::factgen::templates::RestTask>,
+    /// The function values that the body gives to code of a caller (hole hunt
+    /// round 83).
+    pub given_values: Vec<super::tasks::GivenValue>,
+    /// The same of a callee, for a value of the interface of the body.
+    pub given_up: Vec<super::tasks::RawDuring>,
     /// The `Landing` node of each `handle` in the facts.
     pub landings: Vec<(HandlerId, weft_facts::NodeId)>,
     /// The state of the abort edge of the terminator that the analysis ran
@@ -440,6 +445,13 @@ pub struct Handlers {
     /// For each body of the program: the bodies whose parent it is. It is
     /// made once, at the first [`must_written`] that needs it.
     children: std::cell::OnceCell<Vec<Vec<BodyId>>>,
+    /// The orders of the blocks of each body that a run of the analysis
+    /// visited ([`Handlers::block_order`]).
+    orders: BTreeMap<BodyId, std::rc::Rc<super::BlockOrder>>,
+    /// The clauses whose continuation a capture of a closure of the program
+    /// holds ([`kont_clauses`]). It is made once, at the first
+    /// [`check_kont_escape`] that needs it.
+    kont_held: std::cell::OnceCell<BTreeSet<BodyId>>,
     /// For each body: the locals that a path from the entry to the
     /// terminator of each block can assign (one bit set for each block;
     /// `crate::factgen::handlers::unassigned`).
@@ -589,6 +601,12 @@ pub struct Handlers {
     /// The nodes of the values that a callee loses in an abort that a handler
     /// of the callee catches (`Summary::lost`, `Run::caught`).
     pub lost_at: BTreeSet<weft_facts::NodeId>,
+    /// The nodes of the values that a callee holds while it runs a value of
+    /// the interface of the body (`Summary::held_over`), with that value.
+    pub over_at: BTreeSet<(u32, bool, weft_facts::NodeId)>,
+    /// The moves of the value of a `handle` between two runs of its handled
+    /// body: facts of a linear value only.
+    pub result_moves: BTreeSet<(weft_facts::VarId, weft_facts::NodeId)>,
     /// The places of the parts `self_read` of the callees, at the nodes of
     /// their calls (`Summary::self_read`).
     pub self_reads: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
@@ -751,6 +769,9 @@ pub struct Handlers {
     /// itself can change a place that a clause of a caller gives back, so
     /// its summary gets `caller_muts` too (`Emitted::caller_muts`).
     pub caller_muts_at: BTreeSet<weft_facts::NodeId>,
+    /// The run nodes that apply a summary with the part `caller_reads` (hole
+    /// hunt round 82).
+    pub caller_reads_at: BTreeSet<weft_facts::NodeId>,
     /// The run nodes that apply the summary of a function or a closure with
     /// the part `unknown_runs` (plan stage R0i fix): the body runs a
     /// function value that it does not know through its callee, so its
@@ -774,6 +795,10 @@ pub struct Handlers {
     /// The nodes where the closure bodies of the component run a value of the
     /// interface, with the value (`factgen::gret::finish`).
     pub inner_run_at: Vec<(u32, bool, weft_facts::NodeId)>,
+    /// The nodes of `inner_run_at` where a closure body runs a parameter of
+    /// its own (`|u: fn()| u()`): the run of the closure can give it each
+    /// value of the interface (hole hunt round 84).
+    pub any_run_at: BTreeSet<weft_facts::NodeId>,
     /// The same for the clauses inside the closure bodies, with the clause:
     /// the value runs at each node that runs the clause.
     pub inner_clause_at: Vec<(BodyId, (u32, bool, weft_facts::NodeId))>,
@@ -790,6 +815,9 @@ pub struct Handlers {
     /// The pairs of `Summary::self_kept` of the closures that the body runs,
     /// in the places of the body.
     pub inner_kept: BTreeSet<super::apply::Pair>,
+    /// The pairs of a change through the result of an operation of a caller
+    /// that a callee of the body gives on (hole hunt round 82).
+    pub inner_caller: BTreeSet<super::apply::Pair>,
     /// The function body whose own nodes the fact generation makes now, if
     /// it makes them (`apply::Passed`). A call there can give a pair of
     /// `Summary::self_kept` of one parameter to the caller of the body.
@@ -971,6 +999,28 @@ fn resumes_kont<'f>(
     false
 }
 
+/// The clauses whose continuation a `Kont` capture of a closure of the
+/// program holds ([`kont_capture_clause`]). Only such a capture makes
+/// [`resumes_kont`] true: for another clause it is false for each value.
+fn kont_clauses(p: &Program) -> BTreeSet<BodyId> {
+    let mut out = BTreeSet::new();
+    for (ci, d) in p.closures.iter().enumerate() {
+        let Ok(c) = u32::try_from(ci) else {
+            continue;
+        };
+        for (k, cap) in d.captures.iter().enumerate() {
+            if cap.mode != weft_ir::CaptureMode::Kont {
+                continue;
+            }
+            let of = u32::try_from(k)
+                .ok()
+                .and_then(|k| kont_capture_clause(p, weft_ir::ClosureId(c), k));
+            out.extend(of);
+        }
+    }
+    out
+}
+
 /// True if value `v` holds a function value that can resume the
 /// continuation of clause `cb` ([`resumes_kont`]).
 fn holds_kont(p: &Program, cb: BodyId, v: &Tree, st: &State) -> bool {
@@ -991,6 +1041,17 @@ fn check_kont_escape(
 ) {
     let p = cx.p;
     if p.body(cb).and_then(|b| b.kont).is_none() {
+        return;
+    }
+    // No closure captures the continuation of `cb`: no value can resume it,
+    // and the tests below all give false. A clause runs at each perform,
+    // and the tests read each local of the state.
+    if !cx
+        .hx
+        .kont_held
+        .get_or_init(|| kont_clauses(p))
+        .contains(&cb)
+    {
         return;
     }
     let Some(d) = p.handlers.get(h.index()) else {
@@ -1223,6 +1284,16 @@ fn given_back(resumed: &Tree, landed: &BTreeMap<BodyId, Tree>, cb: BodyId) -> Tr
 }
 
 impl Handlers {
+    /// The orders of the blocks of body `b` with the id `id`
+    /// ([`super::BlockOrder`]), made at the first run of the body.
+    pub fn block_order(&mut self, id: BodyId, b: &weft_ir::Body) -> std::rc::Rc<super::BlockOrder> {
+        std::rc::Rc::clone(
+            self.orders
+                .entry(id)
+                .or_insert_with(|| std::rc::Rc::new(super::BlockOrder::of(b))),
+        )
+    }
+
     /// What the runs of handler `h` found, if a run found something.
     pub fn info(&self, h: HandlerId) -> Option<&Info> {
         self.info.get(&h)

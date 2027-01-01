@@ -230,6 +230,15 @@ pub fn summarize(
             .extend(r.deep.iter().filter_map(|&q| place(q)));
     }
     changed.self_kept = group_pairs(fv.self_kept, &place);
+    // A change through the result of an operation of a caller (hole hunt
+    // round 82): a clause can give back the place of a parameter.
+    let pairs = fv.caller_kept.iter();
+    let pairs = pairs.filter_map(|&(m, k, how)| Some((place(m)?, place(k)?, how)));
+    let param = |p: &IPlace| matches!(p.root, IRoot::Param(_) | IRoot::Held(_));
+    let with_caller = |a: &IPlace, b: &IPlace| a.root == IRoot::Caller && param(b);
+    changed
+        .self_kept
+        .extend(pairs.filter(|(m, k, _)| with_caller(m, k) || with_caller(k, m)));
     for r in &mut runs {
         r.then = fv.then_runs.contains(&(r.param, r.capture));
         r.before = fv.before_runs.contains(&(r.param, r.capture));
@@ -248,14 +257,21 @@ pub fn summarize(
     // The tasks that run while the body runs a value of its interface as
     // plain code (stage R0e fix, OR7): the places of a parameter and of an
     // `rc` group (a caller gives the others).
-    apply_during(&mut runs, fv.during, &|q: &PlaceId| {
-        place(*q).filter(|ip| matches!(ip.root, IRoot::Param(_) | IRoot::Held(_) | IRoot::Group(_)))
-    });
+    apply_during(
+        &mut runs,
+        fv.during,
+        &|q: &PlaceId| {
+            place(*q)
+                .filter(|ip| matches!(ip.root, IRoot::Param(_) | IRoot::Held(_) | IRoot::Group(_)))
+        },
+        &|q| of_caller(facts, roots, *q),
+    );
     changed.multi |= fv.code_multi;
     changed.unknown_runs |= fv.code_unknown;
     changed.dups = super::dups::dups_of(ir, tys, fv, entry);
     changed.op_places = op_places(fv.op_places, &run_place);
     changed.caller_muts |= fv.caller_muts;
+    changed.caller_reads |= fv.caller_reads;
     for r in &runs {
         super::sig::join_run(&mut changed.runs, r);
     }
@@ -612,34 +628,61 @@ fn apply_hows(
     }
 }
 
+/// True if fact place `q` is a place of a caller that the body cannot name.
+fn of_caller(facts: &FnFacts, roots: &Roots, q: PlaceId) -> bool {
+    let info = facts.places.get(facts.wild_base(q).unwrap_or(q).index());
+    info.is_some_and(|i| {
+        matches!(
+            roots.role(i.root),
+            Some(crate::factgen::alpha::Role::Caller)
+        )
+    })
+}
+
 /// The part `during` of each plain run of `runs` from the tasks of the body
 /// that run at its run nodes (`during`, stage R0e fix, OR7); `iface` maps a
 /// place of the facts to the interface. A place with no interface place is
 /// a place of the body only: a caller cannot give it to the value. A run of
-/// a result of the value gets the places too.
+/// a result of the value gets the places too. `caller` is true for a place of
+/// a caller, which the part `over` can have (hole hunt round 82).
 fn apply_during(
     runs: &mut [super::summary::Run],
     during: &[crate::analysis::tasks::RawDuring],
     iface: &dyn Fn(&PlaceId) -> Option<IPlace>,
+    caller: &dyn Fn(&PlaceId) -> bool,
 ) {
+    let over = |q: &PlaceId| {
+        if caller(q) {
+            return Some(IPlace {
+                root: IRoot::Caller,
+                steps: Vec::new(),
+            });
+        }
+        iface(q)
+    };
     for d in during {
         for r in runs
             .iter_mut()
             .filter(|r| r.param == d.param && r.capture == d.capture)
         {
             r.rest_caught |= d.caught;
+            r.given_race |= d.given_race;
             for (have, more) in [
                 (&mut r.during.writes, &d.writes),
                 (&mut r.during.reads, &d.reads),
                 (&mut r.rest.writes, &d.rest_writes),
                 (&mut r.rest.reads, &d.rest_reads),
-                (&mut r.over, &d.over),
+                (&mut r.given.writes, &d.given_writes),
+                (&mut r.given.reads, &d.given_reads),
                 (&mut r.later, &d.later),
             ] {
                 have.extend(more.iter().filter_map(iface));
                 have.sort();
                 have.dedup();
             }
+            r.over.extend(d.over.iter().filter_map(over));
+            r.over.sort();
+            r.over.dedup();
             // A value that the body also runs as a task (#78 item 2): a
             // caller applies such a run at the task nodes of the call only,
             // and does not check its part `during` there. The places of the
@@ -818,9 +861,15 @@ pub struct FnParts<'a> {
     /// The pairs of the closures that the body makes (`Summary::cap_kept`),
     /// in the places of the body.
     pub made_kept: &'a [super::apply::Pair],
+    /// The pairs of the changes through the result of an operation of a caller
+    /// (`Summary::self_kept`, hole hunt round 82).
+    pub caller_kept: &'a [super::apply::Pair],
     /// A call of the body passes on the part `caller_muts` of its callee
     /// (stage R0h fix).
     pub caller_muts: bool,
+    /// The body, or a callee of it, reads a place through the result of an
+    /// operation of a caller (`Summary::caller_reads`).
+    pub caller_reads: bool,
     /// The runs of the function values of the interface.
     pub runs: &'a [(crate::analysis::transfer::RunOf, bool)],
     /// The state at each `Return`.
@@ -1111,6 +1160,8 @@ fn runs_of(
             },
             rest: super::summary::Wait::default(),
             rest_caught: false,
+            given: super::summary::Wait::default(),
+            given_race: false,
             over: Vec::new(),
             later: Vec::new(),
             via_only: r.via_only,
@@ -3211,6 +3262,10 @@ pub fn closure(
     out.task_effects.clone_from(fv.task_effects);
     // A run of a value that the closure does not know (plan stage R0i-b).
     out.unknown_runs = fv.code_unknown;
+    // A run of the closure passes the change on to the callers of its maker
+    // (hole hunt round 82).
+    out.caller_muts = fv.caller_muts;
+    out.caller_reads = fv.caller_reads;
     out.op_places = op_places(fv.op_places, &|q| {
         closure_place(ir, facts, roots, body, q, true).map(|x| x.0)
     });
@@ -3385,6 +3440,18 @@ pub fn closure(
             out.cap_kept.push((im, ik, how));
         }
     }
+    for &(m, k, how) in fv.caller_kept {
+        let at = |q| closure_place(ir, facts, roots, body, q, true).map(|x| x.0);
+        let (Some(im), Some(ik)) = (at(m), at(k)) else {
+            continue;
+        };
+        let with_caller = |a: &IPlace, b: &IPlace| {
+            a.root == IRoot::Caller && (capture(&b.root) || param(&b.root))
+        };
+        if with_caller(&im, &ik) || with_caller(&ik, &im) {
+            out.self_kept.push((im, ik, how));
+        }
+    }
     for x in [&mut out.self_kept, &mut out.cap_kept] {
         x.sort();
         x.dedup();
@@ -3418,7 +3485,9 @@ pub fn closure(
         apply_hows(&mut out.runs, fv.task_hows, &iface);
         // The tasks that run while the body runs a value of its interface
         // as plain code (stage R0e fix, OR7), as in [`summarize`].
-        apply_during(&mut out.runs, fv.during, &iface);
+        apply_during(&mut out.runs, fv.during, &iface, &|q| {
+            of_caller(facts, roots, *q)
+        });
         for u in fv.maker_uses {
             let Some(ip) = iface(&u.place) else {
                 continue;
