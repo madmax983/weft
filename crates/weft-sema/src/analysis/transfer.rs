@@ -6417,7 +6417,11 @@ fn task_unsafe(cx: &mut Cx<'_>, fv: &FnVal) -> bool {
         | FnVal::CaptureResult(_)
         | FnVal::Unknown => return false,
     };
-    sum.is_none_or(|s| !s.muts.is_empty() || !s.lends.is_empty() || !s.puts.is_empty())
+    // A change of a closure that the callee gives back counts too, as before
+    // the part `row_muts`.
+    sum.is_none_or(|s| {
+        !s.muts.is_empty() || !s.row_muts.is_empty() || !s.lends.is_empty() || !s.puts.is_empty()
+    })
 }
 
 thread_local! {
@@ -11576,8 +11580,21 @@ fn apply_value_at(
                 data_places.dedup();
             }
             let gets_places = !data_places.is_empty();
+            // The values that each argument holds, and what their runs give
+            // back (`with_results`): the code can run each one, so each one
+            // is a value of the argument (its operand, its task, `via`). A
+            // closure that a callee made, also one that a run of such a
+            // value gives back, has the environment of the argument.
+            let mut arg_all: Vec<BTreeSet<FnVal>> = Vec::new();
+            if let Given::Args(args) = given {
+                for a in args {
+                    let own = reach_fns(cx, body, st, a)?;
+                    let a_env: Vec<PlaceId> = reach_refs(cx, body, st, a)?.into_iter().collect();
+                    arg_all.push(with_results(cx, Run0 { env: &a_env, ..r }, own)?);
+                }
+            }
             let mut as_tasks = false;
-            for g in &reach {
+            for g in reach.iter().chain(arg_all.iter().flatten()) {
                 if matches!(g, FnVal::Unknown) {
                     continue;
                 }
@@ -11594,25 +11611,22 @@ fn apply_value_at(
             let mut fn_args: BTreeSet<u32> = BTreeSet::new();
             let mut all_places: Vec<PlaceId> = Vec::new();
             if let (true, Given::Args(args)) = (as_tasks, given) {
-                for (k, a) in args.iter().enumerate() {
+                for (k, all) in arg_all.iter().enumerate().take(args.len()) {
                     let k = u32::try_from(k).unwrap_or(u32::MAX);
-                    for f in reach_fns(cx, body, st, a)? {
+                    for f in all {
                         fn_args.insert(k);
-                        arg_of.entry(f).or_insert(k);
+                        arg_of.entry(f.clone()).or_insert(k);
                     }
                 }
                 all_places.clone_from(&data_places);
             }
             // The code of a clause has no operand of its own: a value runs
             // with the operand of the argument that gives it (stage R0h).
-            let mut src_of: BTreeMap<FnVal, Operand> = BTreeMap::new();
-            if let (Some(_), Given::Args(args)) = (op, given) {
-                for a in args {
-                    for f in reach_fns(cx, body, st, a)? {
-                        src_of.entry(f).or_insert_with(|| a.clone());
-                    }
-                }
-            }
+            // A closure that a callee made (`FnVal::Made`) holds its
+            // environment in its value: it runs with the operand of the
+            // argument that holds it, not with the operand of the code. Two
+            // arguments that hold one such value can have two environments,
+            // which one operand does not give.
             // The code can run what each value gives back too (issue #144):
             // a run of a parameter of the summary runs the value only.
             let mut env: BTreeSet<PlaceId> = BTreeSet::new();
@@ -11622,6 +11636,27 @@ fn apply_value_at(
                 }
             }
             let env: Vec<PlaceId> = env.into_iter().collect();
+            // The operand of each value (`arg_all`).
+            let mut src_of: BTreeMap<FnVal, Operand> = BTreeMap::new();
+            if let Given::Args(args) = given {
+                let mut made_args: BTreeMap<FnVal, usize> = BTreeMap::new();
+                for (a, all) in args.iter().zip(&arg_all) {
+                    let own = reach_fns(cx, body, st, a)?;
+                    for f in all {
+                        if matches!(f, FnVal::Made(..)) {
+                            *made_args.entry(f.clone()).or_default() += 1;
+                        } else if op.is_none() || !own.contains(f) {
+                            continue;
+                        }
+                        src_of.entry(f.clone()).or_insert_with(|| a.clone());
+                    }
+                }
+                if made_args.values().any(|&n| n > 1) {
+                    return Err(AlphaError::Later(
+                        "two arguments of code of a caller hold one closure that a callee made: one operand does not give the two environments (corpus 471)",
+                    ));
+                }
+            }
             let reach_runs = with_results(cx, Run0 { env: &env, ..r }, reach.clone())?;
             for g in &reach_runs {
                 if matches!(g, FnVal::Unknown) {
@@ -11669,6 +11704,9 @@ fn apply_value_at(
                     FnVal::CaptureResult(i) => Some((*i, true, true)),
                     _ => None,
                 };
+                // Only a value that the argument holds itself: a value that a
+                // run of it gives back (`arg_all`) has no `via`, so a caller
+                // that knows the code keeps the worst way for its runs.
                 if let (Some((value, capture, result)), Given::Args(args)) = (code, given) {
                     for (k, a) in args.iter().enumerate() {
                         if reach_fns(cx, body, st, a)?.contains(g) {

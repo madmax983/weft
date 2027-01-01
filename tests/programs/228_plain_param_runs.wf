@@ -9,7 +9,9 @@ fn pick2(f: fn() -> fn()) -> fn() { f() }
 fn run_res(f: fn() -> fn()) { let h = f()
     h() }
 fn ap(f: fn() -> fn()) { run_res(f) }
-fn give(g: fn(fn() -> fn())) { g(mk) }
+// Code of a caller can run on another task what `mk` gives back, as it can
+// run `rep_log` itself (`fn(g: fn(fn())) { g(rep_log) }`).
+fn give(g: fn(fn() -> fn())) { g(mk) }   //~ W0314
 
 // `pick2` runs `mk` only: no error.
 fn not_run_ok() {

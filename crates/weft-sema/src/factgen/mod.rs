@@ -909,6 +909,9 @@ pub struct Emitted {
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`).
     pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
+    /// The places that a callee changes only in its row
+    /// (`Handlers::row_muts_at`).
+    pub row_muts_at: std::collections::BTreeSet<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The site and the counts of each node that performs an effect through
     /// the row (`perform_sites`).
     pub perform_sites: crate::analysis::summarize::PerformSites,
@@ -1976,6 +1979,7 @@ pub fn emit_parts(
         value_lends,
         cap_given: hx.cap_given.clone(),
         row_only_at: hx.row_only_at.clone(),
+        row_muts_at: hx.row_muts_at.clone(),
         caller_muts: hx.caller_muts_at.iter().any(|n| n.index() < entry_nodes),
         made: unions.remove(&entry).map(|mut u| {
             u.join(&made_in_clauses);
@@ -4568,6 +4572,7 @@ fn closure_summary(
             cap_callers: &hx.cap_callers,
             cap_given: &hx.cap_given,
             row_only_at: &hx.row_only_at,
+            row_muts_at: &hx.row_muts_at,
             perform_sites: &perform_sites(&hx, &facts, &table),
             joins: &joins,
             abort_joins: &abort_joins,
@@ -5129,6 +5134,7 @@ fn merge_handlers(
     into.cap_callers.append(&mut from.cap_callers);
     into.cap_given.append(&mut from.cap_given);
     into.row_only_at.append(&mut from.row_only_at);
+    into.row_muts_at.append(&mut from.row_muts_at);
     into.perform_counts.append(&mut from.perform_counts);
     into.maybe_runs.append(&mut from.maybe_runs);
     into.repeat_runs.append(&mut from.repeat_runs);

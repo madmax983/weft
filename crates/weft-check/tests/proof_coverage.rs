@@ -279,7 +279,7 @@ use weft_sema::Options;
 /// The program 446 (the properties of the parts of a value) adds 47.
 /// The program 470 (the places of a callback result) adds 12.
 /// The program 493 (the places behind a callback result) adds 16.
-const BORROWING_BODIES: usize = 9508;
+const BORROWING_BODIES: usize = 9561;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -429,7 +429,7 @@ const BORROWING_BODIES: usize = 9508;
 /// The program 446 (the properties of the parts of a value) adds 34.
 /// The program 470 (the places of a callback result) adds 15.
 /// The program 493 (the places behind a callback result) adds 21.
-const EFFECTS_BODIES: usize = 9786;
+const EFFECTS_BODIES: usize = 9849;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -656,7 +656,7 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The program 446 (the properties of the parts of a value) adds 34.
 /// The program 470 (the places of a callback result) adds 12.
 /// The program 493 (the places behind a callback result) adds 16.
-const PROVED_BODIES: usize = 8950;
+const PROVED_BODIES: usize = 9003;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -819,7 +819,7 @@ const PROVED_BODIES: usize = 8950;
 /// The program 446 (the properties of the parts of a value) adds 29.
 /// The program 470 (the places of a callback result) adds 8.
 /// The program 493 (the places behind a callback result) adds 8.
-const PROVED_FUNCTIONS: usize = 4196;
+const PROVED_FUNCTIONS: usize = 4235;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker

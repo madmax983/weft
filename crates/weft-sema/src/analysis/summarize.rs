@@ -347,7 +347,44 @@ pub fn summarize(
             changed.caller_muts = true;
         }
     }
+    // A closure that a callee gives back changes these places when it
+    // runs. A body that gives the closure on has them in its row too, as
+    // for an effect that is only in the row (issue #187).
+    for &(n, m) in fv.row_muts_at {
+        if n.index() >= nodes {
+            continue;
+        }
+        let base = facts.wild_base(m).unwrap_or(m);
+        if let Some(mp) = interface_place(facts, roots, entry, sig, &owned, base) {
+            changed.row_muts.push(mp);
+        }
+    }
+    // A place that the body lends at a node of its own (`lends_mut`) and
+    // that only `row_muts` names: the call changes it, as before the part
+    // `row_muts`. So the summary covers each change of the body (the
+    // summary check, gap 3).
+    let lent: Vec<IPlace> = facts
+        .lends_mut
+        .iter()
+        .filter(|(n, _)| n.index() < nodes)
+        .filter_map(|&(_, m)| {
+            let base = facts.wild_base(m).unwrap_or(m);
+            interface_place(facts, roots, entry, sig, &owned, base).map(|x| x.0)
+        })
+        .collect();
+    // One place is at or below the other.
+    let below = |a: &IPlace, b: &IPlace| a.root == b.root && a.steps.starts_with(&b.steps);
+    let near = |a: &IPlace, b: &IPlace| below(a, b) || below(b, a);
+    let kept: Vec<(IPlace, u32)> = changed
+        .row_muts
+        .iter()
+        .filter(|(rp, _)| lent.iter().any(|l| near(l, rp)))
+        .cloned()
+        .collect();
+    changed.muts.extend(kept);
     changed.muts.sort();
+    changed.row_muts.sort();
+    changed.row_muts.dedup();
     changed.muts.dedup();
     if comp.len() == 1 {
         ret_locals(ir, facts, roots, fv, entry, nodes, &mut changed);
@@ -842,6 +879,9 @@ pub struct FnParts<'a> {
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`): the body does not perform it there.
     pub row_only_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, String)>,
+    /// The places that a callee changes only in its row
+    /// (`Handlers::row_muts_at`): the row of the body names them too.
+    pub row_muts_at: &'a std::collections::BTreeSet<(weft_facts::NodeId, PlaceId)>,
     /// The site of each node that performs an effect through the row, with
     /// the counts of `Handlers::perform_counts` ([`PerformSites`]).
     pub perform_sites: &'a PerformSites,
@@ -2376,7 +2416,7 @@ fn made_effects(
     for f in fns {
         if let super::summary::RetFn::Made(c) = f {
             if let Ok(cs) = sums.closure(*c) {
-                for (m, _) in &cs.muts {
+                for (m, _) in cs.muts.iter().chain(&cs.row_muts) {
                     let (k, wild) = match m.root {
                         IRoot::CaptureHeld(k) => (k, false),
                         IRoot::CaptureDeep(k) => (k, true),
@@ -2404,9 +2444,9 @@ fn made_effects(
                             }
                             _ => continue,
                         };
-                        changed.muts.push((ip, idx));
+                        changed.row_muts.push((ip, idx));
                         if let Some(root) = deep {
-                            changed.muts.push((IPlace::wild(root), idx));
+                            changed.row_muts.push((IPlace::wild(root), idx));
                         }
                     }
                 }
@@ -2535,6 +2575,7 @@ fn ret_locals(
     changed: &mut Inferred,
 ) {
     let stores = !changed.muts.is_empty()
+        || !changed.row_muts.is_empty()
         || !changed.puts.is_empty()
         || !changed.put_fns.is_empty()
         || !changed.lends.is_empty()
@@ -3010,6 +3051,13 @@ pub fn closure(
     }
     out.muts.sort();
     out.muts.dedup();
+    // The changes of a closure that a callee of the body gives back
+    // (`Handlers::row_muts_at`): only in the row, as for a function.
+    for &(_, m) in fv.row_muts_at {
+        out.row_muts.extend(place(m));
+    }
+    out.row_muts.sort();
+    out.row_muts.dedup();
     let mut reads: Vec<IPlace> = facts
         .reads_at
         .iter()

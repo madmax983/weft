@@ -30,7 +30,9 @@ mod through_a_list {
         let l = [&w]
         let k = [&w[0]]
         let z = mk(&l, &k) //~ W0312
-        z() //~ W0301
+        // The call of `mk` only makes the closure (corpus 471): W0312 above
+        // rejects the alias, and the run gives no second error.
+        z()
     }
 
     fn ok() {

@@ -2888,6 +2888,12 @@ pub fn copied_alias(
     for (p, idx) in muts(cx, sum, s)? {
         cx.facts.call_mut.push((n, p, idx));
     }
+    // The changes of a closure that the callee gives back (`Summary::row_muts`).
+    for (m, idx) in &sum.row_muts {
+        for p in places(cx, s, m, Base::Args)? {
+            cx.facts.call_mut.push((n, p, *idx));
+        }
+    }
     for l in &sum.lends {
         if s.local_ops && !sum.code_lends.contains(l) {
             continue;
@@ -3062,7 +3068,35 @@ pub fn main(
         }
     }
     let muts_len = cx.facts.call_mut.len();
-    let changed = muts(cx, sum, s)?;
+    let mut changed = muts(cx, sum, s)?;
+    // The changes that are only in the row of the callee (`Summary::row_muts`):
+    // a closure that the callee gives back changes them when it runs. The
+    // node does not change them. Two exceptions keep the checks of the row,
+    // as before the part `row_muts`: the node changes a place of a
+    // `@ shared` parameter (the body must not give back a closure that
+    // changes it, W0402), and a place that the stated row of the body does
+    // not name (W0703). A node of a clause body changes them too: the copy
+    // of the clause at the node that runs it takes only `mutates_at`, so the
+    // row of the function keeps them (W0701), as before the part.
+    let in_clause = crate::factgen::handlers::clause_chain(cx.p, site.body).is_some();
+    let mut row_only = Vec::new();
+    for (m, idx) in &sum.row_muts {
+        for p in places(cx, s, m, Base::Args)? {
+            cx.hx.row_muts_at.insert((n, p));
+            let facts = &*cx.facts;
+            let shared = facts
+                .shared_root
+                .iter()
+                .any(|&r| at_or_below(facts, p, r) || at_or_below(facts, r, p));
+            let unstated = facts.has_signature
+                && !facts.declared_mut.iter().any(|&d| at_or_below(facts, p, d));
+            if shared || unstated || in_clause {
+                changed.push((p, *idx));
+            } else {
+                row_only.push((p, *idx));
+            }
+        }
+    }
     self_reads(cx, n, sum, s, site)?;
     // A callee that runs a function value that it does not know: the body
     // runs it too (part `unknown_runs`, plan stage R0i fix). Code of a
@@ -3091,6 +3125,19 @@ pub fn main(
                 crate::roots::STORED
             } else {
                 own_env(cx.facts, p, as_given(idx))
+            };
+            cx.facts.call_mut.push((n, p, root));
+        }
+    }
+    // The changes that are only in the row of the callee are no
+    // `mutates_at`. But the closure can see two arguments as two places: the
+    // alias check of the call (`call_mut`, W0312) keeps them.
+    for &(p, idx) in &row_only {
+        if item || run {
+            let root = if in_env(cx.facts, p) {
+                crate::roots::STORED
+            } else {
+                as_given(idx)
             };
             cx.facts.call_mut.push((n, p, root));
         }

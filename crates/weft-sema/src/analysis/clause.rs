@@ -379,6 +379,10 @@ pub struct Handlers {
     /// `Summary::row_only`): a local handler of the effect runs no clause
     /// there, and the summary of the body does not perform it.
     pub row_only_at: BTreeSet<(weft_facts::NodeId, String)>,
+    /// The places that a callee changes only in its row (`Summary::row_muts`):
+    /// a closure that the callee gives back changes them when it runs. The
+    /// node does not change them, but the row of the body names them.
+    pub row_muts_at: BTreeSet<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// For each node and each effect that the node performs through the row:
     /// how many times the node performs it, and the order of its operations
     /// ([`SiteCount`]). A node with no entry can perform the effect zero

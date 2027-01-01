@@ -656,6 +656,11 @@ pub struct Inferred {
     /// The places that the body changes, each with the callee root index of
     /// its parameter.
     pub muts: Vec<(IPlace, u32)>,
+    /// The places that a closure that the body gives back or stores changes
+    /// when it runs (`summarize::made_effects`). They are only in the row:
+    /// the call of the body does not change them. The run of the closure
+    /// changes them.
+    pub row_muts: Vec<(IPlace, u32)>,
     /// The effects that the body performs through a capability of a caller.
     pub named: BTreeSet<String>,
     /// The effects of `named` that the body or a callee performs (issue
@@ -960,6 +965,7 @@ impl Inferred {
     /// places that it covers.
     pub fn join(&mut self, o: &Self) -> bool {
         let mut grew = join_muts(&mut self.muts, &o.muts);
+        grew |= join_muts(&mut self.row_muts, &o.row_muts);
         for n in &o.named {
             grew |= self.named.insert(n.clone());
         }
@@ -1142,6 +1148,7 @@ impl Inferred {
         }
         if grew {
             self.muts.sort();
+            self.row_muts.sort();
         }
         grew
     }
@@ -1529,6 +1536,7 @@ pub fn build(
         }
     }
     s.muts.clone_from(&inf.muts);
+    s.row_muts.clone_from(&inf.row_muts);
     s.row_bounds.clone_from(&inf.row_bounds);
     s.held_results.clone_from(&inf.held_results);
     // An effect that is only in the row (a closure that the body gives back
@@ -1715,7 +1723,8 @@ pub fn to_effect_sig(prog: &crate::Program, sum: &Summary) -> EffectSig {
         ..EffectSig::default()
     };
     let most = crate::infer::SIG_PLACE_STEPS as usize;
-    for (m, _) in &sum.muts {
+    // A change of a closure that the body gives back is in the row too.
+    for (m, _) in sum.muts.iter().chain(&sum.row_muts) {
         let name = |i: u32| {
             sum.params
                 .get(i as usize)
