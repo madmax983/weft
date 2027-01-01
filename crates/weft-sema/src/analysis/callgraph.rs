@@ -214,6 +214,7 @@ fn stated(
     out.self_kept.clone_from(&body.self_kept);
     out.row_refs.clone_from(&body.row_refs);
     out.caller_muts = body.caller_muts;
+    out.caller_reads = body.caller_reads;
     out.unknown_runs = body.unknown_runs;
     out.dups.clone_from(&body.dups);
     out.op_places.clone_from(&body.op_places);
@@ -290,6 +291,7 @@ fn summary_of(
             sum.self_kept = inf.self_kept.iter().cloned().collect();
             sum.row_refs.clone_from(&inf.row_refs);
             sum.caller_muts = inf.caller_muts;
+            sum.caller_reads = inf.caller_reads;
             sum.unknown_runs = inf.unknown_runs;
             sum.dups = inf.dups.iter().copied().collect();
             sum.op_places.clone_from(&inf.op_places);
@@ -585,6 +587,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                             &e.aborts,
                             &super::summarize::FnParts {
                                 self_kept: &e.self_kept,
+                                caller_kept: &e.caller_kept,
                                 made_kept: &[],
                                 runs: &e.runs,
                                 returns: &e.returns,
@@ -596,6 +599,7 @@ pub fn infer(a: &Analysis, built: &Built, limit: Option<usize>) -> Inference {
                                 dup_args: &e.dup_args,
                                 op_places: &e.op_places,
                                 caller_muts: e.caller_muts,
+                                caller_reads: e.caller_reads,
                                 made: e.made.as_ref(),
                                 run_nodes: &[],
                                 run_multi: &[],

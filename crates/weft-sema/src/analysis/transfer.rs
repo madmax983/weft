@@ -3468,6 +3468,8 @@ pub struct Applied {
     /// The values of the arguments of a run (part `runs`) that hold a `once`
     /// closure: the run moves them, and a run again uses them (W0502).
     pub once_args: Vec<(BodyId, Operand)>,
+    /// The body gives the value to code of a caller (hole hunt round 83).
+    pub to_code: bool,
     /// The run happens again at the `Ret` node (a value that runs another
     /// value `Many` times, OR3).
     pub again: bool,
@@ -3555,6 +3557,13 @@ pub struct Applied {
     pub rest_reads: Vec<PlaceId>,
     /// `Run::rest_caught` of the callee.
     pub rest_caught: bool,
+    /// The places that the function values change that the body gives to a run
+    /// (`super::summary::Run::given`).
+    pub given_writes: Vec<PlaceId>,
+    /// The places that these function values read.
+    pub given_reads: Vec<PlaceId>,
+    /// `super::summary::Run::given_race`.
+    pub given_race: bool,
     /// The places that the callee changes while it holds a result of the
     /// value (`Run::over`).
     pub over: Vec<PlaceId>,
@@ -4415,6 +4424,19 @@ impl Apps {
             }
         }
         apps
+    }
+
+    /// Adds the places of the function values that the callee gives to a run
+    /// (`Run::given`, `Run::given_race`) to the app of value `g`.
+    fn add_given(&mut self, g: &FnVal, (writes, reads): (&[PlaceId], &[PlaceId]), race: bool) {
+        if let Some(a) = self.seen.get(g).and_then(|&k| self.out.get_mut(k)) {
+            a.given_race |= race;
+            for (have, more) in [(&mut a.given_writes, writes), (&mut a.given_reads, reads)] {
+                have.extend(more.iter().copied());
+                have.sort();
+                have.dedup();
+            }
+        }
     }
 
     /// Adds the places that the callee accesses after a run (`Run::rest`)
@@ -5396,31 +5418,6 @@ fn note_back(
             cx.hx.back_sure.insert(inst, outer);
         }
         Some(b) => {
-            // A callee that changes a place of a caller and that gets a
-            // place in an argument too can hold a reference into that place
-            // while it changes it through the reference of the clause: the
-            // two places can be one, and its own facts do not see it (stage
-            // R0h fix, the review of R0h: `r39_two_level_param`).
-            if callee_caller_muts(cx, body, st, &t)? {
-                cx.hx.back_busy = true;
-                let gv = super::clause::given(cx, body, block, st, &t);
-                cx.hx.back_busy = false;
-                // The body of a function value checks a plain argument against
-                // the reference of the clause itself: only the environment
-                // of a value counts here.
-                let gv = gv?;
-                let alias = gv.roots.iter().any(|&(q, _)| {
-                    !gv.plain.contains(&q)
-                        && cx
-                            .facts
-                            .places
-                            .get(q.index())
-                            .is_some_and(|i| b.named.contains(&i.root))
-                });
-                if alias {
-                    return Err(AlphaError::Later(super::clause::GIVES_BACK));
-                }
-            }
             let mut sure = b.places.clone();
             if !b.gets {
                 sure.retain(|q| {
@@ -5437,53 +5434,6 @@ fn note_back(
         None => return Err(AlphaError::Later(super::clause::GIVES_BACK)),
     }
     Ok(())
-}
-
-/// True if the callee of call `t` can change a place of a caller (part
-/// `caller_muts`, or a change of a `Caller` place in the summary of a
-/// closure), in state `st` of body `body` (stage R0h fix). A value that the
-/// analysis does not know can.
-///
-/// # Errors
-///
-/// The errors of α.
-fn callee_caller_muts(
-    cx: &mut Cx<'_>,
-    body: BodyId,
-    st: &State,
-    t: &TermKind,
-) -> Result<bool, AlphaError> {
-    use super::summary::IRoot;
-    let does = |s: &super::summary::Summary| {
-        s.caller_muts || s.muts.iter().any(|(ip, _)| ip.root == IRoot::Caller)
-    };
-    match t {
-        TermKind::Call {
-            callee: weft_ir::Callee::Fn(f, _),
-            ..
-        } => Ok(cx.sums.get(*f).map_or(true, does)),
-        TermKind::Call {
-            callee: weft_ir::Callee::Value(v),
-            ..
-        } => {
-            let fns = reach_fns(cx, body, st, v)?;
-            if fns.is_empty() {
-                return Ok(true);
-            }
-            for g in &fns {
-                let sum = match g {
-                    FnVal::Closure(c) | FnVal::Made(c, _) => cx.sums.closure(*c).ok(),
-                    FnVal::Item(f, _) => cx.sums.get(*f).ok(),
-                    _ => None,
-                };
-                if sum.is_none_or(does) {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        _ => Ok(false),
-    }
 }
 
 /// True if code of a caller that runs the function value `fv` can race
@@ -7073,7 +7023,7 @@ fn via_kept(
                 }
                 let sigma = app.sigma.clone();
                 let kept = super::apply::kept_places(cx, &sigma, &kept)?;
-                let over = all_iplaces(cx, &sigma, &over)?;
+                let over = over_places(cx, &sigma, &over)?;
                 for g in &vals {
                     apps.add_kept(g, &kept);
                     apps.add_over(g, &over);
@@ -7584,6 +7534,25 @@ fn via_up(
     {
         return Ok(None);
     }
+    via_names(cx, run, runs, of, again)
+}
+
+/// The entries of `Run::via` of the body for the code of a caller that gets
+/// the value of `run` ([`via_up`]), for each value that `run` has. A closure
+/// `|| f()` runs in that code, so the code runs `f` too (hole hunt round 83:
+/// `ap(g, || f())` with `fn ap(g, x) { g(x) }`).
+///
+/// # Errors
+///
+/// The errors of `of`.
+fn via_names(
+    cx: &mut Cx<'_>,
+    run: &super::summary::Run,
+    runs: &[super::summary::Run],
+    of: &mut RunValues<'_>,
+    again: bool,
+) -> Result<Option<Vec<super::summary::Via>>, AlphaError> {
+    let known = |f: &FnVal| matches!(f, FnVal::Item(..) | FnVal::Closure(_) | FnVal::Made(_, _));
     let mut out = Vec::new();
     let mut named = !run.via.is_empty();
     for v in &run.via {
@@ -7946,6 +7915,30 @@ fn via_tasks(
     }
     out.sort_unstable();
     Ok(())
+}
+
+/// The places `over` of σ `sigma` (`Run::over`). A place of a caller can be
+/// each place that a local clause gives back (hole hunt round 82).
+///
+/// # Errors
+///
+/// The errors of σ.
+fn over_places(
+    cx: &mut Cx<'_>,
+    sigma: &super::apply::Sigma,
+    over: &[super::summary::IPlace],
+) -> Result<Vec<PlaceId>, AlphaError> {
+    let caller = |x: &super::summary::IPlace| x.root == super::summary::IRoot::Caller;
+    if !over.iter().any(caller) {
+        return all_iplaces(cx, sigma, over);
+    }
+    let own: Vec<_> = over.iter().filter(|x| !caller(x)).cloned().collect();
+    let mut out = all_iplaces(cx, sigma, &own)?;
+    out.push(cx.roots.caller(cx.facts));
+    out.extend(cx.hx.back_sure.get(&sigma.inst).into_iter().flatten());
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// How a callee runs the value of `run` at the same time as tasks of a scope
@@ -9265,7 +9258,7 @@ fn apply_runs(
         // The tasks of a scope of a maker that run the value: of the callee,
         // and of each value of the code of a caller that gets it (stage R0f).
         let mut maker_tasks = run.how.tasks.clone();
-        if run.via_only {
+        if !run.via.is_empty() {
             via_tasks(cx, run, runs, of, &mut maker_tasks)?;
         }
         // Issue #165: a value whose tasks only its own code makes
@@ -9375,6 +9368,9 @@ fn apply_runs(
         // 38): the code of the caller keeps its names for the callers.
         let up_too = if task && !run.via_only && !run.via.is_empty() {
             via_up(cx, run, runs, of, (&fns, true))?.unwrap_or_default()
+        } else if task && up.is_none() && !run.via.is_empty() {
+            // The values that a closure of the body runs in that code.
+            via_names(cx, run, runs, of, true)?.unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -9539,7 +9535,9 @@ fn apply_runs(
         // The places that the callee accesses after the run (`Run::rest`).
         let rest_writes = all_iplaces(cx, sigma, &run.rest.writes)?;
         let rest_reads = all_iplaces(cx, sigma, &run.rest.reads)?;
-        let over = all_iplaces(cx, sigma, &run.over)?;
+        let given_writes = all_iplaces(cx, sigma, &run.given.writes)?;
+        let given_reads = all_iplaces(cx, sigma, &run.given.reads)?;
+        let over = over_places(cx, sigma, &run.over)?;
         let later = all_iplaces(cx, sigma, &run.later)?;
         // A value that the callee only gives to code of a caller that the
         // run node knows runs as that code runs it: two tasks at one time if
@@ -9924,6 +9922,7 @@ fn apply_runs(
                 a.then |= run.then;
                 a.before |= run.before;
                 a.rest_caught |= run.rest_caught;
+                a.given_race |= run.given_race;
                 a.via_twice |= twice_via;
                 a.add_maker(&maker_tasks, maker_how.as_ref());
                 for (have, more) in [
@@ -9931,6 +9930,8 @@ fn apply_runs(
                     (&mut a.during_reads, &during_reads),
                     (&mut a.rest_writes, &rest_writes),
                     (&mut a.rest_reads, &rest_reads),
+                    (&mut a.given_writes, &given_writes),
+                    (&mut a.given_reads, &given_reads),
                     (&mut a.later, &later),
                 ] {
                     have.extend(more.iter().copied());
@@ -10076,6 +10077,7 @@ fn apply_runs(
             if !fresh {
                 apps.add_rest(g, (&rest_writes, &rest_reads, &later), run.rest_caught);
                 apps.add_maker(g, &maker_tasks, maker_how.as_ref());
+                apps.add_given(g, (&given_writes, &given_reads), run.given_race);
             }
             if !fresh {
                 apps.add_lost(g, &lost);
@@ -11667,6 +11669,10 @@ fn apply_value_at(
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
+                given_writes: Vec::new(),
+                given_reads: Vec::new(),
+                given_race: false,
+                to_code: false,
                 over: Vec::new(),
                 over_apart: false,
                 held: Vec::new(),
@@ -11920,6 +11926,7 @@ fn apply_value_at(
                         a.callee_param = Some(*arg);
                         a.task_how = Some(how.clone());
                     }
+                    a.to_code = true;
                     a.again = true;
                     a.seq = true;
                     a.seq_loop = true;
@@ -12054,6 +12061,10 @@ fn apply_value_at(
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
+                given_writes: Vec::new(),
+                given_reads: Vec::new(),
+                given_race: false,
+                to_code: false,
                 over: Vec::new(),
                 over_apart: false,
                 held: Vec::new(),
@@ -12486,6 +12497,10 @@ fn apply_value_at(
                 rest_writes: Vec::new(),
                 rest_reads: Vec::new(),
                 rest_caught: false,
+                given_writes: Vec::new(),
+                given_reads: Vec::new(),
+                given_race: false,
+                to_code: false,
                 over: Vec::new(),
                 over_apart: false,
                 held: Vec::new(),

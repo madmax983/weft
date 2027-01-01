@@ -5468,6 +5468,71 @@ fn rest_tasks(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied) {
     }
 }
 
+/// The function values that a callee gives to its run of the value of `app`
+/// at the call node `main` (`Applied::given_reads`, hole hunt round 83).
+///
+/// A value of the interface of the body: its caller checks them
+/// (`Handlers::given_up`). A value that runs its argument in a task of a
+/// scope of its maker: the task has the places of the given value, and it
+/// runs at the code of the callee after the run. If this code changes the
+/// places (`Applied::given_race`), the frame of the callee stands for them.
+fn given_places(em: &mut Em<'_>, main: NodeId, ret: Option<NodeId>, app: &transfer::Applied) {
+    if !app.given_race && app.given_writes.is_empty() && app.given_reads.is_empty() {
+        return;
+    }
+    if let Some(r) = &app.run {
+        em.hx.given_up.push(crate::analysis::tasks::RawDuring {
+            param: r.param,
+            capture: r.capture,
+            given_writes: app.given_writes.iter().copied().collect(),
+            given_reads: app.given_reads.iter().copied().collect(),
+            given_race: app.given_race,
+            ..crate::analysis::tasks::RawDuring::default()
+        });
+        // This body can change the places after the call
+        // (`let h = || g(|| print(n)); h(); n += 1`).
+        if let Some(ret) = ret {
+            em.hx.given_values.push(crate::analysis::tasks::GivenValue {
+                task: None,
+                writes: app.given_writes.clone(),
+                reads: app.given_reads.clone(),
+                main,
+                ret,
+            });
+        }
+    }
+    let runs = app.summary.runs.iter().filter(|r| !r.capture);
+    let sites: BTreeSet<u32> = runs.flat_map(|r| r.how.tasks.iter().copied()).collect();
+    for site in sites {
+        if app.summary.tasks_ended.contains(&site) && !app.rest_caught {
+            continue;
+        }
+        let Some(&task) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) else {
+            continue;
+        };
+        em.facts
+            .task_writes
+            .extend(app.given_writes.iter().map(|&q| (task, q)));
+        em.facts
+            .task_reads
+            .extend(app.given_reads.iter().map(|&q| (task, q)));
+        let mut writes = app.rest_writes.clone();
+        if app.given_race {
+            let frame = em
+                .facts
+                .add_root("a local of the callee", weft_facts::RootKind::Local);
+            em.facts.task_reads.push((task, frame));
+            writes.push(frame);
+        }
+        em.hx.rest_tasks.push(RestTask {
+            main,
+            task,
+            writes,
+            reads: app.rest_reads.clone(),
+        });
+    }
+}
+
 /// The changes of a callee after it runs the value of `app` at the call node
 /// `main`, against the references that the value keeps across a `multi`
 /// operation (hole hunt round 25).
@@ -6283,6 +6348,17 @@ fn call_tasks(
             (slot.many && slot.seq && !slot.foreign) || (via_twice && (slot.via_only || slot.seq));
         let first_start = if seq && !slot.twice { d } else { s };
         em.facts.spawned_at.push((t, first_start));
+        // Code of a caller gets the value: it can run it as a task of a scope
+        // of its maker, after the call (hole hunt round 83).
+        if let Some(ret) = nodes.ret.filter(|_| slot.foreign || slot.via_only) {
+            em.hx.given_values.push(crate::analysis::tasks::GivenValue {
+                task: Some(t),
+                writes: Vec::new(),
+                reads: Vec::new(),
+                main: nodes.main,
+                ret,
+            });
+        }
         // The task can run while the call waits at an operation (follow-up
         // F19.5): a clause of a local handler, a handler of a caller.
         if em.in_task.is_none() {
@@ -7518,6 +7594,23 @@ fn emit_apps(
             }
             if first {
                 rest_tasks(em, main, app);
+                given_places(em, main, nodes.ret, app);
+                // A value of the interface of this body: the caller knows its
+                // places (`Run::via`).
+                if let Some(ret) = nodes
+                    .ret
+                    .filter(|_| app.to_code && app.run.is_none() && em.in_task.is_none())
+                {
+                    let (writes, reads) = places_since(em.facts, (mutated, lent, read), |_| true);
+                    let value = crate::analysis::tasks::GivenValue {
+                        task: None,
+                        writes,
+                        reads,
+                        main,
+                        ret,
+                    };
+                    em.hx.given_values.push(value);
+                }
                 rest_copies(em, main, app, apps)?;
                 held_over(em, main, app, at)?;
                 held_runs(em, main, app, at);

@@ -906,6 +906,9 @@ pub struct Emitted {
     pub cap_given: std::collections::BTreeSet<(weft_facts::NodeId, Option<weft_facts::PlaceId>)>,
     /// The pairs of places of `Summary::self_kept` of the entry body.
     pub self_kept: Vec<crate::analysis::apply::Pair>,
+    /// The pairs of the changes through the result of an operation of a
+    /// caller (`caller_pairs`, hole hunt round 82).
+    pub caller_kept: Vec<crate::analysis::apply::Pair>,
     /// The nodes that perform an effect only for the row (issue #187,
     /// `Handlers::row_only_at`).
     pub row_only_at: std::collections::BTreeSet<(weft_facts::NodeId, String)>,
@@ -919,6 +922,9 @@ pub struct Emitted {
     /// `caller_muts` and passes it on (stage R0h fix,
     /// `Handlers::caller_muts_at`).
     pub caller_muts: bool,
+    /// The body reads a place through the result of an operation of a caller
+    /// (`Summary::caller_reads`, hole hunt round 82).
+    pub caller_reads: bool,
     /// The join of the states of the entry body before each terminator and
     /// each closure literal (with closures in the component).
     pub made: Option<crate::analysis::State>,
@@ -1794,6 +1800,15 @@ pub fn emit_parts(
         (&fn_run_lends, &copies(&table)),
         fn_during,
     );
+    let fn_during = crate::analysis::tasks::add_during(fn_during, hx.given_up.clone());
+    let fn_during = crate::analysis::tasks::add_during(
+        fn_during,
+        crate::analysis::tasks::given_values(
+            facts,
+            &fn_run_lends,
+            &given_runs(&table, &hx.given_values, &fn_run_at),
+        ),
+    );
     // The places that the body changes while it holds a result of a value of
     // its interface (`Run::over`).
     let inner_uses = gret::inner_uses(&runs);
@@ -1890,6 +1905,11 @@ pub fn emit_parts(
     fn_kept.extend(task_pairs(facts));
     fn_kept.extend(call_pairs(facts));
     fn_kept.extend(hx.inner_kept.iter().copied());
+    let caller_kept = caller_pairs(facts, (p, &table), &mut roots, &hx);
+    let fn_during =
+        crate::analysis::tasks::add_over(fn_during, caller_over(facts, &roots, &caller_kept));
+    let caller_reads = crate::analysis::apply::ops_give_refs(&tys)
+        && !reads_caller(facts, &roots, &hx.caller_reads_at).is_empty();
     let late_reads = param_reads(p, &mut tys, (facts, &roots, entry));
     let waiting = Waiting {
         p,
@@ -1982,7 +2002,10 @@ pub fn emit_parts(
         cap_given: hx.cap_given.clone(),
         row_only_at: hx.row_only_at.clone(),
         row_muts_at: hx.row_muts_at.clone(),
-        caller_muts: hx.caller_muts_at.iter().any(|n| n.index() < entry_nodes),
+        // A node of a clause of the body too: the clause runs in a call of the
+        // body (hole hunt round 82).
+        caller_muts: !hx.caller_muts_at.is_empty(),
+        caller_reads,
         made: unions.remove(&entry).map(|mut u| {
             u.join(&made_in_clauses);
             if let Some(l) = &last {
@@ -1994,6 +2017,7 @@ pub fn emit_parts(
         handler_caps,
         cap_runs,
         self_kept: fn_kept,
+        caller_kept,
         joins,
         abort_joins,
         then_runs: fn_then,
@@ -3050,6 +3074,24 @@ fn changed_first(
     ops.before = before.into_iter().collect();
 }
 
+/// The values of the interface (the parameter, or a capture with true) whose
+/// runs `run_at` are at the calls of `given`.
+fn given_runs<'a>(
+    table: &nodes::NodeTable,
+    given: &'a [crate::analysis::tasks::GivenValue],
+    run_at: &[(u32, bool, weft_facts::NodeId)],
+) -> Vec<(u32, bool, &'a crate::analysis::tasks::GivenValue)> {
+    let mains = given.iter().map(|g| g.main).collect();
+    let calls = handlers::call_nodes(table, &mains);
+    let mut out = Vec::new();
+    for &(param, capture, n) in run_at {
+        let at = calls.get(&n).map_or(&[][..], Vec::as_slice);
+        let here = given.iter().filter(|g| at.contains(&g.main));
+        out.extend(here.map(|g| (param, capture, g)));
+    }
+    out
+}
+
 /// The nodes that run the clauses around each node of a clause
 /// ([`clause_runs`]).
 fn clause_sites(
@@ -3098,6 +3140,132 @@ fn self_kept(
     }
     out.sort();
     out.dedup();
+    out
+}
+
+/// The nodes that change a place through the result of an operation of a
+/// caller (`|| g().clear()`). An operation itself only lends the places of a
+/// caller (`lends_mut`): the caller knows what its clause changes.
+fn caller_changes(facts: &FnFacts, roots: &alpha::Roots) -> Vec<weft_facts::NodeId> {
+    let of_caller = |m: PlaceId| {
+        let info = facts.places.get(facts.wild_base(m).unwrap_or(m).index());
+        info.is_some_and(|i| matches!(roots.role(i.root), Some(alpha::Role::Caller)))
+    };
+    let rows = facts.mutates_at.iter().filter(|r| of_caller(r.1));
+    rows.map(|r| r.0).collect()
+}
+
+/// The nodes that read a place through the result of an operation of a caller
+/// (`print(g().len())`), and the nodes `inner` of callees that do so. An
+/// operation itself also lends the place (`lends_mut`).
+fn reads_caller(
+    facts: &FnFacts,
+    roots: &alpha::Roots,
+    inner: &std::collections::BTreeSet<weft_facts::NodeId>,
+) -> std::collections::BTreeSet<weft_facts::NodeId> {
+    let of_caller = |q: PlaceId| {
+        let base = facts.wild_base(q).unwrap_or(q);
+        let info = facts.places.get(base.index());
+        info.is_some_and(|i| matches!(roots.role(i.root), Some(alpha::Role::Caller)))
+    };
+    let mut reads: std::collections::BTreeSet<weft_facts::NodeId> = facts
+        .reads_at
+        .iter()
+        .filter(|r| of_caller(r.1))
+        .map(|r| r.0)
+        .collect();
+    for (n, _) in facts.lends_mut.iter().filter(|r| of_caller(r.1)) {
+        reads.remove(n);
+    }
+    reads.extend(inner);
+    reads
+}
+
+/// The pairs of `Summary::self_kept` with a place of a caller (hole hunt round
+/// 82): code of the body uses a place through the result of an operation of a
+/// caller, and a clause of the caller can give a place of the interface.
+///
+/// - A change, while a reference is live across the node or a task has the
+///   place.
+/// - A read, while a task changes the place.
+///
+/// The code of a clause runs where the operation runs: the nodes that run the
+/// clause count too. The pairs of the callees are in `hx`.
+fn caller_pairs(
+    facts: &mut FnFacts,
+    (p, table): (&weft_ir::Program, &nodes::NodeTable),
+    roots: &mut alpha::Roots,
+    hx: &crate::analysis::clause::Handlers,
+) -> Vec<crate::analysis::apply::Pair> {
+    use std::collections::BTreeSet;
+    let mut out: Vec<_> = hx.inner_caller.iter().copied().collect();
+    let mut reads = reads_caller(facts, roots, &hx.caller_reads_at);
+    let mut changes = hx.caller_muts_at.clone();
+    changes.extend(caller_changes(facts, roots));
+    if reads.is_empty() && changes.is_empty() {
+        return out;
+    }
+    let sites = clause_sites(p, table, &hx.runs);
+    for set in [&mut reads, &mut changes] {
+        let mut work: Vec<_> = set.iter().copied().collect();
+        while let Some(n) = work.pop() {
+            let more = sites.get(&n).into_iter().flatten();
+            work.extend(more.copied().filter(|&m| set.insert(m)));
+        }
+    }
+    let held = live_points(facts, &changes).into_values().flatten();
+    let held: BTreeSet<PlaceId> = held.collect();
+    let (mut with_change, mut with_read) = (BTreeSet::new(), BTreeSet::new());
+    let tasks: BTreeSet<weft_facts::TaskId> = facts.spawned_at.iter().map(|r| r.0).collect();
+    if !tasks.is_empty() {
+        let succ = gret::successors(facts);
+        for t in tasks {
+            let on = gret::active(facts, &succ, t);
+            let of = |rows: &[(weft_facts::TaskId, PlaceId)]| -> Vec<PlaceId> {
+                rows.iter().filter(|r| r.0 == t).map(|r| r.1).collect()
+            };
+            if changes.iter().any(|n| on.contains(&n.index())) {
+                with_change.extend(of(&facts.task_reads));
+                with_change.extend(of(&facts.task_writes));
+            }
+            if reads.iter().any(|n| on.contains(&n.index())) {
+                with_read.extend(of(&facts.task_writes));
+            }
+        }
+    }
+    if held.is_empty() && with_change.is_empty() && with_read.is_empty() {
+        return out;
+    }
+    let caller = roots.caller(facts);
+    out.extend(held.into_iter().map(|k| (caller, k, Clash::Ref)));
+    out.extend(with_change.into_iter().map(|k| (caller, k, Clash::Task)));
+    out.extend(with_read.into_iter().map(|k| (k, caller, Clash::Task)));
+    out
+}
+
+/// The pairs `kept` of a task ([`caller_pairs`]) with a result of a value of
+/// the interface (`Run::over`): `let r = f(); scope { s => s.spawn(|| print(r));
+/// g().clear() }`. The caller that gives the value knows where the result
+/// points.
+fn caller_over(
+    facts: &FnFacts,
+    roots: &alpha::Roots,
+    kept: &[crate::analysis::apply::Pair],
+) -> Vec<(u32, bool, PlaceId)> {
+    let role = |q: PlaceId| {
+        let info = facts.places.get(facts.wild_base(q).unwrap_or(q).index());
+        info.and_then(|i| roots.role(i.root))
+    };
+    let mut out = Vec::new();
+    for &(m, k, how) in kept {
+        for (a, b) in [(m, k), (k, m)] {
+            if let (Clash::Task, Some(alpha::Role::Caller), Some(alpha::Role::Gret(i, c))) =
+                (how, role(a), role(b))
+            {
+                out.push((i, c, a));
+            }
+        }
+    }
     out
 }
 
@@ -4386,6 +4554,7 @@ fn closure_summary(
     let mut self_kept = self_kept(&facts, &closure_run_lends);
     self_kept.extend(task_pairs(&facts));
     self_kept.extend(call_pairs(&facts));
+    let caller_kept = caller_pairs(&mut facts, (p, &table), &mut roots, &hx);
     let mut late_reads = capture_reads(p, &mut tys, (&facts, &roots, cb));
     late_reads.extend(param_reads(p, &mut tys, (&facts, &roots, cb)));
     let waiting = Waiting {
@@ -4566,6 +4735,17 @@ fn closure_summary(
         (&closure_run_lends, &copies(&table)),
         closure_during,
     );
+    let closure_during = crate::analysis::tasks::add_during(closure_during, hx.given_up.clone());
+    let closure_during = crate::analysis::tasks::add_during(
+        closure_during,
+        crate::analysis::tasks::given_values(
+            &facts,
+            &closure_run_lends,
+            &given_runs(&table, &hx.given_values, &closure_run_at),
+        ),
+    );
+    let closure_during =
+        crate::analysis::tasks::add_over(closure_during, caller_over(&facts, &roots, &caller_kept));
     let closure_during = crate::analysis::tasks::add_over(
         closure_during,
         gret::held_over(
@@ -4591,6 +4771,7 @@ fn closure_summary(
         &aborts,
         &crate::analysis::summarize::FnParts {
             self_kept: &self_kept,
+            caller_kept: &caller_kept,
             made_kept: &made_kept,
             runs: &runs,
             returns: &returns,
@@ -4603,7 +4784,10 @@ fn closure_summary(
             code_unknown: closure_unknown || hx.clause_unknown || !hx.unknown_runs_at.is_empty(),
             dup_args: &hx.dup_args,
             op_places: &hx.op_places,
-            caller_muts: false,
+            caller_muts: !hx.caller_muts_at.is_empty()
+                || !caller_changes(&facts, &roots).is_empty(),
+            caller_reads: crate::analysis::apply::ops_give_refs(&tys)
+                && !reads_caller(&facts, &roots, &hx.caller_reads_at).is_empty(),
             run_nodes: &run_nodes,
             run_multi: &run_multi,
             lends: &own_lends,

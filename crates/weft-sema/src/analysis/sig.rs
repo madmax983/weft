@@ -317,6 +317,8 @@ fn foreign_fn_parts(
                         during: super::summary::Wait::default(),
                         rest: super::summary::Wait::default(),
                         rest_caught: false,
+                        given: super::summary::Wait::default(),
+                        given_race: false,
                         over: Vec::new(),
                         later: Vec::new(),
                         via_only: false,
@@ -453,6 +455,7 @@ fn body_worst_case(
     inf.gives_frame = true;
     inf.ret_given = true;
     inf.caller_muts = true;
+    inf.caller_reads = true;
     inf.drops = (0..decl.generics).collect();
     inf.holds = (0..decl.generics).collect();
     inf.forks = (0..decl.generics).collect();
@@ -563,6 +566,8 @@ pub fn intrinsic(
                 during: super::summary::Wait::default(),
                 rest: super::summary::Wait::default(),
                 rest_caught: false,
+                given: super::summary::Wait::default(),
+                given_race: false,
                 over: Vec::new(),
                 later: Vec::new(),
                 via_only: false,
@@ -826,6 +831,9 @@ pub struct Inferred {
     /// The body changes a place of a caller (`Summary::caller_muts`, stage
     /// R0h).
     pub caller_muts: bool,
+    /// The body reads a place of a caller (`Summary::caller_reads`, hole hunt
+    /// round 82).
+    pub caller_reads: bool,
     /// The body runs a function value that it does not know
     /// (`Summary::unknown_runs`, plan stage R0i fix).
     pub unknown_runs: bool,
@@ -1093,6 +1101,10 @@ impl Inferred {
             self.caller_muts = true;
             grew = true;
         }
+        if o.caller_reads && !self.caller_reads {
+            self.caller_reads = true;
+            grew = true;
+        }
         for &i in &o.dups {
             grew |= self.dups.insert(i);
         }
@@ -1262,7 +1274,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (
             x.during.clone(),
             x.rest.clone(),
-            x.rest_caught,
+            (x.rest_caught, x.given.clone(), x.given_race),
             (x.over.clone(), x.later.clone()),
         ),
         (x.via_only, x.via.clone(), x.self_via),
@@ -1293,6 +1305,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
     x.then |= r.then;
     x.before |= r.before;
     x.rest_caught |= r.rest_caught;
+    x.given_race |= r.given_race;
     x.how.thread |= r.how.thread;
     x.how.foreign |= r.how.foreign;
     x.how.no_body |= r.how.no_body;
@@ -1323,6 +1336,8 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
         (&mut x.during.reads, &r.during.reads),
         (&mut x.rest.writes, &r.rest.writes),
         (&mut x.rest.reads, &r.rest.reads),
+        (&mut x.given.writes, &r.given.writes),
+        (&mut x.given.reads, &r.given.reads),
         (&mut x.over, &r.over),
         (&mut x.later, &r.later),
     ] {
@@ -1392,7 +1407,7 @@ pub fn join_run(runs: &mut Vec<Run>, r: &Run) -> bool {
             (
                 x.during.clone(),
                 x.rest.clone(),
-                x.rest_caught,
+                (x.rest_caught, x.given.clone(), x.given_race),
                 (x.over.clone(), x.later.clone()),
             ),
             (x.via_only, x.via.clone(), x.self_via),
@@ -1524,6 +1539,7 @@ pub fn from_signature(
                     .iter()
                     .any(|o| crate::props::ir_props(tys, o.ret).holds_refs)
         });
+        inf.caller_reads = inf.caller_muts;
     }
     // A foreign function that changes an `rc` object can put each argument
     // there (stage F13, as `Lower::group_stores_of`).
@@ -1670,6 +1686,7 @@ pub fn build(
     s.self_kept = inf.self_kept.iter().cloned().collect();
     s.row_refs.clone_from(&inf.row_refs);
     s.caller_muts = inf.caller_muts;
+    s.caller_reads = inf.caller_reads;
     s.unknown_runs = inf.unknown_runs;
     s.dups = inf.dups.iter().copied().collect();
     s.op_places.clone_from(&inf.op_places);

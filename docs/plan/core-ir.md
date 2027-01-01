@@ -20384,6 +20384,81 @@ the good value of `r`, but the facts also have its first value.
 Tests: program 503 (`tests/programs/503_rest_of_a_closure_again.wf`) and
 `closures_run_again.rs` (636 programs). The checker refuses each bad program and accepts each clean one.
 
+### Changes through the result of an operation as built (hole hunt round 82)
+
+The checker accepted this program, and `print(r)` reads a freed cell:
+
+```
+fn clearer() / G { g().clear() }
+fn mid(e: &Vec<u64>) / G { let r = &e[0]; let h = || clearer(); h(); print(r) }
+handle G { fn g() { resume(&x) } } in { mid(&x) }
+```
+
+`clearer` changes a place that its caller's handler gives back. The summary of `clearer` has this
+change (`Summary::caller_muts`), but a node that runs `h` did not pass it on. So `mid` did not know
+that the run changes a place of a caller while `r` lives. The same is true for a task of `mid` that
+has `e` (a race), and for a read through a result next to a task that writes.
+
+The change:
+
+- A node that runs such code is a node that changes a place of a caller
+  (`Handlers::caller_muts_at`), or reads one (the new part `Summary::caller_reads` and
+  `Handlers::caller_reads_at`). Only if an operation of the program gives back a reference or a
+  function value (`apply::ops_give_refs`).
+- The pairs of `Summary::self_kept` can have such a place on one side: a live reference or an active
+  task of the body has the other place (`caller_pairs` in `factgen/mod.rs`). The caller of the body
+  knows the two places and compares them.
+- `Run::over` can have a place of a caller: a task of the body has a reference that a value of the
+  interface gave back (`let r = f(); scope { s => s.spawn(|| print(r.len())); clearer() }`). The
+  caller that gives `f` knows where the result points (`caller_over`, `transfer::over_places`).
+
+An older check is gone. It refused a call whose argument has a function value with the place that a
+clause gives back, if the callee changes a place of a caller (`GIVES_BACK`). The pairs find these
+programs more precisely: bodies of the generated tests get their proofs back.
+
+Limit: a callee that gives `|| f()` to another callee, which starts a task with the result, gets
+W0312 also if the clause gives back another place.
+
+No rule of the spec changes.
+
+Tests: program 504 (`tests/programs/504_changes_through_results.wf`) and
+`changes_through_results.rs` (3,696 programs with a change, 720 with a read).
+
+### Tasks that a callback starts as built (hole hunt round 83)
+
+The checker accepted this program, and the task reads `n` while `outer` changes it:
+
+```
+fn outer(g: fn(fn())) / async { let n = 1; g(|| print(n)); n += 1 }
+scope { s => outer(|x| { s.spawn(x); () }) }
+```
+
+The body of `outer` does not know that `g` starts a task. The caller knows it, but its facts had
+only the places of the function values that the caller gives.
+
+The change:
+
+- `Run::given` has the places of the function values that a body gives to a run of a value of its
+  interface. `Run::given_race` is true if the body changes one of these places after the run, or
+  uses a place that the value changes (`tasks::given_values`). A change that only another value of
+  the interface can make, at a place that is no local of the body, does not count: the caller
+  knows that value.
+- If the value starts a task on a scope of its maker (`TaskHow::tasks`), the task gets the places of
+  `Run::given`. For `Run::given_race`, the task reads the new root `a local of the callee`, and the
+  rest of the callee changes it: W0405 (`templates::given_places`).
+- A value that a callee gives to such code and also runs itself, and a value in a closure that the
+  callee gives to it (`gives(g, || f())`), keep the names of that code (`via_names`). So the task
+  gets their places too (`via_tasks`).
+
+No rule of the spec changes.
+
+Limit: if the callee gives its place to other code of a caller after the run
+(`g(|| print(c.n)); h(&c)`), the checker takes that code to change the place. So a caller with an
+`h` that only reads gets W0405.
+
+Tests: program 505 (`tests/programs/505_spawned_by_callbacks.wf`) and `spawned_by_callbacks.rs`
+(6,624 programs).
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

@@ -432,6 +432,11 @@ pub struct Handlers {
     /// with the places that the callee that ran the value accesses after the
     /// run (`crate::factgen::templates::rest_places`).
     pub rest_tasks: Vec<crate::factgen::templates::RestTask>,
+    /// The function values that the body gives to code of a caller (hole hunt
+    /// round 83).
+    pub given_values: Vec<super::tasks::GivenValue>,
+    /// The same of a callee, for a value of the interface of the body.
+    pub given_up: Vec<super::tasks::RawDuring>,
     /// The `Landing` node of each `handle` in the facts.
     pub landings: Vec<(HandlerId, weft_facts::NodeId)>,
     /// The state of the abort edge of the terminator that the analysis ran
@@ -751,6 +756,9 @@ pub struct Handlers {
     /// itself can change a place that a clause of a caller gives back, so
     /// its summary gets `caller_muts` too (`Emitted::caller_muts`).
     pub caller_muts_at: BTreeSet<weft_facts::NodeId>,
+    /// The run nodes that apply a summary with the part `caller_reads` (hole
+    /// hunt round 82).
+    pub caller_reads_at: BTreeSet<weft_facts::NodeId>,
     /// The run nodes that apply the summary of a function or a closure with
     /// the part `unknown_runs` (plan stage R0i fix): the body runs a
     /// function value that it does not know through its callee, so its
@@ -790,6 +798,9 @@ pub struct Handlers {
     /// The pairs of `Summary::self_kept` of the closures that the body runs,
     /// in the places of the body.
     pub inner_kept: BTreeSet<super::apply::Pair>,
+    /// The pairs of a change through the result of an operation of a caller
+    /// that a callee of the body gives on (hole hunt round 82).
+    pub inner_caller: BTreeSet<super::apply::Pair>,
     /// The places that the body gives to operations of handlers of a caller.
     pub op_places: OpNodes,
     /// What the values that the clauses of the local handlers of a call give
