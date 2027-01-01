@@ -8401,6 +8401,10 @@ e5579bd6bc0fb551a0ac232362cfda93826e11d3898d85ccfeb3820879133222	clean		tests/pr
 3bb1c107284912be78d04197168cd3a2a230729ec141ae7f1c9f936192b2594c	clean		tests/programs/498_copies_of_old_references.wf
 87cda5a1bb1cd5cd3830685fddf95b4dd7b8f950ec5a91472e561827061a85c3	clean		tests/programs/499_closures_of_inner_bodies.wf
 0dca4595b17f0bb5fb29b5695520ee901783259f83bfa6047fd94f4200b2b575	not-runnable	the program has no IR: `unknown` has no IR: a type error	tests/programs/49_fip_paths.wf
+3a3a11a9ce9f85f2f0bbdff8081384b9f5cfea032f8ab0f40cb728cd38fb5651	clean		tests/programs/500_current_values_of_captures.wf
+938cc15b9caebd84a7f0c45a96057ffe924dfec322d67c0869865fb84aba71e9	clean		tests/programs/501_closures_through_calls.wf
+5fd6775bf4f296f7414a3a864fb3d8bb57ea2ea0e77867ab85d9d92328111bf1	clean		tests/programs/502_multi_through_closures.wf
+75b4e1bc034d8abafffbe931330d4db69d22dd8bc2c02924cc8f2a46fbe2839c	clean		tests/programs/503_rest_of_a_closure_again.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf
 0562f37c47f56e024c66b183f2c0cb6fff95966b90906e9d30b6d5faaa540ef7	not-runnable	the program has no IR: `no_field` has no IR: a type error	tests/programs/52_raw_pointers.wf

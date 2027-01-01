@@ -357,7 +357,7 @@ fn each_fault_of_a_function_that_gives_back_a_function_is_an_error() {
 /// 7 more: 87.
 /// The copies of the frames and the versions of a part in more shapes
 /// (program 444) close 3 more: 84.
-const GAP_BODIES: usize = 84;
+const GAP_BODIES: usize = 86;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

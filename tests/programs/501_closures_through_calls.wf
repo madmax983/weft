@@ -1,0 +1,104 @@
+// Hole hunt round 71.
+//
+// A closure can get to a run through another closure: as a wrapper `|| z()`, or
+// as the result of a closure `zz()`. The run has the same effects.
+effect Note { fn note() }
+effect Run { fn run(g: fn()) }
+
+fn held<T>(k: fn() -> T, c: fn(), u: fn(T)) {
+    let r = k()
+    c()
+    u(r)
+}
+
+fn run_note(g: fn()) / Note {
+    g()
+    note()
+}
+
+mod a_result_through_a_wrapper {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let z = || &v[0]
+        held(|| z(), || v.push(2), |r| print(r)) //~ W0312
+    }
+
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let w: Vec<u64> = [1]
+        let z = || &v[0]
+        held(|| z(), || w.push(2), |r| print(r))
+    }
+}
+
+mod a_task_through_a_wrapper {
+    fn bad() / async {
+        let n = 1
+        scope { s => {
+            let z = || { s.spawn(|| print(n)); () }
+            handle Note {
+                fn note() {
+                    n = 3
+                    resume(())
+                }
+            } in {
+                run_note(|| z()) //~ W0405
+            }
+        } }
+    }
+
+    pub fn ok() / async {
+        let n = 1
+        let m = 1
+        scope { s => {
+            let z = || { s.spawn(|| print(n)); () }
+            handle Note {
+                fn note() {
+                    m = 3
+                    resume(())
+                }
+            } in {
+                run_note(|| z())
+            }
+        } }
+        print(m)
+    }
+}
+
+mod a_made_closure_as_a_task {
+    fn bad() / async {
+        handle Run {
+            fn run(g) {
+                scope { s => {
+                    s.spawn(g)
+                    resume(()) //~ W0405
+                } }
+            }
+        } in {
+            let n = 1
+            let zz = || || print(n)
+            run(zz())
+            n += 1
+        }
+    }
+
+    pub fn ok() / async {
+        handle Run {
+            fn run(g) {
+                scope { s => { s.spawn(g); } }
+                resume(())
+            }
+        } in {
+            let n = 1
+            let zz = || || print(n)
+            run(zz())
+            n += 1
+        }
+    }
+}
+
+fn main() / async {
+    a_result_through_a_wrapper.ok()
+    a_task_through_a_wrapper.ok()
+    a_made_closure_as_a_task.ok()
+}
