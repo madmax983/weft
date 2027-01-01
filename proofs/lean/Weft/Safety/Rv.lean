@@ -147,6 +147,11 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         split at h
         · rename_i k0 rest hr hps
           obtain ⟨a, v, ha, hv, hra⟩ := hinv.refs l hi (by simp [hr])
+          rcases hra with hra | ⟨k1, -, buf, j, xs, y, -, hk1, hvb, -, hw, hy, hyk, -⟩
+          rotate_left
+          · rw [hr] at hk1; cases hk1; subst hvb
+            exact readOperand_deref s f l a buf [j] _ y hinv.top (plain_of_inv hinv ha) hv hw
+              (by simp [Val.get?, Val.part?, hy]) proj rest hps k0 k hyk h
           obtain ⟨k1, b, qs, w, kr, hk1, hvb, hw, hwk, hpk, -, -⟩ := hra
           rw [hr] at hk1; cases hk1; subst hvb
           obtain ⟨x, hx, hxk⟩ := valOk_path qs kr k0 w hwk hpk
@@ -179,7 +184,7 @@ theorem opKind_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
         · cases h
       | some k0 =>
         rw [hk0] at h
-        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0) (itrOf_of_kind hk0)
+        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init l hi (refKindOf_of_kind hk0) (vecOf_of_kind hk0) (vrefOf_of_kind hk0) (ownOf_of_kind hk0) (fnOf_of_kind hk0) (kontOf_of_kind hk0) (scpOf_of_kind hk0) (tskOf_of_kind hk0) (itrOf_of_kind hk0) (srefOf_of_kind hk0)
         rw [hk0] at hk'
         cases hk'
         exact readOperand_path s f l a v hinv.top (plain_of_inv hinv ha) hv proj k0 k hvk h

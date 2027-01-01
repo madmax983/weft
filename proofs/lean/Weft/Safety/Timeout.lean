@@ -349,6 +349,12 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
         rw [cellOf_code] at ha ⊢; rw [← hf1c]; exact ha
       · exact .inl ⟨w, by rw [hfr]; exact List.mem_append_left _ (List.mem_cons_of_mem _ hw), l', ha⟩
     · exact .inl ⟨w, List.mem_append_right _ hw, l', ha⟩
+  have hotT : otherTaskFrames T = otherTaskFrames s := by
+    rw [← otherTF_of_view hcs.1, ← hT]; rfl
+  have hobT : OthersHoldB s T := othersHoldB_of_kept hinv.own hOS.1
+    (fun w hw => List.mem_append_left _ (by rw [hotT]; exact hw))
+    (fun b hb => (hcs.forkHeld b hb).congr (by rw [← hT]; rfl) (by rw [← hT]; rfl)
+      (.of_eq (by rw [← hT]; rfl)))
   have hTA : TimerAdd s T := by
     refine ⟨s1, ms, hcm1, by rw [← hT]; rfl, ?_, by rw [← hT]; rfl, by rw [← hT]; exact hSnow,
       by rw [← hT]; exact hcS.2.1, hcS.conts.trans hTeq, by rw [hTn]; exact Nat.lt_succ_self _⟩
@@ -366,7 +372,9 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       ((i0.run (stmtsInit blk blk.stmts.size)).run
         (#[dv, Operand.Move ⟨x, #[]⟩].toList.flatMap Operand.initOps)) := by
     have h1 := inv_keep (s' := { T with frames := .code f :: ws })
-      (hsc := hcS.scopesLe.trans hTsc) hinv1 ⟨ws, rfl⟩
+      (hsc := hcS.scopesLe.trans hTsc)
+      (hbs := fun _ a y ha hy => by
+        show T.heap[y]? = _; rw [hTh]; exact (hold y (hinv1.own.out a y ha hy).2.1).1) hinv1 ⟨ws, rfl⟩
       (fun l' a ha => ⟨keeps_of_eq (by show T.heap[a]? = _; rw [hTh]; exact (hold a (hfl l' a ha)).1),
         by show T.kept.getD a false = _; rw [hTk]; exact (hold a (hfl l' a ha)).2.1⟩) hks
       (by rw [hfr1])
@@ -385,16 +393,20 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
           rw [hTc, (hold a (lt_of_capture hinv1.own hc)).2.2]; exact hc⟩)
       (fun _ _ _ => linKeepAt_of_eq (by show T.lins = s1.lins; rw [hTl, hlS]))
       (Nat.le_of_eq (hcS.conts.trans hTeq).1.symm)
+      (hot := fun _ => othersHold_of_heap (fun b hb => by rw [← hT]; exact hcS.forkHeld b hb)
+        (fun y hy => by show T.heap[y]? = _; rw [hTh]; exact (hold y hy).1))
     have h2 := inv_move h1 (g := { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ })
       (s' := { T with frames := .code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws })
       ⟨ws, rfl⟩ rfl rfl rfl rfl rfl rfl rfl
     simpa [Cells.run, List.foldl_append] using h2
   -- The callee frame keeps its invariant over the mark.
   have hGT : FrameInv tys cb T G (entryC cb) (entryI cb) := by
-    refine inv_keepT hG ⟨_, hTfr⟩ (fun _ a _ => ⟨keeps_of_eq (by rw [hTh]), by rw [hTk]⟩) hks
+    refine inv_keepT (hbs := fun _ _ _ _ _ => by rw [hTh]) hG ⟨_, hTfr⟩
+      (fun _ a _ => ⟨keeps_of_eq (by rw [hTh]), by rw [hTk]⟩) hks
       (fun b ⟨w, hw, y, hy⟩ => ⟨w, ?_, y, hy⟩) (fun _ _ _ _ _ => keeps_of_eq (by rw [hTh])) hownT
       (fun a h => ⟨keeps_of_eq (by rw [hTh]), by rw [hTc]; exact h⟩)
       (fun _ _ _ => linKeepAt_of_eq hTl) (Nat.le_of_eq hTeq.1.symm) hTsc
+      (hot := fun _ => othersHold_of_heap (fun b hb => by rw [← hT]; exact hb) (fun _ _ => by rw [hTh]))
     rw [hSfr] at hw
     rw [hTfr]
     exact List.mem_cons_of_mem _ hw
@@ -411,7 +423,10 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     refine ⟨⟨fun bd' hb' => ?_, hB, hfo, topKont_term (n := nn) htk hb hblk (by rw [hk]; simp [RegionTerm])
       (by rw [hk]; simp [TermKind.succs, TermKind.normalSuccs]) rfl rfl,
       edge_of hb hblk (hk ▸ .inl ⟨_, _, _, _, _, _, _, _, rfl, hd',
-        .inr ⟨hdb, x, _, by simp, hm, _, hcd, hGb.symm⟩⟩), bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
+        .inr ⟨hdb, x, _, by simp, hm, _, hcd, hGb.symm⟩⟩),
+      hP.erefWL hB hb hblk hc0 hi0 hcl (by rw [hk]; rfl) (by
+        rw [hk]; exact itemTerm_fn fun t px hargs => by simp at hargs),
+      bd, blk, c0, i0, #[dv, .Move ⟨x, #[]⟩], l, nn, cb, hb, hblk,
       hc0, hi0, hcl, hend, .inl ⟨.Fn fn ty, caps, u, hk, .inl ⟨fn, ty, rfl,
         fun d' hd'' _ => by rw [hd'] at hd''; cases hd''; rw [hi]; exact Option.some_ne_none _⟩,
         fun fn' ty' d' bb e hd'' hbb => by
@@ -420,9 +435,9 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       ⟨⟨bd, blk, fn, ty, d, #[dv, .Move ⟨x, #[]⟩], ⟨l, #[]⟩, caps, some nn, u, hb, hblk, hk, hd', hdb, hi⟩,
         htmo⟩, hGh, rfl, ?_⟩
     · rw [hb] at hb'; cases hb'
-      exact views_keep hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
+      exact views_keep (hot := fun _ => hobT) hvw rfl (fun l' a h => .inl ⟨l', h⟩) (fun w hw y a hy => (hbelow w hw y a hy).1)
         hcapk
-    · exact chain_keep _ f.body f.henv hc hbelow hcapk hks hownT
+    · exact chain_keep (hob := hobT) _ f.body f.henv hc hbelow hcapk hks hownT
         (fun w hw => .inl (by rw [hTfr]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _
           (List.mem_cons_of_mem _ hw))))
         (fun w hw l' a ha => linKeep_below hfr hft.2.2.2.2 (by rw [hTl, hlS])
@@ -448,7 +463,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- kinds.
   have hcsz : cs.toArray.size = envSizeB tys cb := by simp [envSizeB, hkind, hlen]
   have hcap : ∀ (j : Nat) (hj : j < cs.length), cs[j] < s1.heap.size ∧
-      ∃ e : EnvF, envFieldB tys cb j = some e ∧ e.isVec = false ∧ FieldVal T cs[j] e ∧
+      ∃ e : EnvF, envFieldB tys cb j = some e ∧ e.isVec = false ∧ e.isSref = false ∧ FieldVal T cs[j] e ∧
         ((∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws, ∃ y : LocalId,
           w.cellOf y = some cs[j]) ∨ T.capture.getD cs[j] false = true) ∧
         ∀ (b : Addr) (ps : List Nat), e.isRef = true →
@@ -456,7 +471,7 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
           ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
             ∃ y : LocalId, w.cellOf y = some b := by
     intro j hjl
-    obtain ⟨h1, -, e, he, hnv', hfv, hr⟩ := hj j hjl
+    obtain ⟨h1, -, e, he, hnv', hns, hfv, hr⟩ := hj j hjl
     have hmap : ∀ b, (∃ g ∈ s1.frames, ∃ y : LocalId, g.cellOf y = some b) →
         b < s1.heap.size ∧ ∃ w ∈ SFrame.code { f with pending := some ⟨⟨l, #[]⟩, some nn⟩ } :: ws,
           ∃ y : LocalId, w.cellOf y = some b := by
@@ -472,8 +487,8 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
       · exact lt_of_capture hinv1.own h1
     have hTj : ∀ b, b < s1.heap.size → T.heap[b]? = s1.heap[b]? := fun b hb => by
       rw [hTh]; exact (hold b hb).1
-    refine ⟨hal, e, by simp [envFieldB, hkind, he], hnv',
-      hfv.keepBy (keeps_of_eq (hTj _ hal)) (fun b ps hi hb => keeps_of_eq (hTj _ (hmap b (hr b ps hi hb).1).1)),
+    refine ⟨hal, e, by simp [envFieldB, hkind, he], hnv', hns,
+      hfv.keepBy hns (keeps_of_eq (hTj _ hal)) (fun b ps hi hb => keeps_of_eq (hTj _ (hmap b (hr b ps hi hb).1).1)),
       ?_, fun b ps hi hb => ?_⟩
     · rcases h1 with ⟨h1, -⟩ | h1
       · exact .inl (hmap _ h1).2
@@ -488,16 +503,16 @@ theorem stack_timeout (env : Env) (tys : Tys) (B : BodyId → Prop)
     rw [← hGdef]
     refine views_entry hcsz (fun j hj => ?_) (fun a' ha' => ?_) (fun j hj k b ps hek hrf hb => ?_)
     · have hj' : j < cs.length := by simpa using hj
-      obtain ⟨-, e, he, -, hfv, -⟩ := hcap j hj'
+      obtain ⟨-, e, he, -, -, hfv, -⟩ := hcap j hj'
       exact ⟨e, he, by simpa using hfv⟩
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem (by simpa using ha')
-      obtain ⟨-, e, -, -, -, hw, -⟩ := hcap j hj
+      obtain ⟨-, e, -, -, -, -, hw, -⟩ := hcap j hj
       refine ⟨by rw [hGdef]; exact hnG j hj, ?_⟩
       rcases hw with ⟨w, hw, y, hy⟩ | hc
       · exact .inl ⟨w, List.mem_cons_of_mem _ hw, y, hy⟩
       · exact .inr hc
     · have hj' : j < cs.length := by simpa using hj
-      obtain ⟨-, e, he, -, -, -, hr⟩ := hcap j hj'
+      obtain ⟨-, e, he, -, -, -, -, hr⟩ := hcap j hj'
       rw [hek] at he; cases he
       obtain ⟨hbl, w, hw, y, hy⟩ := hr b ps hrf (by simpa using hb)
       refine ⟨fun y' hy' => ?_, w, List.mem_cons_of_mem _ hw, y, hy⟩

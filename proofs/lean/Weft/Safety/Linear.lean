@@ -162,7 +162,7 @@ theorem inv_lins {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     hinv.fsz, hinv.csz, own_eq hinv.own rfl rfl rfl rfl hz, hinv.vecs, hinv.vrefs,
     fun l k hl ho => by
       obtain ⟨a, v, ha, hv, hvk, hlv⟩ := hinv.owns l k hl ho
-      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent, hinv.flatv, hinv.itrs⟩
+      exact ⟨a, v, ha, hv, hvk, hkeep l a v hl (by rw [ho]; rfl) ha hv hlv⟩, hinv.fns, hinv.konts, hinv.scps, hinv.tsks.cast rfl rfl, hinv.lent, hinv.flatv, hinv.itrs, hinv.srefs⟩
 
 /-- A push to the linear table keeps each live record. -/
 theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat) (oa : LinSt × Bool)
@@ -173,7 +173,7 @@ theorem lins_push_keep (t : Array (LinSt × Bool)) (x : LinSt × Bool) (n : Nat)
 theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     {l : LocalId} {a : Addr} {k : VTy} {new : Val} (hinv : FrameInv tys bd s f c i)
     (ha : f.cells[l]? = some (some a)) (hk : ownOf tys bd l = some k)
-    (hasz : a < s.heap.size) (hsz : l < i.size) :
+    (hasz : a < s.heap.size) (hsz : l < i.size) (hit : itrFree tys bd i l = true) :
     ∀ r, (i.run (setOps l)).has r = true → (refKindOf tys bd r).isSome = true →
       ∃ (b : Addr) (v : Val), f.cells[r]? = some (some b) ∧
         (storeCell s a new).heap[b]? = some (some v) ∧ RefAt tys bd (storeCell s a new) f r v := by
@@ -184,7 +184,7 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
   simp only [hne, ↓reduceIte] at hr
   obtain ⟨b, v, hb, hv, hra⟩ := hinv.refs r hr hrk
   have hab : a ≠ b := fun hh => hne (hinv.distinct l r a ha (hh ▸ hb))
-  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+  refine ⟨b, v, hb, by rw [heap_storeCell s a b new hasz]; simp [hab, hv], refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
   · intro b' _ _ hb' _
     have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
     refine keeps_of_eq ?_; rw [heap_storeCell s a b' new hasz]; simp [this]
@@ -196,6 +196,9 @@ theorem refs_storeOwn {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       subst this
       rw [kindOf_of_own hk] at hxk; cases hxk
     · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+  · intro hre b' hl _
+    exact bufKeep_storeCell hinv.own (isCell_top hinv.top ha) (hl.isCell hinv.top)
+      (hl.ne_itr ha (fun x y h1 h2 => hinv.distinct x l y h1 h2) hit hr hre)
 
 /-- A value of an owning shape is not a continuation. -/
 theorem kontV_of_own {tys : Tys} {bd : Body} {l : LocalId} {k : VTy} {s : State} {r : Val}
@@ -214,7 +217,7 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     FrameInv tys bd (storeCell s a r) f c (i.run (setOps l)) := by
   have hasz : a < s.heap.size := addr_lt h ha
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_,
-    refs_storeOwn h ha hk hasz hsz, by simpa [storeCell] using h.ksz,
+    refs_storeOwn h ha hk hasz hsz hit, by simpa [storeCell] using h.ksz,
     by rw [size_run]; exact h.fsz, by rw [size_run]; exact h.csz,
     own_store_flat h.own (isCell_top h.top ha) hasz hfl hl (kontV_of_own hk hr),
     vecs_storeCell h ha hasz (.inl (vecOf_of_own hk)) (fun l' hl' hne => by
@@ -230,7 +233,8 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       rw [has_setOps i l l' hsz] at hl'; simpa [Ne.symm hne] using hl') hfl.notTask
       (.inl (tskOf_of_own hk)), h.lent,
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_own hk] at hk'; cases hk'),
-    itrs_set h ha hasz hsz (itrOf_of_own hk) fun r hr hv hm => (itrFree_spec hit r hr hv hm).elim⟩
+    itrs_set h ha hasz hsz (itrOf_of_own hk) fun r hr hv hm => (itrFree_spec hit r hr hv hm).elim,
+    srefs_set h ha hasz hsz (srefOf_of_own hk)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -238,12 +242,12 @@ theorem storeOwn_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     by_cases he : a = a'
     · subst he; have e := h.distinct l l' a ha ha'; subst e; exact ⟨r, by simp, .inr (.inr (.inl ⟨k, hk, hr⟩))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he; rw [hk] at ho; cases ho
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -376,7 +380,7 @@ theorem kill_lin_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     fun l' k' hl' ho => hinv.owns l' k' (hsub l' hl') ho, fun l' hl' ho => ?_,
     fun l' hl' hk => hinv.konts l' (hsub l' hl') hk, fun l' hl' hk => hinv.scps l' (hsub l' hl') hk,
     ⟨fun l' hl' hk => hinv.tsks.1 l' (hsub l' hl') hk, hinv.tsks.2, hinv.tsks.3, hinv.tsks.4⟩, hinv.lent,
-    hinv.flatv, fun r hr => hinv.itrs r (hsub r hr)⟩
+    hinv.flatv, fun r hr => hinv.itrs r (hsub r hr), fun r e hr => hinv.srefs r e (hsub r hr)⟩
   · obtain ⟨a, v, ha, hv', hra⟩ := hinv.vrefs r (hsub r hr) hv
     exact ⟨a, v, ha, hv', hra.imp (fun h => h.mono hsub) id⟩
   · obtain ⟨a, v, ha, hv, hfv, hko⟩ := hinv.fns l' (hsub l' hl') ho

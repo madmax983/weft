@@ -64,7 +64,8 @@ theorem itr_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_itr hk)) hi,
     tsksAt_storeCell h ha hasz (.inl (tskOf_of_itr hk)) hi
       (by rw [hvb]; intro _ e; cases e) (.inl (tskOf_of_itr hk)), h.lent,
-    flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_itr hk] at hk'; cases hk'), ?_⟩
+    flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_itr hk] at hk'; cases hk'), ?_,
+    srefs_storeCell h ha hasz (.inl (srefOf_of_itr hk)) hi⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -75,11 +76,11 @@ theorem itr_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       subst this
       exact ⟨v, by simp, cellVal_of (by rw [hvb]; simp [NoLin]) (vrefOf_of_itr hk)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     by_cases he : l' = r
     · subst he; rw [hitr] at hk; cases hk
     obtain ⟨a', v', k', ha', hv', hk', hvk⟩ :=
-      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr
+      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr hsr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' _ hasz]
     have : a ≠ a' := fun hh => he (h.distinct l' r a (hh ▸ ha') ha)
@@ -89,7 +90,7 @@ theorem itr_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     obtain ⟨b, w, hb, hw, hra⟩ := h.refs r' (hi r' hr hne) hrk
     have hab : a ≠ b := fun hh => hne (h.distinct r' r a (hh ▸ hb) ha)
     refine ⟨b, w, hb, by rw [heap_storeCell s a b _ hasz]; simp [hab, hw],
-      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' r (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' _ hasz]; simp [this]
@@ -101,6 +102,10 @@ theorem itr_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         subst this
         rw [kindOf_of_itr hk] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x r y h1 h2) fun _ hh => by
+          rw [vecOf_of_itr hk, ownOf_of_itr hk] at hh; simp at hh)
   · -- The cells of the `Vec`s are not `a`: `r` has no `Vec` part.
     have hA : ∀ (r' : LocalId) (w : Val), ItrAt tys bd s f r' w →
         ItrAt tys bd (storeCell s a v) f r' w := by

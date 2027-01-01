@@ -7099,6 +7099,34 @@ no clause runs at the node: the run node of the closure runs the clause. The sum
 the caller does not count such a node as a perform, so the effect stays row-only through
 a function that gives the closure on.
 
+The changes of such a closure are row-only in the same way (corpus 471). Through its
+captures, a closure that a body gives back or stores changes places of the interface
+(`summarize::made_effects`). These places go to `Inferred::row_muts` and
+`Summary::row_muts`, not to `muts`. The row and `to_effect_sig` keep them (W0701). But a
+call of the function does not change them: `apply::main` gives no `mutates_at` for them,
+so a reference into such a place stays valid across the call of the maker. The run of
+the closure changes them. Three checks stay at the call: the call gives `call_mut` for the places
+(the closure can see two arguments as two places, W0312), and a `mutates_at` for a place
+of a `@ shared` parameter (W0402) and for a place that the stated row of the body does
+not name (W0703). A place of `row_muts` that the body also lends at a node of its own
+(`lends_mut`) stays in `muts` too, so the summary covers each change of the body (the
+summary check, gap 3). A closure body has the part too: `summarize::closure` takes the places of
+`Handlers::row_muts_at`, and `made_effects` reads `row_muts` of each closure that the
+body gives back. A node of a clause body changes the places (a `mutates_at`): the copy
+of the clause at the node that runs it takes only `mutates_at`. `apply::main` notes the places at the node in
+`Handlers::row_muts_at`, and the summary of the caller adds the places of the interface
+to its own `row_muts`. So the changes stay row-only through a function that gives the
+closure on. Code of a caller that gets a closure that a callee made (`FnVal::Made`)
+runs it with the operand of the argument that holds it: the value of the closure holds
+its environment. If two arguments hold one such closure, one operand does not give the
+two environments, and the fact generator does not support the run (W0708). The values of
+an argument include what their runs give back (`with_results`, `arg_all` in
+`transfer::apply_value_at`). Each one gets the operand of the argument, and, when the
+code runs values as tasks, the task of the argument (`task_run`, `task_how`). So the
+changes of a closure that the code can get from a run of an argument are in the tasks of
+the call (W0405). Only a value that the argument holds itself gets `via`: a caller that
+knows the code keeps the worst way for the other runs.
+
 As built (plan stage R0i, part a): the `ir` pipeline reads no part of the old inference
 and no fact of the old lowering, but the exports of a body with no IR
 (`factgen::exports::copy_old`; plan stage R3 removed it with the old lowering). The parts:

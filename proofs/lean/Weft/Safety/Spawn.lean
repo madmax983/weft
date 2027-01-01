@@ -37,6 +37,16 @@ def spawnRec (env : Env) (fr : Frame) (sid : Nat) (pt : Weft.Sem.Task) (so : Opt
 /-- A scope record with one more child `t`. -/
 def addChild (t : Nat) (sc : ScopeRec) : ScopeRec := { sc with children := sc.children ++ [t] }
 
+/-- A new child of a scope keeps `ScopesGrow` (stage C2). -/
+theorem scopesGrow_addChild {s s' : State} {sid t : Nat}
+    (h : s'.scopes = s.scopes.modify sid (addChild t)) : ScopesGrow s s' := by
+  intro x sc hx
+  by_cases e : sid = x
+  · subst e
+    exact ⟨addChild t sc, by rw [h, Array.getElem?_modify, hx]; simp, rfl,
+      fun c hc => List.mem_append_left _ hc⟩
+  · exact ⟨sc, by rw [h, Array.getElem?_modify, hx]; simp [e], rfl, fun _ hc => hc⟩
+
 /-- The state after a `spawn`: the new task (number `P.tasks.size`) is in a run queue, it
 is a child of the scope `sid`, and the task handles `ds` are dropped: `[P.tasks.size]` for a
 `spawn` with no handle local, `[]` for a `spawn` that stores the handle in a local. -/
@@ -158,6 +168,23 @@ theorem rootOf_pushT {X : State} (r : Weft.Sem.Task) (hc : X.cur < X.tasks.size)
     RootOf (pushT X r) = RootOf X := by
   unfold RootOf pushT; simp only; rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt hc)]
 
+theorem forkHeld_pushT {X : State} (r : Weft.Sem.Task) {b : Addr} (h : ForkHeld X b) :
+    ForkHeld (pushT X r) b :=
+  h.of_tasks rfl fun j x _ hx => ⟨x, by
+    show (X.tasks.push r)[j]? = some x
+    rw [Array.getElem?_push, ite_eq_right (Nat.ne_of_lt (lt_of_getElem? hx))]; exact hx, rfl⟩
+
+theorem forkHeld_of_pushT {X : State} {r : Weft.Sem.Task} (hr : r.frames = []) {b : Addr}
+    (h : ForkHeld (pushT X r) b) : ForkHeld X b := by
+  obtain ⟨j, sid, x, hj, hx, hf, hsc, w, hw, l, hl⟩ := h
+  change (X.tasks.push r)[j]? = some x at hx
+  rw [Array.getElem?_push] at hx
+  by_cases e : j = X.tasks.size
+  · simp only [e, ↓reduceIte, Option.some.injEq] at hx; subst hx
+    rw [hr] at hw; simp [flatU] at hw
+  · simp only [e, ↓reduceIte] at hx
+    exact ⟨j, sid, x, hj, hx, hf, hsc, w, hw, l, hl⟩
+
 theorem FrameInv.pushT {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys bd X f c i) {r : Weft.Sem.Task} (hr : r.frames = []) :
     FrameInv tys bd (pushT X r) f c i :=
@@ -165,13 +192,14 @@ theorem FrameInv.pushT {tys : Tys} {bd : Body} {X : State} {f : Frame} {c i : Ce
     (own_eq h.own rfl rfl rfl rfl (linsUp_of_eq rfl) (contsSame_pushT X hr))
     (fun _ hc => ⟨keeps_of_eq rfl, hc⟩) (fun _ _ _ => linKeepAt_of_eq rfl)
     (Nat.le_refl _) (scopesKeep_pushT X r)
+    (hot := fun _ => othersHold_of_heap (fun _ hb => forkHeld_pushT r hb) (fun _ _ => rfl))
 
 theorem StackInv0.pushT {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {X : State} (h : StackInv0 env tys B ann X)
     {r : Weft.Sem.Task} (hr : r.frames = []) (hc : X.cur < X.tasks.size) :
     StackInv0 env tys B ann (pushT X r) :=
   stackInv0_congr h rfl rfl rfl rfl rfl (contsSame_pushT X hr) (Nat.le_refl _)
-    (scopesKeep_pushT X r) (.inl (rootOf_pushT r hc))
+    (scopesKeep_pushT X r) (.inl (rootOf_pushT r hc)) (hfh := fun _ hb => forkHeld_pushT r hb)
 
 
 theorem parkFrames_pushT (X : State) {r : Weft.Sem.Task} (hr : r.frames = []) :
@@ -584,6 +612,9 @@ theorem spawn_childG (env : Env) (tys : Tys) (B : BodyId → Prop)
   -- The frame invariant in the view of the new task.
   have hinv : FrameInv tys cb V G (entryC cb) (entryI cb) := by
     refine inv_move hM ⟨[], hVfr⟩ rfl rfl rfl ?_ ?_ ?_ (by rw [hVfr, hMfr]) ?_ ?_ rfl ?_
+      (hfh := fun _ _ hb => hb.congr (by simp [mainState, argCells_nil, allocState, S0, heapOf])
+        (by simp [mainState, argCells_nil, allocState, S0, heapOf])
+        (.of_eq (by simp [mainState, argCells_nil, allocState, S0, heapOf])))
     · show P.heap = (allocState (argCells cb [] S0).2 .moved).heap
       rw [argCells_nil, hPh]; rfl
     · show P.kept = (allocState (argCells cb [] S0).2 .moved).kept
@@ -765,7 +796,7 @@ theorem keptOk_capEnv {tys : Tys} {bd : Body} {s : State} {f : Frame} {i : Cells
   intro j hj
   obtain ⟨hl, hk, -, -⟩ := hko
   obtain ⟨e, he⟩ := capEnv_at hce (hl ▸ hj)
-  rcases hk j hj with ⟨-, -, -, -, -, -, -, hnc⟩ | ⟨-, hwc, e', he', -, hfv, -⟩ |
+  rcases hk j hj with ⟨-, -, -, -, -, -, -, hnc⟩ | ⟨-, hwc, e', he', -, -, hfv, -⟩ |
     ⟨-, e', -, -, he', -⟩ | ⟨e', he'⟩
   · rw [he] at hnc; cases hnc
   · rcases hwc with ⟨-, hnc⟩ | hcf
@@ -982,7 +1013,7 @@ theorem spawn_step (env : Env) (tys : Tys) (B : BodyId → Prop)
   have hga := goto_at (O := O) env tys bd (ann f.body).1 (ann f.body).2 (pushT Q (vRec sid (kindOf tys cb cb.ret))) f hfrag
     hb hnr htys blk c0 i0
     hblk hc0 hi0 n (List.mem_append_left _ hsn) (fun blk' h' => by
-      obtain ⟨b', hb', hc'⟩ := hbf.2.2 n hsn
+      obtain ⟨b', hb', hc'⟩ := hbf.2.2.1 n hsn
       rw [h'] at hb'; cases hb'; exact hc') hinvG
   unfold Safe at hga
   rw [run_goto env (pushT Q (vRec sid (kindOf tys cb cb.ret))) f n htopQ hnr, gotoSt_pushT] at hga

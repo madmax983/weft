@@ -158,7 +158,7 @@ theorem inv_keptSet {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     (hk : keptL bd x = true) : FrameInv tys bd (keptSet s a) f c i := by
   refine ⟨h.top, h.noEnv, fun l b hb => ?_, h.distinct, h.cell, h.init, h.refs,
     by simpa [keptSet] using h.ksz, h.fsz, h.csz, own_keptSet h.own (isCell_top h.top hx),
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs⟩
   obtain ⟨hk', hv⟩ := h.live l b hb
   refine ⟨?_, hv⟩
   by_cases e : b = a
@@ -643,7 +643,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     replace hm : cap.mode = .Cap := hm
     obtain ⟨ax, v, k', hax, hv, hk', hvk⟩ := hinv.init x hxi (refKindOf_of_kind hk)
       (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk)
-      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
+      (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk) (srefOf_of_kind hk)
     rw [hk] at hk'; cases hk'
     have hc : opCell f (.Copy ⟨x, #[]⟩) = ax := by simp [opCell, hax]
     have hva : valAt s ax = v := by simp [valAt, hv]
@@ -679,6 +679,10 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · rw [hS]
       refine inv_keep (s := s) hinv hinv.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_capAlloc hinv.own hlt) (fun a hca => ⟨?_, ?_⟩)
+        (hbs := fun _ a y ha hy => by
+          first
+            | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (hinv.own.out a y ha hy).2.1])
+            | (rw [Array.getElem?_push]; simp [Nat.ne_of_lt (hinv.own.out a y ha hy).2.1]))
       · refine keeps_of_eq ?_
         show (s.heap.push (some v))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt hinv ha)]
@@ -807,6 +811,10 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · rw [hS]
       refine inv_keep (s := storeCell s ar .moved) h1 h1.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_capAlloc h1.own hlt1) (fun a hca => ⟨?_, ?_⟩)
+        (hbs := fun _ a y ha hy => by
+          first
+            | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1])
+            | (rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1]))
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some v))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt h1 ha)]
@@ -925,6 +933,10 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     · rw [hS]
       refine inv_keep (s := storeCell s ar .moved) h1 h1.top (fun l a ha => ⟨?_, ?_⟩) ?_ rfl
         (fun w hw l b hb => ?_) (own_alloc_lt h1.own hlt1) (fun a hca => ⟨?_, ?_⟩)
+        (hbs := fun _ a y ha hy => by
+          first
+            | (simp only [allocState]; rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1])
+            | (rw [Array.getElem?_push]; simp [Nat.ne_of_lt (h1.own.out a y ha hy).2.1]))
       · refine keeps_of_eq ?_
         show ((storeCell s ar .moved).heap.push (some (.vec u (vecOf tys bd r))))[a]? = _
         rw [Array.getElem?_push]; simp [Nat.ne_of_lt (addr_lt h1 ha)]
@@ -1162,7 +1174,8 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       (.inl (tskOf_of_fn hfn)), h.lent,
     flatv_storeCell h ha (addr_lt h ha) (fun k' hk' _ => by rw [kindOf_of_fn hfn] at hk'; cases hk'),
     itrs_set h ha (addr_lt h ha) hsz (itrOf_of_fn hfn)
-      fun _ _ _ _ => not_heavyL (vecOf_of_fn hfn) (ownOf_of_fn hfn)⟩
+      fun _ _ _ _ => not_heavyL (vecOf_of_fn hfn) (ownOf_of_fn hfn),
+    srefs_set h ha (addr_lt h ha) hsz (srefOf_of_fn hfn)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -1173,12 +1186,12 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       subst this
       exact ⟨r, by simp, hcv⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
     · subst he; rw [hfn] at hf; cases hf
     · simp only [he, ↓reduceIte] at hl'
-      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+      obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
       refine ⟨a', v', k', ha', ?_, hk', hvk⟩
       rw [heap_storeCell s a a' r hasz]
       have : a ≠ a' := fun hh => he (h.distinct l l' a ha (hh ▸ ha'))
@@ -1190,7 +1203,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     obtain ⟨b, v, hb, hv, hra⟩ := h.refs r' hr' hrk
     have hab : a ≠ b := fun hh => hne (h.distinct l r' a ha (hh ▸ hb))
     refine ⟨b, v, hb, by rw [heap_storeCell s a b r hasz]; simp [hab, hv],
-      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' r hasz]; simp [this]
@@ -1202,6 +1215,10 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
         subst this
         rw [kindOf_of_fn hfn] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x l y h1 h2) fun _ hh => by
+          rw [vecOf_of_fn hfn, ownOf_of_fn hfn] at hh; simp at hh)
   · intro l' hl' hf'
     rw [has_setOps i l l' hsz] at hl'
     by_cases he : l = l'
@@ -1388,7 +1405,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
         cases e with
         | val k =>
           obtain ⟨a, -, -, ha, -, -, -⟩ := hinv.init x hi (refKindOf_of_kind hk)
-            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk)
+            (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk) (srefOf_of_kind hk)
           exact ⟨a, ha⟩
         | ref k =>
           have hk' : refKindOf tys bd x = some k := hk
@@ -1399,6 +1416,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           obtain ⟨a, -, ha, -, -⟩ := hinv.vrefs x hi (by simp [hk'])
           exact ⟨a, ha⟩
         | vec k => exact hk.elim
+        | sref k => exact hk.elim
       -- Each capture passes `CapPre`.
       have hpre : ∀ p ∈ d.captures.toList.zip ops.toList, CapPre tys bd f i p := by
         intro p hp
@@ -1464,7 +1482,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
           exact .inr (.inl ⟨.inr hk, r, ar, hr, plain_of_inv hinv har, .vec u _, hv⟩)
         · obtain ⟨ax, v, -, hax, hv, -⟩ := hinv.init x hxi (refKindOf_of_kind hxk)
             (vecOf_of_kind hxk) (vrefOf_of_kind hxk) (ownOf_of_kind hxk) (fnOf_of_kind hxk)
-            (kontOf_of_kind hxk) (scpOf_of_kind hxk) (tskOf_of_kind hxk) (itrOf_of_kind hxk)
+            (kontOf_of_kind hxk) (scpOf_of_kind hxk) (tskOf_of_kind hxk) (itrOf_of_kind hxk) (srefOf_of_kind hxk)
           exact .inr (.inr ⟨hk, x, ax, hx, plain_of_inv hinv hax, v, hv⟩)
       unfold Safe
       have e : evalRvalue env (.Aggregate (.Closure cl) ops) = mkClosure env cl ops.toList := rfl
@@ -1503,7 +1521,7 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
             rw [he'] at hf; cases hf
             have hfit' : kindOf tys bd x = some (.cap e') := hfit
             rw [hfit'] at hxk; cases hxk
-            refine .inr (.inl ⟨fun y hy => ?_, .inr hcp, .val (.cap e'), he', rfl, ⟨v, hv, hvk⟩,
+            refine .inr (.inl ⟨fun y hy => ?_, .inr hcp, .val (.cap e'), he', rfl, rfl, ⟨v, hv, hvk⟩,
               fun _ _ hr => by cases hr⟩)
             have := hinv'.own.capC _ (isCell_top hinv'.top hy)
             rw [hcp] at this; cases this

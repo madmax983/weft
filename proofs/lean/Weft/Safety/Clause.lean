@@ -182,7 +182,8 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     flatv_storeCell h ha hasz (fun k' hk' _ => by
       rw [kindOf_of_kont hk] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_kont hk)
-      fun _ _ _ _ => not_heavyL (vecOf_of_kont hk) (ownOf_of_kont hk)⟩
+      fun _ _ _ _ => not_heavyL (vecOf_of_kont hk) (ownOf_of_kont hk),
+    srefs_set h ha hasz hsz (srefOf_of_kont hk)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -191,10 +192,10 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     · subst he; obtain rfl := h.distinct l l' a ha ha'
       exact ⟨_, by simp, cellVal_of (noLin_kont k) (vrefOf_of_kont hk)⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     by_cases he : l' = l
     · subst he; rw [hk] at hkt; cases hkt
-    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr
+    obtain ⟨a', v', k', ha', hv', hk', hvk⟩ := h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr hsr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' _ hasz]
     have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
@@ -204,7 +205,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
     obtain ⟨b, v, hb, hv, hra⟩ := h.refs r (hi r hr hne) hrk
     have hab : a ≠ b := fun hh => hne (h.distinct r l a (hh ▸ hb) ha)
     refine ⟨b, v, hb, by rw [heap_storeCell s a b _ hasz]; simp [hab, hv],
-      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' _ hasz]; simp [this]
@@ -216,6 +217,10 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
         subst this
         rw [kindOf_of_kont hk] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x l y h1 h2) fun _ hh => by
+          rw [vecOf_of_kont hk, ownOf_of_kont hk] at hh; simp at hh)
   · intro l' hl' hv'
     by_cases he : l' = l
     · subst he
@@ -230,7 +235,7 @@ theorem store_kont_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 theorem inv_noKont {tys : Tys} {cb : Body} {s : State} {f : Frame} {c i : Cells}
     (h : FrameInv tys (noKont cb) s f c i) : FrameInv tys cb s f c i :=
   ⟨h.top, h.noEnv, h.live, h.distinct, h.cell, h.init, h.refs, h.ksz, h.fsz, h.csz, h.own,
-    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs⟩
+    h.vecs, h.vrefs, h.owns, h.fns, h.konts, h.scps, h.tsks.cast rfl rfl, h.lent, h.flatv, h.itrs, h.srefs⟩
 
 theorem ClauseOk.isEnv {env : Env} {tys : Tys} {b : BodyId} {cb : Body} {kl : LocalId}
     (hok : ClauseOk env tys b cb kl) (l : LocalId) : isEnvL cb l = false :=
@@ -509,12 +514,14 @@ theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List
   have hsz : (argCells cb args s).1.size = cb.locals.size := argCells_size cb args s
   have hni : ∀ r : LocalId, (cEntryI0 cb kl).has r = true →
       (refKindOf tys cb r).isSome = false ∧ (vrefOf tys cb r).isSome = false ∧
-      fnOf tys cb r = false ∧ (itrOf tys cb r).isSome = false := by
+      fnOf tys cb r = false ∧ (itrOf tys cb r).isSome = false ∧
+      (srefOf tys cb r).isSome = false := by
     intro r hr
     by_cases e : r = kl
     · subst e
       exact ⟨by rw [refKindOf_of_kont hok.kind]; rfl, by rw [vrefOf_of_kont hok.kind]; rfl,
-        fnOf_of_kont hok.kind, by rw [itrOf_of_kont hok.kind]; rfl⟩
+        fnOf_of_kont hok.kind, by rw [itrOf_of_kont hok.kind]; rfl,
+        by rw [srefOf_of_kont hok.kind]; rfl⟩
     rw [cEntryI0, has_setOps _ _ _ (by rw [size_run, size_entryI]; exact hok.klLt),
       has_kill _ _ _ (by rw [size_entryI]; exact hok.klLt)] at hr
     simp only [Ne.symm e, ↓reduceIte] at hr
@@ -529,7 +536,8 @@ theorem clause_entryL (env : Env) (tys : Tys) (s : State) (g : Frame) (fs : List
     rcases entry_has _ _ _ (clause_entryBase hok) r hcE with hp' | hp'
     · obtain ⟨kd, hkd⟩ := hpar r hp'
       exact ⟨by rw [refKindOf_of_kind hkd]; rfl, by rw [vrefOf_of_kind hkd]; rfl,
-        fnOf_of_kind hkd, by rw [itrOf_of_kind hkd]; rfl⟩
+        fnOf_of_kind hkd, by rw [itrOf_of_kind hkd]; rfl,
+        by rw [srefOf_of_kind hkd]; rfl⟩
     · exact absurd hp' hne
   obtain ⟨B, hcells⟩ := lend_site (s := s) (f := g0) E1 hlend (fun a ha => (E3 a ha).1)
     (fun x a hx => hlt a (.inl ⟨w, by rw [hfr]; exact hw, x, hwc x a hx⟩)) rfl

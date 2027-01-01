@@ -60,7 +60,7 @@ theorem RunBase.lift {env : Env} {tys : Tys} {B : BodyId → Prop}
   have hsep : Sep s' := by have := e.sep h.sep; exact this
   exact ⟨hq.cur, hq.sims, hq.qsize, hsep, ho, hT,
     fun j hj hjc => hq.task j hj hjc, hq.q, hq.tm, ScopesOk.congr h.scopes e.scopes, hh,
-    h1, t, by rw [hrun]; exact ht, hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩
+    h1, ⟨t, by rw [hrun]; exact ht, hok.mono (Nat.le_of_eq e.simsz.symm), hsus, hwk, hst⟩⟩
 
 /-! ## A timer wakes a task that sleeps -/
 
@@ -909,7 +909,8 @@ theorem advance_step {env : Env} {tys : Tys} {B : BodyId → Prop}
       ⟨d', _, _, _, -, -, hd', hdb', -⟩ |
       (⟨d', _, _, -, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, -, -, hd', -, -, -, hn', -⟩ |
         ⟨d', _, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, _, -, -, hd', -, -, hn', -⟩ |
-        ⟨d', _, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, -, -, hd', -, -, -, hn', -⟩) |
+        ⟨d', _, -, -, hd', -, -, -, hn', -⟩ | ⟨d', _, -, -, hd', -, -, -, hn', -⟩ |
+        ⟨d', _, -, -, hd', -, -, -, hn', -⟩) |
       ⟨d', _, _, _, _, _, -, -, -, hd', -, hi', -⟩ | ⟨d', _, _, _, _, _, -, -, -, hd', -, hi', -⟩ |
       ⟨-, hk⟩
     · rw [hdf] at hd'; cases hd'; rw [hdb] at hdb'; cases hdb'

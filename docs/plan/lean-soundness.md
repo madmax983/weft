@@ -4651,6 +4651,73 @@ No change to the machine. Yield: +1 body in the program fragment and +6 in the s
 fragment on the 193 programs of the C1 survey (951 and 1209). On the corpus of `cargo xtask ir-corpus` (195 programs): 1237 and 961 (343 with a call). A trial that accepts each
 `fork` without a `Fan` gives +5 more bodies (stage FK-v). Mutations mfk1-mfk3.
 
+### Stage C2, part 1: the cells of a parent at its fork mark (2026-12-30)
+
+A child of a `fork` reads its item through a reference into a buffer of its parent. The
+reference stays valid only while the parent cannot go past its fork mark. Part 1 proves
+this fact. It does not add a form to the fragment.
+
+As built:
+
+- `ForkTopP t sid fs` (`Inv.lean`): the stack `fs` of a parent waits at the fork mark of
+  scope `sid`, and `t` is a task of the fork. It has two shapes only: the mark on top, or
+  an unwinding with the mark first, no abort value, before its first pass and with no
+  list of children. A parent with a child that is not done only waits, and an interrupt
+  gives the second shape.
+- `ForkHeld s b`: cell `b` is a cell of such a parent of the running task. It also says
+  that the running task is a child of the scope of the fork (`sc.children`). `ScopesKeep`
+  does not keep the children, so `ScopesGrow` (the owner stays, the children only grow)
+  keeps this fact.
+- `OthersHoldB`: a step keeps each `ForkHeld` cell and its buffers (`Keeps`, `BufKeep`).
+  `inv_keepTG` and `stackInv0_keep` take it.
+- The switch rules: `ParKeep` and `ParKeepAll` (`Switch.lean`) say that a step of a parent
+  at its fork mark keeps that shape, its cells and the heap below its size, while the
+  child is not done. `othersHoldB_sw` gives `OthersHoldB` to the view of each task that
+  does not run. `taskInv_step` and `run_after_step` take `ParKeepAll`. The proofs come
+  from `parKeepAll_of_code` (a stack with a code frame on top),
+  `parKeepAll_of_not` with `noForkTopP_of`, `parKeepAll_aborted`, `parKeepAll_intFire` and
+  `parKeepAll_of_tsDone` (at the end of a fork, each task of the fork is done).
+- The program rule of stage EL (`ProgFrag.eref`: no `spawn` or no element reference
+  local) is gone. `RunBase` has no `eref` field.
+
+No change to the machine. Yield: unchanged (951 and 1209 on the 193 programs of the C1
+survey). Part 2 lets item references go to calls. Mutations mc2a-mc2c.
+
+### Stage C2, part 2: item references in the bodies of a parallel chain (2026-12-31)
+
+The body of an item of a chain gets a slice of the buffer of its parent through its
+environment, calls `Slice.par_item` on it, and gives the item reference to a step
+closure that reads it. Part 2 puts these bodies in the fragment.
+
+As built:
+
+- `irefL` (`Targets.lean`): a local that can hold an item reference. It is the result
+  local of a call of a function item, or a parameter, and the body does not write
+  through it or reborrow it. `ERefAt` accepts such a local, and `ELocI` says that the
+  cell of its reference is a cell of a parent at its fork mark (`ForkHeld`), not a cell of
+  the frame.
+- `srefOf` and `SRefsAt` (`FrameInv.srefs`): a local that holds a reference to a
+  capture cell with a slice of a buffer of such a parent cell (`SliceC`). `EnvF.sref` is a
+  slice field of a closure environment; a read `&(*env.j)` of it gives a slice reference
+  local (`SRefStmt.lean`: `env_sref_rv_step`, `env_sref_assign_step`).
+- The facts of a slice live in each frame (`FieldVal .sref`), so the keep lemmas of a
+  waiting frame take `OthersHoldB` (`views_keep`, `waits_keepP`, `dropT_keep`,
+  `inv_keepB`).
+- A call `Slice.par_item(move t)` of a slice reference local `t` gives an item reference
+  to an `irefL` local (`ItemCall.lean`: `run_native_item`, `item_step`; `ItemCall` in
+  `NativeCall`, `itemB`).
+- A frame can wait at a call of a closure while it holds an item reference
+  (`erefFreeL`: only element references that are not item references count).
+- A copy of an `irefL` local can be an argument for a parameter that is `irefL` in the
+  callee (the 8th case of `ArgsTyped`, `IRefArg` in `ArgV`). No later argument moves the
+  local (`ArgsTyped.has`), so the facts of the reference come from the frame invariant
+  after the last argument. The new frame gets an `ERefAt` for the parameter
+  (`entry_inv`).
+
+No change to the machine. Yield: 951 to 973 in the program fragment, 1209 to 1247 in the
+scalar fragment (on the 193 programs of the C1 survey). The bodies that write through an
+item reference wait for stage C4. Mutations mc2d-mc2i.
+
 ## 5. Stages
 
 Each stage is one or more PRs with the rules of `CLAUDE.md`: TDD, the gates, ASD-STE100.

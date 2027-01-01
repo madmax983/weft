@@ -666,8 +666,8 @@ files = [
     "tests/gate/probes/verify/p/v06_ret_paths.wf",
     "tests/programs/44_returned_fns.wf",
 ]
-codes = ["W0301", "W0703"]
-reason = "M1: a closure that an unknown maker gives back has the environment `world..` (the wildcard place of the argument): extra W0301 / W0703 on a line of the maker call. Precision (the environment of a `Made` closure capture by capture is not done, docs/ir.md 6.7); rejected in both"
+codes = ["W0703"]
+reason = "M1: a closure that an unknown maker gives back has the environment `world..` (the wildcard place of the argument): an extra W0703 at the run of the closure (corpus 471 removed the extra W0301 there: the call of a maker does not change the places that its closure changes). Precision (the environment of a `Made` closure capture by capture is not done, docs/ir.md 6.7); rejected in both"
 stage = "F13"
 
 [[entry]]
@@ -11754,3 +11754,10 @@ files = ["tests/gate/probes/r3/oracle/probes/p9_opref_closure_store.wf"]
 codes = ["W0312"]
 reason = "The program performs an operation with no handler and stores the reference that it gets: it keeps its W0301 and W0805. The clause of a caller can give back a place that the closure stores into, so the run of the closure is now W0312 too (`clause::given_again`, hole hunt round 40)"
 stage = "Soundness hunt, round 40"
+
+[[entry]]
+class = "changed"
+files = ["tests/gate/probes/fixes/r0z144/a06_code_gets_item_bad.wf"]
+codes = ["W0314"]
+reason = "The program keeps its W0301. Code of a caller can run on another task the closure that a run of an argument gives back (`g(mk)`), as it can run `rep_log` itself. So that closure is a task of the call now, and its operation through the handler of the caller is W0314 (`transfer::apply_value_at`, `arg_all`, PR 454)"
+stage = "Track P, made closures (PR 454)"

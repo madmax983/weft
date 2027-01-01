@@ -179,7 +179,8 @@ theorem unwTH_of_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     UnwTH env tys B ann s' := by
   obtain ⟨m, g, fs, b, hU, hW, hat, hC, hks, htm, hty⟩ := h
   have hU2 := hU' _ _ hU
@@ -188,11 +189,12 @@ theorem unwTH_of_inv {env : Env} {tys : Tys} {B : BodyId → Prop}
     fun w hw => .inl (unwInvR_rest hU2 w hw)
   have hks' : s'.kept.size ≤ s'.heap.size := by rw [hk, hh]; exact hks
   have hct' : s.conts.size ≤ s'.conts.size := by rw [hct.1]; exact Nat.le_refl _
-  refine ⟨m, g, fs, b, hU2, waitsK_keep g fs b hW
+  refine ⟨m, g, fs, b, hU2, waitsK_keep (hob := othersHoldB_of_eq hfh hh) g fs b hW
     (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown' hsub
     (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hsc, hat, ?_, hks', htm, hty⟩
-  exact chain_keep fs g.body g.henv hC (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
+  exact chain_keep (hob := othersHoldB_of_eq hfh hh) fs g.body g.henv hC
+    (fun _ _ _ _ _ => ⟨keeps_of_eq (by rw [hh]), by rw [hk]⟩)
     (fun _ hx => ⟨keeps_of_eq (by rw [hh]), by rw [hcp]; exact hx⟩) hks' hown'
     (fun w hw => hsub w (List.mem_cons_of_mem _ hw)) (fun _ _ _ _ _ => linKeepAt_of_eq hl) hct' hn
     (fun _ _ h => h.keep hct) hsc (fun h => h.of_eq hrt)
@@ -499,7 +501,8 @@ theorem unwTP_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     UnwTP env tys B ann s' := by
   obtain ⟨G1, W1, rest, h0, k, r, hfr, hkr, hst, ⟨bd, blk, st, kl, a, h1, h2, h3, h4, h5, h6, h7⟩,
     hv⟩ := h
@@ -523,7 +526,8 @@ theorem unwTP_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     ⟨bd, blk, st, kl, a, h1, h2, h3, h4, h5, by rw [hh]; exact h6, h7⟩, ?_, hv.2⟩
   rcases hv.1 with hv | hv
   · exact .inl (unwT_congr hv hh hk hcp rfl hl hcs (.of hsc hsz))
-  · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt hsz)
+  · exact .inr (unwTH_congr hv hh hk hcp rfl hl hcs hn hsc hrt hsz
+      fun b hb => (hfh b (hb.congr rfl rfl (.of_eq rfl))).congr rfl rfl (.of_eq rfl))
 
 /-- A stack of `UnwTP` is not at the end of an unwinding, and not at the last `Return`. -/
 theorem unwTP_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -557,10 +561,11 @@ theorem unwTF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hl : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s') (hrt : RootOf s' = RootOf s)
-    (hsz : s.sims.size ≤ s'.sims.size := by sims_le) :
+    (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
+    (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     UnwTF env tys B ann s' :=
-  h.elim (fun h => .inl (unwTF0_congr h hh hk hcp hf hl hct hn hsc hrt hsz))
-    (fun h => .inr (unwTP_congr h hh hk hcp hf hl hct hn hsc hrt hsz))
+  h.elim (fun h => .inl (unwTF0_congr h hh hk hcp hf hl hct hn hsc hrt hsz hfh))
+    (fun h => .inr (unwTP_congr h hh hk hcp hf hl hct hn hsc hrt hsz hfh))
 
 theorem unwTF_not_end {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : UnwTF env tys B ann s) :

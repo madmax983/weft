@@ -295,6 +295,158 @@ theorem OthersKept.sw {s s' : State} {i : Nat} (hOK : OthersKept s s') (hi : i �
   obtain ⟨h1, h2, h3, -⟩ := hOK w (sw_flat_task hi hw) (sw_flat_task hi' (by rw [hfr]; exact hw)) l a ha
   exact ⟨h1, h2, h3⟩
 
+/-- `OthersKept.sw` with the buffers of the cells (stage C2). -/
+theorem OthersKept.swB {s s' : State} {i : Nat} (hOK : OthersKept s s') (hi : i ≠ s.cur)
+    (hi' : i ≠ s'.cur) (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames)) :
+    ∀ w ∈ flatU (swState s i).frames, ∀ (l : LocalId) (a : Addr), w.cellOf l = some a →
+      ∀ y ∈ bufsAt s.heap a, s'.heap[y]? = s.heap[y]? := by
+  intro w hw l a ha y hy
+  have hfr : (swState s' i).frames = (swState s i).frames := by
+    rw [swState_frames _ hi', swState_frames _ hi, htk]
+  obtain ⟨-, -, -, h4⟩ := hOK w (sw_flat_task hi hw) (sw_flat_task hi' (by rw [hfr]; exact hw)) l a ha
+  exact keeps_eq_of_bufV (h4 y hy) (bufV_of_mem_bufsAt hy)
+
+/-- A step of the running task keeps the cells and the heap of the running task while
+task `i` is a child of its `fork` (stage C2): the step is a wait at the `fork` or the
+start of an interrupt there. -/
+def ParKeep (i : Nat) (s s' : State) : Prop :=
+  ∀ sid, ForkTopP i sid s.frames →
+    (∃ sc : Weft.Sem.ScopeRec, s.scopes[sid]? = some sc ∧ sc.owner = s.cur ∧ i ∈ sc.children) →
+    (∃ sid', ForkTopP i sid' s'.frames ∧
+      ∃ sc : Weft.Sem.ScopeRec, s'.scopes[sid']? = some sc ∧ sc.owner = s'.cur ∧ i ∈ sc.children) ∧
+    (∀ w ∈ flatU s.frames, ∀ (l : LocalId) (b : Addr), w.cellOf l = some b →
+      ∃ w' ∈ flatU s'.frames, ∃ l' : LocalId, w'.cellOf l' = some b) ∧
+    ∀ y, y < s.heap.size → s'.heap[y]? = s.heap[y]?
+
+/-- Each task that does not run keeps its frames (stage C2). A new task can come. -/
+def TasksFr (s s' : State) : Prop :=
+  ∀ (k : Nat) (x : Weft.Sem.Task), k ≠ s.cur → s.tasks[k]? = some x →
+    ∃ x', s'.tasks[k]? = some x' ∧ x'.frames = x.frames
+
+theorem TasksFr.of_map {s s' : State}
+    (h : ∀ k, k ≠ s.cur → (s'.tasks[k]?).map (·.frames) = (s.tasks[k]?).map (·.frames)) :
+    TasksFr s s' := by
+  intro k x hk hx
+  have e := h k hk
+  rw [hx] at e
+  exact Option.map_eq_some_iff.mp e
+
+/-- A step that keeps the stack and each old address of the heap keeps `ParKeep`. -/
+theorem parKeep_of_same {s s' : State} {i : Nat} (hfr : s'.frames = s.frames)
+    (hh : ∀ y, y < s.heap.size → s'.heap[y]? = s.heap[y]?) (hcur : s'.cur = s.cur)
+    (hsg : ScopesGrow s s') : ParKeep i s s' := by
+  intro sid hp ⟨sc, hsc, ho, hc⟩
+  obtain ⟨sc', hsc', ho', hc'⟩ := hsg sid sc hsc
+  exact ⟨⟨sid, hfr ▸ hp, sc', hsc', by rw [ho', ho, hcur], hc' _ hc⟩,
+    fun w hw l b hb => ⟨w, hfr ▸ hw, l, hb⟩, hh⟩
+
+/-- A stack with a code frame on top is not at a `fork` mark. -/
+theorem parKeep_of_code {s s' : State} {i : Nat} {f : Frame} {fs : List SFrame}
+    (h : s.frames = .code f :: fs) : ParKeep i s s' := by
+  intro sid hp _
+  rw [h] at hp
+  cases hp
+
+/-- `ParKeep` for each task that is not done (stage C2). -/
+def ParKeepAll (s s' : State) : Prop :=
+  ∀ (j : Nat) (t : Weft.Sem.Task), j ≠ s.cur → s.tasks[j]? = some t → t.st ≠ .done →
+    ParKeep j s s'
+
+theorem parKeepAll_of_same {s s' : State} (hfr : s'.frames = s.frames)
+    (hh : ∀ y, y < s.heap.size → s'.heap[y]? = s.heap[y]?) (hcur : s'.cur = s.cur)
+    (hsg : ScopesGrow s s') : ParKeepAll s s' :=
+  fun _ _ _ _ _ => parKeep_of_same hfr hh hcur hsg
+
+/-- A stack with no `fork` mark on top keeps `ParKeepAll` (stage C2). -/
+theorem parKeepAll_of_not {s s' : State} (h : ∀ j sid, ¬ ForkTopP j sid s.frames) :
+    ParKeepAll s s' :=
+  fun j _ _ _ _ sid hp _ => absurd hp (h j sid)
+
+/-- A stack with a code frame on top is not at a `fork` mark (stage C2). -/
+theorem noForkTopP_code {fs ws : List SFrame} {f : Frame} (h : fs = .code f :: ws) :
+    ∀ j sid, ¬ ForkTopP j sid fs := by
+  intro j sid hp
+  rw [h] at hp; cases hp
+
+theorem parKeepAll_of_code {s s' : State} {f : Frame} {fs : List SFrame}
+    (h : s.frames = .code f :: fs) : ParKeepAll s s' :=
+  fun _ _ _ _ _ => parKeep_of_code h
+
+/-- The default proof of `ParKeepAll`: the stack has a code frame on top. -/
+syntax "par_keep" : tactic
+macro_rules
+  | `(tactic| par_keep) => `(tactic| exact parKeepAll_of_code (by assumption))
+
+theorem StackInv0.own {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {S : State} (h : StackInv0 env tys B ann S) : OwnInv S := by
+  obtain ⟨f, ws, bd, _, _, _, hat, _⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, hinv⟩ := hat.pos
+  exact hinv.own
+
+/-- `BufKeep` does not read the frames of its first state. -/
+theorem BufKeep.ofFrames {X Y : State} {W : List SFrame} {b : Addr}
+    (h : BufKeep { X with frames := W } Y b) : BufKeep X Y b := h
+
+/-- In the view of task `i`, which does not run, a step of the running task keeps
+`OthersHoldB` (stage C2). A cell of another task at its `fork` keeps its value and its
+buffers: for the running task by `ParKeep`, and for a task that does not run by
+`OthersKept`. -/
+theorem othersHoldB_swW {s s' : State} {i : Nat} {W : List SFrame}
+    (h : OwnInv { swState s i with frames := W })
+    (hcur : s'.cur = s.cur) (hc' : s'.cur < s'.tasks.size)
+    (htkA : TasksFr s s') (hOK : OthersKept s s') (hpar : ParKeep i s s')
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
+    OthersHoldB (swState s i) (swState s' i) := by
+  intro b hb
+  have hbc : IsCell { swState s i with frames := W } b := by
+    obtain ⟨w, hw, l, hl⟩ := hb.task
+    exact .inr ⟨w, List.mem_append_right _ hw, l, hl⟩
+  obtain ⟨k, sid, x, hk, hx, hft, ⟨sc, hsc, ho, hch⟩, w, hw, l, hl⟩ := hb
+  change (swTasks s)[k]? = some x at hx
+  rw [swTasks_get] at hx
+  by_cases e : s.cur = k
+  · subst e
+    simp only [↓reduceIte] at hx
+    obtain ⟨x0, -, rfl⟩ := Option.map_eq_some_iff.mp hx
+    obtain ⟨⟨sid', h1, sc', hsc', ho', hch'⟩, h2, h3⟩ := hpar sid hft ⟨sc, hsc, ho, hch⟩
+    obtain ⟨w', hw', l', hl'⟩ := h2 w hw l b hl
+    obtain ⟨y, hy⟩ : ∃ y, s'.tasks[s'.cur]? = some y :=
+      ⟨_, Array.getElem?_eq_getElem hc'⟩
+    refine ⟨⟨s.cur, sid', { y with frames := s'.frames }, hk, ?_, h1,
+      ⟨sc', hsc', by rw [ho', hcur], hch'⟩, w', hw', l', hl'⟩,
+      fun hlt => ⟨keeps_of_eq (h3 b hlt), BufKeep.ofFrames (bufKeep_of_same (s' := swState s' i) h hbc (h3 b hlt)
+        fun z hz => h3 z ?_)⟩⟩
+    · change (swTasks s')[s.cur]? = _
+      rw [swTasks_get, hcur]
+      simp only [↓reduceIte]
+      rw [← hcur, hy]; rfl
+    · obtain ⟨t, xs, hz⟩ | ⟨b', t, hz⟩ := bufV_of_mem_bufsAt hz
+      · exact lt_of_getElem? hz
+      · exact lt_of_getElem? hz
+  · simp only [e, ↓reduceIte] at hx
+    obtain ⟨x', hx', hxf⟩ := htkA k x (Ne.symm e) hx
+    have e' : s'.cur ≠ k := by rw [hcur]; exact e
+    refine ⟨⟨k, sid, x', hk, ?_, hxf ▸ hft,
+      ⟨sc, hoth sid sc hsc (by rw [ho]; exact Ne.symm e), ho, hch⟩, w, hxf ▸ hw, l, hl⟩, fun _ => ?_⟩
+    · change (swTasks s')[k]? = _
+      rw [swTasks_get]
+      simp only [e', ↓reduceIte]
+      exact hx'
+    · obtain ⟨h1, -, -, h4⟩ := hOK w (task_mem_taskFrames (Ne.symm e) hx hw)
+        (task_mem_taskFrames (Ne.symm e') hx' (hxf ▸ hw)) l b hl
+      exact ⟨h1, BufKeep.ofFrames (keeps_bufKeep (s' := swState s' i) h hbc h1 fun z hz =>
+        keeps_eq_of_bufV (h4 z hz) (bufV_of_mem_bufsAt hz))⟩
+
+
+/-- `othersHoldB_swW` with the frames of the state. -/
+theorem othersHoldB_sw {s s' : State} {i : Nat} (h : OwnInv (swState s i))
+    (hcur : s'.cur = s.cur) (hc' : s'.cur < s'.tasks.size)
+    (htkA : TasksFr s s') (hOK : OthersKept s s') (hpar : ParKeep i s s')
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
+    OthersHoldB (swState s i) (swState s' i) :=
+  othersHoldB_swW (W := (swState s i).frames) h hcur hc' htkA hOK hpar hoth
 /-- The frame rule for a stack (M10 part 2): a stack with `StackInv0` and the strong
 `PreMove` keeps `StackInv0` in a state with the same frames where its cells keep their
 values (`hK`), and the rest of the state keeps the facts of `BgKeep`. -/
@@ -309,7 +461,10 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
-    (hsz : S.sims.size ≤ S'.sims.size) :
+    (hsz : S.sims.size ≤ S'.sims.size)
+    (hbs : ∀ (a y : Addr), (∃ w ∈ S.frames, ∃ l : LocalId, w.cellOf l = some a) →
+      y ∈ bufsAt S.heap a → S'.heap[y]? = S.heap[y]?)
+    (hot : OthersHoldB S S') :
     StackInv0 env tys B ann S' := by
   obtain ⟨f, ws, bd, hfr, hB, hb, hat, hch, hC, hd, hvw, -, hid, hfo, htk⟩ := h
   have hf : SFrame.code f ∈ S.frames := by rw [hfr]; exact List.mem_cons_self ..
@@ -319,20 +474,26 @@ theorem stackInv0_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
   refine ⟨f, ws, bd, hfr'.trans hfr, hB, hb,
     ⟨hat.body, hat.noRegion, ⟨blk, c0, i0, h1, h2, h3, h4, h5, ?_⟩, hat.tyEq,
       (hpm f ws bd hfr hb).2.guard _ _⟩, hch,
-    chain_keep ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
+    chain_keep (hob := hot) ws f.body f.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
       (rootFits_re hC (hfr ▸ hro)) hsz,
     by rw [hfr']; exact hd,
     views_keep hvw rfl (fun l a h => .inl ⟨l, h⟩) (fun w hw y a hy => (hK w (hws w hw) y a hy).1)
-      hkc, ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo,
+      hkc (fun _ => hot), ?_, fun p hp => Nat.lt_of_lt_of_le (hid p hp) hnid, hfo,
       topKont_keep htk fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).1⟩
-  · refine inv_keep hinv ⟨ws, hfr'.trans hfr⟩
+  · refine inv_keepTG hinv ⟨ws, hfr'.trans hfr⟩
       (fun l a ha => ⟨(hK _ hf l a ((cellOf_code f l a).mpr ha)).1,
-        (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (by rw [hfr'])
+        (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.1⟩) hks' (.of_eq (by rw [hfr']))
       (fun w hw l a ha => (hK w (List.mem_of_mem_tail hw) l a ha).1) hown' hkc
       (fun l a ha => (hK _ hf l a ((cellOf_code f l a).mpr ha)).2.2) hct hsco
+      (fun _ a y ha hy => by
+        refine hbs a y ?_ hy
+        rcases ha with ⟨x, hx⟩ | ⟨w, hw, l, hl⟩
+        · exact ⟨_, hf, x, (cellOf_code f x a).mpr hx⟩
+        · exact ⟨w, List.mem_of_mem_tail hw, l, hl⟩)
+      (hot := fun _ => hot)
   · rcases (hpm f ws bd hfr hb).1 with h | h
     · exact .inl h
     · exact .inr (entryLoose_noVec h)
@@ -347,7 +508,10 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hi : i ≠ s.cur) (hi' : i ≠ s'.cur) (hc' : s'.cur < s'.tasks.size)
     (htk : (s'.tasks[i]?).map (·.frames) = (s.tasks[i]?).map (·.frames))
     (hOK : OthersKept s s') {T : State → State → Prop} (hbg : BgKeepG T s s') (hown : OwnInvF s')
-    (hks : s'.kept.size ≤ s'.heap.size) :
+    (hks : s'.kept.size ≤ s'.heap.size) (hcur : s'.cur = s.cur)
+    (htkA : TasksFr s s') (hpar : ParKeep i s s')
+    (hoth : ∀ (x : Nat) (sc : Weft.Sem.ScopeRec), s.scopes[x]? = some sc → sc.owner ≠ s.cur →
+      s'.scopes[x]? = some sc) :
     StackInv0 env tys B ann (swState s' i) := by
   have hfr : (swState s' i).frames = (swState s i).frames := by
     rw [swState_frames _ hi', swState_frames _ hi, htk]
@@ -357,6 +521,8 @@ theorem stackInv0_sw {env : Env} {tys : Tys} {B : BodyId → Prop}
     hbg.2.1 hbg.2.2.1 hbg.2.2.2.1 (hbg.2.2.2.2.1.sw i)
     (.inr (by rw [rootOf_sw, swState_frames _ hi', swState_frames _ hi, htk]))
     (by simpa [swState] using hbg.2.2.2.2.2.1)
+    (fun a y ⟨w, hw, l, hl⟩ hy => hOK.swB hi hi' htk w (mem_flatU_self hw) l a hl y hy)
+    (othersHoldB_sw h.own hcur hc' htkA hOK hpar hoth)
 
 /-! ## The stacks of all tasks (M10 part 2, step 2d.1) -/
 

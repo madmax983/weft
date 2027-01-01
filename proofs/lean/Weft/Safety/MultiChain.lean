@@ -223,7 +223,7 @@ def flatLocalB (env : Env) (tys : Tys) (b : BodyId) (bd : Body) (l : LocalId) : 
     ((vecOf tys bd l).isNone || bd.foreign l) && (ownOf tys bd l).isNone && !fnOf tys bd l &&
     !kontOf tys bd l && !scpOf tys bd l && !tskOf tys bd l &&
     (bd.foreign l || (kindOf tys bd l).isSome || (vrefOf tys bd l).isSome) &&
-    (itrOf tys bd l).isNone
+    (itrOf tys bd l).isNone && (srefOf tys bd l).isNone
 
 /-- `WaitI` as a check. -/
 def waitIB (tys : Tys) (bd : Body) (i : Cells) : Bool :=
@@ -301,13 +301,13 @@ theorem flatOkB_sound {env : Env} {tys : Tys} {ann : BodyId → CellAnn × CellA
         fnOf tys bd l = false ∧ kontOf tys bd l = false ∧ scpOf tys bd l = false ∧
         tskOf tys bd l = false ∧
         (bd.foreign l = true ∨ (kindOf tys bd l).isSome = true ∨ (vrefOf tys bd l).isSome = true) ∧
-        itrOf tys bd l = none := by
+        itrOf tys bd l = none ∧ srefOf tys bd l = none := by
       intro l hl'
       have := hloc l hl'
       simp only [flatLocalB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
         Option.isNone_iff_eq_none] at this
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩ := this
-      refine ⟨h1, fun hf => ?_, fun k hk => ?_, h4, ?_, h6, h7, h8, h9, h10, ?_, h12⟩
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩ := this
+      refine ⟨h1, fun hf => ?_, fun k hk => ?_, h4, ?_, h6, h7, h8, h9, h10, ?_, h12, h13⟩
       · rcases h2 with e | ⟨hu, hh⟩
         · rw [hf] at e; cases e
         · exact ⟨hu, isHandledB_sound hh⟩
@@ -322,10 +322,10 @@ theorem flatOkB_sound {env : Env} {tys : Tys} {ann : BodyId → CellAnn × CellA
     refine ⟨bd, hb, fun l => ?_, fun l hl' hf => ?_, fun l => ?_, fun blk hblk => ?_,
       Option.isNone_iff_eq_none.mp hkn, waitsAtB_sound hw⟩
     · by_cases hl' : l < bd.locals.size
-      · obtain ⟨-, -, -, h4, h5, h6, h7, h8, h9, h10, -, h12⟩ := hL l hl'
-        exact ⟨h4, h5, h6, h7, h8, h9, h10, h12⟩
+      · obtain ⟨-, -, -, h4, h5, h6, h7, h8, h9, h10, -, h12, h13⟩ := hL l hl'
+        exact ⟨h4, h5, h6, h7, h8, h9, h10, h12, h13⟩
       · have e := hout l hl'
-        simp [refKindOf, vecOf, ownOf, fnOf, kontOf, scpOf, tskOf, itrOf, e]
+        simp [refKindOf, vecOf, ownOf, fnOf, kontOf, scpOf, tskOf, itrOf, srefOf, e]
     · rcases (hL l hl').2.2.2.2.2.2.2.2.2.2.1 with e | e | e
       · rw [hf] at e; cases e
       · exact .inl e

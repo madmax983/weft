@@ -404,7 +404,8 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     scpsAt_storeCell h ha hasz (.inl (scpOf_of_tsk hk)) hi, ?_, h.lent,
     flatv_storeCell h ha hasz (fun k' hk' _ => by rw [kindOf_of_tsk hk] at hk'; cases hk'),
     itrs_set h ha hasz hsz (itrOf_of_tsk hk)
-      fun _ _ _ _ => not_heavyL (vecOf_of_tsk hk) (ownOf_of_tsk hk)⟩
+      fun _ _ _ _ => not_heavyL (vecOf_of_tsk hk) (ownOf_of_tsk hk),
+    srefs_set h ha hasz hsz (srefOf_of_tsk hk)⟩
   · intro l' a' ha'
     obtain ⟨hk', v', hv', hf'⟩ := h.live l' a' ha'
     refine ⟨hk', ?_⟩
@@ -415,11 +416,11 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
       subst this
       exact ⟨_, by simp, .inr (.inr (.inr (.inr ⟨hk, t, rfl⟩)))⟩
     · simp only [he, ↓reduceIte]; exact ⟨v', hv', hf'⟩
-  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr
+  · intro l' hl' hn hvn hvr ho hf hkt hsct htkt hitr hsr
     by_cases he : l' = l
     · subst he; rw [hk] at htkt; cases htkt
     obtain ⟨a', v', k', ha', hv', hk', hvk⟩ :=
-      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr
+      h.init l' (hi l' hl' he) hn hvn hvr ho hf hkt hsct htkt hitr hsr
     refine ⟨a', v', k', ha', ?_, hk', hvk⟩
     rw [heap_storeCell s a a' _ hasz]
     have : a ≠ a' := fun hh => he (h.distinct l' l a (hh ▸ ha') ha)
@@ -429,7 +430,7 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     obtain ⟨b, v, hb, hv, hra⟩ := h.refs r (hi r hr hne) hrk
     have hab : a ≠ b := fun hh => hne (h.distinct r l a (hh ▸ hb) ha)
     refine ⟨b, v, hb, by rw [heap_storeCell s a b _ hasz]; simp [hab, hv],
-      refAt_heap hra (.of_eq rfl) ?_ ?_⟩
+      refAt_heap hra (.of_eq rfl) ?_ ?_ ?_⟩
     · intro b' _ _ hb' _
       have : a ≠ b' := fun hh => hb' l (hh ▸ ha)
       refine keeps_of_eq ?_; rw [heap_storeCell s a b' _ hasz]; simp [this]
@@ -441,6 +442,10 @@ theorem store_tsk_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
         subst this
         rw [kindOf_of_tsk hk] at hxk; cases hxk
       · simp only [he, ↓reduceIte]; exact ⟨w, hw, hwk⟩
+    · intro _ b' hl _
+      exact bufKeep_storeCell h.own (isCell_top h.top ha) (hl.isCell h.top)
+        (hl.ne ha (fun x y h1 h2 => h.distinct x l y h1 h2) fun _ hh => by
+          rw [vecOf_of_tsk hk, ownOf_of_tsk hk] at hh; simp at hh)
   · refine ⟨fun l' hl' hkl => ?_, fun l' a' t' hkl ha' hb => ?_, fun l' a' w hkl ha' hb => ?_,
       fun l' a' t' hkl ha' hb => ?_⟩
     · by_cases he : l' = l

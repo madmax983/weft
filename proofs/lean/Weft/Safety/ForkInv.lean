@@ -73,7 +73,8 @@ theorem forkTop_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hct : S.conts.size ≤ S'.conts.size) (hnid : S.nextId ≤ S'.nextId)
     (hcd : ∀ j h, ClauseDone S j h → ClauseDone S' j h) (hsco : ScopesKeep S S')
     (hro : RootOf S' = RootOf S ∨ RootOf S' = lastBody S.frames)
-    (hsz : S.sims.size ≤ S'.sims.size) (hsp : ScopesKeepP S S') :
+    (hsz : S.sims.size ≤ S'.sims.size) (hsp : ScopesKeepP S S')
+    (hob : OthersHoldB S S' := by others_heapB) :
     ForkTop env tys B ann S' := by
   obtain ⟨sid, ts, g, ws, hfr, hW, hsc, hC, hd, hid, hkd⟩ := h
   have hgs : ∀ w ∈ (SFrame.code g :: ws), w ∈ S.frames := fun w hw => by
@@ -86,12 +87,12 @@ theorem forkTop_keep {env : Env} {tys : Tys} {B : BodyId → Prop}
       rw [e, hfr]
       exact lastBody_suffix [.fork sid ts g.henv] g ws
   refine ⟨sid, ts, g, ws, hfr'.trans hfr,
-    forkWaits_keepP g ws sid ts hW (fun w hw l a ha => ⟨(hK w (hgs w hw) l a ha).1,
+    forkWaits_keepP (hob := hob) g ws sid ts hW (fun w hw l a ha => ⟨(hK w (hgs w hw) l a ha).1,
       (hK w (hgs w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hgs w hw))
       (fun w hw l a ha => (hK w (hgs w hw) l a ha).2.2) hct hsco,
     hsc.keep hsp hsco.2.1,
-    chain_keep ws g.body g.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
+    chain_keep (hob := hob) ws g.body g.henv hC (fun w hw l a ha => ⟨(hK w (hws w hw) l a ha).1,
       (hK w (hws w hw) l a ha).2.1⟩) hkc hks' hown'
       (fun w hw => .inl (by rw [hfr']; exact hws w hw))
       (fun w hw l a ha => (hK w (hws w hw) l a ha).2.2) hct hnid hcd hsco
@@ -104,7 +105,7 @@ theorem forkTop_own {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : ForkTop env tys B ann s) :
     OwnInv s ∧ s.kept.size ≤ s.heap.size := by
   obtain ⟨sid, ts, g, fs, hfr, hW, -, -, -, -⟩ := h
-  obtain ⟨-, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
+  obtain ⟨-, -, -, -, -, bd, blk, c0, i0, sites, branches, l, n, u, ks, -, -, -, -, -, -, -,
     -, -, -, -, hinv⟩ := hW
   refine ⟨own_sub hinv.own rfl rfl rfl (fun a ⟨w, hw, y, hy⟩ => ?_) (linsUp_of_eq rfl)
       (contsSame_of_eq rfl rfl), hinv.ksz⟩
