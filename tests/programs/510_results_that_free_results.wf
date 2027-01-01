@@ -1,0 +1,103 @@
+// A generic function gets two results from callbacks. A run of the second one
+// frees what the first one reads (hole hunt round 86). The function itself has
+// no error: only the caller knows the places.
+
+struct Two<U> { w: Vec<U> }
+
+// The second result is a closure that changes the list, or a reference.
+fn in_turn<T, U>(f: fn() -> T, h: fn(T), m: fn() -> U, n: fn(U)) {
+    let a = f()
+    n(m())
+    h(a)
+}
+
+// The result goes on to a second function, which holds it.
+fn with<T>(a: T, g: fn(), h: fn(T)) {
+    g()
+    h(a)
+}
+fn gives_on<T>(f: fn() -> T, g: fn(), h: fn(T)) { with(f(), g, h) }
+fn gives_on_reference(f: fn() -> &u64, g: fn(), h: fn(&u64)) { with(f(), g, h) }
+
+// The second function performs an operation while it holds the result.
+effect Step { fn step() }
+fn steps<T>(a: T, h: fn(T)) {
+    Step.step()
+    h(a)
+}
+fn gives_to_steps<T>(f: fn() -> T, h: fn(T)) { steps(f(), h) }
+
+// The second result comes out of a list.
+fn from_a_list<T, U>(f: fn() -> T, h: fn(T), m: fn() -> U, n: fn(U)) {
+    let a = f()
+    let s = Two { w: [m()] }
+    match s.w.pop() { Some(x) => n(x), None => () }
+    h(a)
+}
+fn taken<V>(w: &Vec<V>) -> Option<V> { w.pop() }
+fn from_a_callee<T, U>(f: fn() -> T, h: fn(T), m: fn() -> U, n: fn(U)) {
+    let a = f()
+    let w = [m()]
+    match taken(&w) { Some(x) => n(x), None => () }
+    h(a)
+}
+
+// A closure takes the result out of the list.
+fn in_a_closure<T, U>(f: fn() -> T, h: fn(T), m: fn() -> U, n: fn(U)) {
+    let a = f()
+    let w = [m()]
+    let k = || match w.pop() { Some(x) => n(x), None => () }
+    k()
+    h(a)
+}
+
+// A list of closures of a callback, which other code can make bad. The error is
+// at the first use of the list.
+fn keeps_closures(f: fn() -> fn(), g: fn()) {
+    let l: Vec<fn()> = []
+    l.push(f())   //~ W0301
+    g()
+    let k = l[0]
+    k()
+}
+
+// The value `n` gets the result and the list: the caller applies it.
+fn gives_both<T>(w: &Vec<u64>, f: fn() -> T, n: fn(T, &Vec<u64>)) / mut(w) { n(f(), w) }
+
+fn bad() {
+    let v = [1, 2, 3]
+    in_turn(|| &v[0], |x| print(x), || || v.push(4), |k| k())   //~ W0312
+    in_turn(|| &v[0], |x| print(x), || &v, |w| w.push(4))   //~ W0312
+    gives_on(|| &v[0], || v.push(4), |x| print(x))   //~ W0312
+    gives_on(|| { let r = &v[0]; || print(r) }, || v.push(4), |k| k())   //~ W0312
+    gives_on_reference(|| &v[0], || v.push(4), |x| print(x))   //~ W0312
+    handle Step { fn step() { v.push(4); resume(()) } } in {
+        gives_to_steps(|| &v[0], |x| print(x))   //~ W0312
+    }
+    from_a_list(|| &v[0], |x| print(x), || &v, |w| w.push(4))   //~ W0312
+    from_a_callee(|| &v[0], |x| print(x), || || v.push(4), |k| k())   //~ W0312
+    in_a_closure(|| &v[0], |x| print(x), || &v, |w| w.push(4))   //~ W0312
+}
+
+fn good() {
+    let v = [1, 2, 3]
+    let u = [4]
+    in_turn(|| &v[0], |x| print(x), || || u.push(4), |k| k())
+    in_turn(|| &v[0], |x| print(x), || &u, |w| w.push(4))
+    in_turn(|| v[0], |x| print(x), || || v.push(4), |k| k())
+    gives_on(|| &v[0], || u.push(4), |x| print(x))
+    gives_on(|| 1, || v.push(4), |x| print(x))
+    gives_on_reference(|| &v[0], || u.push(4), |x| print(x))
+    handle Step { fn step() { u.push(4); resume(()) } } in {
+        gives_to_steps(|| &v[0], |x| print(x))
+    }
+    from_a_list(|| &v[0], |x| print(x), || &u, |w| w.push(4))
+    from_a_callee(|| &v[0], |x| print(x), || || u.push(4), |k| k())
+    in_a_closure(|| &v[0], |x| print(x), || &u, |w| w.push(4))
+    gives_both(&u, || &v[0], |x, w| { w.push(5); print(x) })
+}
+
+fn main() {
+    bad()
+    good()
+}

@@ -1910,6 +1910,7 @@ pub fn emit_parts(
             inner_uses: &inner_uses,
             aparts: &fn_aparts,
             nodes: &calls,
+            value_calls: &hx.value_calls,
         },
         (&hx.gret_puts, &hx.gret_up),
     );
@@ -4762,6 +4763,7 @@ fn closure_summary(
                 inner_uses: &inner_uses,
                 aparts: &closure_aparts,
                 nodes: &calls,
+                value_calls: &hx.value_calls,
             },
             (&hx.gret_puts, &hx.gret_up),
         )
@@ -5458,6 +5460,7 @@ fn merge_handlers(
     into.gret_up.append(&mut from.gret_up);
     into.inner_task_runs.append(&mut from.inner_task_runs);
     into.gret_puts.append(&mut from.gret_puts);
+    into.value_calls.append(&mut from.value_calls);
 }
 
 /// The bodies of each closure body of the component `comp` (stage R0d):

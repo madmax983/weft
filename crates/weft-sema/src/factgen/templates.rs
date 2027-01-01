@@ -4317,7 +4317,7 @@ fn held_results_at(
         let from = h.from.0;
         let rt = crate::irbuild::subst(em.tys, h.ty, targs);
         let generic = em.tys.mentions_param(rt);
-        if !(generic || ir_props(em.tys, rt).holds_refs) {
+        if !(generic || ir_props(em.tys, rt).holds_refs || crate::props::ir_has_fns(em.tys, rt)) {
             continue;
         }
         // The values of `across` (all values with `other`); a value that
@@ -7024,6 +7024,12 @@ fn value_run(
         None => emit_apps(em, nodes, st, block, args, &out.apps, at, &spans, &bases)?,
     };
     super::flows::call_args(em, main, st, fn_params, &[], "", None, args, &spans)?;
+    let key = |a: &transfer::Applied| a.run.as_ref().map(|r| (r.param, r.capture));
+    let keys: Option<Vec<(u32, bool)>> = out.apps.iter().map(key).collect();
+    if let Some((own, others)) = keys.as_ref().and_then(|k| k.split_first()) {
+        let others = others.iter().copied().filter(|k| k != own).collect();
+        em.hx.value_calls.insert(main, others);
+    }
     // The label of the node names the callee (`nodes::callee_names`).
     let name = em
         .facts
@@ -8504,9 +8510,16 @@ fn fn_stores(
         }
         let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
         if v.fns.iter().any(|f| {
+            use crate::analysis::FnVal;
+            // A result of a value of the interface can have an environment in
+            // a place of the caller, which other code of the caller changes
+            // (`fs.push(f()); g(); fs[0]`, hole hunt round 86).
             matches!(
                 f,
-                crate::analysis::FnVal::Closure(_) | crate::analysis::FnVal::Made(_, _)
+                FnVal::Closure(_)
+                    | FnVal::Made(_, _)
+                    | FnVal::ParamResult(_)
+                    | FnVal::CaptureResult(_)
             )
         }) {
             refs.extend(v.refs);

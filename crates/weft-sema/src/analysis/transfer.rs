@@ -654,7 +654,7 @@ pub fn place_value(
         }
         held.extend(handles_held(cx, st, &a.handles)?);
         if !props.holds_refs {
-            held.retain(|&q| is_result(cx, q));
+            held.retain(|&q| can_be_result(cx, q));
         }
         v.add_refs(held);
     }
@@ -668,6 +668,31 @@ pub(crate) fn is_result(cx: &Cx<'_>, q: PlaceId) -> bool {
         .places
         .get(q.index())
         .is_some_and(|i| matches!(cx.roots.role(i.root), Some(Role::Gret(..))))
+}
+
+/// True if place `q` can stand for a result of a function value of the
+/// interface ([`is_result`]), for a value of a type parameter.
+///
+/// The body of a closure does not see the results of the function around it.
+/// What its parameters and its captures point into stands for them: the node
+/// that runs the closure knows the places (`let w = [f()]; let k = || w.pop()`,
+/// hole hunt round 86).
+pub(crate) fn can_be_result(cx: &Cx<'_>, q: PlaceId) -> bool {
+    let role = cx
+        .facts
+        .places
+        .get(q.index())
+        .and_then(|i| cx.roots.role(i.root));
+    match role {
+        Some(Role::Gret(..)) => true,
+        Some(
+            Role::Param(b, _)
+            | Role::Held(b, _)
+            | Role::CaptureHeld(b, _)
+            | Role::CaptureDeep(b, _),
+        ) => alpha::unit_closure(cx.p, b).is_some(),
+        _ => false,
+    }
 }
 
 /// The results of function values of the interface ([`Role::Gret`]) that code

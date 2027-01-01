@@ -8374,7 +8374,7 @@ d052989275846c73d6d6a8a524353fb9e4a4f225ea67d105d0e02de62d73d35d	not-runnable	no
 d19660c6eab227d714e8d55b7b5b448e83a28b49e947495ecb546c0aeeb127b7	not-runnable	no `main` and no test block	tests/programs/465_made_bodies.wf
 e113999d2de731fbcaf9b6c6603a9b1845d742253cc1b053348284b5f937e019	not-runnable	no `main` and no test block	tests/programs/466_callback_results.wf
 16c12e7761cda1c3ae9b5c2e13bf5a1703e6629ba5c6a0710ddf4f0408a04257	not-runnable	no `main` and no test block	tests/programs/467_captured_references.wf
-983407df27c8f20bc7ef91c6165e6cf212688b4430b68ea5c2c8f6dfb7c84582	not-runnable	no `main` and no test block	tests/programs/468_places_of_results.wf
+85f3670c90cc5551a4670f0d002bfb51aef139cb766c5d62ce053996d0234b93	not-runnable	no `main` and no test block	tests/programs/468_places_of_results.wf
 9ae1e4bf21c619854a2b0b1f63b5d90a51f2f2ee3f682569b75aa748bdfc0055	not-runnable	no `main` and no test block	tests/programs/469_callbacks_of_callbacks.wf
 f1f7b2415c00542674214747e02225d45b2a6b3a6757bfc84a9ce4aecb91a75d	not-runnable	no `main` and no test block	tests/programs/46_value_args.wf
 201eba0d9c0e191dad137897cf1a3f72955e77a304b79b1c963538fbaa42c0a2	clean		tests/programs/470_callback_result_places.wf
@@ -8413,6 +8413,7 @@ b2479d11a466559b787cecf45eb5ca9f0d571c72fae793ac8ebdac699c2b28db	clean		tests/pr
 c95f56af2e58a1b1ac422204b6fe1744af5c52946b1a5866d3b16320567f9b3c	clean		tests/programs/508_copies_through_generics.wf
 55b056312324eeadbff9dc407a0882f611f8bf98fc866406f88396a0db384f1f	clean		tests/programs/509_aborts_in_callees.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
+6b5d36932425da0a0606269ef1dfcc6e8ed00be96794d849f0eccc0ee38d19fe	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/510_results_that_free_results.wf:69:27	tests/programs/510_results_that_free_results.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf
 0562f37c47f56e024c66b183f2c0cb6fff95966b90906e9d30b6d5faaa540ef7	not-runnable	the program has no IR: `no_field` has no IR: a type error	tests/programs/52_raw_pointers.wf
 ec6dec9a95ceab0b2e1fab1e798212e58a552693d9b5c193892f716db0eb938f	clean		tests/programs/530_pairs_given_on.wf

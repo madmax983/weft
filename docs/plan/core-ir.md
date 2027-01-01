@@ -20514,6 +20514,41 @@ No rule of the spec changes. Tests: program 509, and the fourth test of
 `type_argument_kinds.rs` (240 programs). Before the fix, 37 of them had no error and a run-time
 fault (56 before round 84).
 
+### A result of a callback that frees another result as built (hole hunt round 86)
+
+A generic body with `f: fn() -> T` and `m: fn() -> U` holds a result of `f` while it gives a
+result of `m` to `n`. With the right `U` (a closure, a reference to a list), `n(m())` frees the
+place that the result of `f` reads. The part `held_results` of the summary finds this, and the
+call gives W0312. Five forms had no error:
+
+- `T` is a closure type: the call checked only types with a reference (`held_results_at`).
+- The result goes on to a second function (`with(f(), g, h)`): no variable of the body is live
+  after the call, but the callee holds the result while it runs `g`. A node with a `call_arg` row
+  in the root of the result holds it now (`gret::held_results`). This was a hole for
+  `f: fn() -> &u64` too, and for a callee that performs an operation of a caller.
+- A list gets a closure from a callback (`l.push(f()); g(); l[0]()`): `fn_stores` gives the list
+  the places of the closure now. This body gets W0301 itself, generic or not.
+- The result comes out of a list (`w.pop()`), directly or in a callee: `sigma_of` and
+  `place_value` removed the references of a value of a type parameter. They keep the results of
+  callbacks now.
+- The same in a closure of the body (`let k = || w.pop()`). The closure does not see the results of
+  the body around it, so what its parameters and its captures point into stands for them
+  (`transfer::can_be_result`).
+
+A call node that runs a callback itself (`n(f(), w)`) does not hold the result: the caller applies
+`n` with what it gets. This is so only if no other value of the interface runs there
+(`Handlers::value_calls`).
+
+No rule of the spec changes.
+
+Limit: a store into a list does not start a new version of the list. So a list that gets a closure
+from a callback holds places of a caller from its start, and `l.push(f())` gets W0301: the run of
+`f` can change them. This is the limit that `l: Vec<&u64>` has already.
+
+Tests: program 510, a new marker in program 468, and `two_callback_results.rs` (3,416 programs: 61
+bodies, 28 pairs of types, the generic function and its copy for the types). Before the fix, 373 of
+them had no error and a run-time fault.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the

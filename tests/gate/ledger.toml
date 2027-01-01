@@ -11768,3 +11768,13 @@ files = ["tests/gate/probes/fixes/r0zc10/r05_maker_scope_bad.wf"]
 codes = ["W0405"]
 reason = "The program keeps its W0401. Its callback starts a task that reads `w` on the scope of `main`, and `main` pushes to `w` before the scope ends. The oracle finds this race, and it is now W0405 too (`transfer::via_tasks`, hole hunt round 83)"
 stage = "Soundness hunt, round 83"
+
+[[entry]]
+class = "changed"
+files = [
+    "tests/gate/probes/fixes/f12b/n1/w02_param_maker_vec_runall.wf",
+    "tests/gate/probes/fixes/r0z140/a16_vec_result_bad.wf",
+]
+codes = ["W0301"]
+reason = "The program keeps its W0301 in the caller. A list that gets a closure from a callback (`fs.push(m())`) holds the places of the closure now, as a list of references does, so the function with the list has a W0301 too (`templates::fn_stores`, hole hunt round 86)"
+stage = "Soundness hunt, round 86"

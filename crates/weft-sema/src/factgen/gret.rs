@@ -87,6 +87,9 @@ pub struct More<'a> {
     /// The nodes of one instruction: a run can be at `Ret`, and the changes
     /// of its code at `Main`.
     pub nodes: &'a super::nodes::Instructions,
+    /// The call nodes that run only a value of the interface
+    /// (`Handlers::value_calls`).
+    pub value_calls: &'a BTreeMap<NodeId, BTreeSet<(u32, bool)>>,
 }
 
 /// A `Gret` root: the key of its value, if it is `generic`, and the types of
@@ -205,6 +208,21 @@ pub fn held_results(
                 .map(|r| r.0.index())
                 .collect();
             holds.extend(reach(&succ, &puts));
+            // A callee that gets the result as an argument holds it while it
+            // runs the other values (`with(f(), g, h)`, hole hunt round 86).
+            // The caller applies a value that the body runs itself (`h(f())`)
+            // with the result.
+            // A callee that runs no code of a caller changes only what its
+            // arguments reach (`r.push(1)` with `let r = f()`).
+            let args = facts.call_arg.iter();
+            let args = args.filter(|r| performs.contains(&r.0) || !keys_at(r.0).is_empty());
+            let args = args.filter(|r| {
+                // The result itself can run there too (`T` is a closure).
+                let mut own = more.value_calls.iter();
+                !own.any(|(&n, ks)| more.nodes.same(n, r.0) && ks.iter().all(|&k| k == key))
+            });
+            let args = args.filter(|r| root_of(facts, r.1) == Some(root));
+            holds.extend(args.map(|r| r.0.index()));
             let mut across = BTreeSet::new();
             let mut other = false;
             let mut held = false;

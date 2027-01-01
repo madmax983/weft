@@ -56,6 +56,7 @@ const SLOW: &[(&str, u32)] = &[
     ("callee_tasks", 3),
     ("stored_values", 3),
     ("repeated_operations", 3),
+    ("two_callback_results", 3),
     ("callback_args", 3),
     ("callee_values", 2),
     ("thir", 2),
