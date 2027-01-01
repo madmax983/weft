@@ -545,7 +545,7 @@ theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins)
     (hct : ContsSame s s') (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames ∨ RootOf s' = none)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     FreshTail env tys B ann vk bd s' f ws := by
@@ -561,9 +561,9 @@ theorem freshTail_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => (List.mem_append.mp (hLW w hw)).elim
         (fun h => .inl (by rw [hf, hfr]; exact List.mem_cons_of_mem _ h))
         (fun h => .inr (by rw [hcfe]; exact h)))
-      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (hrt.imp id fun e => by
+      (fun _ _ _ _ _ => linKeepAt_of_eq hli) hct hn hsc (hrt.imp id (Or.imp (fun e => by
         rw [e, hfr, hws, show SFrame.code f :: .clause k :: .code g :: fs =
-          [.code f, .clause k] ++ (.code g :: fs) from rfl, lastBody_suffix])
+          [.code f, .clause k] ++ (.code g :: fs) from rfl, lastBody_suffix]) id))
   exact ⟨k, r', f0, Q, i, c, o, g, fs, hws, by rw [hcfe]; exact hd, hwg', hhe, hcg', hk', hrst',
     (by rw [hrm', hrf']; first | exact hrm | (rw [hgb]; exact hrm) | (rw [← hgb]; exact hrm)), hrf'.trans hrf, hcfe.trans (hcf.trans hrf'.symm), hoth', hpk', hcq', hcl0,
     ⟨hQ.1, hQ.2.1, hct.owner hkk hk' hQ.2.2⟩⟩
@@ -629,7 +629,7 @@ theorem sleepF_congr {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hh : s'.heap = s.heap) (hk : s'.kept = s.kept) (hcp : s'.capture = s.capture)
     (hf : s'.frames = s.frames) (hli : s'.lins = s.lins) (hct : ContsSame s s')
     (hn : s.nextId ≤ s'.nextId) (hsc : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames)
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody s.frames ∨ RootOf s' = none)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hfh : ∀ b, ForkHeld s b → ForkHeld s' b := by fork_held) :
     SleepF env tys B ann s' := by
