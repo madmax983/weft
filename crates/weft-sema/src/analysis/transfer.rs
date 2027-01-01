@@ -4070,7 +4070,13 @@ pub const FN_LEVELS: usize = 8;
 /// With two levels for each type, `g(&(&(&(|| w.clear(), 1), 1), 1))` had no run
 /// of the closure (hole hunt round 35).
 fn fn_levels(tys: &mut TyTable, t: TyId) -> usize {
-    let mut out = 2;
+    fn_depth(tys, t).max(2)
+}
+
+/// The number of references on the way from a value of type `t` to a function
+/// value in it, at most ([`fn_levels`]): 0 if it has none behind a reference.
+fn fn_depth(tys: &mut TyTable, t: TyId) -> usize {
+    let mut out = 0;
     let mut level = BTreeSet::from([t]);
     for n in 0..=FN_LEVELS {
         let mut inline = BTreeSet::new();
@@ -12313,22 +12319,28 @@ fn apply_value_at(
                     stores.push((q, rs.clone()));
                 }
             }
-            let uses: Vec<(u32, BodyId, Place)> = if made {
-                Vec::new()
-            } else {
-                summary
-                    .uses
-                    .iter()
-                    .filter_map(|&k| decl.captures.get(k as usize).map(|c| (k, c)))
-                    .filter(|(_, cap)| {
-                        matches!(
-                            cap.mode,
-                            weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef
-                        )
-                    })
-                    .map(|(k, cap)| (k, decl.maker, cap.source.clone()))
-                    .collect()
-            };
+            // A closure that a closure made and gave back can capture a
+            // variable of this body through its makers: the run uses the
+            // value that the variable has now (hole hunt round 69).
+            let uses: Vec<(u32, BodyId, Place)> = summary
+                .uses
+                .iter()
+                .filter_map(|&k| decl.captures.get(k as usize).map(|c| (k, c)))
+                .filter(|(_, cap)| {
+                    matches!(
+                        cap.mode,
+                        weft_ir::CaptureMode::Kept | weft_ir::CaptureMode::ByRef
+                    )
+                })
+                .filter_map(|(k, cap)| {
+                    let (at, src) = if made {
+                        super::apply::shared_source(cx, *c, k as usize, body)?
+                    } else {
+                        (decl.maker, cap.source.clone())
+                    };
+                    Some((k, at, src))
+                })
+                .collect();
             // The function values that the body puts into places of the
             // caller (stage F13): a capture gives the values of its source.
             let mut put_fns = Vec::new();
@@ -12375,6 +12387,8 @@ fn apply_value_at(
                 let known = !run.result
                     && !made
                     && if run.capture {
+                        let env = capture_env(&sigma, run.param);
+                        let r = Run0 { env: &env, ..r };
                         capture_fns(cx, r, *c, run.param, made, &callee_fns)?
                             .iter()
                             .all(|f| matches!(f, FnVal::Item(..) | FnVal::Closure(_)))
@@ -12535,6 +12549,8 @@ fn apply_value_at(
                         // values only (issue #147).
                         let mut fns = operand(cx, cb, st, callee)?.flat().fns;
                         fns.remove(&FnVal::Closure(*c));
+                        let at = capture_env(&sigma, run.param);
+                        fns.extend(behind_moved(cx, r, (*c, run.param), &at));
                         let mut fns = if run.result {
                             let env: Vec<PlaceId> =
                                 reach_refs(cx, cb, st, callee)?.into_iter().collect();
@@ -12788,20 +12804,20 @@ fn made_fns(
                 .is_some_and(|t| matches!(cx.tys.try_get(t), Some(Ty::Fn(_))))
         })
     });
-    if is_fn && !out.contains(&FnVal::Unknown) {
-        return Ok(out);
-    }
-    let source = super::apply::frame_capture_source(cx.p, c, k as usize, r.body)
-        .or_else(|| super::apply::maker_capture_source(cx.p, c, k as usize, r.body));
-    if let Some((sb, src)) = source {
+    if let Some((sb, src)) = super::apply::shared_source(cx, c, k as usize, r.body) {
         let ty = place_ty(cx, sb, &src)?;
-        if !matches!(cx.tys.try_get(ty), Some(Ty::Fn(_))) {
-            let of = cx.hx.waiting.of_maker(cx.p, sb, r.st);
-            let fns = reach_fns(cx, sb, &of, &Operand::Copy(src))?;
-            if !fns.is_empty() {
-                return Ok(fns);
-            }
-        }
+        let st = cx.hx.waiting.of_maker(cx.p, sb, r.st).into_owned();
+        // A variable of a function type runs the value that it has now, not
+        // the value that it had when the closure was made (`k = f2` after
+        // `let g = zz()`, hole hunt round 69).
+        let fns = if matches!(cx.tys.try_get(ty), Some(Ty::Fn(_))) {
+            place_value(cx, sb, &st, &src)?.flat().fns
+        } else {
+            reach_fns(cx, sb, &st, &Operand::Copy(src))?
+        };
+        return Ok(if fns.is_empty() { out } else { fns });
+    }
+    if is_fn && !out.contains(&FnVal::Unknown) {
         return Ok(out);
     }
     for &q in at {
@@ -13030,6 +13046,7 @@ fn gives_back(
                 // values, as for a closure that a callee made (`apply_value`).
                 (RetFn::Capture(k), FnVal::Closure(c)) if by_move(cx.p, *c, *k) => {
                     next.extend(held.iter().filter(|v| **v != FnVal::Closure(*c)).cloned());
+                    next.extend(behind_moved(cx, r, (*c, *k), r.env));
                 }
                 (RetFn::Capture(k), FnVal::Closure(c)) => {
                     next.extend(capture_fns(cx, r, *c, *k, false, &BTreeSet::new())?);
@@ -13132,6 +13149,27 @@ fn capture_gives_fns(cx: &Cx<'_>, body: BodyId, k: u32) -> bool {
 /// The most levels of [`with_results`].
 const RESULT_DEPTH: usize = 16;
 
+/// The function values behind the references in the value of the `ByMove`
+/// capture `k` of closure `c` at run node `r`: the values at the places `at`
+/// that the capture names or points into ([`capture_env`]).
+///
+/// The value of the closure has the function values that the capture owns,
+/// but only references to the others (`let l = [&fs]; let f = || run_first(l)`,
+/// hole hunt round 69).
+fn behind_moved(
+    cx: &mut Cx<'_>,
+    r: Run0<'_>,
+    (c, k): (weft_ir::ClosureId, u32),
+    at: &[PlaceId],
+) -> BTreeSet<FnVal> {
+    let behind = crate::factgen::alpha::capture_ty(cx.p, cx.tys, c, k)
+        .is_some_and(|t| cx.tys.mentions_param(t) || fn_depth(cx.tys, t) > 0);
+    if !behind {
+        return BTreeSet::new();
+    }
+    at.iter().flat_map(|&q| fns_at(cx, r.st, q)).collect()
+}
+
 /// The function values of capture `k` of closure `c` at run node `r`: the
 /// values that its source in the maker reaches; for a closure that a callee
 /// made, the values that the value of the callee holds (`callee`,
@@ -13170,6 +13208,7 @@ fn capture_fns(
         _ => {
             let mut out = callee.clone();
             out.remove(&FnVal::Closure(c));
+            out.extend(behind_moved(cx, r, (c, k), r.env));
             // A linear closure that is only in another capture is not in
             // this one (`|| { commit(f()); h }` gives back `h`, not `f`).
             if out.iter().any(|f| linear_closure(cx, f)) {

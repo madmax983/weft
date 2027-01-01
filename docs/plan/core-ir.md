@@ -20251,6 +20251,76 @@ variable, 3 ways to store the closure, 5 changes and reads, a bad and a clean ta
 The checker refuses each bad program and accepts each clean one. Small random changes of
 the programs of the gate found the hole.
 
+### A run uses the current values of the captures as built (hole hunt round 69)
+
+The checker accepted these programs, and each one has a fault:
+
+- `let zz = || || print(r); let g = zz(); r = &u[0]; u.clear(); g()`. The run of `g` had the
+  read of `u[]`, but no use of `r`. For a closure literal, part `uses` of the run gives the
+  variables of the captures. For a closure that a closure made, it was empty.
+- `let zz = || || k(); let g = zz(); k = || print(u[0])`, and then `g()` beside a task that
+  changes `u`. The run of `g` ran the function that `k` had when `zz` made `g`: the value of
+  `g` holds it. The variable `k` was not asked if `k` is a function.
+- `let l = [&fs]; let g = || { let m = l; first(m) }`. `g` owns the list `l`. The value of `g`
+  has the functions that `l` owns, but for `fs` it has only a reference. So the run of `g` ran
+  no function of `fs`.
+
+The changes (`analysis/transfer.rs`, `analysis/apply.rs`):
+
+- `apply::shared_source` gives the variable of a live frame that a capture names, through the
+  makers of the closure. `made_sigma`, part `uses` and `made_fns` all use it.
+- `made_fns` gives the functions that the variable has now.
+- `behind_moved` gives the functions behind the references of a capture that the closure owns.
+  The type of the capture tells if there can be one (`fn_depth`).
+
+No rule of the spec changes.
+
+Tests: program 500 (`tests/programs/500_current_values_of_captures.wf`) and
+`current_values.rs` (2,632 programs, half of them clean). The checker refuses each bad program
+and accepts each clean one. Random wraps of the statements of the gate programs (42,000, in
+`scope`, `handle`, closures, loops and branches) gave no accepted fault, but the strict fact
+check reported a missing read in two of them, and small variants of these had the holes.
+
+Limit: a made closure also runs the function that its captured variable had when the closure was
+made. `let k = || u.push(1); let g = mk(); k = noop`, and then `g()` while a reference into `u` is
+live, is refused (W0301), as before this round. The value of `g` holds the old function of `k`.
+
+The same round made the facts of many handlers linear: `handlers::Region` has tables of the
+runs, the ends and the handlers, and does not look at all of them for each clause.
+
+### Closures through a wrapper or a maker as built (hole hunt round 71)
+
+The checker accepted these programs, and each one has a fault:
+
+- `held(|| z(), || v.push(2), |r| print(r))` with `let z = || &v[0]`. `held` keeps the result
+  of its callback while it runs the other code. The facts had the references that the callback
+  gives back itself, but not the references that it gets from `z`.
+- `run_note(|| z())`, where `z` starts a task that reads `n`. Then `run_note` performs an
+  operation, and the clause changes `n`. The task starts in the code of the caller (`Main`), and
+  no node of the call had the reads of the task.
+- `let zz = || || print(n); run(zz())`. The clause of `run` starts the closure as a task and
+  resumes, and then the handled body changes `n`. The closure `zz` made the task closure, and the
+  facts of the task had no read of `n`.
+
+The changes:
+
+- `held_results_at` (`factgen/templates.rs`) adds what the functions of a callback give back.
+- `wait_tasks` (`factgen/templates.rs`) gives the reads of a task that starts at `Main` to the
+  last task node of the call (`reads_of`). A read of a place that the task writes stays out.
+- `apply::beside_source` gives the variable of a handled, scope or clause body of the same
+  function, also if that body is not around the body of the run. `shared_source` uses it.
+
+No rule of the spec changes.
+
+Limit: a clause starts a made closure as a task, and the variable is a `Copy` value that ends
+while the task runs. For a closure literal the task keeps the cell of the variable (`kept`). For a
+made closure the checker refuses the program (W0405), because the closure can take the task out of
+the frame of its maker.
+
+Tests: program 501 (`tests/programs/501_closures_through_calls.wf`) and
+`closures_through_calls.rs` (360 programs, half of them clean). The checker refuses each bad
+program and accepts each clean one.
+
 ### The copy of the frame that holds a reference as built (track P)
 
 A later `resume` of a `multi` operation runs a copy of the frames of the time of the
