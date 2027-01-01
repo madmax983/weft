@@ -1880,7 +1880,10 @@ theorem stackInv_noForkHead {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hn : ¬ (ForkTop env tys B ann s ∧ NoFresh s)) :
     ∀ sid ts hh fs, s.frames ≠ .fork sid ts hh :: fs := by
   intro sid ts hh fs e
-  rcases hs with ⟨h0, -⟩ | hf | ⟨⟨r, ⟨W, hA, -⟩, -⟩, -⟩ | hD | hT | hTH | hTF | hFK
+  rcases hs with ⟨h0, -⟩ | hf | ⟨⟨r, ⟨W, hA, -⟩, -⟩, -⟩ | hD | hT | hTH | hTF | hFK | hFC
+  rotate_right
+  · obtain ⟨_, _, _, _, _, hfr⟩ := freshCall_frames hFC
+    rw [e] at hfr; cases hfr
   · obtain ⟨f, ws, bd, hfr, -⟩ := h0
     rw [e] at hfr; cases hfr
   · obtain ⟨f, ws, bd, k, r, f0, Q, i, c, o, g, fs', vk, N, ids, n, hfr, -⟩ := hf
@@ -4554,7 +4557,10 @@ theorem noWait_or {env : Env} {tys : Tys} {B : BodyId → Prop}
     {ann : BodyId → CellAnn × CellAnn} {s : State} (h : StackInv env tys B ann s)
     (hTd : TemplDrop env s) :
     NoWait s ∨ UnwI env tys B ann s := by
-  rcases h with ⟨⟨f, ws, bd, hf, -⟩, -⟩ | hf | h | h | h | h | (h | h) | ⟨⟨_, _, _, _, hf, -⟩, -⟩
+  rcases h with ⟨⟨f, ws, bd, hf, -⟩, -⟩ | hf | h | h | h | h | (h | h) | ⟨⟨_, _, _, _, hf, -⟩, -⟩ | h
+  rotate_right
+  · obtain ⟨_, _, _, _, _, hf⟩ := freshCall_frames h
+    exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
   rotate_right
   · exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
   · exact .inl fun _ _ _ _ _ e => by rw [hf] at e; cases e
