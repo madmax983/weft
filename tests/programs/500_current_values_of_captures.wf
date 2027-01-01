@@ -1,0 +1,130 @@
+// Hole hunt round 69.
+//
+// A run of a closure uses the values that its captured variables have now, also
+// if another closure made it. A closure that owns references to functions runs
+// the functions behind them.
+struct H { f: fn() }
+
+fn noop() {}
+
+fn first(l: Vec<&Vec<fn()>>) {
+    let g = l[0][0]
+    g()
+}
+
+mod a_new_reference {
+    fn bad() {
+        let v: Vec<u64> = [1]
+        let u: Vec<u64> = [2]
+        let r = &v[0]
+        let mk = || || print(r)
+        let g = mk()
+        r = &u[0]
+        u.clear()
+        g() //~ W0301
+    }
+
+    pub fn ok() {
+        let v: Vec<u64> = [1]
+        let u: Vec<u64> = [2]
+        let r = &v[0]
+        let mk = || || print(r)
+        let g = mk()
+        r = &u[0]
+        g()
+        u.clear()
+    }
+}
+
+mod a_new_function {
+    fn bad() {
+        let u: Vec<u64> = [2]
+        let k: fn() = noop
+        let mk = || || k()
+        let g = mk()
+        k = || u.push(1)
+        let e = &u[0]
+        g()
+        print(e) //~ W0301
+    }
+
+    fn race() / async {
+        let u: Vec<u64> = [2]
+        let k: fn() = noop
+        let mk = || || k()
+        let g = mk()
+        k = || print(u[0])
+        scope { s =>
+            s.spawn(|| {
+                u.push(1)
+                ()
+            })
+            g() //~ W0405
+        }
+    }
+
+    pub fn ok() / async {
+        let u: Vec<u64> = [2]
+        let w: Vec<u64> = [2]
+        let k: fn() = noop
+        let mk = || || k()
+        let g = mk()
+        k = || print(w[0])
+        scope { s =>
+            s.spawn(|| {
+                u.push(1)
+                ()
+            })
+            g()
+        }
+    }
+}
+
+mod an_owned_list {
+    fn bad() {
+        let u: Vec<u64> = [2]
+        let fs: Vec<fn()> = [|| u.push(1)]
+        let l = [&fs]
+        let g = || {
+            let m = l
+            first(m)
+        }
+        let e = &u[0]
+        g()
+        print(e) //~ W0301
+    }
+
+    fn a_list_of_structs() {
+        let u: Vec<u64> = [2]
+        let h = H { f: || u.push(1) }
+        let l = [&h]
+        let g = || {
+            let m = l
+            let x = m[0].f
+            x()
+        }
+        let e = &u[0]
+        g()
+        print(e) //~ W0301
+    }
+
+    pub fn ok() {
+        let u: Vec<u64> = [2]
+        let w: Vec<u64> = [3]
+        let fs: Vec<fn()> = [|| w.push(1)]
+        let l = [&fs]
+        let g = || {
+            let m = l
+            first(m)
+        }
+        let e = &u[0]
+        g()
+        print(e)
+    }
+}
+
+fn main() / async {
+    a_new_reference.ok()
+    a_new_function.ok()
+    an_owned_list.ok()
+}
