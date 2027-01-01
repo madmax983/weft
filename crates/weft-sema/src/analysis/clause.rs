@@ -440,6 +440,13 @@ pub struct Handlers {
     /// For each body of the program: the bodies whose parent it is. It is
     /// made once, at the first [`must_written`] that needs it.
     children: std::cell::OnceCell<Vec<Vec<BodyId>>>,
+    /// The orders of the blocks of each body that a run of the analysis
+    /// visited ([`Handlers::block_order`]).
+    orders: BTreeMap<BodyId, std::rc::Rc<super::BlockOrder>>,
+    /// The clauses whose continuation a capture of a closure of the program
+    /// holds ([`kont_clauses`]). It is made once, at the first
+    /// [`check_kont_escape`] that needs it.
+    kont_held: std::cell::OnceCell<BTreeSet<BodyId>>,
     /// For each body: the locals that a path from the entry to the
     /// terminator of each block can assign (one bit set for each block;
     /// `crate::factgen::handlers::unassigned`).
@@ -971,6 +978,28 @@ fn resumes_kont<'f>(
     false
 }
 
+/// The clauses whose continuation a `Kont` capture of a closure of the
+/// program holds ([`kont_capture_clause`]). Only such a capture makes
+/// [`resumes_kont`] true: for another clause it is false for each value.
+fn kont_clauses(p: &Program) -> BTreeSet<BodyId> {
+    let mut out = BTreeSet::new();
+    for (ci, d) in p.closures.iter().enumerate() {
+        let Ok(c) = u32::try_from(ci) else {
+            continue;
+        };
+        for (k, cap) in d.captures.iter().enumerate() {
+            if cap.mode != weft_ir::CaptureMode::Kont {
+                continue;
+            }
+            let of = u32::try_from(k)
+                .ok()
+                .and_then(|k| kont_capture_clause(p, weft_ir::ClosureId(c), k));
+            out.extend(of);
+        }
+    }
+    out
+}
+
 /// True if value `v` holds a function value that can resume the
 /// continuation of clause `cb` ([`resumes_kont`]).
 fn holds_kont(p: &Program, cb: BodyId, v: &Tree, st: &State) -> bool {
@@ -991,6 +1020,17 @@ fn check_kont_escape(
 ) {
     let p = cx.p;
     if p.body(cb).and_then(|b| b.kont).is_none() {
+        return;
+    }
+    // No closure captures the continuation of `cb`: no value can resume it,
+    // and the tests below all give false. A clause runs at each perform,
+    // and the tests read each local of the state.
+    if !cx
+        .hx
+        .kont_held
+        .get_or_init(|| kont_clauses(p))
+        .contains(&cb)
+    {
         return;
     }
     let Some(d) = p.handlers.get(h.index()) else {
@@ -1223,6 +1263,16 @@ fn given_back(resumed: &Tree, landed: &BTreeMap<BodyId, Tree>, cb: BodyId) -> Tr
 }
 
 impl Handlers {
+    /// The orders of the blocks of body `b` with the id `id`
+    /// ([`super::BlockOrder`]), made at the first run of the body.
+    pub fn block_order(&mut self, id: BodyId, b: &weft_ir::Body) -> std::rc::Rc<super::BlockOrder> {
+        std::rc::Rc::clone(
+            self.orders
+                .entry(id)
+                .or_insert_with(|| std::rc::Rc::new(super::BlockOrder::of(b))),
+        )
+    }
+
     /// What the runs of handler `h` found, if a run found something.
     pub fn info(&self, h: HandlerId) -> Option<&Info> {
         self.info.get(&h)
