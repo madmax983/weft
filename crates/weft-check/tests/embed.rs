@@ -8487,3 +8487,106 @@ fn a_call_that_changes_an_object_and_moves_its_handle_gets_the_handle() {
         assert!(!rc_moves_ok(&bad, &rows, &r, rc), "{name}");
     }
 }
+
+/// The first store into a list that holds no reference gives the list a
+/// version of its own (`Holders::first_stores`, corpus program 534). The
+/// mirror binds the version at the store node as a `Copy` of the stored
+/// reference (`first_binds`). In `fill` the call of `f` can change a place
+/// of the caller before the store: the checker accepts the body, and the
+/// mirror holds. In `late_change` a second change of `v` comes after the
+/// store: the mirror passes the embedding check, and its facts have a use of an
+/// invalid reference, as the checker says (W0301). Mutations: with no
+/// binding at the store, the later use of the version is a use of an
+/// unbound variable; with no use of the stored reference at the store, the
+/// facts do not have the use of the `Copy`.
+#[test]
+fn the_first_store_into_a_list_binds_a_copy_of_the_stored_reference() {
+    let src = "fn fill(f: fn() -> &u64) {
+    let l = Vec.new()
+    l.push(f())
+    print(l[0])
+}
+
+fn early_change() {
+    let v = [1, 2]
+    let l = Vec.new()
+    v.push(3)
+    l.push(&v[0])
+    print(l[0])
+}
+
+fn late_change() {
+    let v = [1, 2]
+    let l = Vec.new()
+    v.push(3)
+    l.push(&v[0])
+    v.push(4)
+    print(l[0])
+}
+
+fn main() {}
+";
+    let (_, codes) = mirrors_of(src);
+    assert_eq!(
+        codes,
+        vec!["W0301".to_string()],
+        "only `late_change` is W0301"
+    );
+    let body = |name: &str| -> EmbedBody {
+        mirrors_of(src)
+            .0
+            .into_iter()
+            .find(|c| c.0 == name)
+            .unwrap_or_else(|| panic!("no component `{name}`"))
+            .1
+            .into_iter()
+            .next()
+            .and_then(|b| b.1.ok())
+            .unwrap_or_else(|| panic!("`{name}` is out"))
+    };
+    // The store node: a `Copy` whose source the node before it (the call
+    // of `push`) uses.
+    let store = |m: &EmbedBody| {
+        (0..m.nodes.len())
+            .find(|&n| {
+                let EmbedInstr::Copy { src, .. } = m.nodes[n].instr else {
+                    return false;
+                };
+                m.nodes.iter().any(|d| {
+                    d.succs == vec![n]
+                        && matches!(&d.instr, EmbedInstr::Call { args }
+                            if args.iter().any(|a| a.0 == src))
+                })
+            })
+            .expect("a copy at the store")
+    };
+    for name in ["fill", "early_change"] {
+        let m = body(name);
+        assert!(
+            embed_errors(&m).is_empty(),
+            "{name}: {:?}",
+            embed_errors(&m)
+        );
+        assert!(accepts(&m), "{name}");
+        let at = store(&m);
+        let mut bad = body(name);
+        bad.nodes[at].instr = EmbedInstr::Nop;
+        assert!(
+            !embed_errors(&bad).is_empty() || !accepts(&bad),
+            "{name}: the store with no binding"
+        );
+        let EmbedInstr::Copy { src, .. } = m.nodes[at].instr else {
+            unreachable!()
+        };
+        let mut bad = body(name);
+        bad.nodes[at].uses.retain(|&u| u != src);
+        assert!(
+            !embed_errors(&bad).is_empty(),
+            "{name}: the store with no use of the stored reference"
+        );
+    }
+    let m = body("late_change");
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(!accepts(&m), "the change after the store is W0301");
+    store(&m);
+}

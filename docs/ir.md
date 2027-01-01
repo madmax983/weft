@@ -8982,26 +8982,28 @@ this order.
   `resume; u.clear(); &u[0]` stays a false positive: the `handle post` node has the
   effects of the clause with no order.
   As built (weak definitions of lists, corpus program 534): a whole `Vec` `User` local
-  with the same conditions gets versions too, and a store into it (a `push`, a store into
-  an element, the `stores` part of a callee) is a weak definition with a version of its
-  own (`Holders::split_weak`). Before, the one variable of the list pointed into each
-  stored place from its start, so `l.push(f())` was W0301 when the call of `f` can change
-  a place of a caller, and `v.push(3); l.push(&v[0]); print(l[0])` was W0301 too. The new
-  version has the stored places only, and the old versions stay current after the store
-  (the list keeps its old values). The new version binds at each node before the store,
-  not at the store: the store can be the `Ret` node of a call whose first node changes a
-  stored place. The references that the store takes are used at the store. In a loop
-  that comes back to the store, the version does not bind. Each version of such a list
-  binds at the start of each edge into the nodes that its definitions reach (not from a
-  definition), so a change on a path where the store did not run does not make it
-  invalid. A list gets these versions only if a store comes after a node that can
-  invalidate a stored place (`Holders::useful_splits`); else it keeps one variable, with
-  the facts of before. Not closed: the borrowing certificate (B1m) cannot state these
-  versions (a kill before the store that is not a binding, a join of the old and the new
-  versions), so each body that the versions make clean has no proof; `clear` is a
-  change, not a new value, so `l.clear(); v.push(1); l.push(&v[0])` after an earlier
-  store stays W0301; a list that a closure captures keeps one variable; two calls of `f`
-  before a read of the first result stay W0301.
+  with the same conditions gets versions too. Before, the one variable of a list pointed
+  into each stored place from its start, so `l.push(f())` was W0301 when the call of `f`
+  can change a place of a caller, and `v.push(3); l.push(&v[0]); print(l[0])` was W0301
+  too. Now the first store into a list that holds no reference (each new value of the
+  list holds none) gets a version of its own (`Holders::first_stores`, `split_weak`): a
+  copy of the stored reference at the store node. The node uses that reference, so an
+  invalid one is an error there, and the version binds there. The later stores add their
+  places to the version (a weak update). The old versions (with no place) end at the
+  store. The borrowing mirror states the version as a `Copy` of the stored reference at
+  the store node (`embed`, `first_binds`): the list holds no reference before the store,
+  so after it the list holds a copy of the stored reference, and B1m invalidates the
+  version at a change of any of its groups, so the places of the later stores count
+  too. A list gets the version only where this is exact and where it changes a verdict:
+  the store is the one store that a new value reaches first, no loop comes back to it,
+  each edge into the nodes that it reaches comes from the store or from one of these
+  nodes, each use of the list is at a node that a value reaches, the node before the
+  store is the call that uses the stored reference (one reference with the stored
+  places), and a node before the store can invalidate a stored place. Else the list
+  keeps one variable, with the facts of before. Not closed (W0301 stays, the "Limit"
+  cases of 534): a second store after a change of its referent, a store on one branch, a
+  store in a loop, a store into an element, some stores of a callee, two new values of a
+  list, `clear` (a change, not a new value), a list that a closure captures.
 - **The verified kernel** (MIR 7.5): the templates of the reference fragment (`Borrow`,
   `Child`, `Copy`, `Read`, `Write`, `Call`, `MkClosure`, `Invoke`, `Alloc`, `Free`) move
   into `crates/weft-verified/src/factgen.rs`. The fact generator calls them; the link

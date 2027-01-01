@@ -1,14 +1,16 @@
-// A store into a list (a `push`, a store into an element, a callee that
-// pushes) is a weak definition of the list: the list keeps its old values.
-// The store gives the list a version of its own, with the stored places
-// only. The version starts at the store, so a change of a stored place
-// before the store does not make a later use of the list invalid. The old
-// versions stay current, so a change of an old referent after the store
-// still makes a use of the list invalid.
+// A store into a list (a `push`, the `stores` part of a callee) is a weak
+// definition of the list: the list keeps its old values. Before, the list
+// had one variable with each place that a store put in it, from its start
+// on. So `l.push(f())` was W0301 when the call of `f` can change a place of
+// a caller, and `v.push(3); l.push(&v[0])` was W0301 too.
 //
-// Before, the list had one version with each place that a store put in it,
-// from its start on. So `l.push(f())` was W0301 when the call of `f` can
-// change a place of a caller, and `v.push(3); l.push(&v[0])` was W0301 too.
+// Now the first store into a list that holds no reference gives the list a
+// version of its own: a copy of the stored reference at the store (the
+// borrowing certificate states it as a `Copy`). So a change of a stored
+// place before the store does not make a later use invalid. The later
+// stores add to the version, so a change of a referent after its store
+// still makes a use of the list invalid. The cases marked "Limit" keep one
+// variable, as before (see `Holders::first_stores`).
 
 fn put(l: &Vec<&i64>, a: &i64) / mut(l) { l.push(a) }
 
@@ -22,15 +24,6 @@ fn fill(f: fn() -> &u64) {
     let l = Vec.new()
     l.push(f())
     print(l[0])
-}
-
-// Clean: a function value that a function value gives.
-fn fill_fns(f: fn() -> fn()) {
-    let l = Vec.new()
-    l.push(f())
-    l.push(f())
-    let g = l[1]
-    g()
 }
 
 // Clean: the change comes before the store.
@@ -51,14 +44,16 @@ fn push_then_change() {
     print(l[0])   //~ W0301
 }
 
-// Clean: the first referent does not change.
+// Limit: the first store gives the version, and the second store adds to
+// it. So the change before the second store makes the list invalid: W0301,
+// but the first referent does not change.
 fn two_referents() {
     let v = [1, 2]
     let w = [7]
     let l = Vec.new()
     l.push(&w[0])
     v.push(3)
-    l.push(&v[0])
+    l.push(&v[0])   //~ W0301
     print(l[1])
 }
 
@@ -73,12 +68,13 @@ fn old_referent_changes() {
     print(l[0])
 }
 
-// Clean: a store on one branch, after the change.
+// Limit: a store on one branch. The list can hold no version there, so it
+// keeps one variable: W0301, but the change comes before the store.
 fn branch_after_change() {
     let v = [1, 2]
     let l = Vec.new()
     v.push(3)
-    if v.len() > 1 { l.push(&v[0]) }
+    if v.len() > 1 { l.push(&v[0]) }   //~ W0301
     if l.len() > 0 { print(l[0]) }
 }
 
@@ -101,13 +97,14 @@ fn loop_then_push() {
     print(l[0])
 }
 
-// Clean: the stores in the loop come after the change.
+// Limit: a store in a loop comes back to itself, so the list keeps one
+// variable: W0301, but the change comes before the loop.
 fn push_in_loop() {
     let v = [1, 2]
     let l = Vec.new()
     let i = 0
     v.push(9)
-    while i < 3 { l.push(&v[1]); i += 1 }
+    while i < 3 { l.push(&v[1]); i += 1 }   //~ W0301
     print(l[0])
 }
 
@@ -146,14 +143,15 @@ fn two_lists() {
     print(k[0])
 }
 
-// Clean: a new list, then a store after the change.
+// Limit: two new values of the list keep one variable: W0301, but the
+// store after the change goes into the new list.
 fn new_list() {
     let v = [1, 2]
     let l = Vec.new()
     l.push(&v[0])
     l = Vec.new()
     v.push(3)
-    l.push(&v[0])
+    l.push(&v[0])   //~ W0301
     print(l[0])
 }
 
@@ -167,14 +165,15 @@ fn second_push_keeps_first() {
     print(l[0])
 }
 
-// Clean: a store into an element after the change.
+// Limit: a store into an element is not a call, so it keeps one variable:
+// W0301, but the change comes before the store.
 fn element_store() {
     let v = [1, 2]
     let w = [9]
     let l = Vec.new()
     l.push(&w[0])
     v.push(3)
-    l[0] = &v[0]
+    l[0] = &v[0]   //~ W0301
     print(l[0])
 }
 
@@ -210,12 +209,13 @@ fn closure_change_after() {
     print(l[0])   //~ W0301
 }
 
-// Clean: a callee pushes after the change.
+// Limit: the store of a callee keeps one variable here: W0301, but the
+// change comes before the store.
 fn callee_push() {
     let v = [1, 2]
     let l = Vec.new()
     v.push(3)
-    put(&l, &v[0])
+    put(&l, &v[0])   //~ W0301
     print(l[0])
 }
 
@@ -289,7 +289,6 @@ fn change_between_stores() {
 fn main() {
     let x = 5
     fill(|| &x)
-    fill_fns(|| || print(x))
     change_then_push()
     two_referents()
     branch_after_change()

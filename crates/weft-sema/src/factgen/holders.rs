@@ -227,6 +227,31 @@ pub struct PartVersions {
     /// The variables of the versions. A part with no version keeps its
     /// placeholder.
     pub vars: Vec<VarId>,
+    /// The first store into a list with a version of its own
+    /// ([`Holders::first_stores`]): the store node, the variable of the
+    /// version and the stored reference that the version copies there.
+    pub first: Option<(NodeId, VarId, VarId)>,
+}
+
+/// The first store into a list with a version of its own
+/// ([`Holders::first_stores`]).
+#[derive(Clone, Copy, Debug)]
+struct First {
+    /// The store node.
+    n: NodeId,
+    /// The stored reference.
+    src: VarId,
+}
+
+/// The version of a first store ([`Holders::split_weak`]).
+#[derive(Clone, Copy, Debug)]
+struct Split {
+    /// The store node.
+    n: NodeId,
+    /// The index of the version in the versions of the part.
+    version: usize,
+    /// The stored reference.
+    src: VarId,
 }
 
 /// A slot behind a reference parameter ([`Holders::param_slot`]).
@@ -976,7 +1001,7 @@ impl Holders {
         // the part can hold.
         // The nodes of the new values of each whole local.
         let mut strong: Vec<BTreeSet<NodeId>> = vec![BTreeSet::new(); self.parts.len()];
-        let useful = self.useful_splits(facts, &events);
+        let first = self.first_stores(facts, &events);
         for e in &events {
             let Event::Value { n, part, refs } = e else {
                 continue;
@@ -987,9 +1012,9 @@ impl Holders {
             if let (Some(n), Some(st)) = (n, strong.get_mut(*part)) {
                 st.insert(*n);
             }
-            // A list with no useful weak definition keeps one variable (the
+            // A list with no first store of its own keeps one variable (the
             // form before the versions of lists).
-            let one = p.list && useful.get(*part).is_none_or(BTreeSet::is_empty);
+            let one = p.list && first.get(*part).is_none_or(Option::is_none);
             if let Some(v) = vs.iter_mut().find(|v| one || v.key == *refs) {
                 v.all.extend(refs.iter().copied());
                 v.defs.extend(n.iter().copied());
@@ -1006,7 +1031,7 @@ impl Holders {
         }
         for (i, vs) in versions.iter_mut().enumerate() {
             let one = self.parts.get(i).is_some_and(|p| p.list)
-                && useful.get(i).is_none_or(BTreeSet::is_empty);
+                && first.get(i).is_none_or(Option::is_none);
             if let (true, Some(v)) = (one, vs.first_mut()) {
                 v.always = true;
             }
@@ -1015,7 +1040,7 @@ impl Holders {
         // (as before track P stage P1): the versions of a long walk would
         // make the work of the checker grow with the square of the walk.
         for (i, vs) in versions.iter_mut().enumerate() {
-            let more = useful.get(i).map_or(0, BTreeSet::len);
+            let more = usize::from(first.get(i).is_some_and(Option::is_some));
             if !self.parts.get(i).is_some_and(|p| p.whole) || vs.len() + more <= WHOLE_VERSIONS {
                 continue;
             }
@@ -1031,7 +1056,7 @@ impl Holders {
                 always: true,
             }];
         }
-        let split = self.split_weak(facts, &useful, &mut versions);
+        let split = self.split_weak(facts, &first, &mut versions, &mut strong);
         // The nodes that the values of each version of a whole local reach
         // on the edges of the facts, with no new value of the local between.
         let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
@@ -1131,9 +1156,13 @@ impl Holders {
                 continue;
             };
             if p.whole {
-                // A weak definition with a version of its own.
-                let own = n.and_then(|n| split.get(*part).and_then(|s| s.get(&n)));
-                if let Some(v) = own.and_then(|&j| vs.get_mut(j)) {
+                // The first store, with a version of its own.
+                let own = split
+                    .get(*part)
+                    .copied()
+                    .flatten()
+                    .filter(|x| Some(x.n) == *n);
+                if let Some(v) = own.and_then(|x| vs.get_mut(x.version)) {
                     v.all.extend(refs.iter().copied());
                     continue;
                 }
@@ -1263,51 +1292,28 @@ impl Holders {
         };
         spread(&mut facts.uses, true);
         spread(&mut facts.rebound_at, false);
-        // A version of a weak definition starts at its node: it binds at each
-        // node before the store, so a change before the store does not make
-        // it invalid. It does not bind at the store itself: the store can be
-        // the second node of a call whose first node changes a stored place
-        // (the callee stores `&v[0]`, then changes `v`). The references that
-        // the store takes are used at the node, so an invalid one is an error
-        // there. In a loop that comes back to the node, the version keeps its
-        // old values, so it does not bind.
-        //
-        // A version has a value only at the nodes that its definitions reach.
-        // An edge into those nodes from another node (not a definition of the
-        // version) does not bring a value of the version, so the version
-        // binds at the start of the edge: a change on a path where the local
-        // holds another version does not make this version invalid
-        // (`if c { l.push(&v[0]) }` after a change of `v`).
-        for (i, s) in split.iter().enumerate() {
-            if s.is_empty() {
+        // The version of the first store of a list binds at the store, as a
+        // copy of the stored reference: the node uses that reference, so an
+        // invalid one is an error there. The version has no value before the
+        // store, so it keeps no rebind at a new value of the list that the
+        // store does not reach.
+        for (i, x) in split.iter().enumerate() {
+            let Some(x) = x else {
                 continue;
-            }
-            let vs = versions.get(i).map_or(&[][..], Vec::as_slice);
-            let rs = reach.get(i).map_or(&[][..], Vec::as_slice);
-            let mut cut: BTreeSet<(VarId, NodeId)> = BTreeSet::new();
-            for (&n, &j) in s {
-                let again = rs
-                    .get(j)
-                    .is_none_or(|r| r.as_ref().is_none_or(|r| r.contains(&n)));
-                if let (Some(v), false) = (vs.get(j), again) {
-                    for &a in pred.get(&n).into_iter().flatten() {
-                        cut.insert((v.var, a));
-                    }
-                }
-            }
-            for (v, r) in vs.iter().zip(rs) {
-                let Some(r) = r else {
-                    continue;
-                };
-                for b in r {
-                    for &a in pred.get(b).into_iter().flatten() {
-                        if !r.contains(&a) && !v.defs.contains(&a) {
-                            cut.insert((v.var, a));
-                        }
-                    }
-                }
-            }
-            facts.rebound_at.extend(cut);
+            };
+            let Some(v) = versions.get(i).and_then(|vs| vs.get(x.version)) else {
+                continue;
+            };
+            let r = reach
+                .get(i)
+                .and_then(|rs| rs.get(x.version))
+                .and_then(Option::as_ref);
+            let st = strong.get(i).cloned().unwrap_or_default();
+            facts.rebound_at.retain(|&(w, m)| {
+                w != v.var || !st.contains(&m) || r.is_none_or(|r| r.contains(&m))
+            });
+            facts.rebound_at.push((v.var, x.n));
+            facts.uses.push((x.src, x.n));
         }
         spread(&mut facts.scope_end, false);
         spread(&mut facts.unwound_at, false);
@@ -1353,10 +1359,12 @@ impl Holders {
         self.parts
             .iter()
             .zip(&versions)
-            .map(|(p, vs)| PartVersions {
+            .zip(&split)
+            .map(|((p, vs), x)| PartVersions {
                 key: p.key,
                 steps: p.steps.clone(),
                 deeper: p.deeper.clone(),
+                first: x.and_then(|x| vs.get(x.version).map(|v| (x.n, v.var, x.src))),
                 vars: if vs.is_empty() {
                     vec![p.var]
                 } else {
@@ -1366,21 +1374,62 @@ impl Holders {
             .collect()
     }
 
-    /// The weak definitions of each list that get a version of their own
-    /// ([`Holders::split_weak`]): a store at node `n` (not a new value of
-    /// the list) after a node that can invalidate a stored place. A node
-    /// before `n` counts if a path from it reaches `n` with no new value of
-    /// the list between them. With one variable for the list, such a node
-    /// makes a later use of the list invalid (the false W0301 that the
-    /// versions remove). If one store is useful, each store of the list
-    /// gets a version. A list with no useful store keeps the form with one
-    /// variable, and so does a list with more than [`WHOLE_VERSIONS`]
-    /// values and stores, or a list that is linear or `once`.
-    fn useful_splits(&self, facts: &FnFacts, events: &[Event]) -> Vec<BTreeSet<NodeId>> {
-        let mut out: Vec<BTreeSet<NodeId>> = vec![BTreeSet::new(); self.parts.len()];
+    /// The first store into each list that gets a version of its own
+    /// ([`Holders::split_weak`]). Without it, the one variable of a list
+    /// points into the stored places from its start, so a change of a
+    /// stored place before the store makes a later use of the list invalid
+    /// (a false W0301: `l.push(f())`, where the call of `f` can change a
+    /// place of a caller).
+    ///
+    /// The version is a copy of the stored reference at the store, and the
+    /// borrowing certificate states it so (`embed`, `Copy`). That is exact
+    /// only if the list holds no reference before the store. So a list
+    /// gets the version only if each of these holds:
+    ///
+    /// - The list is not linear or `once`, each new value of the list holds
+    ///   no reference, and each event of the list has a node.
+    /// - The store node `n` is the only store that a new value of the list
+    ///   reaches with no store between them. The other stores come after
+    ///   `n`, and they add to the new version.
+    /// - No path from a new value comes back to `n` (no loop), and each
+    ///   edge into the nodes that `n` reaches comes from `n` or from one of
+    ///   these nodes that is not a new value. So the version is bound at
+    ///   each node where the list can hold it.
+    /// - Each use of the list is at a node that a value reaches.
+    /// - The node before `n` is a call with one successor, and it uses a
+    ///   reference (not a part with versions) whose places are the stored
+    ///   places: the stored reference.
+    /// - A node before `n` (back to the new values) can invalidate a stored
+    ///   place. Else the version changes no verdict, and the list keeps the
+    ///   facts of before.
+    fn first_stores(&self, facts: &FnFacts, events: &[Event]) -> Vec<Option<First>> {
+        let mut out: Vec<Option<First>> = vec![None; self.parts.len()];
         if !self.parts.iter().any(|p| p.list) {
             return out;
         }
+        let mut succ: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        let mut pred: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for &(a, b) in &facts.cfg_edge {
+            succ.entry(a).or_default().push(b);
+            pred.entry(b).or_default().push(a);
+        }
+        // The nodes that the successors of `from` reach, with no node of
+        // `stop` between (a node of `stop` is in the result, but the walk
+        // does not go on from it).
+        let forward = |from: &BTreeSet<NodeId>, stop: &BTreeSet<NodeId>| {
+            let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+            let mut work: Vec<NodeId> = from
+                .iter()
+                .flat_map(|d| succ.get(d).into_iter().flatten().copied())
+                .collect();
+            while let Some(m) = work.pop() {
+                if !seen.insert(m) || stop.contains(&m) {
+                    continue;
+                }
+                work.extend(succ.get(&m).into_iter().flatten().copied());
+            }
+            seen
+        };
         // The places that each node can invalidate (the input relations of
         // `invalidated_at` and `frees_at` in `spec/weft.dl`).
         let mut hits: HashMap<NodeId, Vec<PlaceId>> = HashMap::new();
@@ -1409,9 +1458,9 @@ impl Holders {
                 hits.entry(n).or_default().extend(qs.iter().copied());
             }
         }
-        let mut pred: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
-        for &(a, b) in &facts.cfg_edge {
-            pred.entry(b).or_default().push(a);
+        let mut places: HashMap<VarId, BTreeSet<PlaceId>> = HashMap::new();
+        for &(v, q) in &facts.points_into {
+            places.entry(v).or_default().insert(q);
         }
         for (i, p) in self.parts.iter().enumerate() {
             if !p.list {
@@ -1422,109 +1471,170 @@ impl Holders {
                 continue;
             }
             let mut strong: BTreeSet<NodeId> = BTreeSet::new();
-            let mut values = 0usize;
             let mut stores: BTreeMap<NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
-            let mut no_node = false;
+            let mut plain = true;
             for e in events {
                 match e {
-                    Event::Value { n, part, .. } if *part == i => {
-                        values += 1;
-                        match n {
-                            Some(n) => {
-                                strong.insert(*n);
-                            }
-                            None => no_node = true,
-                        }
+                    Event::Value {
+                        n: Some(n),
+                        part,
+                        refs,
+                    } if *part == i && refs.is_empty() => {
+                        strong.insert(*n);
                     }
-                    Event::Add { n, part, refs } if *part == i => match n {
-                        Some(n) => stores.entry(*n).or_default().extend(refs.iter().copied()),
-                        None => no_node = true,
-                    },
+                    Event::Add {
+                        n: Some(n),
+                        part,
+                        refs,
+                    } if *part == i => {
+                        stores.entry(*n).or_default().extend(refs.iter().copied());
+                    }
+                    Event::Value { part, .. } | Event::Add { part, .. } if *part == i => {
+                        plain = false;
+                    }
                     _ => {}
                 }
             }
-            stores.retain(|n, _| !strong.contains(n));
-            if no_node || values == 0 || values + stores.len() > WHOLE_VERSIONS {
+            if !plain || strong.is_empty() || strong.len() + 1 > WHOLE_VERSIONS {
                 continue;
             }
-            // One useful store gives each store of the list a version: a
-            // version of a new value can hold the places of a store that is
-            // not useful, and a later change of them makes it invalid.
-            for (&n, refs) in &stores {
-                // The nodes before `n`, back to the new values of the list.
-                let mut seen: BTreeSet<NodeId> = BTreeSet::new();
-                let mut work: Vec<NodeId> = pred.get(&n).cloned().unwrap_or_default();
-                let mut found = false;
-                while let Some(m) = work.pop() {
-                    if !seen.insert(m) {
-                        continue;
-                    }
-                    let hit = hits.get(&m).is_some_and(|qs| {
-                        qs.iter()
-                            .any(|&q| refs.iter().any(|&r| overlap(facts, q, r)))
-                    });
-                    if hit {
-                        found = true;
-                        break;
-                    }
-                    if !strong.contains(&m) {
-                        work.extend(pred.get(&m).into_iter().flatten().copied());
-                    }
+            if stores.keys().any(|n| strong.contains(n)) {
+                continue;
+            }
+            let store_nodes: BTreeSet<NodeId> = stores.keys().copied().collect();
+            let first_reach = forward(&strong, &strong);
+            let firsts: Vec<NodeId> = store_nodes
+                .iter()
+                .copied()
+                .filter(|n| first_reach.contains(n))
+                .collect();
+            let [n] = firsts.as_slice() else {
+                continue;
+            };
+            let n = *n;
+            let Some(refs) = stores.get(&n) else {
+                continue;
+            };
+            let mut stop = strong.clone();
+            stop.insert(n);
+            let old = forward(&strong, &stop);
+            if old.iter().any(|m| *m != n && store_nodes.contains(m)) {
+                continue;
+            }
+            let new = forward(&std::iter::once(n).collect(), &strong);
+            if new.contains(&n) {
+                continue;
+            }
+            let entered = new.iter().any(|b| {
+                pred.get(b)
+                    .into_iter()
+                    .flatten()
+                    .any(|a| *a != n && (!new.contains(a) || strong.contains(a)))
+            });
+            if entered {
+                continue;
+            }
+            let uses_ok = facts
+                .uses
+                .iter()
+                .filter(|(v, _)| *v == p.var)
+                .map(|(_, m)| m)
+                .chain(
+                    facts
+                        .writes_via
+                        .iter()
+                        .filter(|(_, v)| *v == p.var)
+                        .map(|(m, _)| m),
+                )
+                .all(|m| new.contains(m) || old.contains(m));
+            if !uses_ok {
+                continue;
+            }
+            // The stored reference: a reference that the call before `n`
+            // uses, with the stored places.
+            let (Some([m]), true) = (pred.get(&n).map(Vec::as_slice), true) else {
+                continue;
+            };
+            if succ.get(m).map(Vec::as_slice) != Some(&[n][..]) {
+                continue;
+            }
+            let src = facts
+                .uses
+                .iter()
+                .filter(|(v, at)| at == m && !self.by_var.contains_key(v))
+                .map(|(v, _)| *v)
+                .find(|v| places.get(v) == Some(refs));
+            let Some(src) = src else {
+                continue;
+            };
+            // A node before `n` that can invalidate a stored place.
+            let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+            let mut work: Vec<NodeId> = pred.get(&n).cloned().unwrap_or_default();
+            let mut useful = false;
+            while let Some(m) = work.pop() {
+                if !seen.insert(m) {
+                    continue;
                 }
-                if found {
-                    if let Some(o) = out.get_mut(i) {
-                        o.extend(stores.keys().copied());
-                    }
+                if hits.get(&m).is_some_and(|qs| {
+                    qs.iter()
+                        .any(|&q| refs.iter().any(|&r| overlap(facts, q, r)))
+                }) {
+                    useful = true;
                     break;
+                }
+                if !strong.contains(&m) {
+                    work.extend(pred.get(&m).into_iter().flatten().copied());
+                }
+            }
+            if useful {
+                if let Some(o) = out.get_mut(i) {
+                    *o = Some(First { n, src });
                 }
             }
         }
         out
     }
 
-    /// Gives a weak definition of a list a version of its own (a store into
-    /// an element, a `push`, the `stores` part of a callee), at each node of
-    /// `useful` ([`Holders::useful_splits`]). Without it, the one variable
-    /// of the list points into the stored places from its start, so a
-    /// change of a stored place before the store makes a later use invalid
-    /// (a false W0301: `l.push(f())`, where the call of `f` can change a
-    /// place of a caller).
+    /// Gives the first store of each list of `first` a version of its own
+    /// ([`Holders::first_stores`]). The version holds the stored places and
+    /// the places of the later stores. The store node is a new value for
+    /// the search of the nodes that a version reaches: the old versions
+    /// (with no reference) end there.
     ///
-    /// The new version holds the stored places only. It is current at the
-    /// nodes that the store reaches, with the old versions: the list holds
-    /// the old values and the new ones. It binds before the store
-    /// (`finish_parts`), so a change before the store does not make it
-    /// invalid.
-    ///
-    /// Returns, for each part, the version of each node with its own weak
-    /// definition.
+    /// Returns, for each part, the store and the index of its version.
     fn split_weak(
         &self,
         facts: &mut FnFacts,
-        useful: &[BTreeSet<NodeId>],
+        first: &[Option<First>],
         versions: &mut [Vec<Version>],
-    ) -> Vec<BTreeMap<NodeId, usize>> {
-        let mut out: Vec<BTreeMap<NodeId, usize>> = vec![BTreeMap::new(); self.parts.len()];
+        strong: &mut [BTreeSet<NodeId>],
+    ) -> Vec<Option<Split>> {
+        let mut out: Vec<Option<Split>> = vec![None; self.parts.len()];
         for (i, p) in self.parts.iter().enumerate() {
-            let (Some(vs), Some(nodes)) = (versions.get_mut(i), useful.get(i)) else {
+            let (Some(vs), Some(Some(x)), Some(st)) =
+                (versions.get_mut(i), first.get(i), strong.get_mut(i))
+            else {
                 continue;
             };
-            if nodes.is_empty() || vs.iter().any(|v| v.always) {
+            if vs.is_empty() || vs.iter().any(|v| v.always) {
                 continue;
             }
-            for &n in nodes {
-                let var = facts.add_var(facts.var(p.var).clone());
-                if let Some(s) = out.get_mut(i) {
-                    s.insert(n, vs.len());
-                }
-                vs.push(Version {
-                    key: BTreeSet::new(),
-                    all: BTreeSet::new(),
-                    var,
-                    defs: std::iter::once(n).collect(),
-                    always: false,
+            let var = facts.add_var(facts.var(p.var).clone());
+            if let Some(o) = out.get_mut(i) {
+                *o = Some(Split {
+                    n: x.n,
+                    version: vs.len(),
+                    src: x.src,
                 });
             }
+            vs.push(Version {
+                key: BTreeSet::new(),
+                all: BTreeSet::new(),
+                var,
+                defs: std::iter::once(x.n).collect(),
+                always: false,
+            });
+            st.insert(x.n);
         }
         out
     }

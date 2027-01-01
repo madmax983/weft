@@ -1,41 +1,38 @@
 fn f0 put(&Vec<&i64>, &i64) -> () / (): b0
 fn f1 put_then_change(&Vec<&i64>, &Vec<i64>) -> () / (): b1
 fn f2 fill(fn() -> &u64) -> (): b2
-fn f3 fill_fns(fn() -> fn() -> ()) -> (): b3
-fn f4 change_then_push() -> (): b4
-fn f5 push_then_change() -> (): b5
-fn f6 two_referents() -> (): b6
-fn f7 old_referent_changes() -> (): b7
-fn f8 branch_after_change() -> (): b8
-fn f9 branch_before_change() -> (): b9
-fn f10 loop_then_push() -> (): b10
-fn f11 push_in_loop() -> (): b11
-fn f12 change_in_loop() -> (): b12
-fn f13 push_then_change_in_loop() -> (): b13
-fn f14 two_lists() -> (): b14
-fn f15 new_list() -> (): b15
-fn f16 second_push_keeps_first() -> (): b16
-fn f17 element_store() -> (): b17
-fn f18 element_store_keeps_others() -> (): b18
-fn f19 closure_change_first() -> (): b19
-fn f20 closure_change_after() -> (): b21
-fn f21 callee_push() -> (): b23
-fn f22 callee_push_then_change() -> (): b24
-fn f23 callee_changes_after_push() -> (): b25
-fn f24 stale_before_push() -> (): b26
-fn f25 referent_ends() -> (): b27
-fn f26 move_after_push() -> (): b28
-fn f27 change_after_move() -> (): b29
-fn f28 change_between_stores() -> (): b30
-fn f29 main() -> (): b31
-fn f30 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
-fn f31 Vec.new<T0>() -> Vec<T0> / (): extern
-fn f32 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
-closure c0: body b20, maker b19, cap_env e0, captures [ByRef _1]
-closure c1: body b22, maker b21, cap_env e0, captures [ByRef _1]
-closure c2: body b32, maker b31, cap_env e0, captures [ByRef _1]
-closure c3: body b33, maker b31, cap_env e0, captures [Kept _1]
-closure c4: body b34, maker b33, cap_env e0, captures [Kept _1.0]
+fn f3 change_then_push() -> (): b3
+fn f4 push_then_change() -> (): b4
+fn f5 two_referents() -> (): b5
+fn f6 old_referent_changes() -> (): b6
+fn f7 branch_after_change() -> (): b7
+fn f8 branch_before_change() -> (): b8
+fn f9 loop_then_push() -> (): b9
+fn f10 push_in_loop() -> (): b10
+fn f11 change_in_loop() -> (): b11
+fn f12 push_then_change_in_loop() -> (): b12
+fn f13 two_lists() -> (): b13
+fn f14 new_list() -> (): b14
+fn f15 second_push_keeps_first() -> (): b15
+fn f16 element_store() -> (): b16
+fn f17 element_store_keeps_others() -> (): b17
+fn f18 closure_change_first() -> (): b18
+fn f19 closure_change_after() -> (): b20
+fn f20 callee_push() -> (): b22
+fn f21 callee_push_then_change() -> (): b23
+fn f22 callee_changes_after_push() -> (): b24
+fn f23 stale_before_push() -> (): b25
+fn f24 referent_ends() -> (): b26
+fn f25 move_after_push() -> (): b27
+fn f26 change_after_move() -> (): b28
+fn f27 change_between_stores() -> (): b29
+fn f28 main() -> (): b30
+fn f29 Vec.push<T0>(&Vec<T0>, T0) -> () / (): extern
+fn f30 Vec.new<T0>() -> Vec<T0> / (): extern
+fn f31 Vec.len<T0>(&Vec<T0>) -> usize / (): extern
+closure c0: body b19, maker b18, cap_env e0, captures [ByRef _1]
+closure c1: body b21, maker b20, cap_env e0, captures [ByRef _1]
+closure c2: body b31, maker b30, cap_env e0, captures [ByRef _1]
 cap_env e0
 
 body b0: fn put; cap_env e0; unwind_exit bb2
@@ -144,84 +141,7 @@ body b2: fn fill; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b3: fn fill_fns; cap_env e0; unwind_exit bb14
-  _0: () (Return)
-  _1: fn() -> fn() -> () (Param(0) `f`)
-  _2: Vec<fn() -> ()> (User `l`)
-  _3: () (Temp(Discarded))
-  _4: fn() -> () (Temp(Operand))
-  _5: &Vec<fn() -> ()> (Temp(Receiver))
-  _6: () (Temp(Discarded))
-  _7: fn() -> () (Temp(Operand))
-  _8: &Vec<fn() -> ()> (Temp(Receiver))
-  _9: fn() -> () (User `g`)
-  _10: usize (Temp(Operand))
-  bb0:
-    Live(_2)
-    _2 = call Vec.new<fn() -> ()>() / e0 -> [bb1]
-  bb1:
-    Live(_3)
-    Live(_4)
-    _4 = call (copy _1)() / e0 -> [bb2, unwind: bb10]
-  bb2:
-    Live(_5)
-    _5 = &_2
-    _3 = call Vec.push<fn() -> ()>(move _5, move _4) / e0 -> [bb3]
-  bb3:
-    Dead(_5)
-    Dead(_4)
-    Dead(_3)
-    Live(_6)
-    Live(_7)
-    _7 = call (copy _1)() / e0 -> [bb4, unwind: bb8]
-  bb4:
-    Live(_8)
-    _8 = &_2
-    _6 = call Vec.push<fn() -> ()>(move _8, move _7) / e0 -> [bb5]
-  bb5:
-    Dead(_8)
-    Dead(_7)
-    Dead(_6)
-    Live(_9)
-    Live(_10)
-    _10 = const 1usize
-    Bounds(_2, copy _10)
-    _9 = copy _2[_10]
-    Dead(_10)
-    _0 = call (copy _9)() / e0 -> [bb6, unwind: bb7]
-  bb6:
-    Dead(_9)
-    Dead(_2)
-    Dead(_1)
-    Return
-  bb7 (cleanup):
-    Dead(_9)
-    Goto(bb12)
-  bb8 (cleanup):
-    Dead(_7)
-    Goto(bb9)
-  bb9 (cleanup):
-    Dead(_6)
-    Goto(bb12)
-  bb10 (cleanup):
-    Dead(_4)
-    Goto(bb11)
-  bb11 (cleanup):
-    Dead(_3)
-    Goto(bb12)
-  bb12 (cleanup):
-    UnwindValue(_2, Drop)
-    Dead(_2)
-    Goto(bb13)
-  bb13 (cleanup):
-    Dead(_0)
-    UnwindValue(_1, Drop)
-    Dead(_1)
-    Goto(bb14)
-  bb14 (cleanup):
-    UnwindExit
-
-body b4: fn change_then_push; cap_env e0; unwind_exit bb4
+body b3: fn change_then_push; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -271,7 +191,7 @@ body b4: fn change_then_push; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b5: fn push_then_change; cap_env e0; unwind_exit bb4
+body b4: fn push_then_change; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -321,7 +241,7 @@ body b5: fn push_then_change; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b6: fn two_referents; cap_env e0; unwind_exit bb5
+body b5: fn two_referents; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<i64> (User `w`)
@@ -393,7 +313,7 @@ body b6: fn two_referents; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b7: fn old_referent_changes; cap_env e0; unwind_exit bb5
+body b6: fn old_referent_changes; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<i64> (User `w`)
@@ -465,7 +385,7 @@ body b7: fn old_referent_changes; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b8: fn branch_after_change; cap_env e0; unwind_exit bb12
+body b7: fn branch_after_change; cap_env e0; unwind_exit bb12
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -563,7 +483,7 @@ body b8: fn branch_after_change; cap_env e0; unwind_exit bb12
   bb12 (cleanup):
     UnwindExit
 
-body b9: fn branch_before_change; cap_env e0; unwind_exit bb12
+body b8: fn branch_before_change; cap_env e0; unwind_exit bb12
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -661,7 +581,7 @@ body b9: fn branch_before_change; cap_env e0; unwind_exit bb12
   bb12 (cleanup):
     UnwindExit
 
-body b10: fn loop_then_push; cap_env e0; unwind_exit bb8
+body b9: fn loop_then_push; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -737,7 +657,7 @@ body b10: fn loop_then_push; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b11: fn push_in_loop; cap_env e0; unwind_exit bb8
+body b10: fn push_in_loop; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -809,7 +729,7 @@ body b11: fn push_in_loop; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b12: fn change_in_loop; cap_env e0; unwind_exit bb8
+body b11: fn change_in_loop; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -885,7 +805,7 @@ body b12: fn change_in_loop; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b13: fn push_then_change_in_loop; cap_env e0; unwind_exit bb8
+body b12: fn push_then_change_in_loop; cap_env e0; unwind_exit bb8
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -961,7 +881,7 @@ body b13: fn push_then_change_in_loop; cap_env e0; unwind_exit bb8
   bb8 (cleanup):
     UnwindExit
 
-body b14: fn two_lists; cap_env e0; unwind_exit bb6
+body b13: fn two_lists; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<i64> (User `w`)
@@ -1048,7 +968,7 @@ body b14: fn two_lists; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b15: fn new_list; cap_env e0; unwind_exit bb6
+body b14: fn new_list; cap_env e0; unwind_exit bb6
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1122,7 +1042,7 @@ body b15: fn new_list; cap_env e0; unwind_exit bb6
   bb6 (cleanup):
     UnwindExit
 
-body b16: fn second_push_keeps_first; cap_env e0; unwind_exit bb5
+body b15: fn second_push_keeps_first; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1190,7 +1110,7 @@ body b16: fn second_push_keeps_first; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b17: fn element_store; cap_env e0; unwind_exit bb4
+body b16: fn element_store; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<i64> (User `w`)
@@ -1259,7 +1179,7 @@ body b17: fn element_store; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b18: fn element_store_keeps_others; cap_env e0; unwind_exit bb5
+body b17: fn element_store_keeps_others; cap_env e0; unwind_exit bb5
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<i64> (User `w`)
@@ -1346,7 +1266,7 @@ body b18: fn element_store_keeps_others; cap_env e0; unwind_exit bb5
   bb5 (cleanup):
     UnwindExit
 
-body b19: fn closure_change_first; cap_env e0; unwind_exit bb9
+body b18: fn closure_change_first; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1417,7 +1337,7 @@ body b19: fn closure_change_first; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b20: closure c0; parent b19; cap_env e0; unwind_exit bb2
+body b19: closure c0; parent b18; cap_env e0; unwind_exit bb2
   _0: () (Return)
   _1: fn() -> () (Env)
   _2: &Vec<i64> (Temp(Receiver))
@@ -1431,7 +1351,7 @@ body b20: closure c0; parent b19; cap_env e0; unwind_exit bb2
   bb2 (cleanup):
     UnwindExit
 
-body b21: fn closure_change_after; cap_env e0; unwind_exit bb9
+body b20: fn closure_change_after; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1502,7 +1422,7 @@ body b21: fn closure_change_after; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b22: closure c1; parent b21; cap_env e0; unwind_exit bb2
+body b21: closure c1; parent b20; cap_env e0; unwind_exit bb2
   _0: () (Return)
   _1: fn() -> () (Env)
   _2: &Vec<i64> (Temp(Receiver))
@@ -1516,7 +1436,7 @@ body b22: closure c1; parent b21; cap_env e0; unwind_exit bb2
   bb2 (cleanup):
     UnwindExit
 
-body b23: fn callee_push; cap_env e0; unwind_exit bb11
+body b22: fn callee_push; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1589,7 +1509,7 @@ body b23: fn callee_push; cap_env e0; unwind_exit bb11
   bb11 (cleanup):
     UnwindExit
 
-body b24: fn callee_push_then_change; cap_env e0; unwind_exit bb11
+body b23: fn callee_push_then_change; cap_env e0; unwind_exit bb11
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1662,7 +1582,7 @@ body b24: fn callee_push_then_change; cap_env e0; unwind_exit bb11
   bb11 (cleanup):
     UnwindExit
 
-body b25: fn callee_changes_after_push; cap_env e0; unwind_exit bb9
+body b24: fn callee_changes_after_push; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1718,7 +1638,7 @@ body b25: fn callee_changes_after_push; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b26: fn stale_before_push; cap_env e0; unwind_exit bb4
+body b25: fn stale_before_push; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1772,7 +1692,7 @@ body b26: fn stale_before_push; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b27: fn referent_ends; cap_env e0; unwind_exit bb3
+body b26: fn referent_ends; cap_env e0; unwind_exit bb3
   _0: () (Return)
   _1: Vec<&i64> (User `l`)
   _2: () (Temp(Discarded))
@@ -1813,7 +1733,7 @@ body b27: fn referent_ends; cap_env e0; unwind_exit bb3
   bb3 (cleanup):
     UnwindExit
 
-body b28: fn move_after_push; cap_env e0; unwind_exit bb4
+body b27: fn move_after_push; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1867,7 +1787,7 @@ body b28: fn move_after_push; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b29: fn change_after_move; cap_env e0; unwind_exit bb4
+body b28: fn change_after_move; cap_env e0; unwind_exit bb4
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -1921,7 +1841,7 @@ body b29: fn change_after_move; cap_env e0; unwind_exit bb4
   bb4 (cleanup):
     UnwindExit
 
-body b30: fn change_between_stores; cap_env e0; unwind_exit bb9
+body b29: fn change_between_stores; cap_env e0; unwind_exit bb9
   _0: () (Return)
   _1: Vec<i64> (User `v`)
   _2: Vec<&i64> (User `l`)
@@ -2013,14 +1933,14 @@ body b30: fn change_between_stores; cap_env e0; unwind_exit bb9
   bb9 (cleanup):
     UnwindExit
 
-body b31: fn main; cap_env e0; unwind_exit bb31
+body b30: fn main; cap_env e0; unwind_exit bb28
   _0: () (Return)
   _1: u64 (User `x`)
   _2: () (Temp(Discarded))
   _3: fn() -> &u64 (Temp(Operand))
   _4: &u64 (Temp(Operand))
   _5: () (Temp(Discarded))
-  _6: fn() -> fn() -> () (Temp(Operand))
+  _6: () (Temp(Discarded))
   _7: () (Temp(Discarded))
   _8: () (Temp(Discarded))
   _9: () (Temp(Discarded))
@@ -2029,8 +1949,6 @@ body b31: fn main; cap_env e0; unwind_exit bb31
   _12: () (Temp(Discarded))
   _13: () (Temp(Discarded))
   _14: () (Temp(Discarded))
-  _15: () (Temp(Discarded))
-  _16: () (Temp(Discarded))
   bb0:
     Live(_1)
     _1 = const 5u64
@@ -2039,140 +1957,108 @@ body b31: fn main; cap_env e0; unwind_exit bb31
     Live(_4)
     _4 = &_1
     _3 = closure c2(move _4)
-    _2 = call fill(move _3) / e0 -> [bb1, unwind: bb26]
+    _2 = call fill(move _3) / e0 -> [bb1, unwind: bb23]
   bb1:
     Dead(_4)
     Dead(_3)
     Dead(_2)
     Live(_5)
-    Live(_6)
-    _6 = closure c3(copy _1)
-    _5 = call fill_fns(move _6) / e0 -> [bb2, unwind: bb24]
+    _5 = call change_then_push() / e0 -> [bb2, unwind: bb22]
   bb2:
-    Dead(_6)
     Dead(_5)
-    Live(_7)
-    _7 = call change_then_push() / e0 -> [bb3, unwind: bb23]
+    Live(_6)
+    _6 = call two_referents() / e0 -> [bb3, unwind: bb21]
   bb3:
+    Dead(_6)
+    Live(_7)
+    _7 = call branch_after_change() / e0 -> [bb4, unwind: bb20]
+  bb4:
     Dead(_7)
     Live(_8)
-    _8 = call two_referents() / e0 -> [bb4, unwind: bb22]
-  bb4:
+    _8 = call loop_then_push() / e0 -> [bb5, unwind: bb19]
+  bb5:
     Dead(_8)
     Live(_9)
-    _9 = call branch_after_change() / e0 -> [bb5, unwind: bb21]
-  bb5:
+    _9 = call push_in_loop() / e0 -> [bb6, unwind: bb18]
+  bb6:
     Dead(_9)
     Live(_10)
-    _10 = call loop_then_push() / e0 -> [bb6, unwind: bb20]
-  bb6:
+    _10 = call two_lists() / e0 -> [bb7, unwind: bb17]
+  bb7:
     Dead(_10)
     Live(_11)
-    _11 = call push_in_loop() / e0 -> [bb7, unwind: bb19]
-  bb7:
+    _11 = call new_list() / e0 -> [bb8, unwind: bb16]
+  bb8:
     Dead(_11)
     Live(_12)
-    _12 = call two_lists() / e0 -> [bb8, unwind: bb18]
-  bb8:
+    _12 = call element_store() / e0 -> [bb9, unwind: bb15]
+  bb9:
     Dead(_12)
     Live(_13)
-    _13 = call new_list() / e0 -> [bb9, unwind: bb17]
-  bb9:
+    _13 = call closure_change_first() / e0 -> [bb10, unwind: bb14]
+  bb10:
     Dead(_13)
     Live(_14)
-    _14 = call element_store() / e0 -> [bb10, unwind: bb16]
-  bb10:
-    Dead(_14)
-    Live(_15)
-    _15 = call closure_change_first() / e0 -> [bb11, unwind: bb15]
+    _14 = call callee_push() / e0 -> [bb11, unwind: bb13]
   bb11:
-    Dead(_15)
-    Live(_16)
-    _16 = call callee_push() / e0 -> [bb12, unwind: bb14]
+    Dead(_14)
+    _0 = call move_after_push() / e0 -> [bb12, unwind: bb26]
   bb12:
-    Dead(_16)
-    _0 = call move_after_push() / e0 -> [bb13, unwind: bb29]
-  bb13:
     Dead(_1)
     Return
-  bb14 (cleanup):
-    Dead(_16)
-    Goto(bb29)
-  bb15 (cleanup):
-    Dead(_15)
-    Goto(bb29)
-  bb16 (cleanup):
+  bb13 (cleanup):
     Dead(_14)
-    Goto(bb29)
-  bb17 (cleanup):
+    Goto(bb26)
+  bb14 (cleanup):
     Dead(_13)
-    Goto(bb29)
-  bb18 (cleanup):
+    Goto(bb26)
+  bb15 (cleanup):
     Dead(_12)
-    Goto(bb29)
-  bb19 (cleanup):
+    Goto(bb26)
+  bb16 (cleanup):
     Dead(_11)
-    Goto(bb29)
-  bb20 (cleanup):
+    Goto(bb26)
+  bb17 (cleanup):
     Dead(_10)
-    Goto(bb29)
-  bb21 (cleanup):
+    Goto(bb26)
+  bb18 (cleanup):
     Dead(_9)
-    Goto(bb29)
-  bb22 (cleanup):
+    Goto(bb26)
+  bb19 (cleanup):
     Dead(_8)
-    Goto(bb29)
-  bb23 (cleanup):
+    Goto(bb26)
+  bb20 (cleanup):
     Dead(_7)
-    Goto(bb29)
-  bb24 (cleanup):
+    Goto(bb26)
+  bb21 (cleanup):
     Dead(_6)
+    Goto(bb26)
+  bb22 (cleanup):
+    Dead(_5)
+    Goto(bb26)
+  bb23 (cleanup):
+    Dead(_4)
+    Goto(bb24)
+  bb24 (cleanup):
+    Dead(_3)
     Goto(bb25)
   bb25 (cleanup):
-    Dead(_5)
-    Goto(bb29)
+    Dead(_2)
+    Goto(bb26)
   bb26 (cleanup):
-    Dead(_4)
+    Dead(_1)
     Goto(bb27)
   bb27 (cleanup):
-    Dead(_3)
+    Dead(_0)
     Goto(bb28)
   bb28 (cleanup):
-    Dead(_2)
-    Goto(bb29)
-  bb29 (cleanup):
-    Dead(_1)
-    Goto(bb30)
-  bb30 (cleanup):
-    Dead(_0)
-    Goto(bb31)
-  bb31 (cleanup):
     UnwindExit
 
-body b32: closure c2; parent b31; cap_env e0; unwind_exit bb1
+body b31: closure c2; parent b30; cap_env e0; unwind_exit bb1
   _0: &u64 (Return)
   _1: fn() -> &u64 (Env)
   bb0:
     _0 = &(*_1.0)
-    Return
-  bb1 (cleanup):
-    UnwindExit
-
-body b33: closure c3; parent b31; cap_env e0; unwind_exit bb1
-  _0: fn() -> () (Return)
-  _1: fn() -> fn() -> () (Env)
-  bb0:
-    _0 = closure c4(copy _1.0)
-    Return
-  bb1 (cleanup):
-    UnwindExit
-
-body b34: closure c4; parent b33; cap_env e0; unwind_exit bb1
-  _0: () (Return)
-  _1: fn() -> () (Env)
-  bb0:
-    Print(copy _1.0)
-    _0 = const ()
     Return
   bb1 (cleanup):
     UnwindExit
