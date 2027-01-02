@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/VecLit.lean"
 s = p.read_text()
-old = "    | some e => !ops.isEmpty && e.scalar &&\n"
+old = "    | some e => !ops.isEmpty && e.litH && e.ownOk && decide (e.depth ≤ flatDepth) &&\n"
 assert s.count(old) == 1
-p.write_text(s.replace(old, "    | some e => (ops.size == ops.size) && e.scalar &&\n"))
+p.write_text(s.replace(old, "    | some e => (ops.size == ops.size) && e.litH && e.ownOk && decide (e.depth ≤ flatDepth) &&\n"))

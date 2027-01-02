@@ -304,7 +304,7 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
        px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
          !upvarL bd x &&
          (match vecOf tys bd x with
-          | some e => vecOf tys cb l == some e
+          | some e => vecOf tys cb l == some e && decide e.flat
           | none => false) &&
          argsTypedB tys bd cb prot (i.run o.initOps) os ls
      | _ => false) ||
@@ -406,7 +406,8 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
         subst hp'
         split at hv
         · rename_i e he
-          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree, hux,
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
+          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, hv.1, hv.2, hfree, hux,
             argsTypedB_sound tys bd cb os ls _ _ ht⟩))
         · cases hv
       · cases h
@@ -475,7 +476,7 @@ def pushB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDec
         ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r &&
         erefFree tys bd i &&
         (match vrefOf tys bd r with
-         | some (.vec e) => opKindM tys bd (i.run [.kill r]) o == some e
+         | some (.vec e) => decide e.flat && opKindM tys bd (i.run [.kill r]) o == some e
          | _ => false)
     | _ => false
 
@@ -493,10 +494,10 @@ theorem pushB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId} 
     obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, htg⟩, hkr⟩, hur⟩, hef⟩, hm⟩ := ha
     split at hm
     · rename_i e he
-      simp only [beq_iff_eq] at hm
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hm
       have hpr' : pr = #[] := by simpa using hpr
       subst hpr'
-      exact ⟨r, o, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hm, hkl,
+      exact ⟨r, o, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hm.1, hfree, hm.2, hkl,
         List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur, hef⟩
     · cases hm
   · cases ha
@@ -548,7 +549,7 @@ def clearB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnDe
     | [.Move ⟨r, pr⟩] =>
       pr.isEmpty && i.has r && freeOf (targets tys bd) i r &&
         (match vrefOf tys bd r with
-         | some (.vec _) => true
+         | some (.vec e) => decide e.flat
          | _ => false) &&
         ((targets tys bd).getD r []).all i.has && !keptL bd r && !upvarL bd r && erefFree tys bd i
     | _ => false
@@ -565,13 +566,13 @@ theorem clearB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId}
   · rename_i r pr hargs
     simp only [Bool.and_eq_true] at ha
     obtain ⟨⟨⟨⟨⟨⟨⟨hpr, hir⟩, hfree⟩, he⟩, htg⟩, hkr⟩, hur⟩, hef⟩ := ha
-    obtain ⟨e, he⟩ : ∃ e, vrefOf tys bd r = some (.vec e) := by
+    obtain ⟨e, he, hf⟩ : ∃ e, vrefOf tys bd r = some (.vec e) ∧ e.flat := by
       split at he
-      · rename_i e he'; exact ⟨e, he'⟩
+      · rename_i e he'; exact ⟨e, he', by simpa using he⟩
       · cases he
     have hpr' : pr = #[] := by simpa using hpr
     subst hpr'
-    exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfree, hkl,
+    exact ⟨r, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hf, hfree, hkl,
       List.all_eq_true.mp htg, by simpa using hkr, by simpa using hur, hef⟩
   · cases ha
 
@@ -660,7 +661,7 @@ def appendB (env : Env) (tys : Tys) (bd : Body) (i : Cells) (fn : FnId) (d : FnD
         i.has x && freeOf (targets tys bd) i x && freeOf (targets tys bd) (i.run [.kill r]) x &&
         !upvarL bd x && erefFree tys bd i &&
         (match vrefOf tys bd r with
-         | some (.vec e) => vecOf tys bd x == some e
+         | some (.vec e) => decide e.flat && vecOf tys bd x == some e
          | _ => false)
     | _ => false
 
@@ -676,14 +677,16 @@ theorem appendB_sound {env : Env} {tys : Tys} {bd : Body} {i : Cells} {fn : FnId
   · rename_i r pr x px hargs
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hpr, hpx⟩, hir⟩, hfr⟩, htg⟩, hkr⟩, hur⟩, hix⟩, hfx⟩, hfx1⟩, hux⟩, hef⟩, hv⟩ := ha
-    obtain ⟨e, he, hxe⟩ : ∃ e, vrefOf tys bd r = some (.vec e) ∧ vecOf tys bd x = some e := by
+    obtain ⟨e, he, hf, hxe⟩ : ∃ e, vrefOf tys bd r = some (.vec e) ∧ e.flat ∧ vecOf tys bd x = some e := by
       split at hv
-      · rename_i e he; exact ⟨e, he, by simpa using hv⟩
+      · rename_i e he
+        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hv
+        exact ⟨e, he, hv.1, hv.2⟩
       · cases hv
     have hpr' : pr = #[] := by simpa using hpr
     have hpx' : px = #[] := by simpa using hpx
     subst hpr' hpx'
-    exact ⟨r, x, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hfr,
+    exact ⟨r, x, e, by rw [← Array.toList_inj]; simpa using hargs, hir, he, hf, hfr,
       List.all_eq_true.mp htg, hkr, hur, hix, hxe, hfx, hfx1, hux, hkl, hef⟩
   · cases ha
 

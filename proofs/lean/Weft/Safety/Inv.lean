@@ -323,7 +323,7 @@ theorem heavy_of_own {tys : Tys} {bd : Body} {x : LocalId} {ps : List Nat} {k0 k
     (h : ownOf tys bd x = some k0) (hp : heavyPath k0 ps = some k) (hk : k.vecPart = true) :
     k0.heavy :=
   have hs := ownOf_spec h
-  .inr ⟨hs.1, hs.2.2.1, hs.2.2.2, vecPart_of_path ps k0 k hp hk⟩
+  .inr (.inr ⟨hs.1, hs.2.2.1, hs.2.2.2, vecPart_of_path ps k0 k hp hk⟩)
 
 /-- Value `w` has a part of the shape `k` at path `ps`: `w` has a heavy root shape with
 this part, and `k` has a `Vec` part (stages O4 and O5). -/
@@ -1268,6 +1268,30 @@ theorem envField_vec_lt {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
           | some fs =>
             simp only [hc, Option.bind_some] at ht
             simpa using lt_of_getElem? ht
+        · cases hk
+
+/-- A `Vec` field of an environment has flat elements (stage NB). -/
+theorem envField_vec_flat {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
+    (h : envField tys c j = some (.vec e)) : e.flat := by
+  unfold envField at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        rotate_left
+        · simp at h
+        rename_i k hk
+        cases h
+        unfold envVecKind at hk
+        split at hk
+        · split at hk
+          · split at hk
+            · cases hk; assumption
+            · cases hk
+          · cases hk
         · cases hk
 
 /-- A closure with a `Vec` field has `vecEnv`. -/

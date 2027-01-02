@@ -25,7 +25,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
     (hcp : ∀ y ∈ bx, s.capture.getD y false = false)
-    (hfx : BufsFlat s bx) :
+    (hfx : BufsOk s bx) :
     FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0 (some e))) f c (i.run (setOps l)) := by
   have hfr := freed_dropBufs s.heap s b
   have hbsz : b < s.heap.size := addr_lt h hb

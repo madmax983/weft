@@ -476,6 +476,7 @@ b09b48a48ab4ef220c3aabc174f6c263ba0b19850eac964691724fc471ecccbb	crates/weft-int
 01b8364a90d97886c2aad89d78ab47fe28e435b2ff34e948e6377b506123bdec	crates/weft-interp/tests/programs/timeout_resume_linear.wf	interp	file	1	0	
 6dc4f7fe707fd8a58ee1abb9f98ca461d972d5609b90bd65dca61f017c3c2a1b	crates/weft-interp/tests/programs/timeout_same_deadline.wf	interp	file	1	0	
 cd9ad51833c5ef016d087b0242922d0384f836c8f1db7a73bbfe38925d30b987	crates/weft-interp/tests/programs/values.wf	interp	file	1	0	
+80f28003104ff7edd864469aa4401140be111e3c5be8792a70eba1694d9a3733	crates/weft-interp/tests/programs/vec_lit_heavy.wf	interp	file	1	0	
 d2d83493cd119adca4ea48aaca24c83700c61ad8d98f44402d61f5672f4c303d	examples/ecs/ecs.wf	examples	file	1	1	
 a4428a35758ae70b9daf07d93e155aaa02e59000c57b8ef393b3809735a2ce64	examples/gc-lib	examples	package	0	0	
 383cf85e88c77166cd58d79fcebec948c901d0cbd25794ceae4d7d58a3c2273a	examples/package	examples	package	1	0	

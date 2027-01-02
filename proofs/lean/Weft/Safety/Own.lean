@@ -111,7 +111,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → a' ≠ a → ∀ b ∈ bx, b ∉ bufsAt s.heap a')
     (ho : ∀ b ∈ bx, ¬ IsCell s b ∧ b < s.heap.size ∧ s.kept.getD b false = false)
     (hcp : ∀ b ∈ bx, s.capture.getD b false = false) (hl : LinOk s a x)
-    (hfx : BufsFlat s bx) (hkx : KontV s x := by kont_ok) :
+    (hfx : BufsOk s bx) (hkx : KontV s x := by kont_ok) :
     OwnInv (storeCell s a x) := by
   have hc : ∀ b, IsCell (storeCell s a x) b ↔ IsCell s b := fun _ => Iff.rfl
   have hkont : ∀ a' k, IsCell (storeCell s a x) a' →

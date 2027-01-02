@@ -210,6 +210,28 @@ def VTy.flat (k : VTy) : Prop := k.depth ≤ flatDepth ∧ k.noVec = true
 
 instance (k : VTy) : Decidable k.flat := inferInstanceAs (Decidable (_ ∧ _))
 
+mutual
+/-- A shape with no linear part, no task, scope or continuation, whose `Vec` parts have
+flat element shapes (stage NB). A value of such a shape owns its `Vec` buffers, and these
+buffers hold flat elements. -/
+def VTy.plainOwn : VTy → Bool
+  | .tuple ks | .strct _ ks => plainOwns ks
+  | .enm _ kss => noVecss kss
+  | .vec e => decide e.flat
+  | .lin _ _ | .kont | .tsk _ | .scp => false
+  | _ => true
+def plainOwns : List VTy → Bool
+  | [] => true
+  | k :: ks => k.plainOwn && plainOwns ks
+end
+
+/-- The shape of a heavy element of a buffer (stage NB): a shape that is not flat, with no
+linear part, whose `Vec` parts have flat elements. An example is the element of a
+`Vec<Vec<int>>`, or of a `Vec<P>` where `P` is a struct with a `Vec<int>` field. -/
+def VTy.elemH (k : VTy) : Prop := k.depth ≤ flatDepth ∧ k.plainOwn = true ∧ k.noVec = false
+
+instance (k : VTy) : Decidable k.elemH := inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
 /-- Local `l` gets an iterator over the elements of a `Vec` in some assignment of the body
 (stage E2). The type of an iterator does not show its source: an iterator over the elements
 of a `Vec<int>` and the iterator of a range have the same type. -/
@@ -265,12 +287,13 @@ def vecOf (tys : Tys) (bd : Body) (l : LocalId) : Option VTy :=
   match bd.locals[l]? with
   | some d =>
     match vtyOf tys 16 (.mk d.ty []) with
-    | some (.vec k) => if k.flat then some k else none
+    | some (.vec k) => if k.flat ∨ k.elemH then some k else none
     | _ => none
   | none => none
 
-theorem vecOf_flat {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
-    (h : vecOf tys bd l = some k) : k.flat := by
+/-- The element shape of a `Vec` local is flat, or a heavy element shape (stage NB). -/
+theorem vecOf_spec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
+    (h : vecOf tys bd l = some k) : k.flat ∨ k.elemH := by
   unfold vecOf at h
   split at h
   · split at h
@@ -279,6 +302,25 @@ theorem vecOf_flat {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
       · cases h
     · cases h
   · cases h
+
+/-- The tag of the `Vec` of a local is a shape with no `Vec` part, or no tag (stage NB). -/
+theorem vecOf_tagFlat (tys : Tys) (bd : Body) (l : LocalId)
+    (hf : ∀ e, vecOf tys bd l = some e → e.flat) :
+    (vecOf tys bd l).all VTy.noVec = true := by
+  cases he : vecOf tys bd l with
+  | none => rfl
+  | some e => simpa using (hf e he).2
+
+/-- A `Vec` local of flat elements (stage NB): the checker asks it where a proof needs flat
+elements. -/
+def vecFlatL (tys : Tys) (bd : Body) (l : LocalId) : Bool :=
+  match vecOf tys bd l with
+  | some e => decide e.flat
+  | none => true
+
+theorem vecFlatL_spec {tys : Tys} {bd : Body} {l : LocalId} (h : vecFlatL tys bd l = true) :
+    ∀ e, vecOf tys bd l = some e → e.flat := by
+  intro e he; simp only [vecFlatL, he, decide_eq_true_eq] at h; exact h
 
 /-- The ghost tag of a new `Vec` for a `Vec` local is the shape of its elements (stage E1). -/
 theorem tagOf_of_vec {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
@@ -632,9 +674,43 @@ theorem run_extractLinear_flat {k : VTy} {v : Val} (s : State) (hk : k.flat) (hv
 local that does not own a linear value (`CellVal`). -/
 def NoLin (v : Val) : Prop := NoLinD flatDepth v
 
+
 /-- An element `v` of a buffer with the ghost tag `t` (stage E1): it has no linear id, and it
-has the shape of the tag, if the buffer has one. -/
-def ElemOk (t : Option VTy) (v : Val) : Prop := NoLin v ∧ ∀ k, t = some k → ValOk k v
+has the shape of the tag, if the buffer has one. Or the tag is a heavy element shape
+(`VTy.elemH`, stage NB) and `v` has that shape: then `v` can own buffers. -/
+def ElemOk (t : Option VTy) (v : Val) : Prop :=
+  (NoLin v ∧ ∀ k, t = some k → ValOk k v) ∨ (∃ k, t = some k ∧ k.elemH ∧ ValOk k v)
+
+/-- A flat element `v` of a buffer with the ghost tag `t`: it has no linear id, and it has
+the shape of the tag, if the buffer has one (the first case of `ElemOk`). -/
+def ElemF (t : Option VTy) (v : Val) : Prop := NoLin v ∧ ∀ k, t = some k → ValOk k v
+
+theorem ElemF.ok {t : Option VTy} {v : Val} (h : ElemF t v) : ElemOk t v := .inl h
+
+/-- An element of a buffer with a tag of a shape with no `Vec` part, or with no tag, is flat. -/
+theorem ElemOk.elemF {t : Option VTy} {v : Val} (h : ElemOk t v)
+    (ht : ∀ k, t = some k → k.noVec = true) : ElemF t v := by
+  rcases h with h | ⟨k, rfl, hk, -⟩
+  · exact h
+  · have := ht k rfl; rw [hk.2.2] at this; cases this
+
+/-- An element of a buffer with a tag of a flat shape, or with no tag, has no linear id. -/
+theorem ElemOk.noLin {t : Option VTy} {v : Val} (h : ElemOk t v)
+    (ht : ∀ k, t = some k → k.noVec = true) : NoLin v := by
+  rcases h with h | ⟨k, rfl, hk, -⟩
+  · exact h.1
+  · have := ht k rfl; rw [hk.2.2] at this; cases this
+
+/-- An element of a buffer has the shape of the tag of the buffer. -/
+theorem ElemOk.valOk {t : Option VTy} {v : Val} (h : ElemOk t v) {k : VTy} (ht : t = some k) :
+    ValOk k v := by
+  rcases h with h | ⟨k', rfl, -, hv⟩
+  · exact h.2 k ht
+  · cases ht; exact hv
+
+/-- An element with no linear id and the shape of the tag is an element. -/
+theorem ElemOk.of_noLin {t : Option VTy} {v : Val} (h1 : NoLin v) (h2 : ∀ k, t = some k → ValOk k v) :
+    ElemOk t v := .inl ⟨h1, h2⟩
 
 /-- A flat value is not a task handle. -/
 theorem Flat.notTask {v : Val} (h : Flat v) : ∀ t, v ≠ .task t := by

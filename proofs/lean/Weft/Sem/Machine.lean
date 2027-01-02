@@ -707,16 +707,34 @@ def mkClosure (env : Env) (c : ClosureId) (ops : List Operand) : M Val := do
     | _, _ => ub "a capability or a continuation capture is not a place"
   return .closure c cells.toList owned.toList (← top).henv
 
-/-- The ghost tag of a `Vec` literal with the elements `vs` (stage VL): the shape of the
-first element, if it is a scalar. A literal with no element, or with another first element,
-has no tag. The tag is ghost: no step reads it, except the proofs. -/
-def litTag : List Val → Option Weft.Safety.VTy
-  | .int _ :: _ => some .int
-  | .bool _ :: _ => some .bool
-  | .unit :: _ => some .unit
-  | .str _ :: _ => some .str
-  | .dur _ :: _ => some .dur
+mutual
+/-- The ghost shape that a value shows, if it shows one (stage NB): a scalar, a tuple or
+a struct with no linear id of such values, or a `Vec` with a tag. No step reads it. -/
+def valTag : Val → Option Weft.Safety.VTy
+  | .int _ => some .int
+  | .bool _ => some .bool
+  | .unit => some .unit
+  | .str _ => some .str
+  | .dur _ => some .dur
+  | .tuple vs => (valTags vs).map .tuple
+  | .strct a vs none => (valTags vs).map (.strct a)
+  | .vec _ (some e) => some (.vec e)
   | _ => none
+/-- The ghost shapes of the values `vs`, if each value shows one. -/
+def valTags : List Val → Option (List Weft.Safety.VTy)
+  | [] => some []
+  | v :: vs =>
+    match valTag v, valTags vs with
+    | some k, some ks => some (k :: ks)
+    | _, _ => none
+end
+
+/-- The ghost tag of a `Vec` literal with the elements `vs` (stages VL, NB): the shape that
+the first element shows (`valTag`). A literal with no element has no tag. The tag is
+ghost: no step reads it, except the proofs. -/
+def litTag : List Val → Option Weft.Safety.VTy
+  | v :: _ => valTag v
+  | [] => none
 
 /-- The place of `&v[]`: the place before the `Elems` step. -/
 def elemsBase (pl : Place) : Option Place :=

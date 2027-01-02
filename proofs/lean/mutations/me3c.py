@@ -4,7 +4,7 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1])
 p = root / "Weft/Safety/Push.lean"
 s = p.read_text()
-old = "    freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .unit ∧\n"
+old = "    e.flat ∧ freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .unit ∧\n"
 assert s.count(old) == 1
-s = s.replace(old, "    True ∧ kindOf tys bd l = some .unit ∧\n")
+s = s.replace(old, "    e.flat ∧ True ∧ kindOf tys bd l = some .unit ∧\n")
 p.write_text(s)
