@@ -1462,6 +1462,30 @@ impl Holders {
         for &(v, q) in &facts.points_into {
             places.entry(v).or_default().insert(q);
         }
+        // The events of each list part, and the uses of each variable: one
+        // pass each, so that the work for many lists stays linear.
+        let mut by_part: HashMap<usize, Vec<&Event>> = HashMap::new();
+        for e in events {
+            let (Event::Value { part, .. } | Event::Add { part, .. }) = e;
+            if self.parts.get(*part).is_some_and(|p| p.list) {
+                by_part.entry(*part).or_default().push(e);
+            }
+        }
+        let mut used_at: HashMap<VarId, Vec<NodeId>> = HashMap::new();
+        for &(v, m) in &facts.uses {
+            used_at.entry(v).or_default().push(m);
+        }
+        for &(m, v) in &facts.writes_via {
+            used_at.entry(v).or_default().push(m);
+        }
+        let mut ended: HashMap<VarId, Vec<NodeId>> = HashMap::new();
+        for &(v, n) in &facts.scope_end {
+            ended.entry(v).or_default().push(n);
+        }
+        let mut uses_of: HashMap<NodeId, Vec<VarId>> = HashMap::new();
+        for &(v, m) in &facts.uses {
+            uses_of.entry(m).or_default().push(v);
+        }
         for (i, p) in self.parts.iter().enumerate() {
             if !p.list {
                 continue;
@@ -1473,7 +1497,7 @@ impl Holders {
             let mut strong: BTreeSet<NodeId> = BTreeSet::new();
             let mut stores: BTreeMap<NodeId, BTreeSet<PlaceId>> = BTreeMap::new();
             let mut plain = true;
-            for e in events {
+            for e in by_part.get(&i).into_iter().flatten() {
                 match e {
                     Event::Value {
                         n: Some(n),
@@ -1502,7 +1526,58 @@ impl Holders {
                 continue;
             }
             let store_nodes: BTreeSet<NodeId> = stores.keys().copied().collect();
-            let first_reach = forward(&strong, &strong);
+            // The checks near a store node `n` (no walk of the whole body):
+            // the stored reference, and a node before `n` that can
+            // invalidate a stored place. It gives the stored reference.
+            let near = |n: NodeId| -> Option<VarId> {
+                let refs = stores.get(&n)?;
+                // The stored reference: a reference that the call before `n`
+                // uses, with the stored places.
+                let Some([m]) = pred.get(&n).map(Vec::as_slice) else {
+                    return None;
+                };
+                if succ.get(m).map(Vec::as_slice) != Some(&[n][..]) {
+                    return None;
+                }
+                let src = uses_of
+                    .get(m)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|v| !self.by_var.contains_key(v))
+                    .find(|v| places.get(v) == Some(refs))?;
+                // A node before `n` that can invalidate a stored place.
+                let mut seen: BTreeSet<NodeId> = BTreeSet::new();
+                let mut work: Vec<NodeId> = pred.get(&n).cloned().unwrap_or_default();
+                let mut useful = false;
+                while let Some(m) = work.pop() {
+                    if !seen.insert(m) {
+                        continue;
+                    }
+                    if hits.get(&m).is_some_and(|qs| {
+                        qs.iter()
+                            .any(|&q| refs.iter().any(|&r| overlap(facts, q, r)))
+                    }) {
+                        useful = true;
+                        break;
+                    }
+                    if !strong.contains(&m) {
+                        work.extend(pred.get(&m).into_iter().flatten().copied());
+                    }
+                }
+                useful.then_some(src)
+            };
+            // A list with no store that passes them keeps one variable, and
+            // the reaches below do not walk the graph of the body.
+            if !store_nodes.iter().any(|&n| near(n).is_some()) {
+                continue;
+            }
+            // The walks stop at the end of the scope of the list too: no
+            // use of the list comes after it. So the work for many lists in
+            // blocks stays linear.
+            let mut wall = strong.clone();
+            wall.extend(ended.get(&p.var).into_iter().flatten().copied());
+            let first_reach = forward(&strong, &wall);
             let firsts: Vec<NodeId> = store_nodes
                 .iter()
                 .copied()
@@ -1512,16 +1587,17 @@ impl Holders {
                 continue;
             };
             let n = *n;
-            let Some(refs) = stores.get(&n) else {
+            let Some(src) = near(n) else {
                 continue;
             };
-            let mut stop = strong.clone();
+            // The reaches.
+            let mut stop = wall.clone();
             stop.insert(n);
             let old = forward(&strong, &stop);
             if old.iter().any(|m| *m != n && store_nodes.contains(m)) {
                 continue;
             }
-            let new = forward(&std::iter::once(n).collect(), &strong);
+            let new = forward(&std::iter::once(n).collect(), &wall);
             if new.contains(&n) {
                 continue;
             }
@@ -1534,62 +1610,16 @@ impl Holders {
             if entered {
                 continue;
             }
-            let uses_ok = facts
-                .uses
-                .iter()
-                .filter(|(v, _)| *v == p.var)
-                .map(|(_, m)| m)
-                .chain(
-                    facts
-                        .writes_via
-                        .iter()
-                        .filter(|(_, v)| *v == p.var)
-                        .map(|(m, _)| m),
-                )
+            let uses_ok = used_at
+                .get(&p.var)
+                .into_iter()
+                .flatten()
                 .all(|m| new.contains(m) || old.contains(m));
             if !uses_ok {
                 continue;
             }
-            // The stored reference: a reference that the call before `n`
-            // uses, with the stored places.
-            let (Some([m]), true) = (pred.get(&n).map(Vec::as_slice), true) else {
-                continue;
-            };
-            if succ.get(m).map(Vec::as_slice) != Some(&[n][..]) {
-                continue;
-            }
-            let src = facts
-                .uses
-                .iter()
-                .filter(|(v, at)| at == m && !self.by_var.contains_key(v))
-                .map(|(v, _)| *v)
-                .find(|v| places.get(v) == Some(refs));
-            let Some(src) = src else {
-                continue;
-            };
-            // A node before `n` that can invalidate a stored place.
-            let mut seen: BTreeSet<NodeId> = BTreeSet::new();
-            let mut work: Vec<NodeId> = pred.get(&n).cloned().unwrap_or_default();
-            let mut useful = false;
-            while let Some(m) = work.pop() {
-                if !seen.insert(m) {
-                    continue;
-                }
-                if hits.get(&m).is_some_and(|qs| {
-                    qs.iter()
-                        .any(|&q| refs.iter().any(|&r| overlap(facts, q, r)))
-                }) {
-                    useful = true;
-                    break;
-                }
-                if !strong.contains(&m) {
-                    work.extend(pred.get(&m).into_iter().flatten().copied());
-                }
-            }
-            if useful {
-                if let Some(o) = out.get_mut(i) {
-                    *o = Some(First { n, src });
-                }
+            if let Some(o) = out.get_mut(i) {
+                *o = Some(First { n, src });
             }
         }
         out

@@ -690,7 +690,11 @@ impl Vars {
                 let plain_ref = matches!(tys.try_get(d.ty), Some(Ty::Ref(_)));
                 // A list gets versions too: a store into it is a weak
                 // definition with a version of its own (`Holders::split_weak`).
-                let list = matches!(tys.lang(d.ty), Some((Lang::Vec, [_])));
+                // Only a list whose elements can hold a reference or a
+                // function value: the versions of other lists change no
+                // verdict, and they make the facts of many lists slow.
+                let list = matches!(tys.lang(d.ty), Some((Lang::Vec, [e]))
+                    if ir_props(tys, *e).holds_refs || crate::props::ir_has_fns(tys, *e));
                 if (plain_ref || list)
                     && d.kind == LocalKind::User
                     && !linear

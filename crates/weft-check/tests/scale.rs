@@ -612,6 +612,31 @@ fn many_locals_check_in_time() {
     }
 }
 
+/// Many lists, each in a block, each with a first store after a change of
+/// the stored place (corpus program 534). Each list gets a version of its
+/// own, so each store is clean. The walks of `Holders::first_stores` stop at
+/// the end of the scope of the list, so the work stays linear. With walks
+/// to the end of the body, 2000 lists took 34 s in a release build. Now
+/// 4000 take about 2 s.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn many_list_stores_check_in_time() {
+    let mut src = String::from("fn f() {\n    let v = [1]\n");
+    for i in 0..4000 {
+        let _ = writeln!(
+            src,
+            "    {{ let x{i} = Vec.new()\n      v.push(1)\n      x{i}.push(&v[0])\n      print(x{i}[0]) }}"
+        );
+    }
+    src.push_str("}\n");
+    let start = std::time::Instant::now();
+    let c = check_source("lists.wf", &src, Options::default());
+    let time = start.elapsed();
+    eprintln!("lists: {time:?}");
+    assert!(c.ok(), "{:?}", c.diags);
+    assert!(time.as_millis() < 10000, "lists: {time:?}");
+}
+
 /// The shapes of [`many_locals_check_in_time`], with the sizes `n`.
 fn many_locals(n: [usize; 5]) -> [(&'static str, String); 5] {
     [
