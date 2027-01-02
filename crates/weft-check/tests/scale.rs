@@ -1653,7 +1653,7 @@ fn nested_clauses_check() {
 
 /// A chain of `n` closures in a handled body: the first one performs, each
 /// other one captures the two closures before it, and no code runs them.
-fn closure_chain(n: usize) -> String {
+fn unrun_chain(n: usize) -> String {
     let mut s = String::from(
         "effect B { multi fn b() -> bool }\nfn pb() / B { if b() { print(1) } }\nfn main() {\n    handle B { fn b() { resume(false) } } in {\n        let c0 = || pb()\n        let c1 = || c0()\n",
     );
@@ -1672,7 +1672,7 @@ fn closure_chain(n: usize) -> String {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
 fn a_chain_of_closures_that_no_code_runs_checks_in_time() {
-    let src = closure_chain(40);
+    let src = unrun_chain(40);
     let start = Instant::now();
     let c = check_source("chain.wf", &src, Options::default());
     let time = start.elapsed();
