@@ -164,6 +164,10 @@ pub struct OpNodes {
     pub read: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The places that a callee changes through the result of a run of a
+    /// value (`Run::ret_changed`), each with its node. The places are in no
+    /// argument of the call, so they have no `call_mut` row.
+    pub ret_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`
     /// change at their run nodes.
     pub clause_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
@@ -790,6 +794,13 @@ pub struct Handlers {
     /// place that is no local of the body (part `stores`, plan stage R0z
     /// GENERIC): the body holds the result after the node.
     pub gret_puts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The call nodes that run a value of the interface itself (`h(f(), w)`),
+    /// with the other values of the interface that run there (an argument).
+    /// The caller applies the value with what it gets, so the body does not
+    /// hold a result across it, if no other value runs there (hole hunt
+    /// round 86).
+    pub value_calls:
+        std::collections::BTreeMap<weft_facts::NodeId, std::collections::BTreeSet<(u32, bool)>>,
     /// The states at the `Return` nodes of each clause of the facts.
     pub clause_returns: BTreeMap<BodyId, Vec<State>>,
     /// The nodes where the closure bodies of the component run a value of the

@@ -1,0 +1,111 @@
+// A reference to a struct or a list with a closure, and the closure keeps a
+// reference (hole hunt round 88). A use of the outer reference can run the
+// closure, so the place of the inner reference must live.
+
+struct Job { f: fn() }
+effect Step { fn step() }
+
+// The closure of `first` holds a reference to an element. The closure of
+// `again` reads the list at each run.
+fn first(w: &Vec<u64>) -> fn() {
+    let r = &w[0]
+    || print(r)
+}
+fn again(w: &Vec<u64>) -> fn() { || print(w[0]) }
+
+fn run(f: fn()) { f() }
+fn start(s: &Job) { run(s.f) }
+fn start_all(l: &Vec<fn()>) { run(l[0]) }
+fn same(s: &Job) -> &Job in s { s }
+fn later(s: &Job) -> fn() { || run(s.f) }
+fn steps(f: fn()) {
+    Step.step()
+    f()
+}
+
+fn bad_reference() {
+    let v = [1, 2, 3]
+    let j = Job { f: first(&v) }
+    let c = &j
+    v.push(4)
+    start(c)   //~ W0301
+}
+fn bad_list() {
+    let v = [1, 2, 3]
+    let l = [first(&v)]
+    let c = &l
+    v.push(4)
+    start_all(c)   //~ W0301
+}
+fn bad_result() {
+    let v = [1, 2, 3]
+    let j = Job { f: first(&v) }
+    let c = same(&j)
+    v.push(4)
+    start(c)   //~ W0301
+}
+fn bad_closure() {
+    let v = [1, 2, 3]
+    let j = Job { f: first(&v) }
+    let k = later(&j)
+    v.push(4)
+    k()   //~ W0301
+}
+fn bad_clause() {
+    let v = [1, 2, 3]
+    let j = Job { f: first(&v) }
+    handle Step { fn step() { v.push(4); resume(()) } } in {
+        steps(later(&j))   //~ W0301
+    }
+}
+
+// The body does not know that `T` holds a closure. The call has the error.
+fn holds<T>(f: fn() -> T, g: fn(), h: fn(&T)) {
+    let b = f()
+    let c = &b
+    g()
+    h(c)
+}
+fn holds_in_list<T>(f: fn() -> T, g: fn(), h: fn(&T)) {
+    let b = f()
+    let l = [&b]
+    g()
+    h(l[0])
+}
+fn bad_generic() {
+    let v = [1, 2, 3]
+    holds(|| Job { f: first(&v) }, || v.push(4), |j| start(j))   //~ W0312
+    holds_in_list(|| Job { f: first(&v) }, || v.push(4), |j| start(j))   //~ W0312
+    holds(|| &v[0], || v.push(4), |x| print(x))   //~ W0312
+}
+
+fn good() {
+    let v = [1, 2, 3]
+    let u = [4]
+    let j = Job { f: first(&v) }
+    let c = same(&j)
+    u.push(5)
+    start(c)
+    let k = later(&j)
+    k()
+    holds(|| Job { f: first(&v) }, || u.push(4), |j| start(j))
+    holds(|| v[0], || v.push(4), |x| print(x))
+}
+
+// The closure reads the list again, and a reference gets a new closure.
+fn good_again() {
+    let v = [1, 2, 3]
+    let j = Job { f: again(&v) }
+    let c = same(&j)
+    let k = later(&j)
+    v.push(4)
+    start(c)
+    k()
+    holds(|| Job { f: again(&v) }, || v.push(4), |j| start(j))
+}
+
+fn main() {
+    bad_result()
+    good()
+    good_again()
+}

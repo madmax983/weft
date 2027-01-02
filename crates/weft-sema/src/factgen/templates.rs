@@ -2958,6 +2958,10 @@ fn deep_chain(em: &mut Em<'_>, n: NodeId, st: &State, refs: &[PlaceId], base: Op
 /// a reference: a reference whose pointee holds references, also in a
 /// tuple, an array, a slice, a type argument, or a field or a payload of a
 /// struct or an enum (class C-RR: `enum E { A(&Vec<&i64>) }`).
+/// A function value behind a reference counts too (`&Vec<fn()>`): the closure
+/// can hold a reference in its environment, and the type does not name it. So
+/// does a type parameter (`&T`): the value can be a result of a callback that
+/// holds a reference (hole hunt round 88).
 ///
 /// The walk does each type one time: types can share parts. A declaration can
 /// have larger types of itself as parts (`enum E<T> { End, L(E<(T, bool)>),
@@ -2975,7 +2979,10 @@ pub(crate) fn refs_to_refs(tys: &mut TyTable, t: TyId) -> bool {
         for t in level {
             match tys.try_get(t).cloned() {
                 Some(Ty::Ref(p)) => {
-                    if ir_props(tys, p).holds_refs {
+                    if ir_props(tys, p).holds_refs
+                        || crate::props::ir_has_fns(tys, p)
+                        || tys.mentions_param(p)
+                    {
                         return true;
                     }
                     next.push(p);
@@ -3816,7 +3823,7 @@ pub fn call(
     }
     // The results that the callee holds across code of a caller (part
     // `held_results`, plan stage R0z GENERIC).
-    held_results_at(em, main, &out, targs, (at, &callee))?;
+    held_results_at(em, (main, st), &out, targs, (at, &callee))?;
     held_over_at(em, main, (&out, &decl.params), targs, (at, &callee));
     gret_puts(em, main, st, &out, args)?;
     if decl.intrinsic == Some(weft_ir::Intrinsic::SimRun) {
@@ -4300,7 +4307,7 @@ fn held_over_at(
 /// The errors of α.
 fn held_results_at(
     em: &mut Em<'_>,
-    main: NodeId,
+    (main, st): (NodeId, &State),
     out: &transfer::CallOut,
     targs: &[weft_ir::TyId],
     (at, callee): (Span, &str),
@@ -4317,7 +4324,7 @@ fn held_results_at(
         let from = h.from.0;
         let rt = crate::irbuild::subst(em.tys, h.ty, targs);
         let generic = em.tys.mentions_param(rt);
-        if !(generic || ir_props(em.tys, rt).holds_refs) {
+        if !(generic || ir_props(em.tys, rt).holds_refs || crate::props::ir_has_fns(em.tys, rt)) {
             continue;
         }
         // The values of `across` (all values with `other`); a value that
@@ -4419,6 +4426,26 @@ fn held_results_at(
         }
         changed.sort();
         changed.dedup();
+        // A closure is good after a change of a variable that it captures
+        // (`|| || w.push(1)`). Only a change that makes a reference in its
+        // environment invalid is an error (hole hunt round 87). The body of
+        // the callee checks the places of its own frame.
+        let clash = |em: &Em<'_>, q: PlaceId, x: PlaceId| {
+            let root = em.facts.place(q).root;
+            let frame = matches!(em.roots.role(root), Some(super::alpha::Role::Frame(_)));
+            let same = frame && root == em.facts.place(x).root;
+            let how = crate::analysis::summary::Clash::Ref;
+            !same && crate::analysis::apply::clashes(em.facts, (q, x, how))
+        };
+        if !ir_props(em.tys, rt).holds_refs {
+            changed.retain(|&(q, _)| given.iter().any(|&x| clash(em, q, x)));
+        } else if crate::props::ir_has_fns(em.tys, rt) {
+            // The closures behind the reference (`&Vec<fn()>`).
+            let behind = crate::analysis::apply::held_closure(&mut em.cx(), st, &given);
+            let bad = |x: &PlaceId| changed.iter().any(|&(q, _)| clash(em, q, *x));
+            let behind: Vec<PlaceId> = behind.into_iter().filter(bad).collect();
+            given.extend(behind);
+        }
         if changed.is_empty() && !other {
             continue;
         }
@@ -4437,6 +4464,133 @@ fn held_results_at(
             .call_mut
             .extend(changed.iter().map(|&(q, r)| (x, q, r)));
     }
+    Ok(())
+}
+
+/// True if `q` is a place of a caller that the body cannot name.
+fn of_caller(em: &Em<'_>, q: PlaceId) -> bool {
+    let role = em.roots.role(em.facts.place(q).root);
+    matches!(role, Some(super::alpha::Role::Caller))
+}
+
+/// The number of the rows before the template of a call ([`closures_behind`]).
+pub struct CallRows {
+    /// `mutates_at`, `lends_mut` and `call_mut`.
+    facts: [usize; 3],
+    /// `OpNodes::acts`.
+    acts: usize,
+    /// `OpNodes::ret_changes`.
+    results: usize,
+}
+
+impl CallRows {
+    /// The numbers now.
+    pub fn new(em: &Em<'_>) -> Self {
+        let f = &em.facts;
+        Self {
+            facts: [f.mutates_at.len(), f.lends_mut.len(), f.call_mut.len()],
+            acts: em.hx.op_places.acts.len(),
+            results: em.hx.op_places.ret_changes.len(),
+        }
+    }
+}
+
+/// The closures in the arguments of a call (`run(&fs, g)` with
+/// `fs: &Vec<fn()>`, hole hunt round 87).
+///
+/// The type of a reference argument names no reference behind it, so σ has no
+/// places for a closure there (`Sigma::helds`). But the closure can hold a
+/// reference in its environment. A change of the call (by the callee, by a value
+/// that it runs, by a task of it, or by a clause of a handler around the call)
+/// that makes such a reference invalid is W0312. A change of a variable that a
+/// closure captures leaves the closure good.
+///
+/// For a closure in an argument by value, the alias check of the call has each
+/// change with a `call_mut` row. Here only the other changes count: the callee
+/// changes what a value gives back (`g().push(1)`).
+///
+/// `rows` has the rows before the template of the call. `st` is the state before
+/// the call: what the callee puts behind the reference comes from its other
+/// arguments, and its own body checks it. Two places of a caller are no
+/// pair here: the body cannot tell them apart, and the part `held_results` gives
+/// them to the caller.
+///
+/// # Errors
+///
+/// The errors of α.
+pub fn closures_behind(
+    em: &mut Em<'_>,
+    (nodes, rows): (&CallNodes, &CallRows),
+    st: &State,
+    t: &TermKind,
+) -> R {
+    use crate::analysis::summary::Clash;
+    let TermKind::Call { args, dest, .. } = t else {
+        return Ok(());
+    };
+    let (main, body) = (nodes.main, em.body);
+    let mut behind: BTreeSet<PlaceId> = BTreeSet::new();
+    let mut inside: BTreeSet<PlaceId> = BTreeSet::new();
+    for op in args {
+        let (Operand::Copy(q) | Operand::Move(q)) = op else {
+            continue;
+        };
+        let Some(t) = em.place_ty(q) else { continue };
+        if !crate::props::ir_has_fns(em.tys, t) {
+            continue;
+        }
+        let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
+        if matches!(em.tys.try_get(t), Some(Ty::Ref(_))) {
+            let all: Vec<PlaceId> = v.refs.iter().copied().collect();
+            behind.extend(crate::analysis::apply::held_closure(&mut em.cx(), st, &all));
+        } else {
+            inside.extend(v.refs);
+        }
+    }
+    if behind.is_empty() && inside.is_empty() {
+        return Ok(());
+    }
+    // The write of the result is after the callee.
+    let to = em.alpha(st, dest)?.places;
+    let [muts, lends, alias] = rows.facts;
+    let writes: Vec<(NodeId, PlaceId)> = (em.facts.mutates_at.iter().skip(muts))
+        .chain(em.facts.lends_mut.iter().skip(lends))
+        .copied()
+        .collect();
+    let writes: Vec<(NodeId, PlaceId)> = writes
+        .iter()
+        .filter(|r| {
+            let result = Some(r.0) == nodes.ret && to.contains(&r.1);
+            !result || writes.iter().filter(|x| x == r).count() > 1
+        })
+        .copied()
+        .collect();
+    let checked: BTreeSet<(NodeId, PlaceId)> = (em.facts.call_mut.iter().skip(alias))
+        .map(|r| (r.0, r.1))
+        .collect();
+    let of_results = em.hx.op_places.ret_changes.iter().skip(rows.results);
+    let of_results: BTreeSet<PlaceId> = of_results.map(|r| r.1).collect();
+    let all = writes.iter().chain(&checked);
+    let all: BTreeSet<PlaceId> = all.map(|r| r.1).collect();
+    for (held, changes) in [(&behind, &all), (&inside, &of_results)] {
+        for &m in changes {
+            for &x in held {
+                if of_caller(em, m) && of_caller(em, x) {
+                    continue;
+                }
+                if crate::analysis::apply::clashes(em.facts, (m, x, Clash::Ref)) {
+                    em.facts.call_arg.push((main, x, crate::roots::KEPT));
+                    em.facts.call_mut.push((main, m, crate::roots::KEPT_CHANGE));
+                }
+            }
+        }
+    }
+    // The clauses come later (`OpNodes::kept`).
+    let ops = em.hx.op_places.acts.iter().skip(rows.acts);
+    let kept: Vec<_> = ops
+        .flat_map(|(n, e)| behind.iter().map(move |&x| (*n, e.clone(), x)))
+        .collect();
+    em.hx.op_places.kept.extend(kept);
     Ok(())
 }
 
@@ -7024,6 +7178,12 @@ fn value_run(
         None => emit_apps(em, nodes, st, block, args, &out.apps, at, &spans, &bases)?,
     };
     super::flows::call_args(em, main, st, fn_params, &[], "", None, args, &spans)?;
+    let key = |a: &transfer::Applied| a.run.as_ref().map(|r| (r.param, r.capture));
+    let keys: Option<Vec<(u32, bool)>> = out.apps.iter().map(key).collect();
+    if let Some((own, others)) = keys.as_ref().and_then(|k| k.split_first()) {
+        let others = others.iter().copied().filter(|k| k != own).collect();
+        em.hx.value_calls.insert(main, others);
+    }
     // The label of the node names the callee (`nodes::callee_names`).
     let name = em
         .facts
@@ -8481,6 +8641,7 @@ fn fn_stores(
     changed: &[PlaceId],
     at: Span,
 ) -> R {
+    use crate::analysis::FnVal;
     let body = em.body;
     let mut refs: Vec<PlaceId> = Vec::new();
     // An argument that points to a place that can hold a function value:
@@ -8503,14 +8664,21 @@ fn fn_stores(
             continue;
         }
         let v = transfer::operand(&mut em.cx(), body, st, op)?.flat();
-        if v.fns.iter().any(|f| {
+        if v.fns
+            .iter()
+            .any(|f| matches!(f, FnVal::Closure(_) | FnVal::Made(_, _)))
+        {
+            refs.extend(v.refs);
+        } else if v.fns.iter().any(|f| {
             matches!(
                 f,
-                crate::analysis::FnVal::Closure(_) | crate::analysis::FnVal::Made(_, _)
+                FnVal::Unknown | FnVal::ParamResult(_) | FnVal::CaptureResult(_)
             )
         }) {
-            refs.extend(v.refs);
-        } else if v.fns.contains(&crate::analysis::FnVal::Unknown) {
+            // A result of a value of the interface can have an environment in
+            // a place of the caller, which other code of the caller changes
+            // (`fs.push(f()); g(); fs[0]`, hole hunt round 86): the caller
+            // checks it (`Role::Gret`).
             // A value that the node does not know: a clause gets one from a
             // closure that another function made (hole hunt round 40). The
             // place of the caller is the environment of code of a caller, and

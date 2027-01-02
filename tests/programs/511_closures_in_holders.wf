@@ -1,0 +1,120 @@
+// A closure keeps a reference, and the closure is in a struct, an enum or a
+// list. A callee that gets the holder runs the closure after other code of the
+// call frees the place of the reference (hole hunt round 87).
+
+struct Job { f: fn() }
+enum Maybe<T> { Is(T), Not }
+effect Step { fn step() }
+
+// The closure of `first` holds a reference to an element. The closure of
+// `again` reads the list at each run: a change of the list leaves it good.
+fn first(w: &Vec<u64>) -> fn() {
+    let r = &w[0]
+    || print(r)
+}
+fn again(w: &Vec<u64>) -> fn() { || print(w[0]) }
+
+// The type of the parameter names no reference in the closure.
+fn after(s: &Job, g: fn()) {
+    g()
+    let k = s.f
+    k()
+}
+fn after_in_list(s: &Vec<fn()>, g: fn()) {
+    g()
+    let k = s[0]
+    k()
+}
+fn after_push(s: &Job, w: &Vec<u64>) / mut(w) {
+    w.push(4)
+    let k = s.f
+    k()
+}
+// The callee changes what the callback gives back.
+fn after_result(s: Job, g: fn() -> &Vec<u64>) {
+    g().push(4)
+    let k = s.f
+    k()
+}
+// The clause of a handler of the caller makes the change.
+fn after_step(s: &Job) {
+    Step.step()
+    let k = s.f
+    k()
+}
+// A task makes the change.
+fn after_task(s: &Job, g: fn()) / async {
+    scope { t => t.spawn(g); () }
+    let k = s.f
+    k()
+}
+// The callee runs the closure before the change. The call has the error too, as
+// for a parameter that is a reference.
+fn before(s: &Job, g: fn()) {
+    let k = s.f
+    k()
+    g()
+}
+
+// A body holds a closure of one callback while it runs another one. The call
+// has the error.
+fn in_enum<T>(f: fn() -> T, g: fn(), h: fn(T)) {
+    let b = Is(f())
+    g()
+    match b { Is(k) => h(k), Not => () }
+}
+fn in_list(f: fn() -> fn(), g: fn()) {
+    let l: Vec<fn()> = []
+    l.push(f())
+    g()
+    let k = l[0]
+    k()
+}
+
+fn bad() / async {
+    let v = [1, 2, 3]
+    let j = Job { f: first(&v) }
+    after(&j, || v.push(4))   //~ W0312
+    let l = [first(&v)]
+    after_in_list(&l, || v.push(4))   //~ W0312
+    let j2 = Job { f: first(&v) }
+    after_push(&j2, &v)   //~ W0312
+    let j3 = Job { f: first(&v) }
+    after_result(j3, || &v)   //~ W0312
+    let j4 = Job { f: first(&v) }
+    handle Step { fn step() { v.push(4); resume(()) } } in {
+        after_step(&j4)   //~ W0312
+    }
+    let j5 = Job { f: first(&v) }
+    after_task(&j5, || v.push(4))   //~ W0312
+    let j6 = Job { f: first(&v) }
+    before(&j6, || v.push(4))   //~ W0312
+    in_enum(|| first(&v), || v.push(4), |k| k())   //~ W0312
+    in_list(|| first(&v), || v.push(4))   //~ W0312
+}
+
+fn good() / async {
+    let v = [1, 2, 3]
+    let u = [4]
+    let j = Job { f: first(&v) }
+    after(&j, || u.push(4))
+    after_push(&j, &u)
+    after_result(j, || &u)
+    let j4 = Job { f: first(&v) }
+    handle Step { fn step() { u.push(4); resume(()) } } in { after_step(&j4) }
+    after_task(&j4, || u.push(4))
+    before(&j4, || u.push(4))
+    in_enum(|| first(&v), || u.push(4), |k| k())
+    in_list(|| first(&v), || u.push(4))
+
+    // The closure reads the list again.
+    let a = Job { f: again(&v) }
+    after(&a, || v.push(4))
+    after_push(&a, &v)
+    handle Step { fn step() { v.push(4); resume(()) } } in { after_step(&a) }
+}
+
+fn main() / async {
+    bad()
+    good()
+}
