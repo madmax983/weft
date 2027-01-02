@@ -1,0 +1,19 @@
+// Vec literals whose elements own buffers (Track M, stage NB): a Vec of Vecs
+// and a Vec of structs that own a Vec. Each element is a move of a whole
+// local, so the new Vec owns the buffers of its elements. The drop at the end
+// frees all the buffers.
+struct P { x: u64, tags: Vec<u64> }
+
+fn main() / io {
+    let a = [1, 2]
+    let b = [3]
+    let g = [a, b]
+    print("rows")
+    let t = [7, 8, 9]
+    let p = P { x: 1, tags: t }
+    let ps = [p]
+    print("items")
+    let q = (4, 5)
+    let qs = [q, (6, 7)]
+    print("{qs.len()} pairs")
+}

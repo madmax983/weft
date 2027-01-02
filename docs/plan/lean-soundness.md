@@ -3571,9 +3571,26 @@ of such a type had no shape class.
   element (`noLinH_vec`, `heavyLinDepth`). No step makes a heavy element yet, so the counts
   do not change. Mutations `mnb1` to `mnb3`; `m6n` retargeted.
 
-Next: NB part 2, a shape class for a local `Vec<k>` with a heavy element shape `k` (its
-moves and drops), then literals of heavy elements (part 3) and references to heavy
-elements, also the item references of parallel chains (part 4).
+- NB part 2: a `Vec` local can have heavy elements. `vecOf` gives a shape `k` with
+  `k.flat ∨ k.elemH` (`vecOf_spec`), so no new shape class is necessary: moves and drops of
+  the local use the old proofs. A store to a `Vec` cell takes `BufsOk` (`ElemOk` for each
+  element) in place of `BufsFlat`. The steps that put a `Vec` into a loose value or into a
+  closure still need flat elements, and the checks ask for them: a `ByMove` capture
+  (`vecFlatL`, `envField_vec_flat`), a `Vec` argument (`ArgsTyped`) and a part of an
+  owning literal (`OwnOp`). Counts do not change.
+- NB part 3: `Vec` literals of heavy elements, and of flat tuples and structs. The ghost
+  tag of a literal is the shape that its first element shows (`litTag`, `valTag`). A
+  literal is in the fragment if its element shape shows itself (`VTy.litH`) and each
+  operand is a part of an owning literal (`OwnOps`): a scalar, or a move of a whole `Vec`
+  or owning local. The new `Vec` owns the new buffer and the buffers of the elements
+  (`vec_lit_step`, `valTag_of`). Program `vec_lit_heavy.wf`. Mutations `mnb4` to `mnb9`;
+  `m10oc`, `mva`, `mvl1` to `mvl3` retargeted. The program fragment has 990 bodies (5
+  more) and the scalar fragment 1252 (5 more).
+
+Next: NB part 4, references to heavy elements: a reference to a `Vec` of heavy elements,
+`&v[i]`, and the item references of parallel chains over a slice of heavy elements (the
+`&(*env.0)` of a fan item closure reads an `&[T]` with a heavy `T`). A literal with no
+element has no tag, so an empty literal of a `Vec` is also for later.
 
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:

@@ -3,9 +3,9 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Own.lean"
 s = p.read_text()
-old = "    (hfx : BufsFlat s bx) (hkx : KontV s x := by kont_ok) :\n"
+old = "    (hfx : BufsOk s bx) (hkx : KontV s x := by kont_ok) :\n"
 assert s.count(old) == 1
-s = s.replace(old, "    (hfx : BufsFlat s bx) (hkx : True := by trivial) :\n")
+s = s.replace(old, "    (hfx : BufsOk s bx) (hkx : True := by trivial) :\n")
 old2 = "    · exact hkx k (Option.some.inj (Option.some.inj hv))\n"
 assert s.count(old2) == 1
 s = s.replace(old2, "    · exact absurd hkx (by simp)\n")
