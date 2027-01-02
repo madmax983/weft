@@ -4,11 +4,11 @@ import sys, pathlib
 root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
 for name, old, new in [
     ('Stack.lean',
-     '    b < nn ∧ P nn ∧ NoUpE env',
-     '    nn = nn ∧ P nn ∧ NoUpE env'),
+     '    b < nn ∧ P nn\n',
+     '    nn = nn ∧ P nn\n'),
     ('ProgCheck.lean',
-     'hd h.1, hlt, hP, noUpEB_sound hns⟩',
-     'hd h.1, (fun _ => rfl) hlt, hP, noUpEB_sound hns⟩'),
+     'hd h.1, hlt, hP⟩',
+     'hd h.1, (fun _ => rfl) hlt, hP⟩'),
 ]:
     p = root / name
     s = p.read_text()

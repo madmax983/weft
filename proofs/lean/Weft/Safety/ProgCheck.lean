@@ -1415,14 +1415,12 @@ theorem sleepPadB_sound {cb : Body} {b : BlockId} {blk : Block} {args : Array Op
   exact ⟨h1, h2, liveOnlyB_sound h3, constArgsB_sound h4, padKB_sound h5⟩
 
 /-- The check of `SleepPre` without the next block (U5g.7 parts 2 and 3): block `b` calls
-`sleep`, it has no pad and each local is `unwL`, or it has the pad of `SleepPad`, and no
-body has an upvar local. -/
+`sleep`, it has no pad and each local is `unwL`, or it has the pad of `SleepPad`. -/
 def sleepPreB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (b : BlockId) (blk : Block) :
     Bool :=
   match blk.term.kind with
   | .Call (.Fn fn _) args dest _ (some nn) _ =>
     (blk.term.kind.unwindSucc.isNone && allUnwLB tys cb || sleepPadB cb b blk args) &&
-    noUpEB env &&
     (match ia[b]?, env.prog.fns[fn]? with
       | some (some i0), some d =>
         d.body.isNone && sleepB env tys cb (i0.run (stmtsInit blk blk.stmts.size)) d args dest (some nn)
@@ -1438,7 +1436,7 @@ theorem sleepPreB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {P : 
   unfold sleepPreB at h
   rw [hk] at h
   simp only [Bool.and_eq_true, Bool.or_eq_true, Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨hu, hns⟩, h⟩ := h
+  obtain ⟨hu, h⟩ := h
   have hpad : (blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys cb l = true) ∨
       SleepPad cb b blk args := by
     rcases hu with ⟨hu, hl⟩ | hu
@@ -1448,7 +1446,7 @@ theorem sleepPreB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {P : 
   · rename_i i0 d hi hd
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
     exact ⟨fn, ty, args, dest, caps, nn, u, i0, hk, hpad, hi,
-      sleepB_sound h.2 hd h.1, hlt, hP, noUpEB_sound hns⟩
+      sleepB_sound h.2 hd h.1, hlt, hP⟩
   · cases h
 
 /-- The check of `HasMulti`: an effect of the program has a `multi` operation. -/
