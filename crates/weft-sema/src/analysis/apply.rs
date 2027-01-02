@@ -1501,7 +1501,12 @@ fn sigma_of(
             && may_hold_refs(cx, body, op);
         let placed = is_ref(cx.tys, ty) || byval_refs(cx.tys, declared) || generic;
         let mut helds = Vec::new();
-        if placed && refs_behind(cx.tys, ty) {
+        let behind = refs_behind(cx.tys, ty);
+        // A place of a type parameter can hold a result of a function value of
+        // the interface (`let w = [f()]; w.pop()` with `f: fn() -> T`, hole
+        // hunt round 86): only that is of interest.
+        let results = !behind && cx.tys.mentions_param(ty);
+        if placed && (behind || results) {
             // A handle place on the way gives what the `rc` object holds,
             // as far as its handle knows it (`transfer::handles_held`).
             let all: Vec<PlaceId> = v.refs.iter().copied().collect();
@@ -1509,6 +1514,9 @@ fn sigma_of(
                 helds.extend(transfer::held_at(cx.p, st, cx.facts, cx.roots, q, None)?);
             }
             helds.extend(held_closure(cx, st, &all));
+            if results {
+                helds.retain(|&q| transfer::can_be_result(cx, q));
+            }
             helds.sort();
             helds.dedup();
         }
@@ -2600,7 +2608,7 @@ pub fn ret_value(cx: &mut Cx<'_>, sum: &Summary, s: &Sigma, ret: TyId) -> Result
         }
     }
     if !refs {
-        flows.retain(|&q| super::transfer::is_result(cx, q));
+        flows.retain(|&q| super::transfer::can_be_result(cx, q));
     }
     if sum.ret.parts.is_empty() {
         top.refs.extend(flows);
@@ -3405,6 +3413,7 @@ pub fn main(
     for &p in &ret_changed {
         writes.push((p, None));
         eff.ret_changed.push(p);
+        cx.hx.op_places.ret_changes.push((n, p));
     }
     eff.ret_read = ret_at(s, &s.ret_read, &s.ret_read_pos);
     for &p in &s.ret_lent {

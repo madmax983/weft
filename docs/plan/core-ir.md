@@ -20220,6 +20220,37 @@ changes, 5 uses, 2 lists; the old checker accepts 240 of the 800 programs with a
 fault). A random generator found the hole (one body as a function, as a closure with
 parameters or captures, and as a closure of a maker).
 
+### Closures of closures in nested handlers as built (track P)
+
+False refusal. `handle A { .. } in { handle C { .. } in { let h = || pa(); let z = ||
+h(); z() } }` got W0708 ("a capability that leaves its handler", stage F17). With no inner
+`handle`, or with `h()` in place of `z()`, the checker accepted it. The same for a
+`scope` body or a clause of the inner handler in place of the inner handled body. A
+random generator with two or three nested handlers found it: it refused 14 and 20 of 100
+programs (seeds 1 and 2) with W0708 alone.
+
+Cause. `z` runs `h`, so `z` captures the capability of `A` too. In the inner handled body
+that capability is an upvar local of the outer handled body. A perform through a capture
+of `h` at the run of `h` in `z` counts as a perform through a capture of `z` only if `z`
+captures the same local (`clause::maker_cap_of`, plan stage R0z Z8). The function
+compared the local of the capture with the local of the fact place, and the local of the
+fact place is the site local in the outer body. So the run of `h` ran no clause, and
+`transfer::check_cap_apps` noted a run outside the handler.
+
+Fix (`clause::maker_cap_of`). The function compares the site local of the capture
+(`alpha::owner_local`) with the local of the fact place. An upvar local and its site
+local hold the same capability.
+
+No rule of the spec changes.
+
+Tests: program 532 (`tests/programs/532_closures_of_closures_in_handlers.wf`: 7 clean
+functions and 4 bad twins that keep the closure after the handler, W0313) and
+`nested_handler_closures.rs` (288 programs: 4 sets of handlers, 2 effects, 4 chains of
+closures, 3 runs, 3 places of the run). The checker accepts each of the 156 clean
+programs (36 before) and refuses each of the 132 bad ones with W0313. The oracle faults
+on 120 of them. The other 12 run the closure after an inner handler of `A`, inside an
+outer handler of `A`, and the interpreter gives the perform to the outer handler.
+
 ### Closures of inner bodies as built (hole hunt round 67)
 
 Hole. `{ let q = &n; scope { s => h.f = (|| print(q)) } }; let x = h.f` and then a task
@@ -20513,6 +20544,88 @@ of round 84 for item values, also through a generic body.
 No rule of the spec changes. Tests: program 509, and the fourth test of
 `type_argument_kinds.rs` (240 programs). Before the fix, 37 of them had no error and a run-time
 fault (56 before round 84).
+
+### A result of a callback that frees another result as built (hole hunt round 86)
+
+A generic body with `f: fn() -> T` and `m: fn() -> U` holds a result of `f` while it gives a
+result of `m` to `n`. With the right `U` (a closure, a reference to a list), `n(m())` frees the
+place that the result of `f` reads. The part `held_results` of the summary finds this, and the
+call gives W0312. Five forms had no error:
+
+- `T` is a closure type: the call checked only types with a reference (`held_results_at`).
+- The result goes on to a second function (`with(f(), g, h)`): no variable of the body is live
+  after the call, but the callee holds the result while it runs `g`. A node with a `call_arg` row
+  in the root of the result holds it now (`gret::held_results`). This was a hole for
+  `f: fn() -> &u64` too, and for a callee that performs an operation of a caller.
+- A list gets a closure from a callback (`l.push(f()); g(); l[0]()`): `fn_stores` gives the list
+  the places of the closure now. The call has the error since round 87.
+- The result comes out of a list (`w.pop()`), directly or in a callee: `sigma_of` and
+  `place_value` removed the references of a value of a type parameter. They keep the results of
+  callbacks now.
+- The same in a closure of the body (`let k = || w.pop()`). The closure does not see the results of
+  the body around it, so what its parameters and its captures point into stands for them
+  (`transfer::can_be_result`).
+
+A call node that runs a callback itself (`n(f(), w)`) does not hold the result: the caller applies
+`n` with what it gets. This is so only if no other value of the interface runs there
+(`Handlers::value_calls`).
+
+No rule of the spec changes.
+
+Limit: a store into a list does not start a new version of the list. So a list that gets a
+reference from a callback holds places of a caller from its start, and `l.push(f())` gets W0301
+for `l: Vec<&u64>`: the run of `f` can change them.
+
+Tests: program 510, a new marker in program 468, and `two_callback_results.rs` (3,416 programs: 61
+bodies, 28 pairs of types, the generic function and its copy for the types). Before the fix, 373 of
+them had no error and a run-time fault.
+
+### A closure in a holder as built (hole hunt round 87)
+
+A closure can keep a reference in its environment (`let r = &v[0]; || print(r)`). The type of a
+holder of the closure (`struct Job { f: fn() }`) does not name this reference. Two groups of
+programs had no error:
+
+- A body gets the closure from a callback (`let b = Is(f()); g(); ..`). The result of `f` is a
+  closure type, and only types with a reference had a root for the results of a callback
+  (`transfer::gret_key`). A closure type has one now. So `held_results` finds the pair, and the
+  call gives W0312. For two closure results, only a change that makes a reference invalid is an
+  error (`held_results_at`): a closure that reads a captured variable again stays good.
+- A callee gets a reference to the holder (`after(&j, || v.push(4))`), and σ has no places behind
+  it. `templates::closures_behind` takes what the closures behind each argument hold in the state
+  before the call, and compares it with each change of the call: of the callee, of a value that it
+  runs, and of a task. For the clauses of handlers around the call it adds the places to
+  `OpNodes::kept`. For a holder by value, σ has the places, and only the changes through the
+  result of a callback (`g().push(4)`, `OpNodes::ret_changes`) had no check.
+
+The check is `may_invalidate`, as for W0301: a change of a captured variable itself is good. Two
+places of a caller are no pair here: the body cannot tell them apart.
+
+The order of the run and the change in the callee does not count (`k(); g()`), as for a parameter
+that is a reference. No rule of the spec changes.
+
+Tests: program 511, new markers in the programs 143 and 510, and `held_closures.rs` (4,480
+programs). Before the fix, 603 of them had no error and a run-time fault.
+
+### A reference to a holder of a closure as built (hole hunt round 88)
+
+`let j = Job { f: first(&v) }; let c = &j; v.push(4); start(c)` had no error. A read through a
+reference to a value that holds references uses the variables of these references
+(`templates::deep_uses`, class C-RR). The type test for it (`refs_to_refs`) looked only for
+references behind the reference. `Job` has only a function value, but its closure keeps a
+reference in its environment. So a function value behind a reference counts now.
+
+A type parameter behind a reference counts too (`let b = f(); let c = &b; g(); h(c)` with `f: fn()
+-> T`): without the use, `held_results` did not see that the body holds the result of `f` while
+`g` runs. The call gets W0312 with the right `T`, a plain reference included.
+
+A closure that reads a captured variable again stays good: what it keeps is the variable itself,
+and a push does not make this invalid. For a body with the concrete type (`f: fn() -> Job`),
+`h(c)` has the W0301 that `h(&b)` has: after `g`, code of the caller can have changed what the
+result keeps.
+
+Tests: program 512 and `referenced_holders.rs` (2,528 programs). Before the fix, 318 of them had
+no error and a run-time fault.
 
 ### The copy of the frame that holds a reference as built (track P)
 

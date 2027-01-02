@@ -82,7 +82,7 @@ mod keeps_a_generic_value {
         let c = mk(&w[0], || &l)
         w.clear()
         c() //~ W0301
-        print(l.len())
+        print(l.len()) //~ W0301
     }
 
     fn ok() {

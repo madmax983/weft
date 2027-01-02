@@ -164,6 +164,10 @@ pub struct OpNodes {
     pub read: Vec<(weft_facts::NodeId, String, weft_facts::PlaceId)>,
     /// The places that a run of a value changes, each with its node.
     pub run_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The places that a callee changes through the result of a run of a
+    /// value (`Run::ret_changed`), each with its node. The places are in no
+    /// argument of the call, so they have no `call_mut` row.
+    pub ret_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
     /// The places that the clauses of the operations of `OpFirst::op_first`
     /// change at their run nodes.
     pub clause_changes: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
@@ -790,6 +794,13 @@ pub struct Handlers {
     /// place that is no local of the body (part `stores`, plan stage R0z
     /// GENERIC): the body holds the result after the node.
     pub gret_puts: Vec<(weft_facts::NodeId, weft_facts::PlaceId)>,
+    /// The call nodes that run a value of the interface itself (`h(f(), w)`),
+    /// with the other values of the interface that run there (an argument).
+    /// The caller applies the value with what it gets, so the body does not
+    /// hold a result across it, if no other value runs there (hole hunt
+    /// round 86).
+    pub value_calls:
+        std::collections::BTreeMap<weft_facts::NodeId, std::collections::BTreeSet<(u32, bool)>>,
     /// The states at the `Return` nodes of each clause of the facts.
     pub clause_returns: BTreeMap<BodyId, Vec<State>>,
     /// The nodes where the closure bodies of the component run a value of the
@@ -1781,6 +1792,11 @@ pub fn env_cap_of(
 /// made with the same local (a `Kept` capture of the closure) performs
 /// through the same capability, so a perform through it is a perform
 /// through this capture, as for [`env_cap_of`].
+///
+/// The capture can be an upvar local of the maker that points to `q`: the
+/// maker is a `handle` body or a `scope` body inside the body of `q` (a
+/// closure that a nested `handle` makes). The upvar local and its site
+/// local hold the same capability ([`crate::factgen::alpha::owner_local`]).
 pub fn maker_cap_of(
     p: &Program,
     facts: &weft_facts::FnFacts,
@@ -1791,7 +1807,7 @@ pub fn maker_cap_of(
     let cb = crate::factgen::alpha::unit_closure(p, body)?;
     let (_, decl) = p.closure_of(cb)?;
     let ((mb, l), path) = roots.path_of(facts, q)?;
-    if !path.is_empty() || mb != decl.maker {
+    if !path.is_empty() {
         return None;
     }
     let kind = p.body(mb)?.locals.get(l.index())?.kind;
@@ -1799,7 +1815,10 @@ pub fn maker_cap_of(
         return None;
     }
     let k = decl.captures.iter().position(|c| {
-        c.mode == weft_ir::CaptureMode::Cap && c.source.local == l && c.source.proj.is_empty()
+        c.mode == weft_ir::CaptureMode::Cap
+            && c.source.proj.is_empty()
+            && crate::factgen::alpha::owner_local(p, decl.maker, c.source.local)
+                .is_ok_and(|o| o == (mb, l))
     })?;
     u32::try_from(k).ok()
 }
