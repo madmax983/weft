@@ -228,7 +228,7 @@ pub struct PartVersions {
     /// placeholder.
     pub vars: Vec<VarId>,
     /// The first store into a list with a version of its own
-    /// ([`Holders::first_stores`]): the store node, the variable of the
+    /// (`Holders::first_stores`): the store node, the variable of the
     /// version and the stored reference that the version copies there.
     pub first: Option<(NodeId, VarId, VarId)>,
 }
