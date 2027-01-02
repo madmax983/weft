@@ -352,7 +352,12 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// reasons: "a kill that is not a binding or the end of a version" (14),
 /// "a result node with more than one edge into it" (1) and "no version fits
 /// the binding" (1). One body (`g5918`) leaves the gap.
-const GAP_BODIES: usize = 681;
+/// A `Copy` node binds the version of a part that the copy of the frame
+/// copies, also when more versions hold its groups
+/// (`embed::copied_version`), and a read of the version at a join of
+/// versions does not stop that binding (`embed::joint_reads`, program
+/// 535): 650, 459 of them with the same reason.
+const GAP_BODIES: usize = 650;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

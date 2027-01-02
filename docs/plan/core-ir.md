@@ -20655,7 +20655,7 @@ The glue (`embed::frame_copy_binds`):
 
 The body is in only if `embed_errors` and `accepts` hold for the mirror; a retry must also
 refine the facts. Program 377 has the correct shapes. The differential test `copied_refs` has a
-ratchet of its proof gap now: 3234 bodies before, 2761 after. Most of the rest have the same
+its proof gap now: 3234 bodies before, 2761 after. Most of the rest have the same
 reason for the variable "the copy of the frame that `f` runs" of a re-entry through a handler
 of a caller (`handlers::frame_vars`).
 
@@ -21219,3 +21219,34 @@ Not changed. `m().push(a); m().push(a)` is clean and still out of the
 borrowing fragment ("a kill that is not a binding or the end of a version").
 An assignment through `q` (`q.n = 1`, `*q = x`) still needs a pointee with no
 reference.
+
+### A join of part versions after a copy of the frames as built (track P)
+
+A part of a local (`h.r`) can have two versions: the value of the time of a `multi`
+operation, and the value that a branch after the operation gives it. A read after the branch
+reads both versions (a join, `part_joins`). A later `resume` runs a copy of the frames, and the
+copy of the frame that holds `h.r` (`w`) has the old value. Before, the `Copy` node did not bind
+the old version, because `w` could hold each group of both versions, and because the join read
+the old version after the new binding. So each path through the `Copy` node had no bound
+version at the join, and the body was out ("a kill that is not a binding or the end of a
+version").
+
+The glue (`embed::frame_copy_binds`):
+
+- If more versions hold each group of `w`, the `Copy` node binds the one version that each
+  `Copy` into `w` reads (`copied_version`). `w` is a copy of that version, so the copy of the
+  frame gives that version its value again.
+- A read of the version at a node that reads another version of the same part too
+  (`joint_reads`) does not stop the new node. Such an end stays an end: the join reads the
+  version that is bound on each edge into the node.
+
+The body is in only if `embed_errors` and `accepts` hold for the mirror, and a retry must also
+refine the facts. A path where a CFG edge goes round the operation (a loop that the CFG can
+skip, then a `Copy` node after the loop) still has no bound version. Such a body stays out.
+
+Tests: program 535 (`tests/programs/535_copied_part_joins.wf`): a clean function with a proof,
+and a bad twin where the first run changes `z` before the branch gives `h.r` a new value (W0301
+at the `Copy` node). `a_join_of_versions_after_a_copy_of_the_frames_is_in`
+(`crates/weft-check/tests/embed.rs`, with a mutation: with no copy into the version before the
+`Copy` node, the check fails). The differential test `copied_refs`: 681 bodies in the proof
+gap before, 650 after (459 with this reason).
