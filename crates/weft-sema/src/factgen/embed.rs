@@ -5670,6 +5670,31 @@ fn one_body(
     }
 }
 
+/// The first stores into lists with a version of their own
+/// (`Holders::first_stores`): for each store node (a local index of the
+/// island), the index of the version and the index of the stored reference.
+/// The list holds no reference before the store, so after it the list holds
+/// a copy of the stored reference, and the later stores add places of the
+/// version only (B1m: a may-point-to set that a change of any of its groups
+/// invalidates). A store outside the island, or a variable with no index,
+/// gives no entry.
+fn first_binds(
+    e: &super::Emitted,
+    local: &BTreeMap<usize, usize>,
+    index: &BTreeMap<VarId, usize>,
+) -> BTreeMap<usize, (usize, usize)> {
+    e.parts
+        .iter()
+        .filter_map(|x| x.first)
+        .filter_map(|(n, v, src)| {
+            Some((
+                *local.get(&n.index())?,
+                (*index.get(&v)?, *index.get(&src)?),
+            ))
+        })
+        .collect()
+}
+
 /// The mirror of one island: `nodes` (global indices, the entry first) of
 /// body `body`. `top` is true for the entry body of the component: its
 /// entry binds only parameters.
@@ -6102,23 +6127,7 @@ fn one_body_with(
     // root of the capability local and the scope body.
     let mut scope_starts: Vec<(usize, usize, BodyId)> = Vec::new();
     let mut out: Vec<EmbedNode> = Vec::with_capacity(nn);
-    // The first stores into lists with a version of their own
-    // (`Holders::first_stores`): for the store node, the version and the
-    // stored reference. The list holds no reference before the store, so
-    // after it the list holds a copy of the stored reference, and the later
-    // stores add places of the version only (B1m: a may-point-to set that a
-    // change of any of its groups invalidates).
-    let first_binds: BTreeMap<usize, (usize, usize)> = e
-        .parts
-        .iter()
-        .filter_map(|x| x.first)
-        .filter_map(|(n, v, src)| {
-            Some((
-                *local.get(&n.index())?,
-                (*index.get(&v)?, *index.get(&src)?),
-            ))
-        })
-        .collect();
+    let first_binds = first_binds(e, &local, &index);
     let mut rets = call_rets(
         p,
         &keys,
