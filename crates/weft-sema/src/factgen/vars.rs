@@ -279,6 +279,10 @@ pub struct Vars {
     /// track P stage P1): each value of the local gets a variable of its
     /// own (`super::holders`).
     versioned: Vec<(BodyId, LocalId)>,
+    /// The locals of [`Vars::versioned`] that are lists (`Vec`): a store
+    /// into one is a weak definition that can have a version of its own
+    /// (`super::holders`).
+    lists: HashSet<(BodyId, LocalId)>,
 }
 
 /// The flag `linear` of a value of type `t`, and the type parameters that make it linear in
@@ -684,8 +688,24 @@ impl Vars {
                     },
                 };
                 let plain_ref = matches!(tys.try_get(d.ty), Some(Ty::Ref(_)));
-                if plain_ref && d.kind == LocalKind::User && !linear && !once && !d.props.uniq {
+                // A list gets versions too: a store into it is a weak
+                // definition with a version of its own (`Holders::split_weak`).
+                // Only a list whose elements can hold a reference or a
+                // function value: the versions of other lists change no
+                // verdict, and they make the facts of many lists slow.
+                let list = matches!(tys.lang(d.ty), Some((Lang::Vec, [e]))
+                    if ir_props(tys, *e).holds_refs || crate::props::ir_has_fns(tys, *e));
+                if (plain_ref || list)
+                    && d.kind == LocalKind::User
+                    && !linear
+                    && !once
+                    && !d.props.uniq
+                    && !d.props.immovable
+                {
                     v.versioned.push((bid, l));
+                    if list {
+                        v.lists.insert((bid, l));
+                    }
                 }
                 v.add(facts, VarKey::S(bid, l), info);
             }
@@ -1065,6 +1085,16 @@ impl Vars {
             }
         }
         out
+    }
+
+    /// The variables of the whole locals of [`Vars::holder_parts`] that are
+    /// lists.
+    pub fn list_vars(&self) -> Vec<VarId> {
+        self.versioned
+            .iter()
+            .filter(|k| self.lists.contains(k))
+            .filter_map(|&(b, l)| self.ids.get(&VarKey::S(b, l)).copied())
+            .collect()
     }
 
     /// Adds the variable `info` with the key `key`, if the key has none.

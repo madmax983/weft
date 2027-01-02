@@ -104,6 +104,11 @@
 //! - A function item constant into a reference variable is a value with
 //!   no reference (`More::Empty`), as an aggregate of constants (in a
 //!   retry only).
+//! - The first store into a list that holds no reference (the `Ret` node
+//!   of a `push`, `Holders::first_stores`) binds the version of the list
+//!   as a copy of the stored reference (`first_binds`). The list holds only
+//!   that reference after the store. The later stores add places to the
+//!   version: B1m invalidates it at a change of any of them.
 //!
 //! Wildcard places (`docs/plan/core-ir.md` 6, "Borrowing model: wildcard
 //! places as built"): a place with a wildcard step or a side of a split
@@ -5671,6 +5676,31 @@ fn one_body(
     }
 }
 
+/// The first stores into lists with a version of their own
+/// (`Holders::first_stores`): for each store node (a local index of the
+/// island), the index of the version and the index of the stored reference.
+/// The list holds no reference before the store, so after it the list holds
+/// a copy of the stored reference, and the later stores add places of the
+/// version only (B1m: a may-point-to set that a change of any of its groups
+/// invalidates). A store outside the island, or a variable with no index,
+/// gives no entry.
+fn first_binds(
+    e: &super::Emitted,
+    local: &BTreeMap<usize, usize>,
+    index: &BTreeMap<VarId, usize>,
+) -> BTreeMap<usize, (usize, usize)> {
+    e.parts
+        .iter()
+        .filter_map(|x| x.first)
+        .filter_map(|(n, v, src)| {
+            Some((
+                *local.get(&n.index())?,
+                (*index.get(&v)?, *index.get(&src)?),
+            ))
+        })
+        .collect()
+}
+
 /// The mirror of one island: `nodes` (global indices, the entry first) of
 /// body `body`. `top` is true for the entry body of the component: its
 /// entry binds only parameters.
@@ -6103,6 +6133,7 @@ fn one_body_with(
     // root of the capability local and the scope body.
     let mut scope_starts: Vec<(usize, usize, BodyId)> = Vec::new();
     let mut out: Vec<EmbedNode> = Vec::with_capacity(nn);
+    let first_binds = first_binds(e, &local, &index);
     let mut rets = call_rets(
         p,
         &keys,
@@ -6223,7 +6254,16 @@ fn one_body_with(
         }
         let key = keys.get(&global).copied();
         let k = kill.get(n).cloned().unwrap_or_default();
-        let bound = if let Some(&(main, dst)) = rets.get(&n) {
+        let first = first_binds
+            .get(&n)
+            .copied()
+            .filter(|(dst, _)| k.contains(dst));
+        let bound = if let Some((dst, src)) = first {
+            // The first store into a list with a version of its own
+            // (`Holders::first_stores`): the version is a copy of the stored
+            // reference at the store.
+            Some((dst, EmbedInstr::Copy { dst, src }, More::No))
+        } else if let Some(&(main, dst)) = rets.get(&n) {
             Some((dst, EmbedInstr::Ret { dst, call: main }, More::No))
         } else if n == 0 {
             // The entry binds the reference parameters at the start (to the

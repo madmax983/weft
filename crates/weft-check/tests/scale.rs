@@ -612,6 +612,65 @@ fn many_locals_check_in_time() {
     }
 }
 
+/// `n` lists, each in a block, each with a first store after a change of
+/// the stored place (corpus program 534). Each list gets a version of its
+/// own, so each store is clean.
+fn list_stores(n: usize) -> String {
+    let mut src = String::from("fn f() {\n    let v = [1]\n");
+    for i in 0..n {
+        let _ = writeln!(
+            src,
+            "    {{ let x{i} = Vec.new()\n      v.push(1)\n      x{i}.push(&v[0])\n      print(x{i}[0]) }}"
+        );
+    }
+    src.push_str("}\n");
+    src
+}
+
+/// The same blocks as [`list_stores`] with a reference in place of each
+/// list: the same nodes and changes, and no list versions.
+fn ref_stores(n: usize) -> String {
+    let mut src = String::from("fn f() {\n    let v = [1]\n");
+    for i in 0..n {
+        let _ = writeln!(
+            src,
+            "    {{ let x{i} = [1]\n      v.push(1)\n      let r = &x{i}[0]\n      print(r) }}"
+        );
+    }
+    src.push_str("}\n");
+    src
+}
+
+/// The check of many lists with first stores ([`list_stores`]) takes less
+/// than four times the check of the same blocks with references
+/// ([`ref_stores`]); it takes about two times now. So a pass for the list
+/// versions that is quadratic in the number of lists fails the test: with
+/// walks of `Holders::first_stores` to the end of the body, 2000 lists took
+/// 34 s in a release build (the references take about 0.5 s). The rest of
+/// the check of these blocks is not linear (four times the blocks take
+/// about six times the time), so the test compares the two shapes at one
+/// size, not one shape at two sizes. The filter of the rebinds of the
+/// versions is one pass over `rebound_at` for all the lists, not one pass
+/// for each list.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn many_list_stores_check_in_time() {
+    let n = 8000;
+    let time = |name: &str, src: String| {
+        let (c, took) = least_time(|| check_source("lists.wf", &src, Options::default()));
+        assert!(c.ok(), "{name}: {:?}", c.diags);
+        eprintln!("{n} {name}: {took:?}");
+        took
+    };
+    let refs = time("references", ref_stores(n));
+    let lists = time("lists", list_stores(n));
+    assert!(lists.as_secs() < 30, "{n} lists: {lists:?}");
+    assert!(
+        lists < refs * 4,
+        "{n} lists: {lists:?}, {n} references: {refs:?}"
+    );
+}
+
 /// The shapes of [`many_locals_check_in_time`], with the sizes `n`.
 fn many_locals(n: [usize; 5]) -> [(&'static str, String); 5] {
     [
