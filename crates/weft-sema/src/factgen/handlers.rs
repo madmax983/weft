@@ -2220,6 +2220,7 @@ pub fn copy_node(
         if let Some(v) = handle_dest_var(em, h) {
             if em.facts.var(v).flags.linear {
                 em.facts.moved_at.push((v, c));
+                em.hx.result_moves.insert((v, c));
             }
         }
     }

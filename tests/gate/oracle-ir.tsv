@@ -20,6 +20,7 @@ c70237fd3df325ef89f938d4a717869fa478ccb50cc92e4e1fad9bbf2bdcde98	fail	seed 1, wo
 17874e3c406c637acefe38aac26de5fc00d666cf3e4d0cdfeb07efa8a918f826	clean		crates/weft-interp/tests/programs/clause_call_pre.wf
 acfef57116912d12f1c398b2b32d6371fd9041688f5a4984739ce184021fd6fc	clean		crates/weft-interp/tests/programs/clause_return_unwind.wf
 242d1d19b3e26c8ee0459cc2db3177a729ab615747b97462cb0671b721e64668	clean		crates/weft-interp/tests/programs/clause_sleep_abort.wf
+3f153dd482b0693962b33d8edc73ae5a6deadfc5db0f255395df93563fccef10	clean		crates/weft-interp/tests/programs/clause_sleep_spawn.wf
 77ca2111c9334df3e5f1834110512231e993340c63f3d1711cb3d179e4fde756	clean		crates/weft-interp/tests/programs/closure_return.wf
 6e21fba9ef38348a7100cb5c1e1a0ccaeb92c17d4eee5261953a67cc380d1cf6	clean		crates/weft-interp/tests/programs/control.wf
 3a11be2ead8312a439c29b6063c0c7576b06e827bbf177c8d4de68f39f7f6603	fail	seed 1, workers 1: failed: cannot read tests/programs/data.txt: No such file or directory (os error 2) at crates/weft-interp/tests/programs/display.wf:43:11	crates/weft-interp/tests/programs/display.wf
@@ -8407,6 +8408,12 @@ e5579bd6bc0fb551a0ac232362cfda93826e11d3898d85ccfeb3820879133222	clean		tests/pr
 938cc15b9caebd84a7f0c45a96057ffe924dfec322d67c0869865fb84aba71e9	clean		tests/programs/501_closures_through_calls.wf
 5fd6775bf4f296f7414a3a864fb3d8bb57ea2ea0e77867ab85d9d92328111bf1	clean		tests/programs/502_multi_through_closures.wf
 75b4e1bc034d8abafffbe931330d4db69d22dd8bc2c02924cc8f2a46fbe2839c	clean		tests/programs/503_rest_of_a_closure_again.wf
+513d0dcc4046da25702a97a03d1eff2987fa6a1cfcd4c1eb8659eee3a95c0e95	clean		tests/programs/504_changes_through_results.wf
+b2479d11a466559b787cecf45eb5ca9f0d571c72fae793ac8ebdac699c2b28db	clean		tests/programs/505_spawned_by_callbacks.wf
+09ca7bd02ec52f72e2c1b4e63001e82f467da30e941eb1f1669bdc0eaf5b86a7	clean		tests/programs/506_type_argument_kinds.wf
+81cbdddc274b33e088043e4e3fee448731476306a8c47e4f8d2bbf11eac36a6e	clean		tests/programs/507_held_over_callbacks.wf
+c95f56af2e58a1b1ac422204b6fe1744af5c52946b1a5866d3b16320567f9b3c	clean		tests/programs/508_copies_through_generics.wf
+55b056312324eeadbff9dc407a0882f611f8bf98fc866406f88396a0db384f1f	clean		tests/programs/509_aborts_in_callees.wf
 b765d52ad2d469559039932b80571e75590d3ef93027bb9a64497cd1eafb1bb4	not-runnable	the program has no IR: `dup_param` has no IR: a type error	tests/programs/50_items_bad.wf
 2529e1312b2b6d5b6dc5fbe6fd93ce8b0d58fc6eff2d940ac6e3410ecf0c3a54	fault	seed 1, workers 1: runtime error: no handler for `Note.note` on this task at tests/programs/51_root_effects_bad.wf:6:21	tests/programs/51_root_effects_bad.wf
 0562f37c47f56e024c66b183f2c0cb6fff95966b90906e9d30b6d5faaa540ef7	not-runnable	the program has no IR: `no_field` has no IR: a type error	tests/programs/52_raw_pointers.wf

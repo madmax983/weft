@@ -1,19 +1,8 @@
-# DESC: a clause can call `sleep` in a program that spawns (`True` for `NoSpawnE env` in `NoKidsE`, `true` in `noKidsEB`): another task can run while the continuation is fresh, and the scheduler keeps a sleeper with a fresh continuation only when it is the one task (`OneTask`, `FreshSl`). The first proof that fails is `NoKidsE.noScopes`.
+# DESC: the first step of the unwinding of a sleeping fresh clause can start while children of its scopes are live (`True` for `NoPend` in `KidsQ`, P6): the step does not wait for the children, so `unwTF0_noPendF` and `FreshW.unwN` fail.
 # EXPECT: error: build failed
 import sys, pathlib
-root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
-for name, old, new in [
-    ('Stack.lean',
-     '  NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd →\n    NoScopeTerm bd ∧',
-     '  True ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd →\n    NoScopeTerm bd ∧'),
-    ('ProgCheck.lean',
-     'noSpawnEB env && env.prog.bodies.all fun bd =>',
-     'true && env.prog.bodies.all fun bd =>'),
-    ('ProgCheck.lean',
-     '  refine ⟨noSpawnEB_sound h.1, fun b bd hb => ?_⟩\n',
-     '  refine ⟨trivial, fun b bd hb => ?_⟩\n'),
-]:
-    p = root / name
-    s = p.read_text()
-    assert s.count(old) == 1, old
-    p.write_text(s.replace(old, new))
+p = pathlib.Path(sys.argv[1]) / "Weft/Safety/LateFresh.lean"
+s = p.read_text()
+old = "  pre = false → (∀ w ∈ r.frames ++ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)\n"
+assert s.count(old) == 1
+p.write_text(s.replace(old, "  pre = false → (∀ w ∈ r.frames ++ W1, NoScopeW w) ∨ True\n"))

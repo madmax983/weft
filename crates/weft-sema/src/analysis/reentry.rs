@@ -764,6 +764,7 @@ fn inert_summary(s: &Summary) -> bool {
         && !s.unknown_multi
         && !s.unknown_runs
         && !s.caller_muts
+        && !s.caller_reads
         && !s.pins
         && match &s.row_refs {
             super::summary::RowRefs::Unset => true,

@@ -469,7 +469,7 @@ body b14: fn by_list; cap_env e0; unwind_exit bb5
   _1: fn() -> T0 (Param(0) `f`)
   _2: T0 (Param(1) `x`)
   _3: Vec<T0> (User `b`)
-  _4: T0 (Temp(Operand))
+  _4: T0 (Temp(Operand), in place)
   _5: usize (Temp(Operand))
   bb0:
     Live(_3)

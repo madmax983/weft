@@ -334,6 +334,18 @@ pub fn generic_nonportable(tys: &TyTable, t: TyId) -> Vec<u32> {
         .collect()
 }
 
+/// The type parameters that make a value of type `t` `!Move` in a generic
+/// body (`Generic::immovable`): empty outside a generic body, and for a value
+/// that is `!Move` with no type parameter.
+pub fn generic_immovable(tys: &TyTable, t: TyId) -> Vec<u32> {
+    if !crate::props::params_linear() {
+        return Vec::new();
+    }
+    crate::props::ir_immovable_params(tys, t)
+        .into_iter()
+        .collect()
+}
+
 /// The span of the facts for an IR span.
 const fn span(s: weft_ir::Span) -> Span {
     Span { lo: s.lo, hi: s.hi }
@@ -639,6 +651,10 @@ impl Vars {
                     None if argument => "argument".to_string(),
                     None => local_text(tys, d),
                 };
+                // A value built in place does not move, unless a call that
+                // does not build it in place takes it (W0604).
+                let moves = !d.in_place
+                    && (!v.in_place.contains(&(bid, l)) || to_callee.contains(&(bid, l)));
                 let info = VarInfo {
                     name,
                     kind: var_kind(tys, d),
@@ -648,12 +664,7 @@ impl Vars {
                         linear,
                         has_on_abort: linear && on_abort,
                         once,
-                        // A value built in place does not move, unless a
-                        // call that does not build it in place takes it
-                        // (W0604).
-                        immovable: d.props.immovable
-                            && !d.in_place
-                            && (!v.in_place.contains(&(bid, l)) || to_callee.contains(&(bid, l))),
+                        immovable: d.props.immovable && moves,
                         nonportable: d.props.nonportable,
                         uniq: d.props.uniq,
                     },
@@ -665,6 +676,13 @@ impl Vars {
                             Vec::new()
                         },
                         nonportable: generic_nonportable(tys, d.ty),
+                        // The result of a body: only the facts of a linear
+                        // value give it a move.
+                        immovable: if moves && d.kind != LocalKind::Return {
+                            generic_immovable(tys, d.ty)
+                        } else {
+                            Vec::new()
+                        },
                         linear: generic,
                         parts,
                     },
@@ -1280,6 +1298,7 @@ impl Vars {
                     info.generic.on_abort = generic_abort(tys, t);
                 }
                 info.generic.nonportable = generic_nonportable(tys, t);
+                info.generic.immovable = generic_immovable(tys, t);
                 info.generic.linear = generic;
                 info.generic.parts = generic_parts(tys, t);
                 info.flags.nonportable = props.nonportable;

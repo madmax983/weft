@@ -1,0 +1,48 @@
+// A generic function makes a value of a type parameter and holds it while an
+// operation resumes two times (hole hunt round 84). Each resume runs with a copy
+// of the value, and a `!Move` value keeps its address (W0503). The operation is in
+// the body, or in a callback that the body runs.
+
+struct Plain: !Move { buf: [u8; 4], n: u64 }
+
+effect Pick { multi fn pick() -> u64 }
+
+fn plain() -> Plain { Plain { buf: [1, 2, 3, 4], n: 7 } }
+
+fn picks<T>(f: fn() -> T, h: fn(&T)) / Pick {
+    let a = f()
+    let n = Pick.pick()
+    print(n)
+    h(&a)
+}
+
+fn looks<T>(f: fn() -> T, g: fn(), h: fn(&T)) {
+    let a = f()
+    g()
+    h(&a)
+}
+fn outer<T>(f: fn() -> T, g: fn(), h: fn(&T)) { looks(f, g, h) }
+
+// The operation comes before the value.
+fn late<T>(f: fn() -> T, h: fn(&T)) / Pick {
+    let n = Pick.pick()
+    print(n)
+    let a = f()
+    h(&a)
+}
+
+fn main() {
+    handle Pick { fn pick() { resume(1); resume(2) } } in {
+        picks(plain, |x| print(x.n))   //~ W0503
+        looks(plain, || print(Pick.pick()), |x| print(x.n))   //~ W0503
+        outer(plain, || print(Pick.pick()), |x| print(x.n))   //~ W0503
+        let k = looks   //~ W0503
+        k(plain, || print(Pick.pick()), |x| print(x.n))
+    }
+    handle Pick { fn pick() { resume(1); resume(2) } } in {
+        picks(|| 3, |x| print(x))
+        late(plain, |x| print(x.n))
+        looks(plain, || print(1), |x| print(x.n))
+        looks(|| 2, || print(Pick.pick()), |x| print(x))
+    }
+}

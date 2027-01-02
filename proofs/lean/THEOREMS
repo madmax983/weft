@@ -928,3 +928,6 @@ Weft.Safety.noPend_congr
 Weft.Safety.ReadSC.bind
 Weft.Safety.readSC_forIn
 Weft.Safety.readSC_childrenIn_go
+Weft.Safety.FreshW.unwN
+Weft.Safety.NoKidsE.up
+Weft.Safety.noUpEB_sound

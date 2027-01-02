@@ -1,0 +1,27 @@
+// seed: 0
+// A clause sleeps and then returns without a `resume`, in a task that a scope
+// spawns (Track M, P6). The continuation stays fresh while the task sleeps and
+// the other child runs. The return of the clause drops the continuation, so
+// `body` does not print.
+effect Ask { fn ask() -> u64 }
+
+fn body() -> u64 / Ask {
+    let v: Vec<u64> = Vec.new()
+    v.push(3)
+    let n = Ask.ask()
+    print("not printed {v.len()}")
+    n + 1
+}
+
+fn asker() -> u64 / io {
+    handle Ask { fn ask() { sleep(10.ms); 7 } } in body()
+}
+
+fn main() / io {
+    let total = scope { s =>
+        let a = s.spawn(|| asker())
+        let b = s.spawn(|| { print("b"); 2 })
+        a.join() + b.join()
+    }
+    print("total = {total}")
+}

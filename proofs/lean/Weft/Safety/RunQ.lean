@@ -635,7 +635,7 @@ theorem quantumRoundN (env : Env) (tys : Tys) (B : BodyId → Prop)
   obtain ⟨A, Y, af, hfr, -⟩ := id hW
   by_cases hnp : NoPend s A
   · exact quantumRoundN1 env tys B ann hP fuel s.cur s
-      ⟨hR, .ofTF (.inl (hW.unw hP hR.oth)), .inl hfl⟩ rfl
+      ⟨hR, .ofTF (.inl (hW.unwN hP hR.oth hfr hnp)), .inl hfl⟩ rfl
   · exact quantumRoundW env tys B ann hP fuel s hR hW hfl hfr hnp
 
 theorem quantumLoopN (env : Env) (tys : Tys) (B : BodyId → Prop)

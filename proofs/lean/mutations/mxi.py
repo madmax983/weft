@@ -1,16 +1,8 @@
-# DESC: a clause can call `sleep` in a program with a scope (`NoKidsE` with no `NoScopeTerm`): a timeout that fires in the sleep unwinds frames of the fresh continuation that can hold a scope mark (`late_sleepF`, stage X5).
+# DESC: the first step of the unwinding of a sleeping fresh clause looks only at the frames below the clause mark for scope marks (`W1` for `r.frames ++ W1` in `KidsQ`, P6): a scope mark in the frames of the fresh record can have live children, so `unwTF0_noPend` fails.
 # EXPECT: error: build failed
 import sys, pathlib
-root = pathlib.Path(sys.argv[1]) / "Weft/Safety"
-for name, old, new in [
-    ('Stack.lean',
-     '    NoScopeTerm bd ∧ ∀ l, upvarL bd l = false\n',
-     '    (NoScopeTerm bd ∨ True) ∧ ∀ l, upvarL bd l = false\n'),
-    ('ProgCheck.lean',
-     '  refine ⟨noScopeB_sound h2.1, fun l => ?_⟩\n',
-     '  refine ⟨.inl (noScopeB_sound h2.1), fun l => ?_⟩\n'),
-]:
-    p = root / name
-    s = p.read_text()
-    assert s.count(old) == 1, old
-    p.write_text(s.replace(old, new))
+p = pathlib.Path(sys.argv[1]) / "Weft/Safety/LateFresh.lean"
+s = p.read_text()
+old = "  pre = false → (∀ w ∈ r.frames ++ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)\n"
+assert s.count(old) == 1
+p.write_text(s.replace(old, "  pre = false → (∀ w ∈ W1, NoScopeW w) ∨ NoPend s (X ++ .clause k :: W1)\n"))

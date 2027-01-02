@@ -327,6 +327,14 @@ def NoKidsE (env : Env) : Prop :=
   NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd →
     NoScopeTerm bd ∧ ∀ l, upvarL bd l = false
 
+/-- No body of the program has an upvar local (stage UL). A clause that sleeps needs it:
+the frames that an interrupt of the sleep unwinds have no lent cell (P6 part 2). -/
+def NoUpE (env : Env) : Prop :=
+  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → ∀ l, upvarL bd l = false
+
+/-- `NoKidsE` has the part `NoUpE`. -/
+theorem NoKidsE.up {env : Env} (h : NoKidsE env) : NoUpE env := fun b bd hb => (h.2 b bd hb).2
+
 theorem NoKidsE.noScopes {env : Env} {B : BodyId → Prop} (h : NoKidsE env) : NoScopes env B :=
   fun b bd _ hb => ⟨(h.2 b bd hb).1, h.1 b bd hb⟩
 
@@ -335,15 +343,15 @@ theorem NoKidsE.noUp {env : Env} (h : NoKidsE env) {b : BodyId} {bd : Body}
     (hb : env.prog.bodies[b]? = some bd) (l : LocalId) : upvarL bd l = false :=
   (h.2 b bd hb).2 l
 
-/-- A frame of an unwinding in a program of `NoKidsE` has no lent local (stage UL). -/
+/-- A frame of an unwinding in a program of `NoUpE` has no lent local (stage UL). -/
 theorem FrameU.lent_nil {env : Env} {s : State} {f : Frame} (h : FrameU env s f)
-    (hk : NoKidsE env) : f.lent = [] := by
+    (hk : NoUpE env) : f.lent = [] := by
   obtain ⟨bd, hb, -⟩ := h.body
   cases e : f.lent with
   | nil => rfl
   | cons l ls =>
     have := h.lent bd hb l (by rw [e]; exact List.mem_cons_self ..)
-    rw [hk.noUp hb l] at this; cases this
+    rw [hk _ _ hb l] at this; cases this
 
 /-- The second form of a call of `sleep` in a clause (U5g.7 part 3): the call ends the
 entry block `b` (block 0), whose statements are `Live` statements of locals that are not
@@ -362,15 +370,15 @@ def SleepPad (bd : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Pr
 /-- Block `b` of clause body `bd` calls `sleep` and goes on at a block `nn` after it in
 `P` (U5g.7 part 2). The block has no pad and each local of the body is a local that the
 unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
-frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). The program has one task
-and no scope (`NoKidsE`). -/
+frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). No body of the program
+has an upvar local (`NoUpE`). The program can spawn and make scopes (P6). -/
 def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
     (b : BlockId) (blk : Block) : Prop :=
   ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ SleepPad bd b blk args) ∧
     ia[b]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
-    b < nn ∧ P nn ∧ NoKidsE env
+    b < nn ∧ P nn ∧ NoUpE env
 
 theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
     {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by

@@ -1294,6 +1294,19 @@ def noKidsEB (env : Env) : Bool :=
   noSpawnEB env && env.prog.bodies.all fun bd =>
     noScopeB bd && (List.range bd.locals.size).all fun l => !upvarL bd l
 
+/-- The check of `NoUpE`: no body of the program has an upvar local. -/
+def noUpEB (env : Env) : Bool :=
+  env.prog.bodies.all fun bd => (List.range bd.locals.size).all fun l => !upvarL bd l
+
+theorem noUpEB_sound {env : Env} (h : noUpEB env = true) : NoUpE env := by
+  intro b bd hb l
+  have hlt : b < env.prog.bodies.size := lt_of_getElem? hb
+  rw [Array.getElem?_eq_getElem hlt] at hb; cases hb
+  have h2 := (Array.all_eq_true.mp h) b hlt
+  by_cases hl : l < env.prog.bodies[b].locals.size
+  · simpa using List.all_eq_true.mp h2 l (List.mem_range.mpr hl)
+  · unfold upvarL; rw [Array.getElem?_eq_none (Nat.le_of_not_lt hl)]; rfl
+
 theorem noKidsEB_sound {env : Env} (h : noKidsEB env = true) : NoKidsE env := by
   simp only [noKidsEB, Bool.and_eq_true] at h
   refine ⟨noSpawnEB_sound h.1, fun b bd hb => ?_⟩
@@ -1403,13 +1416,13 @@ theorem sleepPadB_sound {cb : Body} {b : BlockId} {blk : Block} {args : Array Op
 
 /-- The check of `SleepPre` without the next block (U5g.7 parts 2 and 3): block `b` calls
 `sleep`, it has no pad and each local is `unwL`, or it has the pad of `SleepPad`, and no
-body spawns or makes a scope. -/
+body has an upvar local. -/
 def sleepPreB (env : Env) (tys : Tys) (cb : Body) (ia : CellAnn) (b : BlockId) (blk : Block) :
     Bool :=
   match blk.term.kind with
   | .Call (.Fn fn _) args dest _ (some nn) _ =>
     (blk.term.kind.unwindSucc.isNone && allUnwLB tys cb || sleepPadB cb b blk args) &&
-    noKidsEB env &&
+    noUpEB env &&
     (match ia[b]?, env.prog.fns[fn]? with
       | some (some i0), some d =>
         d.body.isNone && sleepB env tys cb (i0.run (stmtsInit blk blk.stmts.size)) d args dest (some nn)
@@ -1435,7 +1448,7 @@ theorem sleepPreB_sound {env : Env} {tys : Tys} {cb : Body} {ia : CellAnn} {P : 
   · rename_i i0 d hi hd
     simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at h
     exact ⟨fn, ty, args, dest, caps, nn, u, i0, hk, hpad, hi,
-      sleepB_sound h.2 hd h.1, hlt, hP, noKidsEB_sound hns⟩
+      sleepB_sound h.2 hd h.1, hlt, hP, noUpEB_sound hns⟩
   · cases h
 
 /-- The check of `HasMulti`: an effect of the program has a `multi` operation. -/

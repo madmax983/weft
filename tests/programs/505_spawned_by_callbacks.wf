@@ -1,0 +1,82 @@
+// Hole hunt round 83.
+//
+// The callback of a caller starts a task on a scope of the caller. The task
+// runs a closure of the callee, and it can run after the callback ends. So
+// what the callee changes then is a race, and the callee does not see it: it
+// does not know the callback. The caller checks it.
+struct C { n: u64 }
+
+fn changes_later(g: fn(fn())) / async {
+    let n = 1
+    g(|| print(n))
+    n += 1
+}
+
+fn through_a_closure(g: fn(fn())) / async {
+    let n = 1
+    let h = || g(|| print(n))
+    h()
+    n += 1
+}
+
+fn reads_only(g: fn(fn()), c: &C) / async {
+    g(|| print(c.n))
+}
+
+fn gives(g: fn(fn()), x: fn()) / async { g(x) }
+
+fn gives_a_wrapper(g: fn(fn()), f: fn()) / async {
+    gives(g, || f())
+}
+
+fn a_local_of_the_callee() / async {
+    scope { s =>
+        changes_later(|x| { s.spawn(x); () }) //~ W0405
+    }
+}
+
+fn a_local_through_a_closure() / async {
+    scope { s =>
+        through_a_closure(|x| { s.spawn(x); () }) //~ W0405
+    }
+}
+
+fn a_place_of_the_caller() / async {
+    let c = C { n: 0 }
+    scope { s =>
+        reads_only(|x| { s.spawn(x); () }, &c)
+        c.n += 1 //~ W0405
+    }
+}
+
+fn a_value_of_the_caller() / async {
+    let n = 0
+    scope { s =>
+        gives_a_wrapper(|x| { s.spawn(x); () }, || print(n))
+        n += 1 //~ W0405
+    }
+}
+
+// The callback runs its argument, and starts no task.
+fn no_task() / async {
+    changes_later(|x| x())
+    through_a_closure(|x| x())
+}
+
+// The caller changes the place after the scope.
+fn after_the_scope() / async {
+    let c = C { n: 0 }
+    let n = 0
+    scope { s =>
+        reads_only(|x| { s.spawn(x); () }, &c)
+        gives_a_wrapper(|x| { s.spawn(x); () }, || print(n))
+    }
+    c.n += 1
+    n += 1
+    print(c.n + n)
+}
+
+fn main() / async {
+    no_task()
+    after_the_scope()
+}

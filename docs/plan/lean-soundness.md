@@ -3529,11 +3529,19 @@ of `SleepF` are one lemma, and the first step of their unwinding can wait.
   (`sleep_fresh_step`, `FreshSt` in `task_step`; `othersStep_int`, `othersStep_aborted`).
   Mutations `mu6a` and `mu6b`.
 
-Next (P6, part 2): drop `NoKidsE` from `SleepF`, `SleepPre`, `PadG` and `UnwTP`. Open: the
-frames of the fresh record can hold a scope mark if the handled body makes a scope, and a
-pad that runs `UnwindKont` unwinds them with a new first step (`pre = false`) that can
-wait too. So part 2 needs a fact that these frames hold no scope mark, or the wait of
-that inner unwinding (U5g.4).
+- P6, part 2: a clause can sleep in a program that spawns and makes scopes. `KidsQ` covers
+  the frames of the fresh record too (`childrenIn` of a clause mark reads the frames of its
+  record), so `UnwTF0` has no separate scope field. An interrupt or a cancel of the sleep
+  (`sleepF_unw`) keeps the scope and fork marks of the frames as marks of the virtual state
+  (`ScopesKeep`); its result is `UnwTF0G` with no fact about children, and
+  `FreshW.unwN` adds `KidsQ` from `NoPend` at the start of the quantum. The pad path needs
+  no new wait: after `UnwindKont` the stack is a plain unwinding (`UnwV`), and the general
+  unwinding proof waits at its first step. `SleepF`, `SleepPre`, `PadG` and `UnwTP` take
+  `NoUpE` (no body has an upvar local, checker `noUpEB`) in place of `NoKidsE`. Program
+  `clause_sleep_spawn.wf`. Mutations `mu6c`; `mvp`, `mxi`, `mul2` and `mvo` retargeted.
+
+Next: D5 (drop `NoUpE`: lent cells of upvar locals in the frames of an interrupted sleep,
+`sleepF_unw`, `disjR_of_disj`, `framesU_perm`), then U5g.4.
 
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
