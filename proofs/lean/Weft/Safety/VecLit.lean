@@ -48,10 +48,57 @@ def VTy.scalar : VTy → Bool
 theorem VTy.scalar_flat {e : VTy} (h : e.scalar = true) : e.flat := by
   cases e <;> simp [VTy.scalar] at h <;> decide
 
+mutual
+/-- A shape that each of its values shows (`valTag`, stage NB): a scalar, a tuple or a
+struct of such shapes, or a `Vec`. -/
+def VTy.litH : VTy → Bool
+  | .int | .bool | .unit | .str | .dur | .vec _ => true
+  | .tuple ks | .strct _ ks => litHs ks
+  | _ => false
+def litHs : List VTy → Bool
+  | [] => true
+  | k :: ks => k.litH && litHs ks
+end
+
+mutual
+/-- A value of a shape of `VTy.litH` shows that shape. -/
+theorem valTag_of : ∀ (k : VTy) (v : Val), k.litH = true → ValOk k v → valTag v = some k
+  | .tuple ks, v, hk, hv => by
+    cases v <;> simp only [ValOk] at hv
+    rename_i vs
+    simp only [VTy.litH] at hk
+    simp [valTag, valTags_of ks vs hk hv]
+  | .strct a ks, v, hk, hv => by
+    cases v <;> simp only [ValOk] at hv
+    rename_i a' vs l
+    obtain ⟨rfl, rfl, hv⟩ := hv
+    simp only [VTy.litH] at hk
+    simp [valTag, valTags_of ks vs hk hv]
+  | .vec e, v, _, hv => by
+    cases v <;> simp only [ValOk] at hv
+    subst hv; rfl
+  | .int, v, _, hv | .bool, v, _, hv | .unit, v, _, hv | .str, v, _, hv | .dur, v, _, hv => by
+    cases v <;> first | exact hv.elim | rfl
+  | .enm _ _, _, hk, _ | .lin _ _, _, hk, _ | .cap _, _, hk, _ | .kont, _, hk, _
+  | .tsk _, _, hk, _ | .scp, _, hk, _ | .rng, _, hk, _ => by simp [VTy.litH] at hk
+theorem valTags_of : ∀ (ks : List VTy) (vs : List Val), litHs ks = true → ValOks ks vs →
+    valTags vs = some ks
+  | [], [], _, _ => rfl
+  | k :: ks, v :: vs, hk, hv => by
+    simp only [litHs, Bool.and_eq_true] at hk
+    simp only [ValOks] at hv
+    simp [valTags, valTag_of k v hk.1 hv.1, valTags_of ks vs hk.2 hv.2]
+  | [], _ :: _, _, hv | _ :: _, [], _, hv => hv.elim
+end
+
+/-- The tag of a literal whose first element has a shape `e` of `VTy.litH` is `some e`. -/
+theorem litTag_litH {e : VTy} (he : e.litH = true) {v : Val} (vs : List Val) (h : ValOk e v) :
+    litTag (v :: vs) = some e := valTag_of e v he h
+
 /-- The tag of a literal whose first element has a scalar shape `e` is `some e`. -/
 theorem litTag_of {e : VTy} (he : e.scalar = true) {v : Val} (vs : List Val) (h : ValOk e v) :
-    litTag (v :: vs) = some e := by
-  cases e <;> simp [VTy.scalar] at he <;> cases v <;> simp [ValOk] at h <;> rfl
+    litTag (v :: vs) = some e :=
+  litTag_litH (by cases e <;> simp [VTy.scalar] at he <;> rfl) vs h
 
 /-- The operands of a literal with one shape `e` for each element. -/
 theorem ownOps_of_opsKindM {tys : Tys} {bd : Body} {e : VTy} (he : e.flat) :
@@ -80,13 +127,16 @@ theorem valOk_of_valOks_map {e : VTy} :
   | _ :: _, [], h, _, _ => by simp [ValOks] at h
 
 /-- `l = [o1, ..., on]`: a literal with at least one element, for a whole `Vec` local `l`
-with elements of a scalar shape `e`, where each operand has the shape `e`. No iterator over
-`l` has a value after the reads of the operands. -/
+with elements of a shape `e` that each value shows (`VTy.litH`). Each operand has the shape
+`e`: a scalar operand, or (stage NB) a move of a whole `Vec` or owning local, so the
+elements can own buffers. No iterator over `l` has a value after the reads of the
+operands. -/
 def vecLitOk (tys : Tys) (bd : Body) (i : Cells) (l : LocalId) : Rvalue → Bool
   | .Aggregate .Vec ops =>
     match vecOf tys bd l with
-    | some e => !ops.isEmpty && e.scalar &&
-        opsKindM tys bd i ops.toList == some (ops.toList.map fun _ => e) &&
+    | some e => !ops.isEmpty && e.litH && e.ownOk && decide (e.depth ≤ flatDepth) &&
+        ((e.scalar && opsKindM tys bd i ops.toList == some (ops.toList.map fun _ => e)) ||
+          ownOpsB tys bd i ops.toList (ops.toList.map fun _ => e)) &&
         itrFree tys bd (i.run (operandsInit ops)) l
     | none => false
   | _ => false
@@ -110,11 +160,13 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     rotate_left
     · cases h
     rename_i e he
-    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
-    obtain ⟨⟨⟨hne, hsc⟩, hks⟩, hit⟩ := h
-    have hfl : e.flat := VTy.scalar_flat hsc
-    have hown : OwnOps tys bd i ops.toList (ops.toList.map fun _ => e) :=
-      ownOps_of_opsKindM hfl _ i hks
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq,
+      decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨hne, hlh⟩, hok⟩, hdp⟩, hks⟩, hit⟩ := h
+    have hown : OwnOps tys bd i ops.toList (ops.toList.map fun _ => e) := by
+      rcases hks with ⟨hsc, hks⟩ | hks
+      · exact ownOps_of_opsKindM (VTy.scalar_flat hsc) _ i hks
+      · exact ownOpsB_sound _ _ _ hks
     have e1 : StateT.run (ExceptT.run (execStmt env bd (.Assign ⟨l, #[]⟩ (.Aggregate .Vec ops)))) s =
         StateT.run (ExceptT.run (evalRvalue env (.Aggregate .Vec ops) >>= fun v =>
           evalPlace ⟨l, #[]⟩ >>= fun p => load p >>= fun old => dropVal old >>= fun _ =>
@@ -127,11 +179,11 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
     refine (safe_congr _ _ s _ e1).mpr ?_
     -- The literal: the reads of the operands, then a new buffer.
     refine safe_bind _ _ s _ (fun v s2 => ∃ s1 vs, FrameInv tys bd s1 f c (i.run (operandsInit ops)) ∧
-        Foot f O s s1 ∧ ValOks (ops.toList.map fun _ => e) vs ∧ BufsSub s s1 ∧
+        Foot f O s s1 ∧ ValOks (ops.toList.map fun _ => e) vs ∧ BufsSub s s1 ∧ Loose s1 vs ∧
         s2 = allocState s1 (.list (some e) vs) ∧ v = .vec s1.heap.size (some e)) ?_ ?_
     · simp only [evalRvalue]
       refine safe_bind _ _ s _ _ (mapM_own (O := O) ops.toList _ i s [] hinv hown (loose_nil s)) ?_
-      rintro vs s1 ⟨hinv1, hf1, hvs, -, -, hb1⟩
+      rintro vs s1 ⟨hinv1, hf1, hvs, hL1, -, hb1⟩
       have ht : litTag vs = some e := by
         cases ops with
         | mk xs =>
@@ -142,11 +194,12 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
             | nil => simp [ValOks] at hvs
             | cons v vs' =>
               simp only [List.map_cons, ValOks] at hvs
-              exact litTag_of hsc vs' hvs.1
+              exact litTag_litH hlh vs' hvs.1
       unfold Safe
       simp only [ht, run_bind, run_alloc, run_pure]
-      exact ⟨s1, vs, hinv1, hf1, hvs, hb1, rfl, rfl⟩
-    rintro v s2 ⟨s1, vs, hinv1, hf1, hvs, hb1, rfl, rfl⟩
+      exact ⟨s1, vs, hinv1, hf1, hvs, hb1, by simpa using hL1, rfl, rfl⟩
+    rintro v s2 ⟨s1, vs, hinv1, hf1, hvs, hb1, hL1, rfl, rfl⟩
+    obtain ⟨bx, hbx, hnd, hdis, hout, hcap, -, hfl⟩ := hL1
     have hlt1 : ∀ a, IsCell s1 a → a < s1.heap.size := fun a ha =>
       Nat.lt_of_lt_of_le (hlt a ((hb1.1 a).mp ha)) hf1.1
     have hinv2 : FrameInv tys bd (allocState s1 (.list (some e) vs)) f c (i.run (operandsInit ops)) :=
@@ -172,9 +225,20 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       intro x hx hm
       rw [hbuf2 x ((hc2 x).mp hx)] at hm
       exact Nat.lt_irrefl _ (hA ▸ (hinv1.own.out x _ ((hc2 x).mp hx) hm).2.1)
-    have hflat : ∀ z ∈ vs, ElemF (some e) z := fun z hz => by
+    have hflat : ∀ z ∈ vs, ElemOk (some e) z := fun z hz => by
       have hz' := valOk_of_valOks_map ops.toList vs hvs z hz
-      exact ⟨noLin_of_valOk' hz' hfl, fun k hk => by cases hk; exact hz'⟩
+      rcases vecOf_spec he with hfe | hfe
+      · exact ElemF.ok ⟨noLin_of_valOk' hz' hfe, fun k hk => by cases hk; exact hz'⟩
+      · exact .inr ⟨e, rfl, hfe, hz'⟩
+    -- The buffers of the new `Vec`: the new buffer, then the buffers of the elements.
+    have hsa : SameAt s1.heap s2.heap bx := fun y hy => by
+      rw [← hS2]; simp only [allocState]
+      rw [Array.getElem?_push]; simp [Nat.ne_of_lt (hA ▸ (hout y hy).2.1)]
+    have hbx' : treeBufsL s2.heap (2 * flatDepth + 1) vs = some bx :=
+      treeBufsL_congr _ _ _ _ _ (ownD_treeL s1.heap treeDepth e.depth (2 * flatDepth + 1) vs bx
+        (fun z hz => ownD_of_valOk e z hok (valOk_of_valOks_map ops.toList vs hvs z hz))
+        hbx hfl.flat (by omega)) hsa
+    have ha0bx : a0 ∉ bx := fun hm => Nat.lt_irrefl _ (hA ▸ (hout a0 hm).2.1)
     -- The store to the cell of `l`.
     obtain ⟨al, hal⟩ := hinv2.cell l hcl
     obtain ⟨-, old, hold, hco⟩ := hinv2.live l al hal
@@ -196,14 +260,33 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       rw [hbuf2 al ((hc2 al).mp hcl2)] at hy
       have hcs : IsCell s al := (hb1.1 al).mp ((hc2 al).mp hcl2)
       exact hO l al hal y (hb1.2 al hcs y hy)
-    have hx : treeBufs s2.heap treeDepth (.vec a0 (some e)) = some [a0] :=
-      tree_vec_flat s2.heap ha0 (fun z hz => noLinD_data _ _ (hflat z hz).1) (by simp [flatDepth])
-    refine ⟨store_vec_inv hinv2 l al hal e he (by rw [size_run]; exact hsz) hit a0 [a0] hx
-        (by simp) (fun x hxc y hy => by simp at hy; subst hy; exact hnb x hxc)
-        (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
-        (fun y hy => by simp at hy; subst hy; exact hcz)
+    have hx : treeBufs s2.heap treeDepth (.vec a0 (some e)) = some (a0 :: bx) := by
+      rw [show treeDepth = 2 * flatDepth + 1 + 1 by simp [treeDepth]]
+      simp only [treeBufs, bufOf_eq.mpr ha0, hbx', Option.map_some]
+    refine ⟨store_vec_inv hinv2 l al hal e he (by rw [size_run]; exact hsz) hit a0 (a0 :: bx) hx
+        (List.nodup_cons.mpr ⟨ha0bx, hnd⟩)
+        (fun x hxc y hy => by
+          rcases List.mem_cons.mp hy with rfl | hy
+          · exact hnb x hxc
+          · rw [hbuf2 x ((hc2 x).mp hxc)]; exact hdis x ((hc2 x).mp hxc) y hy)
+        (fun y hy => by
+          rcases List.mem_cons.mp hy with rfl | hy
+          · exact ⟨hna, lt_of_getElem? ha0, hk0⟩
+          · obtain ⟨o1, o2, o3⟩ := hout y hy
+            refine ⟨fun hc => o1 ((hc2 y).mp hc), ?_, ?_⟩
+            · rw [← hS2]; show y < (s1.heap.push _).size
+              rw [Array.size_push, hA]; exact Nat.lt_succ_of_lt o2
+            · rw [← hS2]; show (s1.kept.push false).getD y false = false
+              rw [getD_push_false]; exact o3)
+        (fun y hy => by
+          rcases List.mem_cons.mp hy with rfl | hy
+          · exact hcz
+          · rw [← hS2]; show (s1.capture.push false).getD y false = false
+            rw [getD_push_false]; exact hcap y hy)
         (fun y hy _ xs hxs z hz => by
-          simp at hy; subst hy; simp [ha0] at hxs; obtain ⟨rfl, rfl⟩ := hxs; exact (hflat z hz).ok),
+          rcases List.mem_cons.mp hy with rfl | hy
+          · simp [ha0] at hxs; obtain ⟨rfl, rfl⟩ := hxs; exact hflat z hz
+          · rw [hsa y hy] at hxs; exact (hfl y hy xs hxs z hz).ok),
       foot_trans hf1 (foot_trans hfa
         (foot_trans (foot_dropBufs f s2 al hO2) (foot_storeCell f _ l al _ hal)))⟩
   | .Use _, h | .Ref _, h | .Binary .., h | .Unary .., h | .Len _, h
