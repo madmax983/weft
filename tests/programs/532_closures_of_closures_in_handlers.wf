@@ -1,0 +1,187 @@
+// A closure of a closure that performs through a handler of an outer
+// `handle`, in the body of an inner `handle`.
+//
+// The inner closure captures the capability of the outer handler. The outer
+// closure captures it again through an upvar local of the inner handled body.
+// Both locals hold the same capability, so a run of the outer closure there
+// runs the clause of the outer handler. The checker refused such a program
+// (W0708, "a capability that leaves its handler").
+effect A { fn a() }
+effect C { fn c() }
+
+struct H { f: fn() }
+
+fn noop() {}
+
+fn pa() / A { a() }
+
+fn pc() / C { c() }
+
+fn run1(f: fn()) { f() }
+
+mod two_levels {
+    pub fn ok() {
+        handle A { fn a() { resume(()) } } in {
+            handle C { fn c() { resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                z()
+            }
+        }
+    }
+
+    // The closure leaves both handlers and runs after them.
+    fn bad() {
+        let k = H { f: noop }
+        handle A { fn a() { resume(()) } } in { //~ W0313
+            handle C { fn c() { resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                k.f = z
+            }
+        }
+        let g = k.f
+        g()
+    }
+}
+
+mod three_levels {
+    pub fn ok() {
+        handle A { fn a() { resume(()) } } in {
+            handle C { fn c() { resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                let y = || z()
+                y()
+            }
+        }
+    }
+
+    // The closure is the value of the outer `handle`.
+    fn bad() {
+        let g = handle A { fn a() { resume(()) } } in { //~ W0313
+            handle C { fn c() { resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                let y = || z()
+                y
+            }
+        }
+        g()
+    }
+}
+
+mod given_to_a_function {
+    pub fn ok() {
+        handle A { fn a() { resume(()) } } in {
+            handle C { fn c() { resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                run1(z)
+            }
+        }
+    }
+}
+
+mod same_effect {
+    pub fn ok() {
+        handle A { fn a() { resume(()) } } in {
+            handle A { fn a() { print(1); resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                z()
+            }
+        }
+    }
+}
+
+mod inner_effect {
+    // The closure leaves the inner handler, but it runs inside the outer
+    // one, which it performs through.
+    pub fn ok() {
+        handle A { fn a() { resume(()) } } in {
+            let k = H { f: noop }
+            handle C { fn c() { resume(()) } } in {
+                let h = || pa()
+                let z = || h()
+                k.f = z
+            }
+            let g = k.f
+            g()
+        }
+    }
+
+    // The closure performs through the inner handler and runs after it.
+    fn bad() {
+        let k = H { f: noop }
+        handle A { fn a() { resume(()) } } in {
+            handle C { fn c() { resume(()) } } in { //~ W0313
+                let h = || pc()
+                let z = || h()
+                k.f = z
+            }
+            let g = k.f
+            g()
+        }
+    }
+}
+
+mod in_a_clause {
+    // A clause of the inner handler makes the closures.
+    pub fn ok() {
+        handle A { fn a() { resume(()) } } in {
+            handle C {
+                fn c() {
+                    let h = || pa()
+                    let z = || h()
+                    z()
+                    resume(())
+                }
+            } in {
+                pc()
+            }
+        }
+    }
+
+    // The closure leaves the clause and the outer handler.
+    fn bad() {
+        let k = H { f: noop }
+        handle A { fn a() { resume(()) } } in { //~ W0313
+            handle C {
+                fn c() {
+                    let h = || pa()
+                    let z = || h()
+                    k.f = z
+                    resume(())
+                }
+            } in {
+                pc()
+            }
+        }
+        let g = k.f
+        g()
+    }
+}
+
+mod in_a_scope {
+    // A `scope` body makes the closures.
+    pub fn ok() / async {
+        handle A { fn a() { resume(()) } } in {
+            scope { s =>
+                let h = || pa()
+                let z = || h()
+                z()
+            }
+        }
+    }
+}
+
+fn main() / async {
+    in_a_clause.ok()
+    in_a_scope.ok()
+    two_levels.ok()
+    three_levels.ok()
+    given_to_a_function.ok()
+    same_effect.ok()
+    inner_effect.ok()
+}

@@ -20220,6 +20220,37 @@ changes, 5 uses, 2 lists; the old checker accepts 240 of the 800 programs with a
 fault). A random generator found the hole (one body as a function, as a closure with
 parameters or captures, and as a closure of a maker).
 
+### Closures of closures in nested handlers as built (track P)
+
+False refusal. `handle A { .. } in { handle C { .. } in { let h = || pa(); let z = ||
+h(); z() } }` got W0708 ("a capability that leaves its handler", stage F17). With no inner
+`handle`, or with `h()` in place of `z()`, the checker accepted it. The same for a
+`scope` body or a clause of the inner handler in place of the inner handled body. A
+random generator with two or three nested handlers found it: it refused 14 and 20 of 100
+programs (seeds 1 and 2) with W0708 alone.
+
+Cause. `z` runs `h`, so `z` captures the capability of `A` too. In the inner handled body
+that capability is an upvar local of the outer handled body. A perform through a capture
+of `h` at the run of `h` in `z` counts as a perform through a capture of `z` only if `z`
+captures the same local (`clause::maker_cap_of`, plan stage R0z Z8). The function
+compared the local of the capture with the local of the fact place, and the local of the
+fact place is the site local in the outer body. So the run of `h` ran no clause, and
+`transfer::check_cap_apps` noted a run outside the handler.
+
+Fix (`clause::maker_cap_of`). The function compares the site local of the capture
+(`alpha::owner_local`) with the local of the fact place. An upvar local and its site
+local hold the same capability.
+
+No rule of the spec changes.
+
+Tests: program 532 (`tests/programs/532_closures_of_closures_in_handlers.wf`: 7 clean
+functions and 4 bad twins that keep the closure after the handler, W0313) and
+`nested_handler_closures.rs` (288 programs: 4 sets of handlers, 2 effects, 4 chains of
+closures, 3 runs, 3 places of the run). The checker accepts each of the 156 clean
+programs (36 before) and refuses each of the 132 bad ones with W0313. The oracle faults
+on 120 of them. The other 12 run the closure after an inner handler of `A`, inside an
+outer handler of `A`, and the interpreter gives the perform to the outer handler.
+
 ### Closures of inner bodies as built (hole hunt round 67)
 
 Hole. `{ let q = &n; scope { s => h.f = (|| print(q)) } }; let x = h.f` and then a task
