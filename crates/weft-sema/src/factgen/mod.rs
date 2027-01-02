@@ -1911,6 +1911,7 @@ pub fn emit_parts(
             inner_uses: &inner_uses,
             aparts: &fn_aparts,
             nodes: &calls,
+            value_calls: &hx.value_calls,
         },
         (&hx.gret_puts, &hx.gret_up),
     );
@@ -4764,6 +4765,7 @@ fn closure_summary(
                 inner_uses: &inner_uses,
                 aparts: &closure_aparts,
                 nodes: &calls,
+                value_calls: &hx.value_calls,
             },
             (&hx.gret_puts, &hx.gret_up),
         )
@@ -5460,6 +5462,7 @@ fn merge_handlers(
     into.gret_up.append(&mut from.gret_up);
     into.inner_task_runs.append(&mut from.inner_task_runs);
     into.gret_puts.append(&mut from.gret_puts);
+    into.value_calls.append(&mut from.value_calls);
 }
 
 /// The bodies of each closure body of the component `comp` (stage R0d):
@@ -7254,12 +7257,15 @@ fn emit_block(
             };
             // The callee can run a function value after a clause of a local
             // handler: the values are the ones that it can see then.
+            let before = st.clone();
             let st = if em.p.resume_run_at(bid, block).is_some() {
-                st.clone()
+                before.clone()
             } else {
-                transfer::state_in_call(&mut em.cx(), (bid, block), &st, &blk.term.kind)?
+                transfer::state_in_call(&mut em.cx(), (bid, block), &before, &blk.term.kind)?
             };
+            let rows = templates::CallRows::new(em);
             templates::call(em, &nodes, &st, block, &blk.term.kind, blk.term.origin.span)?;
+            templates::closures_behind(em, (&nodes, &rows), &before, &blk.term.kind)?;
             // A runtime resume node (plan stage R0z Z4b): the resume point
             // of the clause.
             handlers::runtime_resume(em, &nodes, block);

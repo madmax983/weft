@@ -3861,23 +3861,29 @@ fn retry_stages() -> Vec<(Vec<Out>, Tries)> {
     // `LOAD_OUT`): with the retries of the reasons of each mirror.
     let captures = |base: Retry| -> Tries {
         [
-            (false, false, false),
-            (true, false, false),
-            (true, true, false),
-            (false, false, true),
+            base,
+            Retry {
+                merge: true,
+                ..base
+            },
+            Retry {
+                merge: true,
+                versions: true,
+                ..base
+            },
+            Retry {
+                fn_refs: true,
+                ..base
+            },
+            // A maker can run before the node that binds the reference of
+            // another maker: then `merge` reads a reference with no value.
+            Retry {
+                covers: true,
+                ..base
+            },
         ]
         .into_iter()
-        .map(|(merge, versions, fn_refs)| {
-            (
-                Retry {
-                    merge,
-                    versions,
-                    fn_refs,
-                    ..base
-                },
-                true,
-            )
-        })
+        .map(|retry| (retry, true))
         .collect()
     };
     // The retries of the enum payloads (`unread`, `bare`, `mixed`,

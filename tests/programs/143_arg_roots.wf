@@ -134,7 +134,7 @@ fn hof_runs_other(xs: &Vec<u64>) / mut(xs) {
     let w = Vec.new()
     w.push(|| { xs.push(1) })
     let j = Job { f: || print(r) }
-    run_hof(&j, |jj| {   //~ W0204 W0301 old: W0301 W0312
+    run_hof(&j, |jj| {   //~ W0204 W0301 W0312 old: W0301 W0312
         let a = w[0]
         a()
         let g = jj.f

@@ -289,9 +289,11 @@ use weft_sema::Options;
 /// The programs 506 to 508 (round 84) add 86.
 /// The program 509 (round 85) adds 24.
 /// The program 530 (pairs that a function gives on) adds 15.
+/// The program 510 (round 86) adds 91.
+/// The program 532 (closures of closures in nested handlers) adds 45.
 /// The first stores into lists with a version of their own (program 534)
-/// bring it to 10154.
-const BORROWING_BODIES: usize = 10154;
+/// add 12.
+const BORROWING_BODIES: usize = 10372;
 
 /// The bodies of the corpus with an effects proof, at the last count. The
 /// mode `fail` (W0504) moved three clauses of `fail` that resume (program
@@ -451,9 +453,11 @@ const BORROWING_BODIES: usize = 10154;
 /// The programs 506 to 508 (round 84) add 55.
 /// The program 509 (round 85) adds 21.
 /// The program 530 (pairs that a function gives on) adds 17.
+/// The program 510 (round 86) adds 92.
+/// The program 532 (closures of closures in nested handlers) adds 45.
 /// The first stores into lists with a version of their own (program 534)
-/// bring it to 10467.
-const EFFECTS_BODIES: usize = 10467;
+/// add 32.
+const EFFECTS_BODIES: usize = 10690;
 
 /// The bodies that the effects check of the mirror rejects, at the last
 /// count. The tokens of the mirror (affine values and `once` values,
@@ -691,9 +695,11 @@ const EFFECTS_ON_FACTS: usize = 3;
 /// The programs 506 to 508 (round 84) add 55.
 /// The program 509 (round 85) adds 21.
 /// The program 530 (pairs that a function gives on) adds 15.
+/// The program 510 (round 86) adds 91.
+/// The program 532 (closures of closures in nested handlers) adds 45.
 /// The first stores into lists with a version of their own (program 534)
-/// bring it to 9557.
-const PROVED_BODIES: usize = 9557;
+/// add 12.
+const PROVED_BODIES: usize = 9775;
 
 /// The functions of the corpus with the two proofs of each body, at the
 /// last count (one less with `ir_held::held_ok`, one more with the local
@@ -866,9 +872,11 @@ const PROVED_BODIES: usize = 9557;
 /// The programs 506 to 508 (round 84) add 37.
 /// The program 509 (round 85) adds 11.
 /// The program 530 (pairs that a function gives on) adds 15.
+/// The program 510 (round 86) adds 14.
+/// The program 532 (closures of closures in nested handlers) adds 13.
 /// The first stores into lists with a version of their own (program 534)
-/// bring it to 4448.
-const PROVED_FUNCTIONS: usize = 4448;
+/// add 9.
+const PROVED_FUNCTIONS: usize = 4504;
 
 /// The most bodies of the soundness gap, at the last count: bodies with no
 /// proof whose function has no error of the checker
