@@ -77,7 +77,7 @@ theorem vref_target_ne {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Ce
 (stage AP). -/
 def AppendOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r x e, args = #[.Move ⟨r, #[]⟩, .Move ⟨x, #[]⟩] ∧ i.has r = true ∧
-    vrefOf tys bd r = some (.vec e) ∧ freeOf (targets tys bd) i r = true ∧
+    vrefOf tys bd r = some (.vec e) ∧ e.flat ∧ freeOf (targets tys bd) i r = true ∧
     (∀ y ∈ (targets tys bd).getD r [], i.has y = true) ∧ keptL bd r = false ∧
     upvarL bd r = false ∧ i.has x = true ∧ vecOf tys bd x = some e ∧
     freeOf (targets tys bd) i x = true ∧ freeOf (targets tys bd) (i.run [.kill r]) x = true ∧
@@ -139,7 +139,7 @@ theorem append_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, x, e, rfl, hir, hre, hfree, htg, hkr, hur, hix, hxe, hfx, hfx1, hux, hkl, hef⟩ := hok i0 hi0
+  obtain ⟨r, x, e, rfl, hir, hre, hef0, hfree, htg, hkr, hur, hix, hxe, hfx, hfx1, hux, hkl, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk, k0, hwk0, hok0⟩ := vref_target hinv hre har hra0 htg
@@ -248,7 +248,7 @@ theorem append_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   have hef2 : erefFree tys bd (((i0.run (stmtsInit blk blk.stmts.size)).run [.kill r]).run [.kill x]) = true :=
     erefFree_mono (erefFree_mono hef fun _ h => has_kill_of h) fun _ h => has_kill_of h
   have hinv4 := inv_bufSet (ys := vs ++ ys) hinv3 hcb.isCell h3b hdw hab3 h3a hel
-    (hinv3.own.tagsFlat hcb.isCell h3b hwk0 hok0) hef2
+    (hinv3.own.tagsFlat hcb.isCell h3b hwk0 (hok0 hef0)) hef2
   rw [hi2] at hinv4
   let s4 := storeCell s3 a (.list (some e) (vs ++ ys))
   have hfr4 : s4.frames = .code f :: fs := by

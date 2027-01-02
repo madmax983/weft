@@ -473,22 +473,31 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     ∃ (b : Addr) (ps : List Nat) (w : Val) (a : Addr), v = .ref ⟨b, ps⟩ ∧
       s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a (some e)) ∧ OwnD flatDepth w ∧
       IsCellS s b ∧ ar ≠ b ∧ (∀ l', f.cells[l']? = some (some b) → kindOf tys bd l' = none) ∧
-      ∃ k0, ValOk k0 w ∧ k0.ownOk = true := by
+      ∃ k0, ValOk k0 w ∧ (e.flat → k0.ownOk = true) := by
   have hget : ∀ {b : Addr} {ps : List Nat}, VecIn s b ps (.vec e) → ∃ (w : Val) (a : Addr),
       s.heap[b]? = some (some w) ∧ w.get? ps = some (.vec a (some e)) ∧
-        OwnD flatDepth w ∧ ∃ k0, ValOk k0 w ∧ k0.ownOk = true := by
+        OwnD flatDepth w ∧ ∃ k0, ValOk k0 w ∧ (e.flat → k0.ownOk = true) := by
     rintro b ps ⟨w, hw, -, k0, hh, hwk, hp⟩
     obtain ⟨v, hg, hv⟩ := valOk_heavyPath ps k0 _ w hwk hp
     cases v <;> simp [ValOk] at hv
     subst hv
     refine ⟨w, _, hw, hg, ?_, k0, hwk, ?_⟩
-    · rcases hh with ⟨e0, rfl, -⟩ | ⟨-, hd, ho, -⟩
+    · rcases hh with ⟨e0, rfl, -⟩ | ⟨e0, rfl, -⟩ | ⟨-, hd, ho, -⟩
+      · cases w <;> simp [ValOk] at hwk
+        simp [OwnD, flatDepth]
       · cases w <;> simp [ValOk] at hwk
         simp [OwnD, flatDepth]
       · exact ownD_mono _ _ w (ownD_of_valOk k0 w ho hwk) hd
-    · rcases hh with ⟨e0, rfl, he0, -⟩ | ⟨-, -, ho, -⟩
-      · simp [VTy.ownOk, he0]
-      · exact ho
+    · rcases hh with ⟨e0, rfl, he0, -⟩ | ⟨e0, rfl, hH⟩ | ⟨-, -, ho, -⟩
+      · exact fun _ => by simp [VTy.ownOk, he0]
+      · intro hf
+        cases ps with
+        | nil =>
+          simp only [heavyPath, Option.some.injEq, VTy.vec.injEq] at hp
+          subst hp
+          exact absurd (hf.2.symm.trans hH.2.2) (by simp)
+        | cons j ps => simp [heavyPath] at hp
+      · exact fun _ => ho
   rcases hra with ⟨e', x, b, ps, hre', hxt, hxe, rfl, hxc⟩ | ⟨e', b, ps, hre', rfl, hbv, hnf, w, hw, y, hy⟩
   · rw [hre] at hre'; cases hre'
     have hxi := htg x hxt
@@ -512,7 +521,7 @@ theorem vref_target {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
 /-- A call `Vec.push(move r, o)` whose result goes to a whole local of kind `unit`. -/
 def PushOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r o e, args = #[.Move ⟨r, #[]⟩, o] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
-    freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
+    e.flat ∧ freeOf (targets tys bd) i r = true ∧ opKindM tys bd (i.run [.kill r]) o = some e ∧
     kindOf tys bd l = some .unit ∧ (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧
     keptL bd r = false ∧ upvarL bd r = false ∧ erefFree tys bd i = true
 
@@ -537,7 +546,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, o, e, rfl, hir, hre, hfree, ho, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
+  obtain ⟨r, o, e, rfl, hir, hre, hef0, hfree, ho, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk, k0, hwk0, hok0⟩ := vref_target hinv hre har hra0 htg
@@ -581,7 +590,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     obtain ⟨fs2, hfs2⟩ := hinv2.top
     have : s2.frames.tail = s.frames.tail := by rw [hf2.2.2.1, hf1.2.2.1]
     rw [hfs2] at this ⊢; rw [hfr] at this; simp only [List.tail_cons] at this; rw [this]
-  have hdepth := vrefOf_depth hre
+  have hdepth := vrefOf_depth hre hef0
   have hcb2 : IsCell s2 b := by
     rcases hcb.isCell with ⟨w, hw, y, hy⟩ | hk
     · refine .inl ⟨w, ?_, y, hy⟩
@@ -593,7 +602,7 @@ theorem push_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   have hinv3 := inv_bufStore hinv2 hcb2 h2b hdw hab2 h2a
     (ElemF.ok ⟨noLin_of_valOk' hxv hdepth.1, fun k hk => by cases hk; exact hxv⟩)
-    (hinv2.own.tagsFlat hcb2 h2b hwk0 hok0)
+    (hinv2.own.tagsFlat hcb2 h2b hwk0 (hok0 hef0))
     (erefFree_mono hef fun x hr => has_kill_of (has_of_initOps [o] _ x (by simpa using hr)))
   have hops : operandsInit #[.Move ⟨r, #[]⟩, o] = Operand.initOps (.Move ⟨r, #[]⟩) ++ o.initOps := by
     simp [operandsInit]
@@ -703,7 +712,7 @@ theorem len_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
 /-- A call `Vec.clear(move r)` whose result goes to a whole local of kind `unit` (stage E3). -/
 def ClearOk (tys : Tys) (bd : Body) (i : Cells) (args : Array Operand) (l : LocalId) : Prop :=
   ∃ r e, args = #[.Move ⟨r, #[]⟩] ∧ i.has r = true ∧ vrefOf tys bd r = some (.vec e) ∧
-    freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .unit ∧
+    e.flat ∧ freeOf (targets tys bd) i r = true ∧ kindOf tys bd l = some .unit ∧
     (∀ x ∈ (targets tys bd).getD r [], i.has x = true) ∧ keptL bd r = false ∧
     upvarL bd r = false ∧ erefFree tys bd i = true
 
@@ -729,7 +738,7 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hblk] at hblk'; cases hblk'
   rw [hend] at hinv
   obtain ⟨fs, hfr⟩ := hinv.top
-  obtain ⟨r, e, rfl, hir, hre, hfree, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
+  obtain ⟨r, e, rfl, hir, hre, hef0, hfree, hkl, htg, hkr, hur, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
   obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk, k0, hwk0, hok0⟩ := vref_target hinv hre har hra0 htg
@@ -771,14 +780,14 @@ theorem clear_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   rw [hi1] at hinv1
   -- The elements are flat, and the new list is empty.
   have hfl : ∀ x ∈ vs, Flat x := fun x hx =>
-    flat_of_valOk ((hinv.own.nolin b a hcb.isCell hab vs hav x hx).valOk rfl) (vrefOf_depth hre).1
+    flat_of_valOk ((hinv.own.nolin b a hcb.isCell hab vs hav x hx).valOk rfl) (vrefOf_depth hre hef0).1
   have hcb1 : IsCell s1 b := hcb.isCell
   have hab1 : a ∈ bufsAt s1.heap b := by
     rcases hinv1.own.treeC b hcb1 w h1b with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some h1b hbs]; exact (get_vec_tree _ ps _ w bs a _ hbs hga).1
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
   have hinv2 := inv_bufSet (ys := []) hinv1 hcb1 h1b hdw hab1 h1a (fun z hz => by cases hz)
-    (hinv1.own.tagsFlat hcb1 h1b hwk0 hok0)
+    (hinv1.own.tagsFlat hcb1 h1b hwk0 (hok0 hef0))
     (erefFree_mono hef fun _ hr => has_kill_of hr)
   have hfr2 : (storeCell s1 a (.list (some e) [])).frames = .code f :: fs := by
     simp only [storeCell]; exact hfr1
@@ -885,7 +894,7 @@ theorem any_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
     rcases hinv1.own.treeC b hcb1 w h1b with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some h1b hbs]; exact (get_vec_tree _ ps _ w bs a _ hbs hga).1
     · subst htk; cases ps <;> simp [Val.get?, Val.part?] at hga
-  have hinv2 := inv_bufSet (ys := xs) hinv1 hcb1 h1b hdw hab1 h1a (hT := hinv1.own.tagsFlat hcb1 h1b hwk0 hok0)
+  have hinv2 := inv_bufSet (ys := xs) hinv1 hcb1 h1b hdw hab1 h1a (hT := hinv1.own.tagsFlat hcb1 h1b hwk0 (hok0 (kindOf_depth hkl)))
     (fun z hz => hinv.own.nolin b a hcb.isCell hab _ hav z (List.mem_cons_of_mem _ hz))
     (erefFree_mono hef fun _ hr => has_kill_of hr)
   have hfr2 : (storeCell s1 a (.list (some e) xs)).frames = .code f :: fs := by

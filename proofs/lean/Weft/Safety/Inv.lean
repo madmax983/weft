@@ -323,7 +323,7 @@ theorem heavy_of_own {tys : Tys} {bd : Body} {x : LocalId} {ps : List Nat} {k0 k
     (h : ownOf tys bd x = some k0) (hp : heavyPath k0 ps = some k) (hk : k.vecPart = true) :
     k0.heavy :=
   have hs := ownOf_spec h
-  .inr ⟨hs.1, hs.2.2.1, hs.2.2.2, vecPart_of_path ps k0 k hp hk⟩
+  .inr (.inr ⟨hs.1, hs.2.2.1, hs.2.2.2, vecPart_of_path ps k0 k hp hk⟩)
 
 /-- Value `w` has a part of the shape `k` at path `ps`: `w` has a heavy root shape with
 this part, and `k` has a `Vec` part (stages O4 and O5). -/

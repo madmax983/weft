@@ -51,12 +51,12 @@ end
 /-- The target shape of a receiver: a `Vec` with flat elements of depth below
 `flatDepth`, or an owning shape with a `Vec` part outside enums (stage O4). -/
 def VTy.heavy (k : VTy) : Prop :=
-  (∃ e, k = .vec e ∧ e.flat ∧ e.depth < flatDepth) ∨
+  (∃ e, k = .vec e ∧ e.flat ∧ e.depth < flatDepth) ∨ (∃ e, k = .vec e ∧ e.elemH) ∨
     (k.isAgg = true ∧ k.depth ≤ flatDepth ∧ k.ownOk = true ∧ k.vecPart = true)
 
 instance (k : VTy) : Decidable k.heavy :=
   match k with
-  | .vec e => decidable_of_iff (e.flat ∧ e.depth < flatDepth) (by simp [VTy.heavy, VTy.isAgg])
+  | .vec e => decidable_of_iff ((e.flat ∧ e.depth < flatDepth) ∨ e.elemH) (by simp [VTy.heavy, VTy.isAgg])
   | .int | .bool | .unit | .str | .dur | .cap _ | .kont | .scp | .tsk _ | .enm _ _ | .rng =>
     isFalse (by simp [VTy.heavy, VTy.isAgg])
   | .tuple ks => decidable_of_iff ((VTy.tuple ks).depth ≤ flatDepth ∧ (VTy.tuple ks).ownOk = true ∧
@@ -67,7 +67,8 @@ instance (k : VTy) : Decidable k.heavy :=
       (VTy.lin a ks).ownOk = true ∧ (VTy.lin a ks).vecPart = true) (by simp [VTy.heavy, VTy.isAgg])
 
 theorem VTy.heavy.vecPart {k : VTy} (h : k.heavy) : k.vecPart = true := by
-  rcases h with ⟨e, rfl, -⟩ | h
+  rcases h with ⟨e, rfl, -⟩ | ⟨e, rfl, -⟩ | h
+  · rfl
   · rfl
   · exact h.2.2.2
 
@@ -150,11 +151,13 @@ theorem vrefOf_heavy {tys : Tys} {bd : Body} {l : LocalId} {k : VTy}
     · cases h
   · cases h
 
-/-- The elements of the target of a receiver of `Vec.push` are flat. -/
+/-- The flat elements of the target of a receiver of `Vec.push` have a depth below
+`flatDepth`. A receiver can also have a target with heavy elements (stage NB). -/
 theorem vrefOf_depth {tys : Tys} {bd : Body} {l : LocalId} {e : VTy}
-    (h : vrefOf tys bd l = some (.vec e)) : e.flat ∧ e.depth < flatDepth := by
-  rcases vrefOf_heavy h with ⟨e', he, h⟩ | ⟨h, -⟩
+    (h : vrefOf tys bd l = some (.vec e)) (hf : e.flat) : e.flat ∧ e.depth < flatDepth := by
+  rcases vrefOf_heavy h with ⟨e', he, h⟩ | ⟨e', he, hh⟩ | ⟨h, -⟩
   · cases he; exact h
+  · cases he; exact absurd (hf.2.symm.trans hh.2.2) (by simp)
   · cases h
 
 /-- A receiver local has no value shape. -/
