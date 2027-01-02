@@ -20655,7 +20655,7 @@ The glue (`embed::frame_copy_binds`):
 
 The body is in only if `embed_errors` and `accepts` hold for the mirror; a retry must also
 refine the facts. Program 377 has the correct shapes. The differential test `copied_refs` has a
-ratchet of its proof gap now: 3234 bodies before, 2761 after. Most of the rest have the same
+its proof gap now: 3234 bodies before, 2761 after. Most of the rest have the same
 reason for the variable "the copy of the frame that `f` runs" of a re-entry through a handler
 of a caller (`handlers::frame_vars`).
 
@@ -21248,5 +21248,5 @@ Tests: program 535 (`tests/programs/535_copied_part_joins.wf`): a clean function
 and a bad twin where the first run changes `z` before the branch gives `h.r` a new value (W0301
 at the `Copy` node). `a_join_of_versions_after_a_copy_of_the_frames_is_in`
 (`crates/weft-check/tests/embed.rs`, with a mutation: with no copy into the version before the
-`Copy` node, the check fails). The differential test `copied_refs`: 666 bodies in the proof
-gap before, 636 after (476 to 447 with this reason).
+`Copy` node, the check fails). The differential test `copied_refs`: 681 bodies in the proof
+gap before, 650 after (459 with this reason).

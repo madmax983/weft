@@ -83,6 +83,7 @@ b09b48a48ab4ef220c3aabc174f6c263ba0b19850eac964691724fc471ecccbb	clean		crates/w
 01b8364a90d97886c2aad89d78ab47fe28e435b2ff34e948e6377b506123bdec	clean		crates/weft-interp/tests/programs/timeout_resume_linear.wf
 6dc4f7fe707fd8a58ee1abb9f98ca461d972d5609b90bd65dca61f017c3c2a1b	clean		crates/weft-interp/tests/programs/timeout_same_deadline.wf
 cd9ad51833c5ef016d087b0242922d0384f836c8f1db7a73bbfe38925d30b987	clean		crates/weft-interp/tests/programs/values.wf
+80f28003104ff7edd864469aa4401140be111e3c5be8792a70eba1694d9a3733	clean		crates/weft-interp/tests/programs/vec_lit_heavy.wf
 d2d83493cd119adca4ea48aaca24c83700c61ad8d98f44402d61f5672f4c303d	clean		examples/ecs/ecs.wf
 a4428a35758ae70b9daf07d93e155aaa02e59000c57b8ef393b3809735a2ce64	not-runnable	no `main` and no test block	examples/gc-lib
 383cf85e88c77166cd58d79fcebec948c901d0cbd25794ceae4d7d58a3c2273a	clean		examples/package
@@ -8423,6 +8424,7 @@ beba05ec4b6112ae7084f289b85b235b99d195152b9ae833473db1c997bfd6dc	fault	seed 1, w
 0562f37c47f56e024c66b183f2c0cb6fff95966b90906e9d30b6d5faaa540ef7	not-runnable	the program has no IR: `no_field` has no IR: a type error	tests/programs/52_raw_pointers.wf
 ec6dec9a95ceab0b2e1fab1e798212e58a552693d9b5c193892f716db0eb938f	clean		tests/programs/530_pairs_given_on.wf
 442af41eb99606624e02f44c08077bf73365ea2fc62b1e319e8fed6ceba60d96	clean		tests/programs/532_closures_of_closures_in_handlers.wf
+c52c77993f8f9556bbf537a991791df4dfc4f40e5dc0c7ee4df7a6ddcaab299a	clean		tests/programs/533_made_closures_that_no_code_runs.wf
 05556130db00d81ece7b766cd654b4caeeda5ea8b8795267523075005469c6d7	fault	seed 1, workers 1: runtime error: oracle: a read of a freed cell (a dangling reference) at tests/programs/535_copied_part_joins.wf:31:5	tests/programs/535_copied_part_joins.wf
 e1313df778c2f3236b52e195bc7e32e7ab958d3b4515ba6ae7cddce0cb5692fa	not-runnable	no `main` and no test block	tests/programs/53_overwritten.wf
 520f4e3e1ada6ea3411bff702148f6015608a9b155abb5229f572fc272391e84	not-runnable	no `main` and no test block	tests/programs/54_stealable.wf

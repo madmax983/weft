@@ -1735,7 +1735,7 @@ def ArgsTyped (tys : Tys) (bd cb : Body) :
         refKindOf tys cb l = some k ∧
         ArgsTyped tys bd cb (prot ++ (targets tys bd).getD r []) (i.run o.initOps) os ls) ∨
     (∃ (x : LocalId) (e : VTy), o = .Move ⟨x, #[]⟩ ∧ i.has x = true ∧ x ∉ prot ∧
-        vecOf tys bd x = some e ∧ vecOf tys cb l = some e ∧
+        vecOf tys bd x = some e ∧ vecOf tys cb l = some e ∧ e.flat ∧
         freeOf (targets tys bd) i x = true ∧ upvarL bd x = false ∧ ArgsTyped tys bd cb prot (i.run o.initOps) os ls) ∨
     (∃ x : LocalId, (o = .Copy ⟨x, #[]⟩ ∨
         (o = .Move ⟨x, #[]⟩ ∧ freeOf (targets tys bd) i x = true ∧ upvarL bd x = false)) ∧
@@ -1822,11 +1822,12 @@ theorem valArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       have hp' : proj = #[] := by simpa using hp
       subst hp'
       have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
-      obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk) (srefOf_of_kind hk)
+      obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk) (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk) (srefOf_of_kind hk)
       unfold Safe
       rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
       exact ⟨pres_store _ ha (hm y (by simp [Operand.moved])) (lt_of_getElem? hv),
-        Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv, hinv.notTask ha hv (tskOf_of_kind hk), rfl⟩⟩
+        Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv, hinv.notTask ha hv (tskOf_of_kind hk), rfl,
+          tagsFlat_data hv (flat_of_valOk hvk (kindOf_depth hk'))⟩⟩
     · cases hk
   | Copy p =>
     exact safe_mono _ s _ _ (opKind_safe hinv (.Copy p) k hk) (fun _ _ h => h.1 ▸
@@ -1953,7 +1954,8 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     have hasz : a < s.heap.size := lt_of_getElem? hv
     obtain ⟨b, ps, w, hvb, hw, hwk, hg, hown, hba⟩ := key a v ha hv hra
     refine ⟨⟨hinv', hft, pres_store _ ha hrp hasz,
-      Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, hinv.notTask ha hv (tskOf_of_ref hk), rfl⟩⟩, b, ps, w, hvb, ?_, hwk, hg, hown⟩
+      Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, hinv.notTask ha hv (tskOf_of_ref hk), rfl,
+        tagsFlat_data hv (by rw [hvb]; exact flat_ref _)⟩⟩, b, ps, w, hvb, ?_, hwk, hg, hown⟩
     rw [heap_storeCell s a b .moved hasz]
     simp only [show ¬ a = b from fun e => hba e.symm, ↓reduceIte]
     exact hw
@@ -1962,7 +1964,7 @@ theorem refArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
 cell of `x` holds `.moved` after it. -/
 theorem vecArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     (hinv : FrameInv tys bd s f c i) (prot : List LocalId) (x : LocalId) (e : VTy)
-    (hx : i.has x = true) (hxp : x ∉ prot) (he : vecOf tys bd x = some e)
+    (hx : i.has x = true) (hxp : x ∉ prot) (he : vecOf tys bd x = some e) (hef : e.flat)
     (hfree : freeOf (targets tys bd) i x = true) (hu : upvarL bd x = false) :
     Safe (readOperand (.Move ⟨x, #[]⟩)) s fun v s' =>
       (FrameInv tys bd s' f c (i.run (Operand.Move ⟨x, #[]⟩).initOps) ∧ Foot f O s s' ∧
@@ -1976,7 +1978,8 @@ theorem vecArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
   rw [hi]
   have hasz : a < s.heap.size := lt_of_getElem? hb
-  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb (tskOf_of_vec he), rfl⟩⟩,
+  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb (tskOf_of_vec he), rfl,
+    hinv.own.tagsFlat_vec (isCell_top hinv.top ha) hb hef⟩⟩,
     b, rfl⟩
 
 /-- A linear argument (M8): a move of a whole linear local `x`. The value has the
@@ -1996,7 +1999,8 @@ theorem linArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
     exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
   rw [hi]
   have hasz : a < s.heap.size := lt_of_getElem? hb
-  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb (tskOf_of_own hk), rfl⟩⟩,
+  exact ⟨⟨hinv', hft, pres_store _ ha hxp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hb, hinv.notTask ha hb (tskOf_of_own hk), rfl,
+    hinv.own.tagsFlat (isCell_top hinv.top ha) hb hvk (ownOf_spec hk).2.2.2⟩⟩,
     hvk, linLive_of_eq rfl hlv⟩
 
 /-- An argument that is a reference to a heavy shape (stage O4): a copy or a move of a whole
@@ -2052,7 +2056,7 @@ theorem vrefArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
       exact congrArg (fun u => Cells.run u [.kill r]) (run_usesOnly i _ (usesOnly_readOps _))
     rw [hi]
     refine ⟨⟨hinv', hft, pres_store _ ha hrp hasz, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv,
-      hinv.notTask ha hv (tskOf_of_vref hk), rfl⟩⟩, b, ps, rfl, hin.of_eq ?_, hg, hown⟩
+      hinv.notTask ha hv (tskOf_of_vref hk), rfl, tagsFlat_data hv (flat_ref _)⟩⟩, b, ps, rfl, hin.of_eq ?_, hg, hown⟩
     rw [heap_storeCell s a b .moved hasz]
     simp only [show ¬ a = b from fun e => hba e.symm, ↓reduceIte]
 
@@ -2195,14 +2199,15 @@ theorem fnArg_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
       exact congrArg (fun u => Cells.run u [.kill x]) (run_usesOnly i _ (usesOnly_readOps _))
     rw [hops]
     have hp := pres_store (prot := prot ++ fnProt tys bd i x) .moved ha hxp hasz
-    refine ⟨⟨hinv', hfoot, hp, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, hinv.notTask ha hv (tskOf_of_fn hfx), rfl⟩⟩,
+    refine ⟨⟨hinv', hfoot, hp, Or.inr ⟨a, isCell_top hinv.top ha, hasz, hv, hinv.notTask ha hv (tskOf_of_fn hfx), rfl,
+      tagsFlat_data hv (hfv.flat hko hnv)⟩⟩,
       hfv.mono hsub, fun cl cs os e hve => ?_⟩
     obtain ⟨hl, hj⟩ := hcs cl cs os e hve
     exact ⟨hos cl cs os e hve, hl, fun j hj' => (hj j hj').pres hp rfl rfl, hko.henv hve⟩
 
 /-- A read of an operand keeps the capture flags. -/
 theorem capture_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.capture = s.capture := by
-  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, -, rfl⟩
+  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, -, rfl, -⟩
   · rfl
   · rfl
 
@@ -2252,7 +2257,7 @@ theorem ArgsTyped.has {tys : Tys} {bd cb : Body} :
       fun x p hx => by simpa [Operand.moved] using hpm x hx
     have hap : ∀ q, y ∈ prot ++ q := fun q => List.mem_append_left _ hy
     rcases hty with ⟨-, hm, hty⟩ | ⟨r, k, ho, -, hrp, -, -, -, hty⟩ |
-        ⟨x, e, rfl, -, hxp, -, -, -, -, hty⟩ |
+        ⟨x, e, rfl, -, hxp, -, -, -, -, -, hty⟩ |
         ⟨x, ho, -, hxp, -, -, -, -, -, -, hty⟩ |
         ⟨x, k, rfl, -, hxp, -, -, -, -, hty⟩ | ⟨r, k, ho, -, hrp, -, -, -, hty⟩ |
         ⟨x, j, k, rfl, -, -, -, hty⟩ | ⟨r, k, rfl, -, -, -, -, -, hty⟩
@@ -2293,7 +2298,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
   | o :: os, l :: ls, prot, i, s, pre, hinv, hE, hty, hL => by
     rw [List.mapM_cons]
     rcases hty with ⟨⟨k, hk, hl⟩, hm, hty⟩ | ⟨r, k, ho, hr, hrp, hre, hk, hl, hty⟩ |
-        ⟨x, e, rfl, hx, hxp, he, hel, hfree, hux, hty⟩ |
+        ⟨x, e, rfl, hx, hxp, he, hel, hef, hfree, hux, hty⟩ |
         ⟨x, ho, hx, hxp, hfx, hfl, hsub, htx, hkv, hnv, hty⟩ |
         ⟨x, k, rfl, hx, hxp, hk, hkl, hfree, hux, hty⟩ | ⟨r, k, ho, hr, hrp, hk, hl, ht, hty⟩ |
         ⟨x, j, k, rfl, hx, hk, hl, hty⟩ | ⟨r, k, rfl, hr, hir, hk, hl, hil, hty⟩
@@ -2325,7 +2330,7 @@ theorem mapM_read {tys : Tys} {bd cb : Body} {f : Frame} {c : Cells} :
         · rw [hp2 b (fun y hy => List.mem_append_right _ (hown y hy))]; exact hw
         · rw [frames_of_foot hinv1 hinv2 hft2]; exact hg
       · exact hall x hx
-    · refine safe_bind _ _ s _ _ (vecArg_safe (O := O) hinv prot x e hx hxp he hfree hux) ?_
+    · refine safe_bind _ _ s _ _ (vecArg_safe (O := O) hinv prot x e hx hxp he hef hfree hux) ?_
       rintro v s1 ⟨⟨hinv1, hft1, hp1, hmo⟩, b, rfl⟩
       refine safe_bind _ _ s1 _ _ (mapM_read os ls prot _ s1 (pre ++ [.vec b _]) hinv1 (hE.keep hft1) hty
         (loose_moveOut hinv.own hL hmo)) ?_

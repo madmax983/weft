@@ -396,7 +396,7 @@ def CapPre (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (p : Capture × Opera
     upvarL bd r = false ∧ ∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) ∨
   (p.1.mode = .ByMove ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩ ∧ (vecOf tys bd r).isSome = true ∧
     keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true ∧
-    upvarL bd r = false) ∨
+    upvarL bd r = false ∧ vecFlatL tys bd r = true) ∨
   (p.1.mode = .Cap ∧ ∃ x e, p.2 = .Copy ⟨x, #[]⟩ ∧ kindOf tys bd x = some (.cap e) ∧
     i.has x = true)
 
@@ -444,17 +444,17 @@ cell owns them. -/
 theorem treeBufsO_snoc (h : Array (Option Val)) (n : Nat) :
     ∀ (os : List Addr) (o b : Addr) (t : Option VTy) (xs : List Val) (bs cs : List Addr),
       treeBufsO h n os = some bs → h[o]? = some (some (.vec b t)) →
-      h[b]? = some (some (.list t xs)) → treeBufsL h n xs = some cs →
+      h[b]? = some (some (.list t xs)) → treeBufsL h n xs = some cs → t.all VTy.noVec = true →
       treeBufsO h n (os ++ [o]) = some (bs ++ (o :: b :: cs))
-  | [], o, b, t, xs, bs, cs, hb, ho, hx, hc => by
+  | [], o, b, t, xs, bs, cs, hb, ho, hx, hc, htg => by
     simp only [treeBufsO, Option.some.injEq] at hb
     subst hb
-    simp [treeBufsO, ho, bufOf_eq.mpr hx, hc]
-  | p :: ps, o, b, t, xs, bs, cs, hb, ho, hx, hc => by
-    obtain ⟨b', t', xs', a, r, hv, hx', ha, hr, rfl⟩ := treeBufsO_cons h n p ps bs hb
-    have := treeBufsO_snoc h n ps o b t xs r cs hr ho hx hc
-    simp only [List.cons_append, treeBufsO, hv, this, bufOf_eq.mpr hx', ha, Option.map_some,
-      List.append_assoc]
+    simp [treeBufsO, ho, htg, bufOf_eq.mpr hx, hc]
+  | p :: ps, o, b, t, xs, bs, cs, hb, ho, hx, hc, htg => by
+    obtain ⟨b', t', xs', a, r, hv, hx', ha, hr, rfl, htg'⟩ := treeBufsO_cons h n p ps bs hb
+    have := treeBufsO_snoc h n ps o b t xs r cs hr ho hx hc htg
+    simp only [List.cons_append, treeBufsO, hv, this, htg', ↓reduceIte, bufOf_eq.mpr hx', ha,
+      Option.map_some, List.append_assoc]
 
 /-- The cells `os` that a closure that is not in a cell yet owns: their buffers are all
 different and no cell owns them. -/
@@ -492,8 +492,9 @@ size of the heap) that the closure owns; the cell `c` holds `.moved`. -/
 theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} {t : Option VTy} (hown : OwnInv s)
     (h : OwnLoose s os) (hc : IsCell s c) (hcz : c < s.heap.size)
     (hlt : ∀ a, IsCell s a → a < s.heap.size) (hks : s.kept.size ≤ s.heap.size)
-    (hv : s.heap[c]? = some (some (.vec u t))) :
+    (hv : s.heap[c]? = some (some (.vec u t))) (htg : t.all VTy.noVec = true) :
     OwnLoose (allocState (storeCell s c .moved) (.vec u t)) (os ++ [s.heap.size]) := by
+  have hT := hown.tagsFlat_vecT hc hv htg
   obtain ⟨bx, hbx, hn, hd, ho, hcf, hfl⟩ := h
   rcases hown.treeC c hc _ hv with ⟨bc, hbc⟩ | ⟨tk, htk⟩
   rotate_left
@@ -562,7 +563,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} {t : Option VTy}
       · rcases List.mem_cons.mp hy' with rfl | hy'
         · rw [hSn] at hxs; cases hxs
         · rw [hSo y (hlo y (List.mem_append_right _ hy')) (hne y (List.mem_append_right _ hy'))] at hxs
-          exact hown.nolin c y hc (hB ▸ hy') xs' hxs z hz
+          exact hown.elemF hc (hB ▸ hy') hT hxs z hz
     · have hbx' : treeBufsO S.heap (2 * flatDepth + 1) os = some bx :=
         treeBufsO_congr _ _ _ _ _ hbx fun y hy =>
           hSo y (hlo y (List.mem_append_left _ hy)) (hne y (List.mem_append_left _ hy))
@@ -571,7 +572,7 @@ theorem ownLoose_move {s : State} {os : List Addr} {c u : Addr} {t : Option VTy}
       have hcs' : treeBufsL S.heap (2 * flatDepth + 1) xs = some cs :=
         treeBufsL_congr _ _ _ _ _ hcs fun y hy =>
           hSo y (hlo y (by simp [hy])) (hne y (by simp [hy]))
-      exact treeBufsO_snoc _ _ _ _ _ _ _ _ _ hbx' hSn hu hcs'
+      exact treeBufsO_snoc _ _ _ _ _ _ _ _ _ hbx' hSn hu hcs' htg
     · have hnc := hB ▸ hown.nodup c hc
       refine List.nodup_append.mpr ⟨hn, List.nodup_cons.mpr ⟨?_, hnc⟩, ?_⟩
       · intro hm
@@ -637,7 +638,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       ∀ os, OwnLoose s os → OwnLoose (capStep f p s).1 (os ++ capOwn1 f p s) := by
   obtain ⟨cap, o⟩ := p
   rcases hp with ⟨hm, x, a, rfl, hxa, hk, hux⟩ | ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur, hno⟩ |
-    ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur⟩ | ⟨hm, x, e, rfl, hk, hxi⟩
+    ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur, hvf⟩ | ⟨hm, x, e, rfl, hk, hxi⟩
   rotate_left 3
   · -- A `Cap` capture: copy the value of `x` to a new capture cell (step K3).
     replace hm : cap.mode = .Cap := hm
@@ -971,6 +972,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       rw [Array.size_push]; exact Nat.lt_succ_of_lt (hlt1 a ha)
     · rw [hS]
       exact ownLoose_move hinv.own hos (isCell_top hinv.top har) hasz hlt hinv.ksz hv
+        (vecOf_tagFlat tys bd r (vecFlatL_spec hvf))
 
 theorem has_run_capOp {tys : Tys} {bd : Body} {f : Frame} {i : Cells} {p : Capture × Operand}
     (hp : CapPre tys bd f i p) {y : LocalId} (hy : i.has y = true) (hm : y ∉ p.2.moved) :
@@ -1025,7 +1027,7 @@ theorem inv_capFold {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
           List.mem_flatMap.mpr ⟨q, hq, by rw [ho]; simp [Operand.moved]⟩
         exact hnd'.2.2 r hr r hr' rfl
       rcases hpre q (List.mem_cons_of_mem _ hq) with h | ⟨hm, r, ho, hrv, hkl, hfree, hri, hur⟩ |
-        ⟨hm, r, ho, hrv, hkl, hfree, hri, hur⟩ | ⟨hm, x, e, ho, hk, hxi⟩
+        ⟨hm, r, ho, hrv, hkl, hfree, hri, hur, hvf⟩ | ⟨hm, x, e, ho, hk, hxi⟩
       rotate_left 3
       · refine .inr (.inr (.inr ⟨hm, x, e, ho, hk, has_run_capOp hpp hxi fun hx => ?_⟩))
         -- A moved local of `p` is a receiver or a `Vec` local, not a capability local.
@@ -1040,7 +1042,7 @@ theorem inv_capFold {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
       · exact .inr (.inl ⟨hm, r, ho, hrv, hkl, freeOf_mono hfree hi1,
           has_run_capOp hpp hri (hmv r ho), hur⟩)
       · exact .inr (.inr (.inl ⟨hm, r, ho, hrv, hkl, freeOf_mono hfree hi1,
-          has_run_capOp hpp hri (hmv r ho), hur⟩))
+          has_run_capOp hpp hri (hmv r ho), hur, hvf⟩))
     obtain ⟨h2, hf2, hc2, hj2, hi2, hk2, ho2⟩ :=
       inv_capFold L _ _ h1 hlt1 hpre' hnd'.2.1
     have hrun : i.run ((p :: L).flatMap (fun p => p.2.initOps)) =
@@ -1156,7 +1158,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     · obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := hol c' cs os e rfl
       exact own_store h.own (isCell_top h.top ha) hasz
         (.inl (by simp only [treeDepth, treeBufs_closure]; exact hbx)) hn
-        (fun a' ha' _ => hd a' ha') ho hcf.1 (linOk_none rfl) hcf.2
+        (fun a' ha' _ => hd a' ha') ho hcf.1 (linOk_none rfl) hcf.2.ok
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz, hown,
@@ -1281,7 +1283,7 @@ theorem ownLoose_kill {s : State} {a : Addr} {c : ClosureId} {cs os : List Addr}
     fun y hy _ xs hxs z hz => by
       have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
       rw [storeCell_heap] at hxs; simp [this] at hxs
-      exact h.nolin a y ha (hB ▸ hy) xs hxs z hz⟩
+      exact h.elemF ha (hB ▸ hy) (h.tagsFlat_clo ha hv) hxs z hz⟩
   · rw [storeCell_heap]
     have : a ≠ y := fun e => (hout y hy).1 (e ▸ ha)
     simp [this]
@@ -1453,11 +1455,12 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
             exact .inr (.inl ⟨hk, r, hr, by simp [hre], hkl, hfr, hi, hur, hno⟩)
           · have := hmj'.mpr ⟨e, hfe⟩; rw [hk] at this; cases this
         · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, -, hfe, -, -⟩ |
-            ⟨r', e, he, hi, hkl, hur, hfr, -, hve⟩
+            ⟨r', e, he, hi, hkl, hur, hfr, hfe', hve⟩
           · rw [hr, he] at h2; cases h2
           · obtain ⟨e', he'⟩ := hmj'.mp hk; rw [hfe] at he'; cases he'
           · rw [hr, he] at h2; cases h2
-            exact .inr (.inr (.inl ⟨hk, r, hr, by simp [hve], hkl, hfr, hi, hur⟩))
+            exact .inr (.inr (.inl ⟨hk, r, hr, by simp [hve], hkl, hfr, hi, hur,
+              by simp [vecFlatL, hve, envField_vec_flat hfe']⟩))
       have hnd : ((d.captures.toList.zip ops.toList).flatMap (fun p => p.2.moved)).Nodup := by
         have := cloOpsOk_nodup hops
         rw [← hsnd, List.flatMap_map] at this

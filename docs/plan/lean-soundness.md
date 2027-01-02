@@ -3549,7 +3549,55 @@ of `SleepF` are one lemma, and the first step of their unwinding can wait.
   holds (`framesU_padMove`, `lentIn_insert`). `SleepF` and `SleepPre` have no program rule
   now. Program `clause_sleep_upvar.wf`. Mutations `mul2` and `mu6c` retargeted.
 
-Next: U5g.4.
+- U5g.4 needs no stage of its own: with P6 and D5, a clause that sleeps and drops a
+  continuation that holds a scope with a child that fails is in the program fragment (the
+  `dropped` body of `child_fail_dropped.wf`). That program stays out because another body
+  has a clause that installs a handler before its `resume`.
+
+### Stage NB: nested buffers
+
+Goal: programs with `Vec<Vec<T>>` and `Vec<P>`, where `P` is a struct that owns a `Vec<T>`
+and `T` is flat. Before NB, each element of a buffer was flat (`OwnInv.nolin`), and a local
+of such a type had no shape class.
+
+- NB part 1: the elements of a buffer can be heavy values. `ElemOk` has a second case: the
+  tag of the buffer is a heavy element shape (`VTy.elemH`: no linear part, `Vec` parts with
+  flat elements) and the element has that shape. The buffers of a heavy element are in the
+  tree of the cell that owns the outer `Vec`. `ElemF` is the flat case. A proof that needs
+  flat elements gets the fact that the buffers of a cell have flat tags (`TagsFlat`) from the
+  shape of the cell (`OwnInv.tagsFlat`, `tagsFlat_tree`, `OwnInv.tagsFlat_clo`). A closure
+  owns only `Vec`s with flat tags (`treeBufsO`). A read that moves a value out of a cell
+  keeps `TagsFlat` of the cell (`MoveOut`). The unwinder finds no linear value in a heavy
+  element (`noLinH_vec`, `heavyLinDepth`). No step makes a heavy element yet, so the counts
+  do not change. Mutations `mnb1` to `mnb3`; `m6n` retargeted.
+
+- NB part 2: a `Vec` local can have heavy elements. `vecOf` gives a shape `k` with
+  `k.flat ∨ k.elemH` (`vecOf_spec`), so no new shape class is necessary: moves and drops of
+  the local use the old proofs. A store to a `Vec` cell takes `BufsOk` (`ElemOk` for each
+  element) in place of `BufsFlat`. The steps that put a `Vec` into a loose value or into a
+  closure still need flat elements, and the checks ask for them: a `ByMove` capture
+  (`vecFlatL`, `envField_vec_flat`), a `Vec` argument (`ArgsTyped`) and a part of an
+  owning literal (`OwnOp`). Counts do not change.
+- NB part 3: `Vec` literals of heavy elements, and of flat tuples and structs. The ghost
+  tag of a literal is the shape that its first element shows (`litTag`, `valTag`). A
+  literal is in the fragment if its element shape shows itself (`VTy.litH`) and each
+  operand is a part of an owning literal (`OwnOps`): a scalar, or a move of a whole `Vec`
+  or owning local. The new `Vec` owns the new buffer and the buffers of the elements
+  (`vec_lit_step`, `valTag_of`). Program `vec_lit_heavy.wf`. Mutations `mnb4` to `mnb9`;
+  `m10oc`, `mva`, `mvl1` to `mvl3` retargeted. The program fragment has 990 bodies (5
+  more) and the scalar fragment 1252 (5 more).
+
+- NB part 4a: a receiver can refer to a `Vec` of heavy elements (`VTy.heavy` has a case
+  for a `Vec` with `elemH` elements), so `v.len()` of a `Vec<Vec<T>>` is in the fragment.
+  `vref_target` gives `ownOk` of the target shape only for flat elements; `Vec.push`,
+  `Vec.clear` and `Vec.append` ask for flat elements (`PushOk`, `ClearOk`, `AppendOk`).
+  Mutations `mnb10` to `mnb13`; `m6j`, `me3b`, `me3c`, `mvap2` retargeted. The scalar
+  fragment has 1256 bodies (4 more).
+
+Next: NB part 4b, references to heavy elements: `&v[i]`, and the item references of
+parallel chains over a slice of heavy elements (the
+`&(*env.0)` of a fan item closure reads an `&[T]` with a heavy `T`). A literal with no
+element has no tag, so an empty literal of a `Vec` is also for later.
 
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:

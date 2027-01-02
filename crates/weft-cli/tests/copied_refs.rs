@@ -343,13 +343,21 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// parameter borrows from the parameter (`embed::base_chain`), a mirror with
 /// only `Gen` errors gets each invalidation (`embed::only_gen_errors`), and
 /// the copy of the frame that holds a part of a loop gets a borrow after a
-/// node that runs no code (`Retry::idle_frames`, program 444): 666. A
-/// `Copy` node binds the version of a part that the copy of the frame
+/// node that runs no code (`Retry::idle_frames`, program 444): 666.
+/// A closure that no code can run runs no clause (`factgen::unrun`, program
+/// 533): 681. No proof is lost. The gap gets 16 bodies of 13 programs that
+/// the checker refused before (W0708 for the program, or for the function
+/// with "the body has no full facts"), so those bodies had no proof. Now
+/// the checker accepts the functions, and the oracle finds no fault. Their
+/// reasons: "a kill that is not a binding or the end of a version" (14),
+/// "a result node with more than one edge into it" (1) and "no version fits
+/// the binding" (1). One body (`g5918`) leaves the gap.
+/// A `Copy` node binds the version of a part that the copy of the frame
 /// copies, also when more versions hold its groups
 /// (`embed::copied_version`), and a read of the version at a join of
 /// versions does not stop that binding (`embed::joint_reads`, program
-/// 535): 636, 447 of them with the same reason.
-const GAP_BODIES: usize = 636;
+/// 535): 650, 459 of them with the same reason.
+const GAP_BODIES: usize = 650;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

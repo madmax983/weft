@@ -670,7 +670,7 @@ theorem own_store_drop {s : State} {b : Addr} {x : Val} {bx : List Addr} (h : Ow
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
     (hcp : ∀ y ∈ bx, s.capture.getD y false = false) (hl : LinOk s b x)
-    (hfx : BufsFlat s bx) (hkx : KontV s x := by kont_ok) :
+    (hfx : BufsOk s bx) (hkx : KontV s x := by kont_ok) :
     OwnInv (storeCell (dropBufs s.heap s b) b x) := by
   have hT := own_store h hb hsz (.inl hx) hn (fun a' ha' _ => hd a' ha') ho hcp hl hfx hkx
   have hfr := freed_dropBufs s.heap s b

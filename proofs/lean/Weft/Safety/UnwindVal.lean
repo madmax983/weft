@@ -131,35 +131,23 @@ closure value (`treeBufsO`). -/
 theorem treeBufsO_mem (h : Array (Option Val)) (n : Nat) :
     ∀ (os : List Addr) (bx : List Addr), treeBufsO h n os = some bx → ∀ o ∈ os,
       ∃ b t xs, h[o]? = some (some (.vec b t)) ∧ h[b]? = some (some (.list t xs)) ∧ b ∈ bx ∧
-        ∀ x ∈ xs, ∃ bs, treeBufs h n x = some bs ∧ ∀ y ∈ bs, y ∈ bx
+        t.all VTy.noVec = true ∧ ∀ x ∈ xs, ∃ bs, treeBufs h n x = some bs ∧ ∀ y ∈ bs, y ∈ bx
   | [], _, _, o, ho => absurd ho (by simp)
   | o :: os, bx, hb, o', ho' => by
-    simp only [treeBufsO] at hb
-    split at hb
-    · rename_i b t r hob hr
-      split at hb
-      · rename_i xs hxs
-        cases hL : treeBufsL h n xs with
-        | none => rw [hL] at hb; cases hb
-        | some L =>
-          rw [hL] at hb
-          simp only [Option.map_some, Option.some.injEq] at hb
-          subst hb
-          rcases List.mem_cons.mp ho' with rfl | ho'
-          · refine ⟨b, t, xs, hob, bufOf_eq.mp hxs, by simp, fun x hx => ?_⟩
-            obtain ⟨bs, h1, h2⟩ := treeBufsL_mem hL hx
-            exact ⟨bs, h1, fun y hy => by simp [h2 y hy]⟩
-          · obtain ⟨b', t', xs', h1, h2, h3, h4⟩ := treeBufsO_mem h n os r hr o' ho'
-            exact ⟨b', t', xs', h1, h2, by simp [h3], fun x hx => by
-              obtain ⟨bs, e1, e2⟩ := h4 x hx
-              exact ⟨bs, e1, fun y hy => by simp [e2 y hy]⟩⟩
-      · cases hb
-    · cases hb
+    obtain ⟨b, t, xs, L, r, hob, hxs, hL, hr, rfl, htg⟩ := treeBufsO_cons h n o os bx hb
+    rcases List.mem_cons.mp ho' with rfl | ho'
+    · refine ⟨b, t, xs, hob, hxs, by simp, htg, fun x hx => ?_⟩
+      obtain ⟨bs, h1, h2⟩ := treeBufsL_mem hL hx
+      exact ⟨bs, h1, fun y hy => by simp [h2 y hy]⟩
+    · obtain ⟨b', t', xs', h1, h2, h3, h3', h4⟩ := treeBufsO_mem h n os r hr o' ho'
+      exact ⟨b', t', xs', h1, h2, by simp [h3], h3', fun x hx => by
+        obtain ⟨bs, e1, e2⟩ := h4 x hx
+        exact ⟨bs, e1, fun y hy => by simp [e2 y hy]⟩⟩
 
-/-- A `Vec` whose buffer holds elements with no linear id has none. -/
-theorem noLinH_vec (hp : Array (Option Val)) (m : Nat) (c : Addr) (t : Option VTy) (bx : List Addr)
+/-- A `Vec` whose buffer holds flat elements with no linear id has none. -/
+theorem noLinH_vec0 (hp : Array (Option Val)) (m : Nat) (c : Addr) (t : Option VTy) (bx : List Addr)
     (htb : treeBufs hp m (.vec c t) = some bx)
-    (hfl : ∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) :
+    (hfl : ∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemF t x) :
     NoLinH hp (flatDepth + 3) (.vec c t) := by
   obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
   simp only [treeBufs] at htb
@@ -178,10 +166,10 @@ theorem noLinH_vec (hp : Array (Option Val)) (m : Nat) (c : Addr) (t : Option VT
         (noLinH_of_noLinD hp _ x (hfl c (by simp) xs hxs x hx).1) (by simp [flatDepth])
   · cases htb
 
-/-- A closure whose cells hold `Vec`s with elements with no linear id has none. -/
-theorem noLinH_clo (hp : Array (Option Val)) (m : Nat) (c : ClosureId) (cs os : List Addr)
+/-- A closure whose cells hold `Vec`s with flat elements with no linear id has none. -/
+theorem noLinH_clo0 (hp : Array (Option Val)) (m : Nat) (c : ClosureId) (cs os : List Addr)
     (e : HEnv) (bx : List Addr) (htb : treeBufs hp m (.closure c cs os e) = some bx)
-    (hfl : ∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) :
+    (hfl : ∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemF t x) :
     NoLinH hp (flatDepth + 3) (.closure c cs os e) := by
   obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
   simp only [treeBufs] at htb
@@ -189,7 +177,7 @@ theorem noLinH_clo (hp : Array (Option Val)) (m : Nat) (c : ClosureId) (cs os : 
   | nil => simp [NoLinH]
   | cons o0 os0 =>
   intro o ho w hw
-  obtain ⟨b, t, xs, h1, h2, h3, -⟩ := treeBufsO_mem hp m (o0 :: os0) bx htb o ho
+  obtain ⟨b, t, xs, h1, h2, h3, -, -⟩ := treeBufsO_mem hp m (o0 :: os0) bx htb o ho
   rw [h1] at hw; cases hw
   intro w' hw'
   rw [h2] at hw'; cases hw'
@@ -197,24 +185,24 @@ theorem noLinH_clo (hp : Array (Option Val)) (m : Nat) (c : ClosureId) (cs os : 
     (noLinH_of_noLinD hp _ x (hfl b h3 xs h2 x hx).1) (by simp [flatDepth])
 
 /-- An opaque value with no linear id has none in a heap whose buffers of the value hold
-elements with no linear id: the depth grows by the depth of a buffer. -/
-theorem noLinH_of_noLinT (hp : Array (Option Val)) :
+flat elements with no linear id: the depth grows by the depth of a buffer. -/
+theorem noLinH_of_noLinT0 (hp : Array (Option Val)) :
     ∀ (n m : Nat) (v : Val) (bx : List Addr), NoLinT n v → treeBufs hp m v = some bx →
-      (∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) →
+      (∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemF t x) →
       NoLinH hp (n + flatDepth + 3) v := by
   intro n
   induction n with
   | zero =>
     intro m v bx h htb hfl
     cases v with
-    | vec c t => exact noLinH_mono hp _ _ _ (noLinH_vec hp m c t bx htb hfl) (by omega)
-    | closure c cs os e => exact noLinH_mono hp _ _ _ (noLinH_clo hp m c cs os e bx htb hfl) (by omega)
+    | vec c t => exact noLinH_mono hp _ _ _ (noLinH_vec0 hp m c t bx htb hfl) (by omega)
+    | closure c cs os e => exact noLinH_mono hp _ _ _ (noLinH_clo0 hp m c cs os e bx htb hfl) (by omega)
     | _ => simp_all [NoLinT, NoLinH]
   | succ n ih =>
     intro m v bx h htb hfl
     cases v with
-    | vec c t => exact noLinH_mono hp _ _ _ (noLinH_vec hp m c t bx htb hfl) (by omega)
-    | closure c cs os e => exact noLinH_mono hp _ _ _ (noLinH_clo hp m c cs os e bx htb hfl) (by omega)
+    | vec c t => exact noLinH_mono hp _ _ _ (noLinH_vec0 hp m c t bx htb hfl) (by omega)
+    | closure c cs os e => exact noLinH_mono hp _ _ _ (noLinH_clo0 hp m c cs os e bx htb hfl) (by omega)
     | tuple vs | enm a k vs =>
       obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
       rw [show n + 1 + flatDepth + 3 = (n + flatDepth + 3) + 1 by omega]
@@ -295,18 +283,6 @@ theorem run_extractLinear_noLinH : ∀ (n fuel : Nat) (v : Val) (s : State), NoL
 theorem NoLinT.notTask {n : Nat} {v : Val} (h : NoLinT n v) : ∀ t, v ≠ .task t := by
   intro t e; subst e; cases n <;> simp [NoLinT] at h
 
-/-- `extractLinear` of the value of a cell of `OwnInv` (in a state `t` where the cell
-and its buffers keep their values of `S`) takes nothing out and keeps the state, if the
-value has no linear id outside its buffers (stage U1). -/
-theorem run_extractLinear_cell {S t : State} {a : Addr} {v : Val} (hown : OwnInv S)
-    (hc : IsCell S a) (hv : t.heap[a]? = some (some v)) (ht : t.heap[a]? = S.heap[a]?)
-    (hsame : SameAt S.heap t.heap (bufsAt S.heap a)) (hn : NoLinT flatDepth v) :
-    StateT.run (ExceptT.run (extractLinear v)) t = (.ok (v, []), t) := by
-  obtain ⟨htb, -⟩ := dropCell_bufs S t a v hown hc hv ht hsame hn.notTask
-  have hH := noLinH_of_noLinT t.heap flatDepth treeDepth v _ hn htb fun b hb _ xs hxs x hx =>
-    hown.nolin a b hc hb xs (by rw [← hsame b hb]; exact hxs) x hx
-  exact run_extractLinear_noLinH _ deepFuel v t hH (by simp [flatDepth, deepFuel])
-
 mutual
 /-- A value of a shape with no linear struct has no linear id outside its buffers. -/
 theorem noLinT_of_valOk : ∀ (k : VTy) (v : Val), k.linFree = true → ValOk k v →
@@ -352,6 +328,164 @@ theorem noLinT_of_variantOk : ∀ (kss : List (List VTy)) (j : Nat) (vs : List V
     exact noLinT_mono _ _ _ (noLinT_of_variantOk kss j vs hn.2 h x hx)
       (by simp only [depthss]; exact Nat.le_max_right _ _)
 end
+
+mutual
+/-- A shape for the elements of a buffer with no linear part (`VTy.plainOwn`) has no
+linear struct (stage NB). -/
+theorem linFree_of_plainOwn : ∀ k : VTy, k.plainOwn = true → k.linFree = true
+  | .tuple ks, h | .strct _ ks, h => by
+    simp only [VTy.plainOwn, VTy.linFree] at h ⊢; exact linFrees_of_plainOwns ks h
+  | .enm _ kss, h => by
+    simp only [VTy.plainOwn, VTy.linFree] at h ⊢; exact linFreess_of_noVecss kss h
+  | .lin _ _, h | .tsk _, h | .kont, h | .scp, h => by simp [VTy.plainOwn] at h
+  | .int, _ | .bool, _ | .unit, _ | .str, _ | .dur, _ | .cap _, _ | .rng, _ | .vec _, _ => rfl
+theorem linFrees_of_plainOwns : ∀ ks : List VTy, plainOwns ks = true → linFrees ks = true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [plainOwns, linFrees, Bool.and_eq_true] at h ⊢
+    exact ⟨linFree_of_plainOwn k h.1, linFrees_of_plainOwns ks h.2⟩
+theorem linFree_of_noVec : ∀ k : VTy, k.noVec = true → k.linFree = true
+  | .tuple ks, h | .strct _ ks, h => by
+    simp only [VTy.noVec, VTy.linFree] at h ⊢; exact linFrees_of_noVecs ks h
+  | .enm _ kss, h => by
+    simp only [VTy.noVec, VTy.linFree] at h ⊢; exact linFreess_of_noVecss kss h
+  | .lin _ _, h | .tsk _, h | .kont, h | .scp, h | .vec _, h => by simp [VTy.noVec] at h
+  | .int, _ | .bool, _ | .unit, _ | .str, _ | .dur, _ | .cap _, _ | .rng, _ => rfl
+theorem linFrees_of_noVecs : ∀ ks : List VTy, noVecs ks = true → linFrees ks = true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [noVecs, linFrees, Bool.and_eq_true] at h ⊢
+    exact ⟨linFree_of_noVec k h.1, linFrees_of_noVecs ks h.2⟩
+theorem linFreess_of_noVecss : ∀ kss : List (List VTy), noVecss kss = true → linFreess kss = true
+  | [], _ => rfl
+  | ks :: kss, h => by
+    simp only [noVecss, linFreess, Bool.and_eq_true] at h ⊢
+    exact ⟨linFrees_of_noVecs ks h.1, linFreess_of_noVecss kss h.2⟩
+end
+
+mutual
+/-- A shape for the elements of a buffer with no linear part has `Vec` parts with flat
+elements (stage NB). -/
+theorem ownOk_of_plainOwn : ∀ k : VTy, k.plainOwn = true → k.ownOk = true
+  | .tuple ks, h | .strct _ ks, h => by
+    simp only [VTy.plainOwn, VTy.ownOk] at h ⊢; exact ownOks_of_plainOwns ks h
+  | .enm _ kss, h => by simpa [VTy.plainOwn, VTy.ownOk] using h
+  | .vec e, h => by simpa [VTy.plainOwn, VTy.ownOk] using h
+  | .lin _ _, h | .tsk _, h | .kont, h | .scp, h => by simp [VTy.plainOwn] at h
+  | .int, _ | .bool, _ | .unit, _ | .str, _ | .dur, _ | .cap _, _ | .rng, _ => rfl
+theorem ownOks_of_plainOwns : ∀ ks : List VTy, plainOwns ks = true → ownOks ks = true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [plainOwns, ownOks, Bool.and_eq_true] at h ⊢
+    exact ⟨ownOk_of_plainOwn k h.1, ownOks_of_plainOwns ks h.2⟩
+end
+
+/-- The depth to which the value of a `Vec` in a heap with heavy elements has no linear id
+(stage NB): the depth of a flat buffer, and one more buffer. -/
+def heavyLinDepth : Nat := 2 * flatDepth + 5
+
+/-- A `Vec` whose buffer holds elements of `ElemOk` has no linear id (stage NB). A heavy
+element has none outside its buffers, and its buffers hold flat elements. -/
+theorem noLinH_vec (hp : Array (Option Val)) (m : Nat) (c : Addr) (t : Option VTy) (bx : List Addr)
+    (htb : treeBufs hp m (.vec c t) = some bx)
+    (hfl : ∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) :
+    NoLinH hp heavyLinDepth (.vec c t) := by
+  obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
+  simp only [treeBufs] at htb
+  split at htb
+  · rename_i xs hxs
+    cases hL : treeBufsL hp m xs with
+    | none => rw [hL] at htb; cases htb
+    | some L =>
+      rw [hL] at htb
+      simp only [Option.map_some, Option.some.injEq] at htb
+      subst htb
+      intro w hw
+      have hxs := bufOf_eq.mp hxs
+      rw [hxs] at hw; cases hw
+      intro x hx
+      rcases hfl c (by simp) xs hxs x hx with ⟨hn, -⟩ | ⟨k, rfl, hk, hv⟩
+      · exact noLinH_mono hp flatDepth _ _ (noLinH_of_noLinD hp _ x hn) (by simp [flatDepth])
+      · obtain ⟨bs, h1, h2⟩ := treeBufsL_mem hL hx
+        have hE : ∀ y ∈ bs, ∀ {t : Option VTy} xs, hp[y]? = some (some (.list t xs)) →
+            ∀ x ∈ xs, ElemOk t x := fun y hy => hfl y (List.mem_cons_of_mem _ (h2 y hy))
+        have hT := tagsFlat_tree hp k m x bs hv (ownOk_of_plainOwn k hk.2.1) h1 hE
+        have := noLinH_of_noLinT0 hp k.depth m x bs
+          (noLinT_of_valOk k x (linFree_of_plainOwn k hk.2.1) hv) h1
+          fun y hy _ ys hys z hz => (hE y hy ys hys z hz).elemF (hT y hy ys hys)
+        exact noLinH_mono hp _ _ _ this (by have := hk.1; simp only [flatDepth] at this ⊢; omega)
+  · cases htb
+
+/-- A closure whose cells hold `Vec`s has no linear id: the `Vec`s have flat tags
+(`treeBufsO`), so their elements are flat. -/
+theorem noLinH_clo (hp : Array (Option Val)) (m : Nat) (c : ClosureId) (cs os : List Addr)
+    (e : HEnv) (bx : List Addr) (htb : treeBufs hp m (.closure c cs os e) = some bx)
+    (hfl : ∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) :
+    NoLinH hp (flatDepth + 3) (.closure c cs os e) := by
+  obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
+  simp only [treeBufs] at htb
+  cases os with
+  | nil => simp [NoLinH]
+  | cons o0 os0 =>
+  intro o ho w hw
+  obtain ⟨b, t, xs, h1, h2, h3, htg, -⟩ := treeBufsO_mem hp m (o0 :: os0) bx htb o ho
+  rw [h1] at hw; cases hw
+  intro w' hw'
+  rw [h2] at hw'; cases hw'
+  have ht : ∀ k, t = some k → k.noVec = true := by
+    intro k hk; subst hk; simpa using htg
+  exact fun x hx => noLinH_mono hp flatDepth _ _
+    (noLinH_of_noLinD hp _ x ((hfl b h3 xs h2 x hx).noLin ht)) (by simp [flatDepth])
+
+/-- An opaque value with no linear id has none in a heap whose buffers of the value hold
+elements of `ElemOk` (stage NB): the depth grows by the depth of two buffers. -/
+theorem noLinH_of_noLinT (hp : Array (Option Val)) :
+    ∀ (n m : Nat) (v : Val) (bx : List Addr), NoLinT n v → treeBufs hp m v = some bx →
+      (∀ b ∈ bx, ∀ {t : Option VTy} xs, hp[b]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) →
+      NoLinH hp (n + heavyLinDepth) v := by
+  intro n
+  induction n with
+  | zero =>
+    intro m v bx h htb hfl
+    cases v with
+    | vec c t => exact noLinH_mono hp _ _ _ (noLinH_vec hp m c t bx htb hfl) (by omega)
+    | closure c cs os e =>
+      exact noLinH_mono hp _ _ _ (noLinH_clo hp m c cs os e bx htb hfl) (by simp [heavyLinDepth]; omega)
+    | _ => simp_all [NoLinT, NoLinH]
+  | succ n ih =>
+    intro m v bx h htb hfl
+    cases v with
+    | vec c t => exact noLinH_mono hp _ _ _ (noLinH_vec hp m c t bx htb hfl) (by omega)
+    | closure c cs os e =>
+      exact noLinH_mono hp _ _ _ (noLinH_clo hp m c cs os e bx htb hfl)
+        (by simp [heavyLinDepth]; omega)
+    | tuple vs | enm a k vs =>
+      obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
+      rw [show n + 1 + heavyLinDepth = (n + heavyLinDepth) + 1 by omega]
+      simp only [treeBufs] at htb
+      intro x hx
+      obtain ⟨bs, h1, h2⟩ := treeBufsL_mem htb hx
+      exact ih m x bs (h x hx) h1 fun b hb => hfl b (h2 b hb)
+    | strct a vs l =>
+      obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by cases m <;> simp_all [treeBufs]⟩
+      rw [show n + 1 + heavyLinDepth = (n + heavyLinDepth) + 1 by omega]
+      simp only [treeBufs] at htb
+      refine ⟨h.1, fun x hx => ?_⟩
+      obtain ⟨bs, h1, h2⟩ := treeBufsL_mem htb hx
+      exact ih m x bs (h.2 x hx) h1 fun b hb => hfl b (h2 b hb)
+    | _ => simp_all [NoLinT, NoLinH]
+
+/-- `extractLinear` of the value of a cell of `OwnInv` (in a state `t` where the cell
+and its buffers keep their values of `S`) takes nothing out and keeps the state, if the
+value has no linear id outside its buffers (stage U1). -/
+theorem run_extractLinear_cell {S t : State} {a : Addr} {v : Val} (hown : OwnInv S)
+    (hc : IsCell S a) (hv : t.heap[a]? = some (some v)) (ht : t.heap[a]? = S.heap[a]?)
+    (hsame : SameAt S.heap t.heap (bufsAt S.heap a)) (hn : NoLinT flatDepth v) :
+    StateT.run (ExceptT.run (extractLinear v)) t = (.ok (v, []), t) := by
+  obtain ⟨htb, -⟩ := dropCell_bufs S t a v hown hc hv ht hsame hn.notTask
+  have hH := noLinH_of_noLinT t.heap flatDepth treeDepth v _ hn htb fun b hb _ xs hxs x hx =>
+    hown.nolin a b hc hb xs (by rw [← hsame b hb]; exact hxs) x hx
+  exact run_extractLinear_noLinH _ deepFuel v t hH (by simp [flatDepth, heavyLinDepth, deepFuel])
 
 /-- The cell value of a local that the unwinder drops (`unwL`) has no linear id outside
 its buffers (stage U1). -/

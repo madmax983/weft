@@ -106,14 +106,15 @@ theorem linIds_inj : ∀ (L : List Val), (linIds L).Nodup → ∀ (j j' : Nat) (
         exact congrArg (· + 1) (linIds_inj L hn' j j' (by simpa using hj) (by simpa using hj') n h h')
 
 /-- A read of an operand from `s` to `s'` with value `v`: the state is the same and `v`
-has no buffers, or `v` is the value of a cell, and the cell holds `.moved` after it. -/
+has no buffers, or `v` is the value of a cell, and the cell holds `.moved` after it. The
+buffers of the cell have flat tags (stage NB). -/
 def MoveOut (s : State) (v : Val) (s' : State) : Prop :=
   (s' = s ∧ treeBufs s.heap treeDepth v = some [] ∧ linIdOf v = none) ∨
     ∃ c, IsCell s c ∧ c < s.heap.size ∧ s.heap[c]? = some (some v) ∧ (∀ t, v ≠ .task t) ∧
-      s' = storeCell s c .moved
+      s' = storeCell s c .moved ∧ TagsFlat s.heap (bufsAt s.heap c)
 
 theorem lins_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.lins = s.lins := by
-  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, -, rfl⟩
+  rcases h with ⟨rfl, -⟩ | ⟨c, -, -, -, -, rfl, -⟩
   · rfl
   · rfl
 
@@ -121,7 +122,7 @@ theorem lins_moveOut {s s' : State} {v : Val} (h : MoveOut s v s') : s'.lins = s
 theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
     (hL : Loose s pre) (hm : MoveOut s v s') : Loose s' (pre ++ [v]) := by
   obtain ⟨bx, hbx, hn, hd, ho, hcp, ⟨hids, hidc⟩, hfl⟩ := hL
-  rcases hm with ⟨rfl, hv, hvl⟩ | ⟨c, hc, hcz, hv, hnt, rfl⟩
+  rcases hm with ⟨rfl, hv, hvl⟩ | ⟨c, hc, hcz, hv, hnt, rfl, hT⟩
   · exact ⟨bx ++ [], treeBufsL_snoc' _ _ _ _ _ _ hbx hv, by simpa using hn,
       fun a ha y hy => hd a ha y (by simpa using hy), fun y hy => ho y (by simpa using hy),
       fun y hy => hcp y (by simpa using hy), ⟨by rw [linIds_snoc, hvl]; simpa using hids,
@@ -158,7 +159,7 @@ theorem loose_moveOut {s s' : State} {pre : List Val} {v : Val} (h : OwnInv s)
       rw [hs1 y fun e => hnc y hy (e ▸ hc)] at hxs
       rcases List.mem_append.mp hy with hy | hy
       · exact hfl y hy xs hxs
-      · exact h.nolin c y hc (hB ▸ hy) xs hxs
+      · exact h.elemF hc (hB ▸ hy) hT hxs
     refine ⟨bx ++ bc, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_⟩, hfl'⟩
     rotate_left 5
     · rw [linIds_snoc]
@@ -359,7 +360,7 @@ theorem own_extend_loose {s S : State} (h : OwnInv s) (L : List Val) (hL : Loose
   · rcases memB a ha y hy with ⟨h1, hy1⟩ | ⟨j, hj, -, bs, -, hyb, hsub⟩
     · rw [(hold y (h.out a y h1 hy1).2.1).1] at hxs; exact h.nolin a y h1 hy1 xs hxs
     · have hyb' := hsub.subset hyb
-      rw [hsame y hyb'] at hxs; exact hfl y hyb' xs hxs
+      rw [hsame y hyb'] at hxs; exact fun z hz => (hfl y hyb' xs hxs z hz).ok
   · rcases hc a ha with h1 | h2
     · rw [(hold a (hlt a h1)).1] at hv
       exact Nat.lt_of_lt_of_le (h.kont a k h1 hv) hcz

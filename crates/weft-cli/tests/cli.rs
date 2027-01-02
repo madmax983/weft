@@ -1368,10 +1368,26 @@ fn check_reasons_has_no_refusal_r_werr() {
             out.stderr
         );
     }
+    // From program 533 on, the closure that no code runs in `c16_c2_nested_ok`
+    // runs no clause (`factgen::unrun`), so the copies of the callees give
+    // full facts, and the program needs no view of the closure runs.
     let out = cmd(&[
         "check",
         "--reasons",
         "tests/gate/probes/fixes/r0kb1/c16_c2_nested_ok.wf",
+    ]);
+    assert!(!out.stderr.contains("R-WERR"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("with the copies of the callees: no reason"),
+        "{}",
+        out.stderr
+    );
+    // A program that still takes the view.
+    let out = cmd(&[
+        "check",
+        "--reasons",
+        "tests/gate/probes/fixes/r0zc16/a12_kept_new_value_ok.wf",
     ]);
     assert!(!out.stderr.contains("R-WERR"), "{}", out.stderr);
     assert!(
