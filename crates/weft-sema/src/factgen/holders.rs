@@ -1296,7 +1296,11 @@ impl Holders {
         // copy of the stored reference: the node uses that reference, so an
         // invalid one is an error there. The version has no value before the
         // store, so it keeps no rebind at a new value of the list that the
-        // store does not reach.
+        // store does not reach. The filter of each version is collected
+        // first, and one pass over `rebound_at` applies them all, so that
+        // the work for many lists stays linear.
+        let mut keep = HashMap::new();
+        let mut binds = Vec::new();
         for (i, x) in split.iter().enumerate() {
             let Some(x) = x else {
                 continue;
@@ -1308,12 +1312,19 @@ impl Holders {
                 .get(i)
                 .and_then(|rs| rs.get(x.version))
                 .and_then(Option::as_ref);
-            let st = strong.get(i).cloned().unwrap_or_default();
+            keep.insert(v.var, (strong.get(i), r));
+            binds.push((v.var, x.n, x.src));
+        }
+        if !keep.is_empty() {
             facts.rebound_at.retain(|&(w, m)| {
-                w != v.var || !st.contains(&m) || r.is_none_or(|r| r.contains(&m))
+                keep.get(&w).is_none_or(|(st, r)| {
+                    !st.is_some_and(|st| st.contains(&m)) || r.is_none_or(|r| r.contains(&m))
+                })
             });
-            facts.rebound_at.push((v.var, x.n));
-            facts.uses.push((x.src, x.n));
+        }
+        for (var, n, src) in binds {
+            facts.rebound_at.push((var, n));
+            facts.uses.push((src, n));
         }
         spread(&mut facts.scope_end, false);
         spread(&mut facts.unwound_at, false);
