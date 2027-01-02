@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/Loose.lean"
 s = p.read_text()
-old = '      s\' = storeCell s c .moved\n'
+old = '      s\' = storeCell s c .moved ∧ TagsFlat s.heap (bufsAt s.heap c)'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '      s\' = s\n'))
+p.write_text(s.replace(old, '      s\' = s ∧ TagsFlat s.heap (bufsAt s.heap c)'))
