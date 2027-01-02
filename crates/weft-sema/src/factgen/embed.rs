@@ -7481,9 +7481,18 @@ fn one_body_with(
                 .get(w)
                 .is_some_and(|v| f.var(*v).name.starts_with(super::handlers::FRAME_COPY))
     };
+    // The reads of a version of a part together with another version of
+    // the same part: a join of versions (`part_joins`) can state them.
+    let joint = joint_reads(&out, &|i| {
+        if is_clo(i) {
+            None
+        } else {
+            vars.get(i).and_then(|v| part_of.get(v)).cloned()
+        }
+    });
     let frame_copied = frame_copy_binds(
         &mut out,
-        &mut ends,
+        (&mut ends, &joint),
         (&is_frame_copy, &holds),
         (&copy_nodes, retry.part_versions, retry.idle_frames),
         &group_of,
@@ -10311,10 +10320,17 @@ type FrameHolds<'a> = dyn Fn(usize, usize) -> bool + 'a;
 /// of the one group of `w`, and a `Copy` node of more versions of one part
 /// binds the version that holds each group of `w`.
 ///
+/// If more versions hold each group of `w`, the `Copy` node binds the
+/// version that each `Copy` into `w` reads ([`copied_version`]): `w` is a
+/// copy of that version. A read of the version at a node that reads
+/// another version of the part too (`joint`, [`joint_reads`]) does not
+/// stop the new node: the join of the versions (`part_joins`) reads the
+/// version that is bound on each edge into the node.
+///
 /// Returns true if a node is new.
 fn frame_copy_binds<'g>(
     out: &mut Vec<EmbedNode>,
-    ends: &mut Vec<(usize, usize)>,
+    (ends, joint): (&mut Vec<(usize, usize)>, &JoinedUses),
     (is_frame_copy, holds): (&dyn Fn(usize) -> bool, &FrameHolds<'_>),
     (copy_nodes, versions, idle_frames): (&[usize], bool, bool),
     group_of: &dyn Fn(usize) -> Option<&'g [EmbedGroup]>,
@@ -10462,7 +10478,10 @@ fn frame_copy_binds<'g>(
                 .collect();
             let h = match fits[..] {
                 [h] if versions || read.len() == 1 => h,
-                _ => continue,
+                _ => match copied_version(out, w, &fits) {
+                    Some(h) => h,
+                    None => continue,
+                },
             };
             let killed = out
                 .get(c)
@@ -10498,9 +10517,11 @@ fn frame_copy_binds<'g>(
                 x.uses = vec![w];
             }
         }
-        // Keep the new nodes only if they bind `h` for each read.
-        if read.iter().all(|&e| ends_unread(out, &[e])) {
-            ends.retain(|e| !read.contains(e));
+        // Keep the new nodes only if they bind `h` for each read, or if
+        // the read is a join of versions (`joint`). Such an end stays an
+        // end: the join (`part_joins`) reads the version that is bound.
+        if read.iter().all(|&e| ends_unread_but(out, &[e], joint)) {
+            ends.retain(|e| !read.contains(e) || !ends_unread(out, &[*e]));
             any = true;
         } else {
             let back: BTreeMap<usize, usize> = at
@@ -10519,6 +10540,47 @@ fn frame_copy_binds<'g>(
         }
     }
     any
+}
+
+/// The one version of `fits` that each `Copy` into the copy of the frame
+/// `w` reads (`Copy { dst: w, src }`), or `None` if there is no such copy
+/// or if they read more versions ([`frame_copy_binds`]). A binding of `w`
+/// that is not such a copy (a new borrow of a group of `w`) does not
+/// count: it does not read a version.
+fn copied_version(out: &[EmbedNode], w: usize, fits: &[usize]) -> Option<usize> {
+    let mut found = None;
+    for d in out {
+        if let EmbedInstr::Copy { dst, src } = d.instr {
+            if dst == w && fits.contains(&src) {
+                if found.is_some_and(|x| x != src) {
+                    return None;
+                }
+                found = Some(src);
+            }
+        }
+    }
+    found
+}
+
+/// The uses `(n, v)` of the mirror `out` where the instruction of node `n`
+/// reads the version `v` of a part together with another version of the
+/// same part (`part` gives the part of a variable, [`join_operands`]).
+/// A join of versions (`part_joins`) can state such a use.
+fn joint_reads(
+    out: &[EmbedNode],
+    part: &dyn Fn(usize) -> Option<(crate::analysis::Key, Vec<crate::analysis::PathStep>)>,
+) -> JoinedUses {
+    let mut res = JoinedUses::new();
+    for (n, d) in out.iter().enumerate() {
+        let ops = join_operands(&d.instr);
+        for &v in &ops {
+            let Some(pk) = part(v) else { continue };
+            if ops.iter().any(|&w| w != v && part(w).as_ref() == Some(&pk)) {
+                res.insert((n, v));
+            }
+        }
+    }
+    res
 }
 
 /// The closure values that a `Copy` node of a `multi` resume binds again.

@@ -343,8 +343,13 @@ fn a_fault_in_a_copy_of_the_frames_is_an_error() {
 /// parameter borrows from the parameter (`embed::base_chain`), a mirror with
 /// only `Gen` errors gets each invalidation (`embed::only_gen_errors`), and
 /// the copy of the frame that holds a part of a loop gets a borrow after a
-/// node that runs no code (`Retry::idle_frames`, program 444): 666.
-const GAP_BODIES: usize = 666;
+/// node that runs no code (`Retry::idle_frames`, program 444): 666. A
+/// `Copy` node binds the version of a part that the copy of the frame
+/// copies, also when more versions hold its groups
+/// (`embed::copied_version`), and a read of the version at a join of
+/// versions does not stop that binding (`embed::joint_reads`, program
+/// 535): 636, 447 of them with the same reason.
+const GAP_BODIES: usize = 636;
 
 /// The proof coverage of the cases: the count of the bodies in the gap must
 /// not grow.

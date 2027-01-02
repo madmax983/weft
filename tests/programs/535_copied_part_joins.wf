@@ -1,0 +1,53 @@
+// A later `resume` of a `multi` operation runs a copy of the frames of the
+// time of the operation. A part of a local (`h.r`) has two versions: the
+// value before the operation, and the value that a branch after the
+// operation gives it. The read after the branch is a join of the two
+// versions. The copy of the frame gives the version of the time of the
+// operation its value again, and the join reads the version that is bound
+// on each path. The clean function has a proof (track P).
+
+effect Choice { multi fn pick() -> bool }
+
+struct H<T> { r: T, n: u64 }
+
+// Clean: the branch gives `h.r` a new value after the operation. The copy
+// of the frame has the old value, which points into `z`.
+fn joined_after_the_copy(z: &Vec<u64>, v: &Vec<u64>) / Choice {
+    let h = H { r: &z[0], n: 1 }
+    if pick() {
+        h.r = &v[0]
+    }
+    print(h.r)
+}
+
+// Bad: the first run changes `z` before it gives `h.r` a new value. The
+// copy of the frame has the old value, which points into `z`.
+fn changed_before_the_copy(z: &Vec<u64>, v: &Vec<u64>) / mut(z), Choice {
+    let h = H { r: &z[0], n: 1 }
+    if pick() { //~ W0301
+        z.push(1)
+        h.r = &v[0]
+    }
+    print(h.r)
+}
+
+fn main() {
+    let z = [5]
+    let v = [6]
+    handle Choice {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        joined_after_the_copy(&z, &v)
+    }
+    handle Choice {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        changed_before_the_copy(&z, &v)
+    }
+}

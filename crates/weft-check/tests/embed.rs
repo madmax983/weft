@@ -8487,3 +8487,70 @@ fn a_call_that_changes_an_object_and_moves_its_handle_gets_the_handle() {
         assert!(!rc_moves_ok(&bad, &rows, &r, rc), "{name}");
     }
 }
+
+/// Borrowing glue: a join of two versions of a part after a copy of the
+/// frames (program 535). `h.r` has the version of the time of the `multi`
+/// operation, and a branch after the operation gives it a second version.
+/// The read after the branch reads both versions. The copy of the frame
+/// that holds `h.r` can hold each group of both versions, so the `Copy`
+/// node binds the version that the copy of the frame copies
+/// (`copied_version`). A read of that version at the join does not stop the
+/// new node (`joint_reads`): the join reads the version that is bound on
+/// each edge (`part_joins`). Before, the body was out ("a kill that is not a
+/// binding or the end of a version"). Mutation: with no copy into the
+/// version right before the `Copy` node, the check fails.
+#[test]
+fn a_join_of_versions_after_a_copy_of_the_frames_is_in() {
+    let src = "effect Choice { multi fn pick() -> bool }
+struct H<T> { r: T, n: u64 }
+fn joined(z: &Vec<u64>, v: &Vec<u64>) / Choice {
+    let h = H { r: &z[0], n: 1 }
+    if pick() { h.r = &v[0] }
+    print(h.r)
+}
+fn main() {
+    let z = [5]
+    let v = [6]
+    handle Choice { fn pick() {
+        resume(true)
+        resume(false)
+    } } in { joined(&z, &v) }
+}
+";
+    assert_proved(src, "joined");
+    let body = || {
+        let (comps, _) = mirrors_of(src);
+        comps
+            .into_iter()
+            .find(|c| c.0 == "joined")
+            .expect("the component `joined`")
+            .1
+            .into_iter()
+            .next()
+            .expect("a body")
+            .1
+            .unwrap_or_else(|e| panic!("`joined` is out: {e}"))
+    };
+    let m = body();
+    assert!(embed_errors(&m).is_empty(), "{:?}", embed_errors(&m));
+    assert!(accepts(&m));
+    // The copy into the version before the `Copy` node: it reads the copy
+    // of the frame, which is the one argument of the `Copy` node.
+    let frame_arg = |v: usize| {
+        m.nodes
+            .iter()
+            .any(|d| matches!(&d.instr, EmbedInstr::Call { args } if args[..] == [(v, false)]))
+    };
+    let restore: Vec<usize> = (0..m.nodes.len())
+        .filter(|&n| matches!(m.nodes[n].instr, EmbedInstr::Copy { src, .. } if frame_arg(src)))
+        .collect();
+    assert_eq!(restore.len(), 1, "one copy into the version");
+    let mut bad = body();
+    bad.nodes[restore[0]].instr = EmbedInstr::Nop;
+    bad.nodes[restore[0]].kill.clear();
+    bad.nodes[restore[0]].uses.clear();
+    assert!(
+        !embed_errors(&bad).is_empty() || !accepts(&bad),
+        "a version with no value after the copy of the frames"
+    );
+}
