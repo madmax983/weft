@@ -1650,3 +1650,33 @@ fn nested_clauses_check_in_time() {
 fn nested_clauses_check() {
     nested_clause_errors(3, 4);
 }
+
+/// A chain of `n` closures in a handled body: the first one performs, each
+/// other one captures the two closures before it, and no code runs them.
+fn unrun_chain(n: usize) -> String {
+    let mut s = String::from(
+        "effect B { multi fn b() -> bool }\nfn pb() / B { if b() { print(1) } }\nfn main() {\n    handle B { fn b() { resume(false) } } in {\n        let c0 = || pb()\n        let c1 = || c0()\n",
+    );
+    for i in 2..n {
+        let _ = writeln!(s, "        let c{i} = || {{ c{}(); c{}() }}", i - 1, i - 2);
+    }
+    s.push_str("        print(0)\n    }\n}\n");
+    s
+}
+
+/// Program 533 (`weft_sema::factgen::unrun`): the test that no code runs a
+/// closure keeps the result of each closure of a chain of 40 closures that
+/// each capture the two closures before them. With no memo, the test of the
+/// first closure tests each later closure again for each way to it, and the
+/// work is exponential. The program is in scope and has no error.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "a time bound needs a release build")]
+fn a_chain_of_closures_that_no_code_runs_checks_in_time() {
+    let src = unrun_chain(40);
+    let start = Instant::now();
+    let c = check_source("chain.wf", &src, Options::default());
+    let time = start.elapsed();
+    eprintln!("chain of 40 closures: {time:?}");
+    assert!(c.diags.is_empty(), "{:?}", c.diags);
+    assert!(time.as_millis() < 10_000, "{time:?}");
+}

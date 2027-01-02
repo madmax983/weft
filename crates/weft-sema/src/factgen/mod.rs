@@ -64,6 +64,7 @@ pub mod rels;
 pub mod seeds;
 pub mod stores;
 pub mod templates;
+pub mod unrun;
 mod unset;
 pub mod vars;
 

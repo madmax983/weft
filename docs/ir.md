@@ -4805,6 +4805,23 @@ after a `resume`):
   the `ir` pipeline checks the program first, and its error is final; else the old
   pipeline checks it. Each A program of the tiers is rejected by the old pipeline (W0313,
   W0314, W0503), because an A form is a run outside the handler.
+- As built (program 533): a closure that no code can run (`factgen::unrun`) runs no
+  clause. A maker closure `|| || pb()` makes a closure that performs, and the handled
+  body keeps the made closure but does not run it. No node of the handled body runs the
+  clause, so the perform had no region (reason A), also though the program has no run
+  outside the handler. `Region::starts` now skips a run in the body of such a closure (or
+  in a body inside one), as it skips a closure that `Program::never_runs` names. The test
+  reads the IR only. It follows the value of the closure from each statement that makes
+  it: a copy or a move into a local, an aggregate (a struct, a tuple, an array, a `Vec`, a
+  variant) and the return of a body are steps to other cells. The result of a closure
+  body goes to the calls whose callee is the value of that closure, if each use of that
+  value is a step or such a callee. The result of a function item that is not a value
+  goes to its calls. Else the result goes to each terminator of the program with a
+  destination that can hold a function value. A closure that captures a cell of the
+  value must pass the test too. Each other use of a cell (an argument, the callee of a
+  call, a reference, a `resume`, a `perform`) can give the value to code that runs it,
+  and the test fails. The maker runs of part (c) of plan stage R0z Z8 (R-DEAD) use the
+  test too: a closure that no code can run keeps no pending escape.
 - The strong update after a `resume` (D4). After the `resume` of a `once` continuation
   returns, the rest of the handled body has run once to its end, so a local of the site
   that the rest of the handled body gives a whole value (an `Assign` of its upvar local

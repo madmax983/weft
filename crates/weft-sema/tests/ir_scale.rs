@@ -285,3 +285,34 @@ fn closures_that_hold_each_other_get_their_facts_in_time() {
     let time = ir_facts_time(CLOSURE_PATHS);
     assert!(time < CLOSURES_BOUND, "{time:?}");
 }
+
+/// The time bound of the test that no code runs a closure, on a chain of
+/// closures.
+const UNRUN_BOUND: Duration = Duration::from_secs(5);
+
+/// Program 533 (`weft_sema::factgen::unrun`): a chain of 40 closures in a
+/// handled body. The first one performs, each other one captures the two
+/// closures before it, and no code runs them. The test of the first closure
+/// needs the test of each later closure. The memo keeps each result, so the
+/// work is linear. With no memo, each closure is tested again for each way
+/// to it, and the work is exponential.
+#[test]
+fn the_test_of_a_chain_of_closures_that_no_code_runs_is_fast() {
+    let n = 40;
+    let mut s = String::from(
+        "effect B { multi fn b() -> bool }\nfn pb() / B { if b() { print(1) } }\nfn main() {\n    handle B { fn b() { resume(false) } } in {\n        let c0 = || pb()\n        let c1 = || c0()\n",
+    );
+    for i in 2..n {
+        let _ = writeln!(s, "        let c{i} = || {{ c{}(); c{}() }}", i - 1, i - 2);
+    }
+    s.push_str("        print(0)\n    }\n}\n");
+    let a = analyze_source(&s, Options::from_markers(&s))
+        .unwrap_or_else(|d| panic!("the source does not parse: {}", d.message));
+    let b = irbuild::build(&a);
+    let start = Instant::now();
+    let u = weft_sema::factgen::unrun::Unrun::new(&b.program, &b.tys);
+    assert!(u.closure(weft_ir::ClosureId(0)));
+    let time = start.elapsed();
+    eprintln!("a chain of {n} closures: {time:?}");
+    assert!(time < UNRUN_BOUND, "{time:?}");
+}

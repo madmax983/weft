@@ -8345,6 +8345,12 @@ fn body_writes_but(b: &Body, id: BodyId, skip: &BTreeSet<(BodyId, BlockId, usize
     out
 }
 
+/// Each operand of a statement or a terminator of body `b`
+/// ([`body_operands`], for `super::unrun`).
+pub(crate) fn body_operands_of(b: &Body) -> Vec<&Operand> {
+    body_operands(b)
+}
+
 /// Each operand of a statement or a terminator of body `b`.
 fn body_operands(b: &Body) -> Vec<&Operand> {
     let mut out: Vec<&Operand> = Vec::new();

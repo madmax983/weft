@@ -3786,30 +3786,28 @@ mod r0z8 {
     }
 
     /// R-DEAD (the review of Z8, round 2): a closure that no code runs and
-    /// that runs a closure of its maker keeps the pending escape of main.
-    /// With the first rule of part (c) its run mapped to no node of the
-    /// handled body (`REST_NOT_FOUND`), and the view of `c25_dead_closure_bad`
-    /// with the copies of the callees went to the fallback (the old pipeline
+    /// that runs a closure of its maker kept the pending escape of main. With
+    /// the first rule of part (c) its run mapped to no node of the handled
+    /// body (`REST_NOT_FOUND`), and the view of `c25_dead_closure_bad` with
+    /// the copies of the callees went to the fallback (the old pipeline
     /// misses its fault). `c26`: a closure that other code runs captures the
-    /// dead closure. The bad twin was W0314. From hole hunt round 26 on, a
-    /// clause that gives a closure to a callee is no W0314
-    /// (`clause::runs_inside`), so the bad twin keeps the fallback (W0708),
-    /// as the clean twin does.
+    /// dead closure.
+    ///
+    /// From program 533 on, the fact generator knows that no code can run
+    /// the dead closure `d` (`factgen::unrun`): its run of `f1` runs no
+    /// clause. So `c25_dead_closure_ok` is in scope with no error, and the
+    /// `ir` pipeline rejects `c25_dead_closure_bad` with the W0301 of main
+    /// (the oracle finds the fault). In `c26` the closure `e` that runs
+    /// captures `d`, so the test does not pass, and the bad twin keeps the
+    /// fallback (W0708).
     #[test]
-    fn a_dead_closure_keeps_the_pending_escape() {
-        for name in ["c25_dead_closure_bad.wf", "c26_dead_capture_bad.wf"] {
-            let (fallback, _, codes) = check(name);
-            assert!(codes.is_empty(), "{name}: {codes:?}");
-            assert!(fallback.is_some(), "{name}");
-        }
-        let (fallback, pending, codes) = check("c25_dead_closure_ok.wf");
+    fn a_dead_closure_runs_no_clause() {
+        let (fallback, _, codes) = check("c26_dead_capture_bad.wf");
         assert!(codes.is_empty(), "{codes:?}");
-        assert!(
-            pending
-                .as_deref()
-                .is_some_and(|r| r.contains("a capability that leaves its handler")),
-            "{fallback:?} {pending:?}"
-        );
+        assert!(fallback.is_some());
+        // The W0301 comes from the check of the facts (`weft-check`).
+        assert_eq!(check("c25_dead_closure_bad.wf"), (None, None, Vec::new()));
+        assert_eq!(check("c25_dead_closure_ok.wf"), (None, None, Vec::new()));
     }
 
     /// (a) A `multi` operation that gives the closure back keeps the
@@ -7189,7 +7187,11 @@ mod r0zc16 {
     /// on each probe of the stage. The view applies to the two rows of the
     /// census and to the probes of the forms in scope, and not to a program
     /// that is in scope with the copies of the callees. From hole hunt round 26
-    /// on, 16 probes take the view: the others have full facts with no view.
+    /// on, 16 probes took the view: the others have full facts with no view.
+    /// From program 533 on, a closure that no code can run (`factgen::unrun`)
+    /// runs no clause, and 7 probes take the view: `c16_c2_nested_*`, `b01_*`,
+    /// `a13_*`, `a14_*` and `a15_*` are in scope with the copies of the
+    /// callees.
     #[test]
     fn the_three_users_of_the_view_agree() {
         let mut taken = 0;
@@ -7198,11 +7200,9 @@ mod r0zc16 {
             assert_eq!((run, comps), (why, why), "{path}: {run} {comps} {why}");
             taken += usize::from(run);
         }
-        assert!(taken >= 16, "only {taken} probes take the view");
+        assert!(taken >= 7, "only {taken} probes take the view");
         for path in [
-            "fixes/r0kb1/c16_c2_nested_bad.wf",
-            "fixes/r0kb1/c16_c2_nested_ok.wf",
-            "fixes/r0zc16/b01_two_handlers_local_ok.wf",
+            "fixes/r0zc16/a12_kept_new_value_ok.wf",
             // The facts of the view are full; their check gives the
             // W0405 of ADR 0006 (`weft-check`).
             "fixes/r0zc16/w01_uncalled_borrow_ok.wf",
@@ -7210,6 +7210,9 @@ mod r0zc16 {
             assert_eq!(users(path), (true, true, true), "{path}");
         }
         for path in [
+            "fixes/r0kb1/c16_c2_nested_bad.wf",
+            "fixes/r0kb1/c16_c2_nested_ok.wf",
+            "fixes/r0zc16/b01_two_handlers_local_ok.wf",
             "fixes/r0zc16/a01_maker_nested_ok.wf",
             "fixes/r0zc16/z01_in_scope_nested_known_ok.wf",
             "fixes/r0zc16/r02_scope_run_ok.wf",
@@ -7242,7 +7245,7 @@ mod r0zc16 {
     /// is for the whole process.)
     #[test]
     fn the_scope_keeps_the_fallback_until_the_check_decides() {
-        let path = "fixes/r0kb1/c16_c2_nested_ok.wf";
+        let path = "fixes/r0zc16/a12_kept_new_value_ok.wf";
         let a = analysis(path);
         let s = a.ir_scope.expect("a scope");
         let why = s.fallback.expect("a fallback");
