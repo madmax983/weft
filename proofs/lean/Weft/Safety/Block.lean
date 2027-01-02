@@ -980,7 +980,7 @@ theorem itrNextRef_run (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fram
       split at hj
       · exact hj
       · cases hj
-    have hyk : ValOk e y := (hinv.own.nolin b buf hcb hab xs hxs y (List.mem_of_getElem? hy)).2 e rfl
+    have hyk : ValOk e y := (hinv.own.nolin b buf hcb hab xs hxs y (List.mem_of_getElem? hy)).valOk rfl
     have hsy : y.isScalar = false := isScalar_false_of_valOk hsc hyk
     simp only [run_bind, run_store_cell s a _ _ hv, hsy, Bool.false_eq_true, ↓reduceIte]
     have h1 := itr_store_inv hinv x a ha (.iter (.elems buf (j + 1) hi))

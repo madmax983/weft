@@ -173,7 +173,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     have e2 : (storeCell s a x).heap[b]? = s.heap[b]? := by rw [storeCell_heap]; simp [hne]
     rw [e2] at hxs
     by_cases e : a' = a
-    · subst e; rw [hbA] at hb; exact hfx b hb xs hxs y hy
+    · subst e; rw [hbA] at hb; exact (hfx b hb xs hxs y hy).ok
     · rw [(keep a' hc'' e).2] at hb; exact h.nolin a' b hc'' hb xs hxs y hy
   refine ⟨?_, ?_, ?_, ?_, fun a' hc' => h.capC a' ((hc a').mp hc'), ?_,
     by simp only [storeCell, Array.size_set!]; exact h.csz, ?_, ?_, ?_, hflat, hkont⟩

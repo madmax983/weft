@@ -172,7 +172,7 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
       intro x hx hm
       rw [hbuf2 x ((hc2 x).mp hx)] at hm
       exact Nat.lt_irrefl _ (hA ▸ (hinv1.own.out x _ ((hc2 x).mp hx) hm).2.1)
-    have hflat : ∀ z ∈ vs, ElemOk (some e) z := fun z hz => by
+    have hflat : ∀ z ∈ vs, ElemF (some e) z := fun z hz => by
       have hz' := valOk_of_valOks_map ops.toList vs hvs z hz
       exact ⟨noLin_of_valOk' hz' hfl, fun k hk => by cases hk; exact hz'⟩
     -- The store to the cell of `l`.

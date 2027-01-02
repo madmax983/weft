@@ -9,6 +9,7 @@ and changes nothing else (`Freed`), if they are all different.
 -/
 import Weft.Safety.Frame
 import Weft.Safety.VTy
+import Weft.Safety.Targets
 
 namespace Weft.Safety
 
@@ -392,15 +393,18 @@ def treeBufsL (h : Array (Option Val)) (n : Nat) : List Val → Option (List Add
 /-- The cells `os` that a closure value owns (its `ByMove` captures, M7 part 5): each
 cell, then the buffers of its value. The value of an owned cell is a `Vec` (the
 captures of part 5), and its elements count to depth `n`, as for a `Vec` in a cell at
-depth `n + 1`. A cell with another value is not a tree. -/
+depth `n + 1`. A cell with another value is not a tree. The tag of the `Vec` is a shape
+with no `Vec` part, or no tag (stage NB): a closure owns no `Vec` of heavy elements. -/
 def treeBufsO (h : Array (Option Val)) (n : Nat) : List Addr → Option (List Addr)
   | [] => some []
   | o :: os =>
     match h[o]?, treeBufsO h n os with
     | some (some (.vec b t)), some r =>
-      match bufOf h b t with
-      | some xs => (treeBufsL h n xs).map (fun a => o :: b :: (a ++ r))
-      | none => none
+      if t.all VTy.noVec then
+        match bufOf h b t with
+        | some xs => (treeBufsL h n xs).map (fun a => o :: b :: (a ++ r))
+        | none => none
+      else none
     | _, _ => none
   termination_by os => (n, 1, os.length)
 end
@@ -447,14 +451,18 @@ theorem treeBufsO_nil (h : Array (Option Val)) (n : Nat) : treeBufsO h n [] = so
 theorem treeBufsO_cons (h : Array (Option Val)) (n : Nat) (o : Addr) (os : List Addr)
     (bs : List Addr) (hb : treeBufsO h n (o :: os) = some bs) :
     ∃ b t xs a r, h[o]? = some (some (.vec b t)) ∧ h[b]? = some (some (.list t xs)) ∧
-      treeBufsL h n xs = some a ∧ treeBufsO h n os = some r ∧ bs = o :: b :: (a ++ r) := by
+      treeBufsL h n xs = some a ∧ treeBufsO h n os = some r ∧ bs = o :: b :: (a ++ r) ∧
+      t.all VTy.noVec = true := by
   simp only [treeBufsO] at hb
   split at hb
   · rename_i b t r hv hr
     split at hb
-    · rename_i xs hx
-      obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.mp hb
-      exact ⟨b, _, xs, a, r, hv, bufOf_eq.mp hx, ha, hr, rfl⟩
+    · rename_i htg
+      split at hb
+      · rename_i xs hx
+        obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.mp hb
+        exact ⟨b, _, xs, a, r, hv, bufOf_eq.mp hx, ha, hr, rfl, htg⟩
+      · cases hb
     · cases hb
   · cases hb
 
@@ -516,11 +524,11 @@ theorem treeBufsO_congr : ∀ (h h' : Array (Option Val)) (n : Nat) (os : List A
     (bs : List Addr), treeBufsO h n os = some bs → SameAt h h' bs → treeBufsO h' n os = some bs
   | h, h', n, [], bs, hb, _ => by simp only [treeBufsO] at hb ⊢; exact hb
   | h, h', n, o :: os, bs, hb, hs => by
-    obtain ⟨b, t, xs, a, r, hv, hx, ha, hr, rfl⟩ := treeBufsO_cons h n o os bs hb
+    obtain ⟨b, t, xs, a, r, hv, hx, ha, hr, rfl, htg⟩ := treeBufsO_cons h n o os bs hb
     have hv' : h'[o]? = some (some (.vec b t)) := by rw [hs o (List.mem_cons_self ..)]; exact hv
     have hx' : h'[b]? = some (some (.list t xs)) := by
       rw [hs b (List.mem_cons_of_mem _ (List.mem_cons_self ..))]; exact hx
-    simp only [treeBufsO, hv', bufOf_eq.mpr hx',
+    simp only [treeBufsO, hv', htg, ↓reduceIte, bufOf_eq.mpr hx',
       treeBufsO_congr h h' n os r hr (fun z hz => hs z (List.mem_cons_of_mem _
         (List.mem_cons_of_mem _ (List.mem_append_right _ hz)))),
       treeBufsL_congr h h' n xs a ha (fun z hz => hs z (List.mem_cons_of_mem _
@@ -574,7 +582,7 @@ theorem treeBufsO_bufV : ∀ (h : Array (Option Val)) (n : Nat) (os : List Addr)
     treeBufsO h n os = some bs → ∀ y ∈ bs, BufV h y
   | h, n, [], bs, hb, y, hy => by simp only [treeBufsO] at hb; cases hb; cases hy
   | h, n, o :: os, bs, hb, y, hy => by
-    obtain ⟨b, t, xs, a, r, hv, hx, ha, hr, rfl⟩ := treeBufsO_cons h n o os bs hb
+    obtain ⟨b, t, xs, a, r, hv, hx, ha, hr, rfl, -⟩ := treeBufsO_cons h n o os bs hb
     rcases List.mem_cons.mp hy with rfl | hy
     · exact .inr ⟨b, t, hv⟩
     rcases List.mem_cons.mp hy with rfl | hy
@@ -2092,7 +2100,12 @@ theorem cellId_some {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = 
 /-- Each buffer of `bx` that holds a list holds elements with no linear id (stage O1,
 stage U1). -/
 def BufsFlat (s : State) (bx : List Addr) : Prop :=
-  ∀ y ∈ bx, ∀ {t : Option VTy} xs, s.heap[y]? = some (some (.list t xs)) → ∀ z ∈ xs, ElemOk t z
+  ∀ y ∈ bx, ∀ {t : Option VTy} xs, s.heap[y]? = some (some (.list t xs)) → ∀ z ∈ xs, ElemF t z
+
+/-- The buffers `bs` have tags of shapes with no `Vec` part, or no tag (stage NB). So their
+elements are flat (`OwnInv.flat`). -/
+def TagsFlat (h : Array (Option Val)) (bs : List Addr) : Prop :=
+  ∀ y ∈ bs, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ k, t = some k → k.noVec = true
 
 theorem BufsFlat.flat {s : State} {bx : List Addr} (h : BufsFlat s bx) :
     ∀ y ∈ bx, ∀ {t : Option VTy} xs, s.heap[y]? = some (some (.list t xs)) → ∀ z ∈ xs, Flat z :=
@@ -2164,10 +2177,167 @@ macro_rules
 macro_rules
   | `(tactic| own_cz) => `(tactic| (simp; done))
 
-/-- A buffer of a cell that holds a list holds flat elements. -/
+/-- A buffer of a cell that holds a list with a tag of a shape with no `Vec` part (or
+with no tag) holds flat elements. -/
 theorem OwnInv.flat {s : State} (h : OwnInv s) : ∀ a b, IsCell s a → b ∈ bufsAt s.heap a →
-    ∀ {t : Option VTy} xs, s.heap[b]? = some (some (.list t xs)) → ∀ x ∈ xs, Flat x :=
-  fun a b ha hb _ xs hxs x hx => noLinD_data _ _ (h.nolin a b ha hb xs hxs x hx).1
+    ∀ {t : Option VTy} xs, s.heap[b]? = some (some (.list t xs)) →
+      (∀ k, t = some k → k.noVec = true) → ∀ x ∈ xs, Flat x :=
+  fun a b ha hb _ xs hxs ht x hx => noLinD_data _ _ ((h.nolin a b ha hb xs hxs x hx).noLin ht)
+
+/-- The tree of a data value owns no buffer, at each depth (stage NB). -/
+theorem data_tree_nil (h : Array (Option Val)) : ∀ (n m : Nat) (v : Val) (bs : List Addr),
+    Data m v → treeBufs h n v = some bs → bs = []
+  | 0, _, _, _, _, hb => by simp [treeBufs] at hb
+  | n + 1, m, v, bs, hv, hb => by
+    have loop : ∀ m' (xs : List Val) (bs : List Addr), (∀ x ∈ xs, Data m' x) →
+        treeBufsL h n xs = some bs → bs = [] := by
+      intro m' xs
+      induction xs with
+      | nil => intro bs _ hb; simp [treeBufsL] at hb; exact hb
+      | cons x xs ih =>
+        intro bs hxs hb
+        simp only [treeBufsL] at hb
+        cases h1 : treeBufs h n x with
+        | none => rw [h1] at hb; cases hb
+        | some a =>
+          cases h2 : treeBufsL h n xs with
+          | none => rw [h1, h2] at hb; cases hb
+          | some b =>
+            rw [h1, h2] at hb
+            simp only [Option.some.injEq] at hb
+            subst hb
+            rw [data_tree_nil h n m' x a (hxs x (List.mem_cons_self ..)) h1,
+              ih b (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) h2]
+            rfl
+    cases v with
+    | tuple vs =>
+      cases m with
+      | zero => simp [Data] at hv
+      | succ m => simp only [treeBufs] at hb; exact loop m vs bs hv hb
+    | strct a vs l =>
+      cases m with
+      | zero => simp [Data] at hv
+      | succ m => simp only [treeBufs] at hb; exact loop m vs bs hv hb
+    | enm a j vs =>
+      cases m with
+      | zero => simp [Data] at hv
+      | succ m => simp only [treeBufs] at hb; exact loop m vs bs hv hb
+    | closure c cs os e =>
+      rw [data_closure] at hv; subst hv
+      simp only [treeBufs, treeBufsO] at hb
+      exact (Option.some.inj hb).symm
+    | vec _ _ | list _ _ | boxed _ | rc _ | task _ => cases m <;> simp [Data] at hv
+    | _ => simp [treeBufs] at hb <;> first | exact hb | exact hb.symm
+  termination_by n => n
+
+/-- The trees of data values own no buffer, at each depth (stage NB). -/
+theorem data_treeL_nil (h : Array (Option Val)) (n m : Nat) : ∀ (xs : List Val) (bs : List Addr),
+    (∀ x ∈ xs, Data m x) → treeBufsL h n xs = some bs → bs = []
+  | [], bs, _, hb => by simp [treeBufsL] at hb; exact hb
+  | x :: xs, bs, hxs, hb => by
+    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n x xs bs hb
+    rw [data_tree_nil h n m x a (hxs x List.mem_cons_self) ha,
+      data_treeL_nil h n m xs b (fun y hy => hxs y (List.mem_cons_of_mem _ hy)) hb']
+    rfl
+
+mutual
+/-- A value of a shape whose `Vec` parts have flat elements (`VTy.ownOk`) has buffers with
+tags of shapes with no `Vec` part (stage NB). The elements of its buffers are as the
+tags say (`ElemOk`). -/
+theorem tagsFlat_tree (h : Array (Option Val)) : ∀ (k : VTy) (n : Nat) (v : Val) (bs : List Addr),
+    ValOk k v → k.ownOk = true → treeBufs h n v = some bs →
+    (∀ y ∈ bs, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) →
+    TagsFlat h bs
+  | .vec e, n, v, bs, hv, hk, hb, hE => by
+    cases v <;> try exact hv.elim
+    rename_i b t
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+    simp only [ValOk] at hv; subst hv
+    have he : e.flat := by simpa [VTy.ownOk] using hk
+    simp only [treeBufs] at hb
+    cases hxs : bufOf h b (some e) with
+    | none => simp only [hxs] at hb; cases hb
+    | some xs =>
+      simp only [hxs] at hb
+      cases hL : treeBufsL h n xs with
+      | none => simp only [hL] at hb; cases hb
+      | some L =>
+        simp only [hL, Option.map_some, Option.some.injEq] at hb
+        subst hb
+        have hxs' := bufOf_eq.mp hxs
+        have hL0 : L = [] := data_treeL_nil h n flatDepth xs L (fun x hx =>
+          flat_of_valOk ((hE b List.mem_cons_self xs hxs' x hx).valOk rfl) he) hL
+        subst hL0
+        intro y hy _ ys hys k' hk'
+        simp only [List.mem_singleton] at hy; subst hy
+        rw [hxs'] at hys
+        simp only [Option.some.injEq, Val.list.injEq] at hys
+        obtain ⟨rfl, -⟩ := hys
+        cases hk'; exact he.2
+  | .tuple ks, n, v, bs, hv, hk, hb, hE => by
+    cases v <;> try exact hv.elim
+    rename_i vs
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+    simp only [treeBufs] at hb
+    exact tagsFlatL_tree h ks n vs bs hv (by simpa [VTy.ownOk] using hk) hb hE
+  | .strct a ks, n, v, bs, hv, hk, hb, hE => by
+    cases v <;> try exact hv.elim
+    rename_i a' vs l
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+    simp only [treeBufs] at hb
+    exact tagsFlatL_tree h ks n vs bs hv.2.2 (by simpa [VTy.ownOk] using hk) hb hE
+  | .lin a ks, n, v, bs, hv, hk, hb, hE => by
+    cases v <;> try exact hv.elim
+    rename_i a' vs l
+    cases n with
+    | zero => simp [treeBufs] at hb
+    | succ n =>
+    simp only [treeBufs] at hb
+    exact tagsFlatL_tree h ks n vs bs hv.2 (by simpa [VTy.ownOk] using hk) hb hE
+  | .enm a kss, n, v, bs, hv, hk, hb, _ => by
+    have hn : (VTy.enm a kss).noVec = true := by simpa [VTy.ownOk, VTy.noVec] using hk
+    rw [data_tree_nil h n _ v bs (data_of_valOk _ v hn hv) hb]
+    intro y hy; cases hy
+  | .int, n, v, bs, hv, _, hb, _ | .bool, n, v, bs, hv, _, hb, _ | .unit, n, v, bs, hv, _, hb, _
+  | .str, n, v, bs, hv, _, hb, _ | .dur, n, v, bs, hv, _, hb, _ | .cap _, n, v, bs, hv, _, hb, _
+  | .kont, n, v, bs, hv, _, hb, _ | .scp, n, v, bs, hv, _, hb, _ | .tsk _, n, v, bs, hv, _, hb, _
+  | .rng, n, v, bs, hv, _, hb, _ => by
+    cases v <;> (try exact hv.elim) <;> (cases n <;> simp [treeBufs] at hb) <;>
+      (subst hb; intro y hy; cases hy)
+theorem tagsFlatL_tree (h : Array (Option Val)) : ∀ (ks : List VTy) (n : Nat) (vs : List Val) (bs : List Addr),
+    ValOks ks vs → ownOks ks = true → treeBufsL h n vs = some bs →
+    (∀ y ∈ bs, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) →
+    TagsFlat h bs
+  | [], _, [], bs, _, _, hb, _ => by
+    simp [treeBufsL] at hb; subst hb; intro y hy; cases hy
+  | k :: ks, n, v :: vs, bs, hv, hk, hb, hE => by
+    simp only [ownOks, Bool.and_eq_true] at hk
+    simp only [treeBufsL] at hb
+    cases h1 : treeBufs h n v with
+    | none => rw [h1] at hb; cases hb
+    | some a =>
+      cases h2 : treeBufsL h n vs with
+      | none => rw [h1, h2] at hb; cases hb
+      | some c =>
+        rw [h1, h2] at hb
+        simp only [Option.some.injEq] at hb
+        subst hb
+        have t1 := tagsFlat_tree h k n v a hv.1 hk.1 h1
+          (fun y hy => hE y (List.mem_append_left _ hy))
+        have t2 := tagsFlatL_tree h ks n vs c hv.2 hk.2 h2
+          (fun y hy => hE y (List.mem_append_right _ hy))
+        intro y hy
+        rcases List.mem_append.mp hy with hy | hy
+        · exact t1 y hy
+        · exact t2 y hy
+  | [], _, _ :: _, _, hv, _, _, _ | _ :: _, _, [], _, hv, _, _, _ => hv.elim
+end
 
 /-- No cell of `xs` holds a task handle. -/
 def NoTaskIn (s : State) (xs : List Addr) : Prop :=
@@ -2203,6 +2373,119 @@ theorem bufsAt_task {h : Array (Option Val)} {a : Addr} {t : Nat}
 theorem bufsAt_some {h : Array (Option Val)} {a : Addr} {v : Val} {bs : List Addr}
     (hv : h[a]? = some (some v)) (hb : treeBufs h treeDepth v = some bs) : bufsAt h a = bs := by
   simp only [bufsAt, hv, hb, Option.getD_some]
+
+/-- A cell with a value of a shape whose `Vec` parts have flat elements has buffers with
+tags of shapes with no `Vec` part (stage NB). -/
+theorem OwnInv.tagsFlat {s : State} (h : OwnInv s) {a : Addr} (ha : IsCell s a) {v : Val} {k : VTy}
+    (hv : s.heap[a]? = some (some v)) (hk : ValOk k v) (hok : k.ownOk = true) :
+    TagsFlat s.heap (bufsAt s.heap a) := by
+  rcases h.tree a ha v hv with ht | ⟨t, rfl⟩
+  · obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp ht
+    rw [bufsAt_some hv hbs]
+    exact tagsFlat_tree s.heap k treeDepth v bs hk hok hbs fun y hy _ xs hxs x hx =>
+      h.nolin a y ha (by rw [bufsAt_some hv hbs]; exact hy) xs hxs x hx
+  · simp only [bufsAt, hv, treeBufs, treeDepth]
+    intro y hy; cases hy
+
+/-- The buffers of the cells that a closure owns have flat tags (stage NB): `treeBufsO`
+reads only a `Vec` with a flat tag. -/
+theorem tagsFlat_treeO (h : Array (Option Val)) (n : Nat) : ∀ (os bx : List Addr),
+    treeBufsO h n os = some bx →
+    (∀ y ∈ bx, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) →
+    TagsFlat h bx
+  | [], bx, hb, _ => by simp [treeBufsO] at hb; subst hb; intro y hy; cases hy
+  | o :: os, bx, hb, hE => by
+    obtain ⟨b, t, xs, a, r, hv, hx, ha, hr, rfl, htg⟩ := treeBufsO_cons h n o os bx hb
+    have ht : ∀ k, t = some k → k.noVec = true := by
+      intro k hk; subst hk; simpa using htg
+    have ha0 : a = [] := data_treeL_nil h n flatDepth xs a (fun z hz =>
+        noLinD_data _ _ ((hE b (List.mem_cons_of_mem _ List.mem_cons_self) xs hx z hz).noLin ht)) ha
+    subst ha0
+    have hr' := tagsFlat_treeO h n os r hr fun y hy => hE y (by simp [hy])
+    intro y hy
+    simp only [List.nil_append, List.mem_cons] at hy
+    rcases hy with rfl | rfl | hy
+    · intro _ xs' hxs'; rw [hv] at hxs'; cases hxs'
+    · intro _ xs' hxs'; rw [hx] at hxs'
+      simp only [Option.some.injEq, Val.list.injEq] at hxs'
+      obtain ⟨rfl, -⟩ := hxs'; exact ht
+    · exact hr' y hy
+
+/-- A cell with a `Vec` of flat elements has buffers with flat tags (stage NB). -/
+theorem OwnInv.tagsFlat_vec {s : State} (h : OwnInv s) {a : Addr} (ha : IsCell s a) {b : Addr} {e : VTy}
+    (hv : s.heap[a]? = some (some (.vec b (some e)))) (he : e.flat) :
+    TagsFlat s.heap (bufsAt s.heap a) :=
+  h.tagsFlat ha hv (k := .vec e) rfl (by simp [VTy.ownOk, he])
+
+/-- A `Vec` with a flat tag has buffers with flat tags (stage NB): its elements are flat,
+so it owns only its buffer. -/
+theorem tagsFlat_vecTree (h : Array (Option Val)) (n : Nat) (b : Addr) (t : Option VTy) (bs : List Addr)
+    (hb : treeBufs h n (.vec b t) = some bs) (htg : t.all VTy.noVec = true)
+    (hE : ∀ y ∈ bs, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ x ∈ xs, ElemOk t x) :
+    TagsFlat h bs := by
+  have ht : ∀ k, t = some k → k.noVec = true := by
+    intro k hk; subst hk; simpa using htg
+  cases n with
+  | zero => simp [treeBufs] at hb
+  | succ n =>
+  simp only [treeBufs] at hb
+  cases hxs : bufOf h b t with
+  | none => simp only [hxs] at hb; cases hb
+  | some xs =>
+    simp only [hxs] at hb
+    cases hL : treeBufsL h n xs with
+    | none => simp only [hL] at hb; cases hb
+    | some L =>
+      simp only [hL, Option.map_some, Option.some.injEq] at hb
+      subst hb
+      have hxs' := bufOf_eq.mp hxs
+      have hL0 : L = [] := data_treeL_nil h n flatDepth xs L (fun x hx =>
+        noLinD_data _ _ ((hE b List.mem_cons_self xs hxs' x hx).noLin ht)) hL
+      subst hL0
+      intro y hy _ ys hys k' hk'
+      simp only [List.mem_singleton] at hy; subst hy
+      rw [hxs'] at hys
+      simp only [Option.some.injEq, Val.list.injEq] at hys
+      obtain ⟨rfl, -⟩ := hys
+      exact ht k' hk'
+
+/-- A cell with a `Vec` with a flat tag has buffers with flat tags (stage NB). -/
+theorem OwnInv.tagsFlat_vecT {s : State} (h : OwnInv s) {a : Addr} (ha : IsCell s a) {b : Addr}
+    {t : Option VTy} (hv : s.heap[a]? = some (some (.vec b t))) (htg : t.all VTy.noVec = true) :
+    TagsFlat s.heap (bufsAt s.heap a) := by
+  rcases h.tree a ha _ hv with ht | ⟨_, ht⟩
+  · obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp ht
+    rw [bufsAt_some hv hbs]
+    exact tagsFlat_vecTree s.heap _ b t bs hbs htg fun y hy _ xs hxs x hx =>
+      h.nolin a y ha (by rw [bufsAt_some hv hbs]; exact hy) xs hxs x hx
+  · cases ht
+
+/-- A cell with a data value has no buffer (stage NB). -/
+theorem tagsFlat_data {h : Array (Option Val)} {a : Addr} {v : Val} (hv : h[a]? = some (some v))
+    (hd : Data flatDepth v) : TagsFlat h (bufsAt h a) := by
+  intro y hy
+  simp only [bufsAt, hv, data_tree h flatDepth treeDepth v hd (by simp [treeDepth]; omega),
+    Option.getD_some] at hy
+  cases hy
+
+/-- A cell with a closure has buffers with flat tags (stage NB). -/
+theorem OwnInv.tagsFlat_clo {s : State} (h : OwnInv s) {a : Addr} (ha : IsCell s a) {c : ClosureId}
+    {cs os : List Addr} {e : HEnv} (hv : s.heap[a]? = some (some (.closure c cs os e))) :
+    TagsFlat s.heap (bufsAt s.heap a) := by
+  rcases h.tree a ha _ hv with ht | ⟨t, ht⟩
+  · obtain ⟨bs, hbs⟩ := Option.isSome_iff_exists.mp ht
+    rw [bufsAt_some hv hbs]
+    have hbs' := hbs
+    simp only [treeDepth, treeBufs_closure] at hbs'
+    exact tagsFlat_treeO s.heap _ os bs hbs' fun y hy _ xs hxs x hx =>
+      h.nolin a y ha (by rw [bufsAt_some hv hbs]; exact hy) xs hxs x hx
+  · cases ht
+
+/-- An element of a buffer of a cell whose buffers have flat tags is flat. -/
+theorem OwnInv.elemF {s : State} (h : OwnInv s) {a b : Addr} (ha : IsCell s a) (hb : b ∈ bufsAt s.heap a)
+    (hT : TagsFlat s.heap (bufsAt s.heap a)) {t : Option VTy} {xs : List Val}
+    (hxs : s.heap[b]? = some (some (.list t xs))) : ∀ x ∈ xs, ElemF t x :=
+  fun x hx => (h.nolin a b ha hb xs hxs x hx).elemF (hT b hb xs hxs)
 
 /-- A part of a list of values with buffers has buffers among them. -/
 theorem treeBufsL_part (h : Array (Option Val)) (n : Nat) : ∀ (vs : List Val) (j : Nat)

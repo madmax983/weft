@@ -31,45 +31,6 @@ theorem flatH_append {h : Array (Option Val)} {a b : List Addr} (hf : FlatH h (a
     FlatH h a ∧ FlatH h b :=
   ⟨fun y hy => hf y (List.mem_append_left _ hy), fun y hy => hf y (List.mem_append_right _ hy)⟩
 
-mutual
-/-- Data owns no buffer, at each depth. -/
-theorem data_tree_nil (h : Array (Option Val)) : ∀ (n d : Nat) (v : Val) (bs : List Addr),
-    Data d v → treeBufs h n v = some bs → bs = []
-  | 0, _, _, _, _, hb => by simp [treeBufs] at hb
-  | n + 1, d, v, bs, hv, hb => by
-    cases v with
-    | tuple vs =>
-      cases d with
-      | zero => simp [Data] at hv
-      | succ d => simp only [treeBufs] at hb; exact data_treeL_nil h n d vs bs hv hb
-    | strct a vs l =>
-      cases d with
-      | zero => simp [Data] at hv
-      | succ d => simp only [treeBufs] at hb; exact data_treeL_nil h n d vs bs hv hb
-    | enm a j vs =>
-      cases d with
-      | zero => simp [Data] at hv
-      | succ d => simp only [treeBufs] at hb; exact data_treeL_nil h n d vs bs hv hb
-    | closure c cs os e =>
-      rw [data_closure] at hv; subst hv
-      simp [treeBufs, treeBufsO] at hb; exact hb
-    | vec b t => cases d <;> simp [Data] at hv
-    | list t xs => cases d <;> simp [Data] at hv
-    | task t => cases d <;> simp [Data] at hv
-    | iter x =>
-      simp only [treeBufs, Option.some.injEq] at hb; exact hb.symm
-    | _ => simp [treeBufs] at hb <;> (first | exact hb | exact hb.symm)
-  termination_by n => (n, 0, 0)
-theorem data_treeL_nil (h : Array (Option Val)) : ∀ (n d : Nat) (vs : List Val) (bs : List Addr),
-    (∀ x ∈ vs, Data d x) → treeBufsL h n vs = some bs → bs = []
-  | _, _, [], bs, _, hb => by simp [treeBufsL] at hb; first | exact hb | exact hb.symm
-  | n, d, x :: xs, bs, hv, hb => by
-    obtain ⟨a, b, ha, hb', rfl⟩ := treeBufsL_cons h n x xs bs hb
-    rw [data_tree_nil h n d x a (hv x List.mem_cons_self) ha,
-      data_treeL_nil h n d xs b (fun y hy => hv y (List.mem_cons_of_mem _ hy)) hb']
-    rfl
-  termination_by n _ vs => (n, 0, vs.length + 1)
-end
 
 mutual
 /-- The buffers of a value with parts to depth `d` whose buffers hold flat elements are
@@ -320,7 +281,7 @@ theorem bufsSub_trans {s1 s2 s3 : State} (h1 : BufsSub s1 s2) (h2 : BufsSub s2 s
 
 theorem bufsSub_moveOut {s s' : State} {v : Val} (h : OwnInv s) (hm : MoveOut s v s') :
     BufsSub s s' := by
-  rcases hm with ⟨rfl, -⟩ | ⟨c, hc, hcz, -, -, rfl⟩
+  rcases hm with ⟨rfl, -⟩ | ⟨c, hc, hcz, -, -, rfl, -⟩
   · exact bufsSub_refl _
   · refine ⟨fun _ => Iff.rfl, fun a ha y hy => ?_⟩
     by_cases e : a = c
@@ -348,12 +309,13 @@ theorem ownOp_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
         have hp' : proj = #[] := by simpa using hp
         subst hp'
         have hn : refKindOf tys bd y = none := refKindOf_of_kind hk
-        obtain ⟨a, v, k', ha, hv, -, -⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk)
+        obtain ⟨a, v, k', ha, hv, hk', hvk⟩ := hinv.init y hi hn (vecOf_of_kind hk) (vrefOf_of_kind hk)
           (ownOf_of_kind hk) (fnOf_of_kind hk) (kontOf_of_kind hk) (scpOf_of_kind hk) (tskOf_of_kind hk) (itrOf_of_kind hk) (srefOf_of_kind hk)
         unfold Safe
         rw [run_readOperand_move s f y a v hinv.top (plain_of_inv hinv ha) hv]
         exact Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv,
-          hinv.notTask ha hv (tskOf_of_kind hk), rfl⟩
+          hinv.notTask ha hv (tskOf_of_kind hk), rfl,
+          tagsFlat_data hv (flat_of_valOk hvk (kindOf_depth hk'))⟩
       · cases hk
     | Copy p =>
       exact safe_mono _ s _ _ (opKind_safe hinv (.Copy p) k hk) (fun _ _ h =>
@@ -365,12 +327,14 @@ theorem ownOp_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
     unfold Safe
     rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hb, run_init_move]
     exact ⟨by rw [he]; exact rfl, hinv', hft, Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hb, hb,
-      hinv.notTask ha hb (tskOf_of_vec he), rfl⟩⟩
+      hinv.notTask ha hb (tskOf_of_vec he), rfl,
+      hinv.own.tagsFlat_vec (isCell_top hinv.top ha) (by rw [he] at hb; exact hb) (vecOf_flat he)⟩⟩
   · obtain ⟨a, v, ha, hv, hvk, -, hinv', hft⟩ := move_own_inv (O := O) hinv x hx hk hfree hu
     unfold Safe
     rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hv, run_init_move]
     exact ⟨hvk, hinv', hft, Or.inr ⟨a, isCell_top hinv.top ha, lt_of_getElem? hv, hv,
-      hinv.notTask ha hv (tskOf_of_own hk), rfl⟩⟩
+      hinv.notTask ha hv (tskOf_of_own hk), rfl,
+      hinv.own.tagsFlat (isCell_top hinv.top ha) hv hvk (ownOf_spec hk).2.2.2⟩⟩
 
 /-- The reads of the operands of an owning literal: values of the shapes, the invariant,
 and the values are loose after the values so far. -/
@@ -483,7 +447,8 @@ theorem ownRv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
       unfold Safe
       rw [run_readOperand_move s f x a _ hinv.top (plain_of_inv hinv ha) hv]
       have hmo : MoveOut s v (storeCell s a .moved) := Or.inr ⟨a, isCell_top hinv.top ha,
-        lt_of_getElem? hv, hv, hinv.notTask ha hv (tskOf_of_own hok), rfl⟩
+        lt_of_getElem? hv, hv, hinv.notTask ha hv (tskOf_of_own hok), rfl,
+        hinv.own.tagsFlat (isCell_top hinv.top ha) hv hvk (ownOf_spec hok).2.2.2⟩
       have hL := loose_moveOut hinv.own (loose_nil s) hmo
       refine ⟨hvk, linIdOf_valOk_notLin hka hnl hvk, by simpa using hL, ?_, hft, rfl,
         bufsSub_moveOut hinv.own hmo⟩

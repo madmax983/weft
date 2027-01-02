@@ -376,7 +376,7 @@ theorem index_safe {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells}
           rcases hinv.own.treeC b hcb w hw with ⟨bs, hbs⟩ | ⟨tk, htk⟩
           · rw [bufsAt_some hw hbs]; exact (get_vec_tree _ qs _ w bs a _ hbs hx).1
           · subst htk; cases qs <;> simp [Val.get?, Val.part?] at hx
-        have hyk := (hinv.own.nolin b a hcb hab xs ha xs[m.toNat] (List.getElem_mem hml)).2 e rfl
+        have hyk := (hinv.own.nolin b a hcb hab xs ha xs[m.toNat] (List.getElem_mem hml)).valOk rfl
         rw [List.forIn_cons]
         refine safe_bind _ _ s _ (fun x s' => s' = s ∧ x = .yield ⟨a, [m.toNat]⟩) ?_ ?_
         · unfold Safe

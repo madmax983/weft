@@ -142,7 +142,7 @@ theorem append_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
   obtain ⟨r, x, e, rfl, hir, hre, hfree, htg, hkr, hur, hix, hxe, hfx, hfx1, hux, hkl, hef⟩ := hok i0 hi0
   -- The receiver, its target and the buffer.
   obtain ⟨ar, _, har, hvr, hra0⟩ := hinv.vrefs r hir (by simp [hre])
-  obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk⟩ := vref_target hinv hre har hra0 htg
+  obtain ⟨b, ps, w, a, rfl, hbv, hga, hdw, hcb, hrb, hxk, k0, hwk0, hok0⟩ := vref_target hinv hre har hra0 htg
   have hab : a ∈ bufsAt s.heap b ∧ ∃ vs, s.heap[a]? = some (some (.list (some e) vs)) := by
     rcases hinv.own.treeC b hcb.isCell w hbv with ⟨bs, hbs⟩ | ⟨tk, htk⟩
     · rw [bufsAt_some hbv hbs]; exact get_vec_tree _ ps _ w bs a _ hbs hga
@@ -247,7 +247,8 @@ theorem append_step (env : Env) (tys : Tys) (bd : Body) (ca ia : CellAnn)
       fun u p q => by simp only [Cells.run, List.foldl_append], run_kill_use, run_kill_use]
   have hef2 : erefFree tys bd (((i0.run (stmtsInit blk blk.stmts.size)).run [.kill r]).run [.kill x]) = true :=
     erefFree_mono (erefFree_mono hef fun _ h => has_kill_of h) fun _ h => has_kill_of h
-  have hinv4 := inv_bufSet (ys := vs ++ ys) hinv3 hcb.isCell h3b hdw hab3 h3a hel hef2
+  have hinv4 := inv_bufSet (ys := vs ++ ys) hinv3 hcb.isCell h3b hdw hab3 h3a hel
+    (hinv3.own.tagsFlat hcb.isCell h3b hwk0 hok0) hef2
   rw [hi2] at hinv4
   let s4 := storeCell s3 a (.list (some e) (vs ++ ys))
   have hfr4 : s4.frames = .code f :: fs := by
