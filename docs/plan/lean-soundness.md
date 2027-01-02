@@ -3587,8 +3587,15 @@ of such a type had no shape class.
   `m10oc`, `mva`, `mvl1` to `mvl3` retargeted. The program fragment has 990 bodies (5
   more) and the scalar fragment 1252 (5 more).
 
-Next: NB part 4, references to heavy elements: a reference to a `Vec` of heavy elements,
-`&v[i]`, and the item references of parallel chains over a slice of heavy elements (the
+- NB part 4a: a receiver can refer to a `Vec` of heavy elements (`VTy.heavy` has a case
+  for a `Vec` with `elemH` elements), so `v.len()` of a `Vec<Vec<T>>` is in the fragment.
+  `vref_target` gives `ownOk` of the target shape only for flat elements; `Vec.push`,
+  `Vec.clear` and `Vec.append` ask for flat elements (`PushOk`, `ClearOk`, `AppendOk`).
+  Mutations `mnb10` to `mnb13`; `m6j`, `me3b`, `me3c`, `mvap2` retargeted. The scalar
+  fragment has 1256 bodies (4 more).
+
+Next: NB part 4b, references to heavy elements: `&v[i]`, and the item references of
+parallel chains over a slice of heavy elements (the
 `&(*env.0)` of a fan item closure reads an `&[T]` with a heavy `T`). A literal with no
 element has no tag, so an empty literal of a `Vec` is also for later.
 

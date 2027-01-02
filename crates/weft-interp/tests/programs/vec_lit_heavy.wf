@@ -8,11 +8,11 @@ fn main() / io {
     let a = [1, 2]
     let b = [3]
     let g = [a, b]
-    print("rows")
+    print("{g.len()} rows")
     let t = [7, 8, 9]
     let p = P { x: 1, tags: t }
     let ps = [p]
-    print("items")
+    print("{ps.len()} item")
     let q = (4, 5)
     let qs = [q, (6, 7)]
     print("{qs.len()} pairs")

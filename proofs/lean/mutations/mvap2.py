@@ -3,6 +3,6 @@
 import sys, pathlib
 p = pathlib.Path(sys.argv[1]) / "Weft/Safety/ProgCheck.lean"
 s = p.read_text()
-old = '         | some (.vec e) => vecOf tys bd x == some e\n'
+old = '         | some (.vec e) => decide e.flat && vecOf tys bd x == some e\n'
 assert s.count(old) == 1
-p.write_text(s.replace(old, '         | some (.vec e) => (vecOf tys bd x).isSome\n'))
+p.write_text(s.replace(old, '         | some (.vec e) => decide e.flat && (vecOf tys bd x).isSome\n'))
