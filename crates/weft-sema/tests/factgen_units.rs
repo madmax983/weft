@@ -1590,6 +1590,9 @@ fn template_of(label: &str) -> Option<(&'static [&'static str], &'static [&'stat
             ],
             &[],
         ),
+        // A generic callee moves a value of its type parameter: the value has
+        // a graph of its own (`factgen::generic::moved_value`, program 506).
+        "moved" => (&["cfg_edge", "rebound_at", "moved_at"], &[]),
         "resume frame end (abort)" => (&["cfg_edge", "unwound_at"], &[]),
         "fork frame end (abort)" => (&["cfg_edge", "scope_end", "unwound_at"], &[]),
         // Tasks (plan stage F18, `docs/ir.md` 6.4). `Main` of a `scope`:

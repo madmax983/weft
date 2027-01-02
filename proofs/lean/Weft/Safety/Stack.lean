@@ -327,6 +327,14 @@ def NoKidsE (env : Env) : Prop :=
   NoSpawnE env ∧ ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd →
     NoScopeTerm bd ∧ ∀ l, upvarL bd l = false
 
+/-- No body of the program has an upvar local (stage UL). A clause that sleeps needs it:
+the frames that an interrupt of the sleep unwinds have no lent cell (P6 part 2). -/
+def NoUpE (env : Env) : Prop :=
+  ∀ (b : BodyId) (bd : Body), env.prog.bodies[b]? = some bd → ∀ l, upvarL bd l = false
+
+/-- `NoKidsE` has the part `NoUpE`. -/
+theorem NoKidsE.up {env : Env} (h : NoKidsE env) : NoUpE env := fun b bd hb => (h.2 b bd hb).2
+
 theorem NoKidsE.noScopes {env : Env} {B : BodyId → Prop} (h : NoKidsE env) : NoScopes env B :=
   fun b bd _ hb => ⟨(h.2 b bd hb).1, h.1 b bd hb⟩
 
@@ -335,15 +343,15 @@ theorem NoKidsE.noUp {env : Env} (h : NoKidsE env) {b : BodyId} {bd : Body}
     (hb : env.prog.bodies[b]? = some bd) (l : LocalId) : upvarL bd l = false :=
   (h.2 b bd hb).2 l
 
-/-- A frame of an unwinding in a program of `NoKidsE` has no lent local (stage UL). -/
+/-- A frame of an unwinding in a program of `NoUpE` has no lent local (stage UL). -/
 theorem FrameU.lent_nil {env : Env} {s : State} {f : Frame} (h : FrameU env s f)
-    (hk : NoKidsE env) : f.lent = [] := by
+    (hk : NoUpE env) : f.lent = [] := by
   obtain ⟨bd, hb, -⟩ := h.body
   cases e : f.lent with
   | nil => rfl
   | cons l ls =>
     have := h.lent bd hb l (by rw [e]; exact List.mem_cons_self ..)
-    rw [hk.noUp hb l] at this; cases this
+    rw [hk _ _ hb l] at this; cases this
 
 /-- The second form of a call of `sleep` in a clause (U5g.7 part 3): the call ends the
 entry block `b` (block 0), whose statements are `Live` statements of locals that are not
@@ -362,15 +370,15 @@ def SleepPad (bd : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Pr
 /-- Block `b` of clause body `bd` calls `sleep` and goes on at a block `nn` after it in
 `P` (U5g.7 part 2). The block has no pad and each local of the body is a local that the
 unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
-frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). The program has one task
-and no scope (`NoKidsE`). -/
+frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). No body of the program
+has an upvar local (`NoUpE`). The program can spawn and make scopes (P6). -/
 def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
     (b : BlockId) (blk : Block) : Prop :=
   ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ SleepPad bd b blk args) ∧
     ia[b]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
-    b < nn ∧ P nn ∧ NoKidsE env
+    b < nn ∧ P nn ∧ NoUpE env
 
 theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
     {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by
@@ -1474,6 +1482,13 @@ def lastBody (fs : List SFrame) : Option BodyId :=
   match fs.getLast? with
   | some (.code g) => some g.body
   | _ => none
+
+theorem lastBody_app {A fs : List SFrame} (h : fs ≠ []) : lastBody (A ++ fs) = lastBody fs := by
+  unfold lastBody
+  rw [List.getLast?_append]
+  cases e : fs.getLast? with
+  | none => simp [List.getLast?_eq_none_iff] at e; exact absurd e h
+  | some x => rfl
 
 theorem lastBody_suffix (A : List SFrame) (g : Frame) (fs : List SFrame) :
     lastBody (A ++ (.code g :: fs)) = lastBody (.code g :: fs) := by
@@ -5221,6 +5236,28 @@ theorem ChainF.rootFits_re {env : Env} {tys : Tys} {B : BodyId → Prop}
     show SFrame.code g :: .code g1 :: fs = [SFrame.code g] ++ .code g1 :: fs from rfl,
     lastBody_suffix]
 
+/-- `rootFits_re` where the new state can also have no bottom body (U5g.3 part A4: the
+record of a task whose stack is one unwinding). -/
+theorem rootFits_re3 {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {g : Frame} {ws : List SFrame}
+    {he : HEnv} (hc : Chain env tys B ann s g.body he ws)
+    (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: ws) ∨ RootOf s' = none)
+    (h : RootFits s (botBody g.body ws)) : RootFits s' (botBody g.body ws) := by
+  rcases hro with e | e | e
+  · exact rootFits_re hc (.inl e) h
+  · exact rootFits_re hc (.inr e) h
+  · intro x hx; rw [e] at hx; cases hx
+
+theorem ChainF.rootFits_re3 {env : Env} {tys : Tys} {B : BodyId → Prop}
+    {ann : BodyId → CellAnn × CellAnn} {s s' : State} {g : Frame} {ws : List SFrame}
+    {he : HEnv} (hc : ChainF env tys B ann s g.body he ws)
+    (hro : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: ws) ∨ RootOf s' = none)
+    (h : RootFits s (botBody g.body ws)) : RootFits s' (botBody g.body ws) := by
+  rcases hro with e | e | e
+  · exact hc.rootFits_re (.inl e) h
+  · exact hc.rootFits_re (.inr e) h
+  · intro x hx; rw [e] at hx; cases hx
+
 /-- `ChainF` holds in a new state where the cells of its frames keep their values and the
 fresh records stay fresh (`chain_keep`, stage N). -/
 theorem ChainF.keep {env : Env} {tys : Tys} {B : BodyId → Prop}
@@ -5273,7 +5310,7 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
     (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs))
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs) ∨ RootOf s' = none)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hob : OthersHoldB s s' := by others_heapB) :
     Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
@@ -5299,16 +5336,16 @@ theorem fresh_below {env : Env} {tys : Tys} {B : BodyId → Prop}
       (fun w hw => hsub w (hgL w hw)) (fun w hw => hlk w (hgL w hw)) hct hsco,
     chain_keep (hob := hob) fs g.body g.henv hcg (fun w hw => hh w (hfL w hw)) hkc hks hown
       (fun w hw => hsub w (hfL w hw)) (fun w hw => hlk w (hfL w hw)) hct hnid
-      (fun _ _ h => h.keep hcs) hsco (rootFits_re hcg hrt),
+      (fun _ _ h => h.keep hcs) hsco (rootFits_re3 hcg hrt),
     ⟨r', hk', ?_, hr2, hr1⟩, ?_,
     hpk.imp (fun ⟨hpk, hi⟩ => ⟨parked_keep (hob := hob) f0 _ vk hpk hh hkc hks hown hsub hlk hct hsco,
         fun p hp => Nat.lt_of_lt_of_le (hi p hp) hnid⟩)
       (fun ⟨hw0, hx⟩ => ⟨dropT_keep (hob := hob) f0 _ hw0 hh hkc hks hown hsub hlk hct hsco, hx⟩),
     hcq.keep (hob := hob) (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw)) hct hnid
-      (fun _ _ h => h.keep hcs) hsco (hcq.rootFits_re (hrt.imp id fun e => by
+      (fun _ _ h => h.keep hcs) hsco (hcq.rootFits_re3 (hrt.imp id (Or.imp (fun e => by
         rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
-          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))
+          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]) id)))
       hsz fun _ _ _ h => h.keep hcs⟩
   · rcases hr3 with e | ⟨hne, -⟩
     · rw [e, hrst]
@@ -5397,7 +5434,7 @@ theorem fresh_belowO {env : Env} {tys : Tys} {B : BodyId → Prop}
     (hlk : ∀ w ∈ SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs), ∀ (l : LocalId)
       (a : Addr), w.cellOf l = some a → LinKeepAt s s' a)
     (hcs : ContsSame s s') (hnid : s.nextId ≤ s'.nextId) (hsco : ScopesKeep s s')
-    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs))
+    (hrt : RootOf s' = RootOf s ∨ RootOf s' = lastBody (.code g :: fs) ∨ RootOf s' = none)
     (hsz : s.sims.size ≤ s'.sims.size := by sims_le)
     (hob : OthersHoldB s s' := by others_heapB) :
     Waits env tys B ann s' g fs b ∧ Chain env tys B ann s' g.body g.henv fs ∧
@@ -5418,9 +5455,9 @@ theorem fresh_belowO {env : Env} {tys : Tys} {B : BodyId → Prop}
     chain_keep (hob := hob) _ f0.body f0.henv hcq (fun w hw => hh w (hQL w hw)) hkc hks hown
       (fun w hw => hsub w (hQL w hw)) (fun w hw => hlk w (hQL w hw))
       (Nat.le_of_eq hcs.size.symm) hnid
-      (fun _ _ h => h.keep hcs) hsco (rootFits_re hcq (hrt.imp id fun e => by
+      (fun _ _ h => h.keep hcs) hsco (rootFits_re3 hcq (hrt.imp id (Or.imp (fun e => by
         rw [e, show SFrame.code f0 :: (Q ++ .handle i c o :: .code g :: fs) =
-          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]))⟩
+          (SFrame.code f0 :: Q ++ [.handle i c o]) ++ (.code g :: fs) by simp, lastBody_suffix]) id)))⟩
 
 /-- A list `Q ++ .handle i c o :: L` that starts with a clause mark has this mark at the
 head of `Q` (stage N). -/

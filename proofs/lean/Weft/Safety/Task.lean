@@ -971,8 +971,18 @@ def Simmed (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellA
   (StackInv0 env tys B ann s ∧ AtSimC env tys B ann s) ∧
     (StackInv0 env tys B ann s' ∧ NoFresh s' ∧ SimAdd s s') ∧ OthersStep s s'
 
+/-- A step at a call of `sleep` in a clause with a fresh continuation after which a mark
+fires or a cancel aborts the task (U5g.3, P6): the state is the start of the unwinding of
+`FreshW`, whose first step can wait for children. -/
+def FreshSt (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAnn × CellAnn)
+    (s s' : State) : Prop :=
+  (FreshW env tys B ann s' ∧ Steady s s') ∧
+    (OthersKept s s' ∧ Others s' ∧ BgKeepG (TemplOut env tys B ann) s s' ∧ MarkFrom s s') ∧
+    s'.flow = s.flow
+
 /-- A step of a task whose stack is of the fragment has no UB. After it, the stack is
-of the fragment again, the task has ended with no frame, or the task sleeps. -/
+of the fragment again, the task has ended with no frame, or the task sleeps, or the task
+starts an unwinding of `FreshW`. -/
 theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     (ann : BodyId → CellAnn × CellAnn) (hP : ProgFrag env tys B ann) (s : State)
     (hs : StackInv env tys B ann s) (t : Weft.Sem.Task)
@@ -993,12 +1003,12 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
             UnwTH env tys B ann s')) ∨
         (Ended (ResFitsR env tys B s) s s' ∧ EndKeep s s') ∨
         Slept env tys B ann s s' ∨ Waited env tys B ann s s' ∨ Timed env tys B ann s s' ∨
-          Simmed env tys B ann s s' := by
+          Simmed env tys B ann s s' ∨ FreshSt env tys B ann s s' := by
   have hca : t.cancel = true → AllAbort env tys B := fun h => (hcs h).1
   by_cases hsm : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtSimC env tys B ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := hsm
     exact safe_mono _ s _ _ (sim_step env tys B ann hP s h0 hnf hat t ht hsw hO) fun _ _ h =>
-      .inr (.inr (.inr (.inr (.inr ⟨⟨h0, hat⟩, h⟩))))
+      .inr (.inr (.inr (.inr (.inr (.inl ⟨⟨h0, hat⟩, h⟩)))))
   by_cases htc : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtTimeoutC env tys B ann s
   · obtain ⟨⟨h0, hnf⟩, hat⟩ := htc
     exact safe_mono _ s _ _ (timeout_step env tys B ann hP s h0 hnf hat hO) fun _ _ h =>
@@ -1016,15 +1026,11 @@ theorem task_step (env : Env) (tys : Tys) (B : BodyId → Prop)
       ¬ ∀ f ws, s.frames = .code f :: ws → ∀ bd blk, env.prog.bodies[f.body]? = some bd →
         bd.blocks[f.block]? = some blk → f.stmt < blk.stmts.size
   · obtain ⟨hf, hat, hk0⟩ := hfz
-    refine safe_mono _ s _ _ (sleep_fresh_step env tys B ann hP s hf hat hk0 t ht
-      (fun hn => by
-        cases hcn : t.cancel
-        · rfl
-        · exact ((hcs hcn).2 (hsc.resolve_right fun h => h.2 hn)).elim) hso hO) ?_
+    refine safe_mono _ s _ _ (sleep_fresh_step env tys B ann hP s hf hat hk0 t ht hca hso hO) ?_
     rintro _ s' (⟨W, ms, hW, rfl, hv⟩ | h)
     · exact .inr (.inr (.inl ⟨W, ms, t, .inr hW, ht, rfl, hv⟩))
-    · exact .inl ⟨⟨.ofTF h.1.1, h.1.2.steady⟩,
-        others_okT hO hT h.2 h.1.2.steady, .inl h.1.2.flow⟩
+    · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨⟨h.1.1, h.1.2.steady⟩,
+        others_okT hO hT h.2 h.1.2.steady, h.1.2.flow⟩)))))
   by_cases hwt : (StackInv0 env tys B ann s ∧ NoFresh s) ∧ AtWaitB env s
   · obtain ⟨⟨h0, hnf⟩, hw⟩ := hwt
     refine safe_mono _ s _ _ (wait_step env tys B ann hP s h0 hnf hw t ht hca hso hO) ?_

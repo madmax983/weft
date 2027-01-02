@@ -144,7 +144,7 @@ theorem wake_coreU {env : Env} {tys : Tys} {B : BodyId → Prop}
     · subst ejk
       refine ⟨{ wokeTask .unit t with worker := A, simWorker := B },
         by rw [hT]; simp, ?_, .inr (.inl ⟨rfl, hasl.1, .inl (.inl rfl), hasl.2.seq (e.view hS.cur j)⟩),
-          fun hf => sleepF_seq (hHF0 (hf.of_conts e.conts)) (e.view hS.cur j)⟩
+          fun hf => SleepFW.seq (hHF0 (hf.of_conts e.conts)) (e.view hS.cur j)⟩
       obtain ⟨h1, h2, ⟨h3, h4⟩, h5, h6⟩ := hok
       exact ⟨h1, h2, ⟨h3.mono (by sims_le), hB h4⟩, h5, h6⟩
     · refine taskInv_rec (hS.task k (e.size ▸ hk) hX) (e.view hS.cur k) fun t1 ht1 => ⟨t1, ?_, ⟨rfl, rfl, rfl,
@@ -320,7 +320,7 @@ theorem AdvJ.expire {env : Env} {tys : Tys} {B : BodyId → Prop}
       (by rw [tv_scopes]; exact .refl _)
   · rw [show TaskView (withRest { X with expired := E } KL) k = _ from
       taskView_exp (withRest X KL) E (withRest X KL).scopes k]
-    exact sleepF_exp (hHF hf) E (by rw [tv_scopes]; exact .refl _)
+    exact SleepFW.exp (hHF hf) E (by rw [tv_scopes]; exact .refl _)
 
 /-- A wake timer fires: it wakes its task, or the task does not wait for it. -/
 theorem advJ_wake {env : Env} {tys : Tys} {B : BodyId → Prop}

@@ -1,0 +1,70 @@
+// Hole hunt round 82.
+//
+// `clearer` performs `g` and clears the list that the handler gives back. The
+// handler is in `main`, and the list can be the one that `main` gives to a
+// callee. So a closure of that callee that calls `clearer` can change the
+// argument, and the caller, which knows both, checks it.
+effect G { fn g() -> &Vec<u64> }
+
+fn clearer() / G { g().clear() }
+
+fn reader() / G { print(g().len()) }
+
+fn holds_a_part(e: &Vec<u64>) / G {
+    let r = &e[0]
+    let h = || clearer()
+    h()
+    print(r)
+}
+
+fn has_a_task(e: &Vec<u64>) / G, async {
+    scope { s =>
+        s.spawn(|| print(e.len()))
+        let h = || clearer()
+        h()
+    }
+}
+
+fn a_task_writes(e: &Vec<u64>) / G, async, mut(e) {
+    scope { s =>
+        s.spawn(|| e.push(1))
+        let h = || reader()
+        h()
+    }
+}
+
+fn the_same_list() {
+    let x: Vec<u64> = [1]
+    handle G { fn g() { resume(&x) } } in {
+        holds_a_part(&x) //~ W0312
+    }
+}
+
+fn the_same_list_and_a_task() / async {
+    let x: Vec<u64> = [1]
+    handle G { fn g() { resume(&x) } } in {
+        has_a_task(&x) //~ W0312
+    }
+}
+
+fn a_read_next_to_a_task() / async {
+    let x: Vec<u64> = [1]
+    handle G { fn g() { resume(&x) } } in {
+        a_task_writes(&x) //~ W0312
+    }
+}
+
+// The handler gives back another list.
+fn another_list() / async {
+    let x: Vec<u64> = [1]
+    let y: Vec<u64> = [2]
+    handle G { fn g() { resume(&y) } } in {
+        holds_a_part(&x)
+        has_a_task(&x)
+        a_task_writes(&x)
+    }
+}
+
+fn main() / async {
+    another_list()
+}

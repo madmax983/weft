@@ -3817,6 +3817,7 @@ pub fn call(
     // The results that the callee holds across code of a caller (part
     // `held_results`, plan stage R0z GENERIC).
     held_results_at(em, main, &out, targs, (at, &callee))?;
+    held_over_at(em, main, (&out, &decl.params), targs, (at, &callee));
     gret_puts(em, main, st, &out, args)?;
     if decl.intrinsic == Some(weft_ir::Intrinsic::SimRun) {
         sim_run(em, nodes, at);
@@ -3996,6 +3997,21 @@ pub fn call(
         task_captures(em, (st, block, main), t, &fns, &[])?;
         for f in &fns {
             kept_value(em, (block, main), (t, None), f);
+        }
+    }
+    // A value of a type parameter in `relocates`: the callee moves it, and a
+    // `!Move` type argument is W0604 (issue #54). An argument of the type
+    // parameter moves at the call, with its own error.
+    for &j in &sum.relocates {
+        let Some(&targ) = targs.get(j as usize) else {
+            continue;
+        };
+        let given = args.iter().zip(&decl.params).any(|(op, &pt)| {
+            matches!(op, Operand::Move(_))
+                && crate::props::ir_immovable_params(em.tys, pt).contains(&j)
+        });
+        if !given {
+            super::generic::moved_value(em.facts, em.tys, at, &callee, targ);
         }
     }
     // A linear closure that goes to a parameter of a type that is not
@@ -4186,6 +4202,76 @@ fn code_drops(
         }
     }
     Ok(false)
+}
+
+/// The check of the part `held_over` of the callee at the call node `main`
+/// (hole hunt round 84), with the type arguments `targs` of the call.
+///
+/// The callee holds a value of a type parameter while it runs a value of
+/// `main` that can abort or resume more than once. A linear value then needs
+/// its `on abort` (W0602), and a `!Move` value has W0503. A variable of the
+/// value has a node of its own with the abort and the `multi` of `main`. A
+/// value that an argument gives has its check in [`held_args`], but for a
+/// value of the interface of the body.
+///
+/// If the value that runs is a value of the interface of the body, the body
+/// does not know it: for a type that names a type parameter, a caller of the
+/// body checks it (`Handlers::over_at`).
+fn held_over_at(
+    em: &mut Em<'_>,
+    main: NodeId,
+    (out, params): (&transfer::CallOut, &[weft_ir::TyId]),
+    targs: &[weft_ir::TyId],
+    (at, callee): (Span, &str),
+) {
+    let mut of: std::collections::BTreeMap<u32, BTreeSet<(u32, bool)>> =
+        std::collections::BTreeMap::new();
+    for &(j, key) in &out.summary.held_over {
+        of.entry(j).or_default().insert(key);
+    }
+    for (j, keys) in of {
+        let given = params
+            .iter()
+            .any(|&t| crate::props::ir_part_linear_params(em.tys, t).contains(&j));
+        let Some(&targ) = targs.get(j as usize) else {
+            continue;
+        };
+        // A value of `main` that runs there can abort, or resume more than
+        // once.
+        let (mut aborts, mut again) = (false, false);
+        let mut ups = BTreeSet::new();
+        for k in transfer::reached_by(&out.ran, &|k| keys.contains(&k)) {
+            let Some(app) = out.apps.get(k) else {
+                continue;
+            };
+            let sum = &app.summary;
+            if let Some(r) = &app.run {
+                ups.insert((r.param, r.capture));
+            }
+            let open = app.run.is_some() || app.code || !sum.performs.is_empty();
+            aborts |= open || sum.can_abort();
+            again |= open || sum.multi || sum.unknown_multi;
+        }
+        let up = !ups.is_empty() && em.tys.mentions_param(targ);
+        if !(aborts || again) || (given && !up) {
+            continue;
+        }
+        let name = "temporary".to_string();
+        let v = if again {
+            super::generic::held_var(em.facts, em.tys, at, (name, true), targ)
+        } else {
+            let temp = weft_facts::VarKind::Temp;
+            super::generic::linear_var(em.facts, em.tys, at, name, temp, targ)
+        };
+        let Some(v) = v else {
+            continue;
+        };
+        let a = super::generic::held_node(em.facts, at, v, callee);
+        em.holders.held_like(a, main);
+        em.hx
+            .over_at
+            .extend(ups.into_iter().map(|(i, capture)| (i, capture, a)));
+    }
 }
 
 /// The check of the part `held_results` of the callee at the call node
@@ -4537,8 +4623,8 @@ fn held_args(
             .collect();
         if given.is_empty() {
             let how = super::generic::held_how(sum, j);
-            if how != (false, false) {
-                super::generic::held_across(
+            if how.abort || how.multi {
+                let a = super::generic::held_across(
                     em.facts,
                     em.tys,
                     at,
@@ -4546,6 +4632,11 @@ fn held_args(
                     targ,
                     how,
                 );
+                // A caller of a generic body checks the abort that the
+                // callee catches too (hole hunt round 85).
+                if sum.lost.contains(&j) {
+                    em.hx.lost_at.extend(a);
+                }
             }
             continue;
         }
@@ -5468,6 +5559,71 @@ fn rest_tasks(em: &mut Em<'_>, main: NodeId, app: &transfer::Applied) {
     }
 }
 
+/// The function values that a callee gives to its run of the value of `app`
+/// at the call node `main` (`Applied::given_reads`, hole hunt round 83).
+///
+/// A value of the interface of the body: its caller checks them
+/// (`Handlers::given_up`). A value that runs its argument in a task of a
+/// scope of its maker: the task has the places of the given value, and it
+/// runs at the code of the callee after the run. If this code changes the
+/// places (`Applied::given_race`), the frame of the callee stands for them.
+fn given_places(em: &mut Em<'_>, main: NodeId, ret: Option<NodeId>, app: &transfer::Applied) {
+    if !app.given_race && app.given_writes.is_empty() && app.given_reads.is_empty() {
+        return;
+    }
+    if let Some(r) = &app.run {
+        em.hx.given_up.push(crate::analysis::tasks::RawDuring {
+            param: r.param,
+            capture: r.capture,
+            given_writes: app.given_writes.iter().copied().collect(),
+            given_reads: app.given_reads.iter().copied().collect(),
+            given_race: app.given_race,
+            ..crate::analysis::tasks::RawDuring::default()
+        });
+        // This body can change the places after the call
+        // (`let h = || g(|| print(n)); h(); n += 1`).
+        if let Some(ret) = ret {
+            em.hx.given_values.push(crate::analysis::tasks::GivenValue {
+                task: None,
+                writes: app.given_writes.clone(),
+                reads: app.given_reads.clone(),
+                main,
+                ret,
+            });
+        }
+    }
+    let runs = app.summary.runs.iter().filter(|r| !r.capture);
+    let sites: BTreeSet<u32> = runs.flat_map(|r| r.how.tasks.iter().copied()).collect();
+    for site in sites {
+        if app.summary.tasks_ended.contains(&site) && !app.rest_caught {
+            continue;
+        }
+        let Some(&task) = em.hx.task_ids.get(&weft_ir::SpawnId(site)) else {
+            continue;
+        };
+        em.facts
+            .task_writes
+            .extend(app.given_writes.iter().map(|&q| (task, q)));
+        em.facts
+            .task_reads
+            .extend(app.given_reads.iter().map(|&q| (task, q)));
+        let mut writes = app.rest_writes.clone();
+        if app.given_race {
+            let frame = em
+                .facts
+                .add_root("a local of the callee", weft_facts::RootKind::Local);
+            em.facts.task_reads.push((task, frame));
+            writes.push(frame);
+        }
+        em.hx.rest_tasks.push(RestTask {
+            main,
+            task,
+            writes,
+            reads: app.rest_reads.clone(),
+        });
+    }
+}
+
 /// The changes of a callee after it runs the value of `app` at the call node
 /// `main`, against the references that the value keeps across a `multi`
 /// operation (hole hunt round 25).
@@ -6283,6 +6439,17 @@ fn call_tasks(
             (slot.many && slot.seq && !slot.foreign) || (via_twice && (slot.via_only || slot.seq));
         let first_start = if seq && !slot.twice { d } else { s };
         em.facts.spawned_at.push((t, first_start));
+        // Code of a caller gets the value: it can run it as a task of a scope
+        // of its maker, after the call (hole hunt round 83).
+        if let Some(ret) = nodes.ret.filter(|_| slot.foreign || slot.via_only) {
+            em.hx.given_values.push(crate::analysis::tasks::GivenValue {
+                task: Some(t),
+                writes: Vec::new(),
+                reads: Vec::new(),
+                main: nodes.main,
+                ret,
+            });
+        }
         // The task can run while the call waits at an operation (follow-up
         // F19.5): a clause of a local handler, a handler of a caller.
         if em.in_task.is_none() {
@@ -7518,6 +7685,23 @@ fn emit_apps(
             }
             if first {
                 rest_tasks(em, main, app);
+                given_places(em, main, nodes.ret, app);
+                // A value of the interface of this body: the caller knows its
+                // places (`Run::via`).
+                if let Some(ret) = nodes
+                    .ret
+                    .filter(|_| app.to_code && app.run.is_none() && em.in_task.is_none())
+                {
+                    let (writes, reads) = places_since(em.facts, (mutated, lent, read), |_| true);
+                    let value = crate::analysis::tasks::GivenValue {
+                        task: None,
+                        writes,
+                        reads,
+                        main,
+                        ret,
+                    };
+                    em.hx.given_values.push(value);
+                }
                 rest_copies(em, main, app, apps)?;
                 held_over(em, main, app, at)?;
                 held_runs(em, main, app, at);
@@ -10062,7 +10246,11 @@ fn held_result(em: &mut Em<'_>, main: NodeId, what: &str, t: TyId, v: &crate::an
     };
     let name = "a task result".to_string();
     if ir_props(em.tys, t).linear {
-        super::generic::held_across(em.facts, em.tys, at, (name, what), t, (true, false));
+        let how = super::generic::HeldHow {
+            abort: true,
+            ..Default::default()
+        };
+        super::generic::held_across(em.facts, em.tys, at, (name, what), t, how);
     } else if v
         .fns
         .iter()

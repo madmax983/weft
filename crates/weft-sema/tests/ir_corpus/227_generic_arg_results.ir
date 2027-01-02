@@ -88,7 +88,7 @@ body b4: fn pick; cap_env e0; unwind_exit bb3
 body b5: fn pick_some; cap_env e0; unwind_exit bb4
   _0: Option<T0> (Return)
   _1: fn() -> T0 (Param(0) `f`)
-  _2: T0 (Temp(Operand))
+  _2: T0 (Temp(Operand), in place)
   bb0:
     Live(_2)
     _2 = call (copy _1)() / e0 -> [bb1, unwind: bb2]
@@ -112,7 +112,7 @@ body b5: fn pick_some; cap_env e0; unwind_exit bb4
 body b6: fn pick_box; cap_env e0; unwind_exit bb4
   _0: Bx<T0> (Return)
   _1: fn() -> T0 (Param(0) `f`)
-  _2: T0 (Temp(Operand))
+  _2: T0 (Temp(Operand), in place)
   bb0:
     Live(_2)
     _2 = call (copy _1)() / e0 -> [bb1, unwind: bb2]
