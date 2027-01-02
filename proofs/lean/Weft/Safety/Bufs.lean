@@ -2107,6 +2107,14 @@ elements are flat (`OwnInv.flat`). -/
 def TagsFlat (h : Array (Option Val)) (bs : List Addr) : Prop :=
   ∀ y ∈ bs, ∀ {t : Option VTy} xs, h[y]? = some (some (.list t xs)) → ∀ k, t = some k → k.noVec = true
 
+/-- The buffers `bx` hold elements of `ElemOk` (stage NB): flat elements, or heavy elements of
+a heavy tag. -/
+def BufsOk (s : State) (bx : List Addr) : Prop :=
+  ∀ y ∈ bx, ∀ {t : Option VTy} xs, s.heap[y]? = some (some (.list t xs)) → ∀ z ∈ xs, ElemOk t z
+
+theorem BufsFlat.ok {s : State} {bx : List Addr} (h : BufsFlat s bx) : BufsOk s bx :=
+  fun y hy _ xs hxs z hz => (h y hy xs hxs z hz).ok
+
 theorem BufsFlat.flat {s : State} {bx : List Addr} (h : BufsFlat s bx) :
     ∀ y ∈ bx, ∀ {t : Option VTy} xs, s.heap[y]? = some (some (.list t xs)) → ∀ z ∈ xs, Flat z :=
   fun y hy _ xs hxs z hz => noLinD_data _ _ (h y hy xs hxs z hz).1

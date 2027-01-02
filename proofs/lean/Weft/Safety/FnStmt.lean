@@ -396,7 +396,7 @@ def CapPre (tys : Tys) (bd : Body) (f : Frame) (i : Cells) (p : Capture × Opera
     upvarL bd r = false ∧ ∀ y ∈ (targets tys bd).getD r [], ownOf tys bd y = none) ∨
   (p.1.mode = .ByMove ∧ ∃ r, p.2 = .Move ⟨r, #[]⟩ ∧ (vecOf tys bd r).isSome = true ∧
     keptL bd r = false ∧ freeOf (targets tys bd) i r = true ∧ i.has r = true ∧
-    upvarL bd r = false) ∨
+    upvarL bd r = false ∧ vecFlatL tys bd r = true) ∨
   (p.1.mode = .Cap ∧ ∃ x e, p.2 = .Copy ⟨x, #[]⟩ ∧ kindOf tys bd x = some (.cap e) ∧
     i.has x = true)
 
@@ -638,7 +638,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       ∀ os, OwnLoose s os → OwnLoose (capStep f p s).1 (os ++ capOwn1 f p s) := by
   obtain ⟨cap, o⟩ := p
   rcases hp with ⟨hm, x, a, rfl, hxa, hk, hux⟩ | ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur, hno⟩ |
-    ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur⟩ | ⟨hm, x, e, rfl, hk, hxi⟩
+    ⟨hm, r, rfl, hrv, hkl, hfree, hri, hur, hvf⟩ | ⟨hm, x, e, rfl, hk, hxi⟩
   rotate_left 3
   · -- A `Cap` capture: copy the value of `x` to a new capture cell (step K3).
     replace hm : cap.mode = .Cap := hm
@@ -972,7 +972,7 @@ theorem inv_capStep {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cells
       rw [Array.size_push]; exact Nat.lt_succ_of_lt (hlt1 a ha)
     · rw [hS]
       exact ownLoose_move hinv.own hos (isCell_top hinv.top har) hasz hlt hinv.ksz hv
-        (vecOf_tagFlat tys bd r)
+        (vecOf_tagFlat tys bd r (vecFlatL_spec hvf))
 
 theorem has_run_capOp {tys : Tys} {bd : Body} {f : Frame} {i : Cells} {p : Capture × Operand}
     (hp : CapPre tys bd f i p) {y : LocalId} (hy : i.has y = true) (hm : y ∉ p.2.moved) :
@@ -1027,7 +1027,7 @@ theorem inv_capFold {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
           List.mem_flatMap.mpr ⟨q, hq, by rw [ho]; simp [Operand.moved]⟩
         exact hnd'.2.2 r hr r hr' rfl
       rcases hpre q (List.mem_cons_of_mem _ hq) with h | ⟨hm, r, ho, hrv, hkl, hfree, hri, hur⟩ |
-        ⟨hm, r, ho, hrv, hkl, hfree, hri, hur⟩ | ⟨hm, x, e, ho, hk, hxi⟩
+        ⟨hm, r, ho, hrv, hkl, hfree, hri, hur, hvf⟩ | ⟨hm, x, e, ho, hk, hxi⟩
       rotate_left 3
       · refine .inr (.inr (.inr ⟨hm, x, e, ho, hk, has_run_capOp hpp hxi fun hx => ?_⟩))
         -- A moved local of `p` is a receiver or a `Vec` local, not a capability local.
@@ -1042,7 +1042,7 @@ theorem inv_capFold {tys : Tys} {bd : Body} {f : Frame} {c : Cells} :
       · exact .inr (.inl ⟨hm, r, ho, hrv, hkl, freeOf_mono hfree hi1,
           has_run_capOp hpp hri (hmv r ho), hur⟩)
       · exact .inr (.inr (.inl ⟨hm, r, ho, hrv, hkl, freeOf_mono hfree hi1,
-          has_run_capOp hpp hri (hmv r ho), hur⟩))
+          has_run_capOp hpp hri (hmv r ho), hur, hvf⟩))
     obtain ⟨h2, hf2, hc2, hj2, hi2, hk2, ho2⟩ :=
       inv_capFold L _ _ h1 hlt1 hpre' hnd'.2.1
     have hrun : i.run ((p :: L).flatMap (fun p => p.2.initOps)) =
@@ -1158,7 +1158,7 @@ theorem fn_store_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cell
     · obtain ⟨bx, hbx, hn, hd, ho, hcf⟩ := hol c' cs os e rfl
       exact own_store h.own (isCell_top h.top ha) hasz
         (.inl (by simp only [treeDepth, treeBufs_closure]; exact hbx)) hn
-        (fun a' ha' _ => hd a' ha') ho hcf.1 (linOk_none rfl) hcf.2
+        (fun a' ha' _ => hd a' ha') ho hcf.1 (linOk_none rfl) hcf.2.ok
   refine ⟨topIs_storeCell s f a r h.top, h.noEnv, ?_, h.distinct, h.cell, ?_, ?_,
     by simpa [storeCell] using h.ksz, by rw [size_run]; exact h.fsz,
     by rw [size_run]; exact h.csz, hown,
@@ -1455,11 +1455,12 @@ theorem fn_rv_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame} {
             exact .inr (.inl ⟨hk, r, hr, by simp [hre], hkl, hfr, hi, hur, hno⟩)
           · have := hmj'.mpr ⟨e, hfe⟩; rw [hk] at this; cases this
         · rcases cloOpsOk_at hops j hjo with ⟨x', e, he, -⟩ | ⟨r', e, he, -, -, -, -, hfe, -, -⟩ |
-            ⟨r', e, he, hi, hkl, hur, hfr, -, hve⟩
+            ⟨r', e, he, hi, hkl, hur, hfr, hfe', hve⟩
           · rw [hr, he] at h2; cases h2
           · obtain ⟨e', he'⟩ := hmj'.mp hk; rw [hfe] at he'; cases he'
           · rw [hr, he] at h2; cases h2
-            exact .inr (.inr (.inl ⟨hk, r, hr, by simp [hve], hkl, hfr, hi, hur⟩))
+            exact .inr (.inr (.inl ⟨hk, r, hr, by simp [hve], hkl, hfr, hi, hur,
+              by simp [vecFlatL, hve, envField_vec_flat hfe']⟩))
       have hnd : ((d.captures.toList.zip ops.toList).flatMap (fun p => p.2.moved)).Nodup := by
         have := cloOpsOk_nodup hops
         rw [← hsnd, List.flatMap_map] at this

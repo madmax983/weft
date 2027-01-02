@@ -304,7 +304,7 @@ def argsTypedB (tys : Tys) (bd cb : Body) :
        px.isEmpty && i.has x && !prot.contains x && freeOf (targets tys bd) i x &&
          !upvarL bd x &&
          (match vecOf tys bd x with
-          | some e => vecOf tys cb l == some e
+          | some e => vecOf tys cb l == some e && decide e.flat
           | none => false) &&
          argsTypedB tys bd cb prot (i.run o.initOps) os ls
      | _ => false) ||
@@ -406,7 +406,8 @@ theorem argsTypedB_sound (tys : Tys) (bd cb : Body) :
         subst hp'
         split at hv
         · rename_i e he
-          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, by simpa using hv, hfree, hux,
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
+          exact Or.inr (Or.inr (Or.inl ⟨x, e, rfl, hx, by simpa using hxp, he, hv.1, hv.2, hfree, hux,
             argsTypedB_sound tys bd cb os ls _ _ ht⟩))
         · cases hv
       · cases h

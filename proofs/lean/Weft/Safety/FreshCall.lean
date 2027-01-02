@@ -593,7 +593,7 @@ theorem stack_returnC (env : Env) (tys : Tys) (B : BodyId → Prop)
         treeBufs_congr _ _ _ _ _ hbx fun y hy => hkeep y (hout y hy).1 (Or.inl hy)
       refine store_vec_inv h1 l b hbc e hel hlsz hit b0 bx hx (hbA ▸ hown0.nodup a hca) ?_ ?_
         (fun y hy => by rw [hPc]; exact hown0.capB a y hca (hbA ▸ hy))
-        (fun y hy _ xs hxs => hown0.elemF hca (hbA ▸ hy) (hown0.tagsFlat_vec hca hv (vecOf_flat hel))
+        (fun y hy _ xs hxs => hown0.nolin a y hca (hbA ▸ hy) xs
           (by rw [hkeep y (hout y hy).1 (Or.inl hy)] at hxs; exact hxs))
       · -- No cell of `P` owns a buffer of `bx`.
         intro z hz y hy hm

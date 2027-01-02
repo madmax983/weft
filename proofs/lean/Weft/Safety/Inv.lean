@@ -1270,6 +1270,30 @@ theorem envField_vec_lt {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
             simpa using lt_of_getElem? ht
         · cases hk
 
+/-- A `Vec` field of an environment has flat elements (stage NB). -/
+theorem envField_vec_flat {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
+    (h : envField tys c j = some (.vec e)) : e.flat := by
+  unfold envField at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · split at h
+        rotate_left
+        · simp at h
+        rename_i k hk
+        cases h
+        unfold envVecKind at hk
+        split at hk
+        · split at hk
+          · split at hk
+            · cases hk; assumption
+            · cases hk
+          · cases hk
+        · cases hk
+
 /-- A closure with a `Vec` field has `vecEnv`. -/
 theorem vecEnv_of_field {tys : Tys} {c : ClosureId} {j : Nat} {e : VTy}
     (h : envField tys c j = some (.vec e)) : vecEnv tys c = true :=

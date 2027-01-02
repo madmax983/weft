@@ -25,7 +25,7 @@ theorem store_vec_inv {tys : Tys} {bd : Body} {s : State} {f : Frame} {c i : Cel
     (hd : ∀ a', IsCell s a' → ∀ y ∈ bx, y ∉ bufsAt s.heap a')
     (ho : ∀ y ∈ bx, ¬ IsCell s y ∧ y < s.heap.size ∧ s.kept.getD y false = false)
     (hcp : ∀ y ∈ bx, s.capture.getD y false = false)
-    (hfx : BufsFlat s bx) :
+    (hfx : BufsOk s bx) :
     FrameInv tys bd (storeCell (dropBufs s.heap s b) b (.vec a0 (some e))) f c (i.run (setOps l)) := by
   have hfr := freed_dropBufs s.heap s b
   have hbsz : b < s.heap.size := addr_lt h hb
@@ -320,7 +320,7 @@ theorem vec_assign_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Fra
       (itrFree_mono hit fun r hr => (has_kill_of hr)) b0 bs hx1 hn1 hd1 ho1
       (fun y hy => hinv.own.capB ax y hcx (hB ▸ hy)) (fun y hy _ xs hxs z hz => by
         rw [hs1 y fun e' => (hout y hy).1 (e' ▸ hcx)] at hxs
-        exact hinv.own.elemF hcx (hB ▸ hy) (hinv.own.tagsFlat_vec hcx hb0 (vecOf_flat he)) hxs z hz),
+        exact hinv.own.nolin ax y hcx (hB ▸ hy) xs hxs z hz),
       foot_trans hf1 (foot_trans (foot_dropBufs f s1 al hO1) (foot_storeCell f _ l al _ hal))⟩
   | .Use (.Copy _), h => simp [vecRvOk] at h
   | .Use (.Const _), h => simp [vecRvOk] at h

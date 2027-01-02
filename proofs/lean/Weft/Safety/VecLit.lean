@@ -203,7 +203,7 @@ theorem vec_lit_step (env : Env) {tys : Tys} {bd : Body} {s : State} {f : Frame}
         (fun y hy => by simp at hy; subst hy; exact ⟨hna, lt_of_getElem? ha0, hk0⟩)
         (fun y hy => by simp at hy; subst hy; exact hcz)
         (fun y hy _ xs hxs z hz => by
-          simp at hy; subst hy; simp [ha0] at hxs; obtain ⟨rfl, rfl⟩ := hxs; exact hflat z hz),
+          simp at hy; subst hy; simp [ha0] at hxs; obtain ⟨rfl, rfl⟩ := hxs; exact (hflat z hz).ok),
       foot_trans hf1 (foot_trans hfa
         (foot_trans (foot_dropBufs f s2 al hO2) (foot_storeCell f _ l al _ hal)))⟩
   | .Use _, h | .Ref _, h | .Binary .., h | .Unary .., h | .Len _, h

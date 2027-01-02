@@ -111,7 +111,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     (hn : bx.Nodup) (hd : ∀ a', IsCell s a' → a' ≠ a → ∀ b ∈ bx, b ∉ bufsAt s.heap a')
     (ho : ∀ b ∈ bx, ¬ IsCell s b ∧ b < s.heap.size ∧ s.kept.getD b false = false)
     (hcp : ∀ b ∈ bx, s.capture.getD b false = false) (hl : LinOk s a x)
-    (hfx : BufsFlat s bx) (hkx : KontV s x := by kont_ok) :
+    (hfx : BufsOk s bx) (hkx : KontV s x := by kont_ok) :
     OwnInv (storeCell s a x) := by
   have hc : ∀ b, IsCell (storeCell s a x) b ↔ IsCell s b := fun _ => Iff.rfl
   have hkont : ∀ a' k, IsCell (storeCell s a x) a' →
@@ -173,7 +173,7 @@ theorem own_store {s : State} {a : Addr} {x : Val} {bx : List Addr} (h : OwnInv 
     have e2 : (storeCell s a x).heap[b]? = s.heap[b]? := by rw [storeCell_heap]; simp [hne]
     rw [e2] at hxs
     by_cases e : a' = a
-    · subst e; rw [hbA] at hb; exact (hfx b hb xs hxs y hy).ok
+    · subst e; rw [hbA] at hb; exact hfx b hb xs hxs y hy
     · rw [(keep a' hc'' e).2] at hb; exact h.nolin a' b hc'' hb xs hxs y hy
   refine ⟨?_, ?_, ?_, ?_, fun a' hc' => h.capC a' ((hc a').mp hc'), ?_,
     by simp only [storeCell, Array.size_set!]; exact h.csz, ?_, ?_, ?_, hflat, hkont⟩
