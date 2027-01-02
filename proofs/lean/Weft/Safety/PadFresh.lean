@@ -100,6 +100,84 @@ theorem framesU_perm {env : Env} {s : State} {W W' : List SFrame} (hk : NoUpE en
     · cases e; exact hf.lent_nil hk
     · exact absurd hm MarkU.not_code
 
+/-- `LentIn` keeps when frames `Z` go between the frames `A` and `Y` (P6 part 2). -/
+theorem lentIn_insert {Z Y : List SFrame} (hZ : LentIn (Z ++ Y)) :
+    ∀ (A : List SFrame), LentIn (A ++ Y) → LentIn (A ++ Z ++ Y)
+  | [], _ => hZ
+  | x :: A, ⟨⟨hc, hu⟩, hA⟩ => by
+    have hw : ∀ w, w ∈ A ++ Y → w ∈ A ++ Z ++ Y := fun w hw => by
+      rcases List.mem_append.mp hw with hw | hw
+      · exact List.mem_append_left _ (List.mem_append_left _ hw)
+      · exact List.mem_append_right _ hw
+    refine ⟨⟨fun g e l hl => ?_, fun W ab af p k e l a ha => ?_⟩, lentIn_insert hZ A hA⟩
+    · obtain ⟨a, ha, w, hm, l', hl'⟩ := hc g e l hl
+      exact ⟨a, ha, w, hw w hm, l', hl'⟩
+    · rcases hu W ab af p k e l a ha with h | ⟨w, hm, l', hl'⟩
+      · exact .inl h
+      · exact .inr ⟨w, hw w hm, l', hl'⟩
+
+/-- `FramesU` when the top frame `G` goes below the frames `A`, with the clause mark `k` under
+it (the step of `UnwindKont`, P6 part 2). The lent cells of `G` are cells of the frames `Y`
+below `A`, so the frames stay disjoint and each lent cell stays a cell of a lower frame. -/
+theorem framesU_padMove {env : Env} {s : State} {G : Frame} {A Y : List SFrame} {k : Nat}
+    {r : ContRec} (h : FramesU env s (.code G :: (A ++ Y))) (hGl : LentBelow G Y)
+    (hk : s.conts[k]? = some r) (hkm : KMine s k) :
+    FramesU env s (A ++ .code G :: (.clause k :: Y)) := by
+  have hmem : ∀ w ∈ A ++ .code G :: (.clause k :: Y), w = .clause k ∨ w ∈ .code G :: (A ++ Y) :=
+    fun w hw => by
+      simp only [List.mem_append, List.mem_cons] at hw ⊢
+      rcases hw with hw | rfl | rfl | hw
+      · exact .inr (.inr (.inl hw))
+      · exact .inr (.inl rfl)
+      · exact .inl rfl
+      · exact .inr (.inr (.inr hw))
+  have heach : ∀ w ∈ A ++ .code G :: (.clause k :: Y),
+      (∃ f, w = .code f ∧ FrameU env s f) ∨ MarkU s w := fun w hw =>
+    (hmem w hw).elim (fun e => .inr (e ▸ .inr (.inl ⟨k, r, rfl, hk, hkm⟩))) (h.each w)
+  have hcells : ∀ w ∈ A ++ .code G :: (.clause k :: Y), ∀ (l : LocalId) (a : Addr),
+      w.cellOf l = some a → ∃ w0 ∈ .code G :: (A ++ Y), ∃ l0 : LocalId, w0.cellOf l0 = some a := by
+    intro w hw l a ha
+    rcases hmem w hw with rfl | hw
+    · cases ha
+    · exact ⟨w, hw, l, ha⟩
+  have hd := h.disj
+  obtain ⟨hGd, hAY⟩ := List.pairwise_cons.mp hd
+  obtain ⟨hA, hY, hAYd⟩ := List.pairwise_append.mp hAY
+  have hdisj : List.Pairwise Disj (A ++ .code G :: (.clause k :: Y)) := by
+    refine List.pairwise_append.mpr ⟨hA, ?_, ?_⟩
+    · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, List.pairwise_cons.mpr
+        ⟨fun y _ _ _ _ h₁ _ => (by cases h₁), hY⟩⟩
+      rcases List.mem_cons.mp hy with rfl | hy
+      · intro _ _ _ _ h₂; cases h₂
+      · exact hGd y (List.mem_append_right _ hy)
+    · intro x hx y hy l₁ l₂ a h₁ h₂
+      rcases List.mem_cons.mp hy with rfl | hy
+      · by_cases hl : l₂ ∈ G.lent
+        · obtain ⟨a', ha', w, hw, l', hl'⟩ := hGl l₂ hl
+          rw [cellOf_code] at h₂
+          have e : a' = a := by rw [ha'] at h₂; cases h₂; rfl
+          subst e
+          exact hAYd x hx w hw l₁ l' a' h₁ hl'
+        · rw [cellOf_code] at h₂
+          exact hGd x (List.mem_append_left _ hx) l₂ l₁ a (ownCell_code hl h₂) (ownCell_cellOf h₁)
+      rcases List.mem_cons.mp hy with rfl | hy
+      · cases h₂
+      · exact hAYd x hx y hy l₁ l₂ a h₁ h₂
+  have hLY : LentIn (.code G :: (.clause k :: Y)) :=
+    lentIn_code (fun l hl => by
+      obtain ⟨a, ha, w, hw, l', hl'⟩ := hGl l hl
+      exact ⟨a, ha, w, List.mem_cons_of_mem _ hw, l', hl'⟩)
+      (lentIn_mark (fun _ e => by cases e) (fun _ _ _ _ _ e => by cases e) (LentIn.suffix A h.lentIn.2))
+  refine ⟨own_cells h.own rfl rfl rfl (fun a ha => .inl ?_) (linsUp_of_eq rfl) (Nat.le_refl _),
+    hdisj, heach, h.nf,
+    h.ot.virt (fun w hw l a ha => hcells w hw l a ha) rfl rfl (Nat.le_refl _), ?_⟩
+  · rcases ha with ⟨w, hw, l, hl⟩ | hc
+    · obtain ⟨w0, hw0, l0, hl0⟩ := hcells w hw l a hl
+      exact .inl ⟨w0, hw0, l0, hl0⟩
+    · exact .inr hc
+  · have e := lentIn_insert (Z := [.code G, .clause k]) hLY A h.lentIn.2
+    simpa only [List.append_assoc, List.cons_append, List.nil_append] using e
+
 /-- The invariant of an unwinding whose top frame is a frame in chain mode on the
 unwinding of a `fail`: the unwinding is the unwinding of the task (`UnwCtx.base`). -/
 theorem unwInvR_padTop {env : Env} {after af : After} {rest0 rest fs : List SFrame} {s : State}
@@ -169,7 +247,7 @@ def UnwTP (env : Env) (tys : Tys) (B : BodyId → Prop) (ann : BodyId → CellAn
     s.frames = .code G1 :: .unwind (.clause k :: W1) [] h true [] :: rest ∧ (∀ v, h ≠ .deliver v) ∧
     s.conts[k]? = some r ∧ r.st = .fresh ∧ r.owner = s.cur ∧ KontAt env s G1 k r ∧
     UnwV env tys B ann (vP s G1 W1 rest h k r) ∧
-    NoUpE env
+    LentBelow G1 (W1 ++ rest)
 
 /-- `UnwTH` holds in a state whose unwinding has the same invariant, with the same heap
 and records. -/
@@ -237,12 +315,7 @@ theorem unwTP_step (env : Env) (tys : Tys) (B : BodyId → Prop)
     have hF1 : FramesU env (vP s G1 W1 rest h0 k r)
         (.code { G1 with stmt := G1.stmt + 1 } :: ((r.frames ++ W1) ++ rest)) :=
       framesU_same hFU rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    have hp : (r.frames ++ .code { G1 with stmt := G1.stmt + 1 } :: ((.clause k :: W1) ++ rest)).Perm
-        ([.clause k] ++ .code { G1 with stmt := G1.stmt + 1 } :: ((r.frames ++ W1) ++ rest)) := by
-      simp only [List.cons_append, List.append_assoc]
-      exact (List.perm_middle.trans (List.perm_middle.cons _)).trans (List.Perm.swap _ _ _)
-    have hF2 := framesU_perm hkE hF1 [.clause k]
-      (fun w hw => ⟨k, _, List.mem_singleton.mp hw, hkv, KMine.of_st hkv (by simp)⟩) hp
+    have hF2 := framesU_padMove (G := { G1 with stmt := G1.stmt + 1 }) (A := r.frames) (Y := W1 ++ rest) (by rw [← List.append_assoc]; exact hF1) hkE hkv (KMine.of_st hkv (by simp))
     have hF3 : FramesU env (inlK s k r F')
         (r.frames ++ .code { G1 with stmt := G1.stmt + 1 } :: ((.clause k :: W1) ++ rest)) :=
       framesU_congr (s' := inlK s k r F') hF2 rfl rfl rfl rfl rfl rfl
@@ -327,7 +400,7 @@ theorem unwTF_stepP (env : Env) (tys : Tys) (B : BodyId → Prop)
     (hnd : ∀ v, h ≠ .deliver v)
     (hk : s.conts[k]? = some r) (hst : r.st = .fresh) (hkow : r.owner = s.cur)
     (hnpR : pre = false → NoPend s (.code G :: .clause k :: W1))
-    (hG : PadG env s G k r)
+    (hG : PadG env s G k r (W1 ++ rest))
     (hv : UnwV env tys B ann (vOf s [.code G] W1 rest h true k r))
     (htk : ∃ t, s.tasks[s.cur]? = some t ∧ t.simWorker = 0) (hTd : TemplDrop env s) :
     Safe (step env) s fun _ s' =>

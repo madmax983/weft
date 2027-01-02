@@ -370,15 +370,15 @@ def SleepPad (bd : Body) (b : BlockId) (blk : Block) (args : Array Operand) : Pr
 /-- Block `b` of clause body `bd` calls `sleep` and goes on at a block `nn` after it in
 `P` (U5g.7 part 2). The block has no pad and each local of the body is a local that the
 unwinder drops (`unwL`): a timeout that fires while the clause sleeps drops the clause
-frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). No body of the program
-has an upvar local (`NoUpE`). The program can spawn and make scopes (P6). -/
+frame (`DropG`). Or the block has the pad of `SleepPad` (part 3). The program can spawn,
+make scopes and have upvar locals (P6). -/
 def SleepPre (env : Env) (tys : Tys) (bd : Body) (ia : CellAnn) (P : BlockId → Prop)
     (b : BlockId) (blk : Block) : Prop :=
   ∃ fn ty args dest caps nn u i0, blk.term.kind = .Call (.Fn fn ty) args dest caps (some nn) u ∧
     ((blk.term.kind.unwindSucc = none ∧ ∀ l, unwL tys bd l = true) ∨ SleepPad bd b blk args) ∧
     ia[b]? = some (some i0) ∧
     SleepCall env tys bd (i0.run (stmtsInit blk blk.stmts.size)) fn args dest (some nn) ∧
-    b < nn ∧ P nn ∧ NoUpE env
+    b < nn ∧ P nn
 
 theorem SleepPre.sleepT {env : Env} {tys : Tys} {bd : Body} {ia : CellAnn} {P : BlockId → Prop}
     {b : BlockId} {blk : Block} (h : SleepPre env tys bd ia P b blk) : SleepT env blk.term.kind := by

@@ -3540,8 +3540,16 @@ of `SleepF` are one lemma, and the first step of their unwinding can wait.
   `NoUpE` (no body has an upvar local, checker `noUpEB`) in place of `NoKidsE`. Program
   `clause_sleep_spawn.wf`. Mutations `mu6c`; `mvp`, `mxi`, `mul2` and `mvo` retargeted.
 
-Next: D5 (drop `NoUpE`: lent cells of upvar locals in the frames of an interrupted sleep,
-`sleepF_unw`, `disjR_of_disj`, `framesU_perm`), then U5g.4.
+- D5: a clause can sleep in a program with upvar locals. The lent cells of the frames that an
+  interrupt of the sleep unwinds are cells of lower frames: the frame invariants of the clause
+  frame and of the parked frame, and the chain below (`chain_lentIn`) give `LentIn` of the
+  virtual frames (`sleepF_unw`). The pad step moves the clause frame below the frames of the
+  record; the lent cells of the clause frame are cells of the frames below the clause mark
+  (`LentBelow`, a field of `PadG` and `UnwTP`), so the frames stay disjoint and `LentIn`
+  holds (`framesU_padMove`, `lentIn_insert`). `SleepF` and `SleepPre` have no program rule
+  now. Program `clause_sleep_upvar.wf`. Mutations `mul2` and `mu6c` retargeted.
+
+Next: U5g.4.
 
 **Design of U5g.6 (2026-12-22): `Fail` from a clause with a fresh continuation.** A trial
 with `retTB` always true gives 570 programs (8 bodies more than 562), in 2 programs:
