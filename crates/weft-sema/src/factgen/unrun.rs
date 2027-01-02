@@ -76,24 +76,41 @@ impl<'a> Unrun<'a> {
             return x;
         }
         let mut busy = BTreeSet::new();
-        let x = self.closure_with(c, &mut busy);
+        let mut cycle = false;
+        let x = self.closure_with(c, &mut busy, &mut cycle);
         self.memo.borrow_mut().insert(c, x);
         x
     }
 
     /// [`Self::closure`]; `busy` has the closures whose test runs now. A
-    /// closure of `busy` fails the test (a cycle of captures).
-    fn closure_with(&self, c: ClosureId, busy: &mut BTreeSet<ClosureId>) -> bool {
+    /// closure of `busy` fails the test (a cycle of captures), and `cycle`
+    /// becomes true.
+    ///
+    /// The memo keeps each result that does not depend on such a cycle: a
+    /// pass (a cycle only gives a fail, so a pass never depends on one), and
+    /// a fail with no cycle below it. A fail that a cycle gives depends on
+    /// the closures that are on the stack now, so it does not go into the
+    /// memo. So a chain of closures that each capture the two closures before
+    /// them takes linear work, not exponential work.
+    fn closure_with(&self, c: ClosureId, busy: &mut BTreeSet<ClosureId>, cycle: &mut bool) -> bool {
         if let Some(&x) = self.memo.borrow().get(&c) {
             return x;
         }
         if !busy.insert(c) {
+            *cycle = true;
             return false;
         }
-        let x = self
-            .ways(c)
-            .is_some_and(|inner| inner.into_iter().all(|k| self.closure_with(k, busy)));
+        let mut below = false;
+        let x = self.ways(c).is_some_and(|inner| {
+            inner
+                .into_iter()
+                .all(|k| self.closure_with(k, busy, &mut below))
+        });
         busy.remove(&c);
+        if x || !below {
+            self.memo.borrow_mut().insert(c, x);
+        }
+        *cycle |= below;
         x
     }
 
