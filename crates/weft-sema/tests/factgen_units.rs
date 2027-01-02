@@ -3944,3 +3944,53 @@ fn each_version_of_a_whole_local_has_the_owner_row_of_the_local() {
         assert_eq!(roots(v), BTreeSet::from(["r".to_string()]), "{v:?}");
     }
 }
+
+/// The declarations of the programs of [`a_closure_that_no_code_runs_is_found`].
+const UNRUN_HEAD: &str = "
+effect B { multi fn b() -> bool }
+fn pb() / B { if b() { print(1) } }
+fn two(g: fn()) { g() }
+struct Hold { f: fn() }
+";
+
+/// Program 533 (`factgen::unrun`): the closure `c1` that the maker closure
+/// `c0` (`m`) makes runs only if a use of its value can run it. Each case
+/// has the code of the handled body, and true if no code can run `c1`.
+#[test]
+fn a_closure_that_no_code_runs_is_found() {
+    let cases = [
+        ("let m = || || pb(); let h = m(); ()", true),
+        ("let m = || || pb(); let s = Hold { f: m() }; ()", true),
+        ("let m = || || pb(); let h = m(); let z = || h(); ()", true),
+        ("let m = || || pb(); let h = m(); h()", false),
+        ("let m = || || pb(); let h = m(); two(h)", false),
+        (
+            "let m = || || pb(); let h = m(); let z = || h(); z()",
+            false,
+        ),
+        (
+            "let m = || || pb(); let s = Hold { f: m() }; let g = s.f; g()",
+            false,
+        ),
+        ("let m = || || pb(); let k = m; let h = k(); ()", true),
+        ("let m = || || pb(); let k = m; let h = k(); h()", false),
+    ];
+    for (code, want) in cases {
+        let src = format!(
+            "{UNRUN_HEAD}fn main() {{ handle B {{ fn b() {{ resume(false) }} }} in {{ {code} }} }}\n"
+        );
+        let (_, b) = built(&src);
+        let u = weft_sema::factgen::unrun::Unrun::new(&b.program, &b.tys);
+        assert_eq!(u.closure(weft_ir::ClosureId(1)), want, "{code}");
+        // The maker runs.
+        assert!(!u.closure(weft_ir::ClosureId(0)), "{code}");
+    }
+    // The value of the `handle` is the made closure, and the code after
+    // the `handle` runs it.
+    let src = format!(
+        "{UNRUN_HEAD}fn main() {{ let g = handle B {{ fn b() {{ resume(false) }} }} in {{ let m = || || pb(); m() }}; g() }}\n"
+    );
+    let (_, b) = built(&src);
+    let u = weft_sema::factgen::unrun::Unrun::new(&b.program, &b.tys);
+    assert!(!u.closure(weft_ir::ClosureId(1)));
+}

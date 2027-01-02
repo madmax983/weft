@@ -1,0 +1,172 @@
+// A maker closure `mk` makes a closure that performs an operation whose
+// clause resumes twice. A node that runs the made closure runs the clause,
+// and the rest of the handled body after that node runs again. A made
+// closure that no code runs does not run the clause: its operation has no
+// rest, and the program is in scope.
+//
+// The bad cases run the made closure: directly, through a callee, from a
+// field of a struct, or from a closure that runs. The rest reads `e` again
+// after `v.clear()`. A made closure that leaves its handler is W0313.
+effect Pick { multi fn pick() -> bool }
+
+fn picky() / Pick {
+    if pick() { print(1) }
+}
+
+fn two(g: fn()) { g() }
+
+struct Hold { f: fn() }
+
+fn made_and_run() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let h = mk()
+        let e = &v[0]
+        h()
+        print(e) //~ W0301
+        v.clear()
+    }
+}
+
+fn made_and_given() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let h = mk()
+        let e = &v[0]
+        two(h)
+        print(e) //~ W0301
+        v.clear()
+    }
+}
+
+fn made_into_a_field() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let s = Hold { f: mk() }
+        let e = &v[0]
+        let g = s.f
+        g()
+        print(e) //~ W0301
+        v.clear()
+    }
+}
+
+fn made_into_a_closure_that_runs() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let h = mk()
+        let zz = || {
+            let e = &v[0]
+            h()
+            print(e) //~ W0301
+            v.clear()
+        }
+        zz()
+    }
+}
+
+fn made_and_out() {
+    let g = handle Pick { fn pick() { resume(false) } } in { //~ W0313
+        let mk = || || picky()
+        mk()
+    }
+    g()
+}
+
+// The made closure does not run.
+fn made_not_run() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let h = mk()
+        let e = &v[0]
+        print(e)
+        v.clear()
+    }
+}
+
+// A struct keeps the made closure, and no code runs it.
+fn made_and_kept() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let s = Hold { f: mk() }
+        let e = &v[0]
+        print(e)
+        v.clear()
+    }
+}
+
+// A closure that no code runs runs the made closure.
+fn made_for_a_closure_that_does_not_run() {
+    let v: Vec<u64> = [1]
+    handle Pick {
+        fn pick() {
+            resume(true)
+            resume(false)
+        }
+    } in {
+        let mk = || || picky()
+        let h = mk()
+        let zz = || {
+            h()
+            print(v.len())
+        }
+        print(v.len())
+    }
+}
+
+// The made closure runs in an inner handled body with no clause of `Pick`.
+effect Note { fn note() }
+
+fn made_in_an_inner_handler() {
+    handle Pick { fn pick() { resume(false) } } in {
+        handle Note { fn note() { resume(()) } } in {
+            let mk = || || picky()
+            let h = mk()
+            let k = mk()
+            h()
+        }
+    }
+}
+
+fn main() {
+    made_not_run()
+    made_and_kept()
+    made_for_a_closure_that_does_not_run()
+    made_in_an_inner_handler()
+}

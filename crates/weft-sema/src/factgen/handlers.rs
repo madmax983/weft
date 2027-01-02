@@ -9229,7 +9229,13 @@ pub fn continuations(
         m
     };
     let own_changes: BTreeSet<PlaceId> = changes.values().flatten().copied().collect();
-    let rg = Region::new(p, &ix, hx, &succ, multi_handlers(facts, hx, &multi));
+    let rg = Region::new(
+        (p, t.tys),
+        &ix,
+        hx,
+        &succ,
+        multi_handlers(facts, hx, &multi),
+    );
     let mut given_index: Option<GivenIndex> = None;
     for &(r, h, c) in &hx.resumes {
         let Some(seen) = rg.of(h, c) else {
@@ -9914,12 +9920,14 @@ struct Region<'a> {
     ends_of: HashMap<HandlerId, Vec<NodeId>>,
     /// The handlers of each handled body.
     handlers_of: HashMap<BodyId, Vec<u32>>,
+    /// The closures that no code can run (`super::unrun`).
+    unrun: super::unrun::Unrun<'a>,
 }
 
 impl<'a> Region<'a> {
     /// The tables of the regions of all clauses.
     fn new(
-        p: &'a Program,
+        (p, tys): (&'a Program, &'a TyTable),
         ix: &'a Index,
         hx: &'a Handlers,
         succ: &'a HashMap<NodeId, Vec<NodeId>>,
@@ -9935,6 +9943,7 @@ impl<'a> Region<'a> {
             runs_of_handler: HashMap::new(),
             ends_of: HashMap::new(),
             handlers_of: HashMap::new(),
+            unrun: super::unrun::Unrun::new(p, tys),
         };
         for x in &hx.runs {
             rg.runs_of_clause.entry(x.clause).or_default().push(x);
@@ -10061,9 +10070,10 @@ impl<'a> Region<'a> {
                     // Main noted a run outside the handler there
                     // (`transfer::check_cap_apps`): W0313 or W0314 must
                     // reject the program (`emit`). The same here, not a
-                    // pending `REST_NOT_FOUND`.
+                    // pending `REST_NOT_FOUND`. A closure that no code can
+                    // run (`super::unrun`, program 533) has no such run.
                     if x.maker {
-                        if !in_body {
+                        if !in_body && !self.unrun.inside(x.at) {
                             clause::note_pending_escape(
                                 x.handler,
                                 true,
@@ -10072,7 +10082,10 @@ impl<'a> Region<'a> {
                         }
                         continue;
                     }
-                    if some && !in_body {
+                    // A closure that no code can run (program 533: a
+                    // closure that a maker closure makes, and that no code
+                    // runs) runs no clause: its perform needs no region.
+                    if some && !in_body && !self.unrun.inside(x.at) {
                         return None;
                     }
                 }
